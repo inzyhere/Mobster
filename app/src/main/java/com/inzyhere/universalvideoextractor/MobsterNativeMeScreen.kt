@@ -5,9 +5,14 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -17,6 +22,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -27,11 +35,31 @@ internal fun MobsterNativeMeScreen(
     accountId: String,
     onOpenHistory: () -> Unit,
     onOpenDownloads: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    navigationTailClearance: Dp = 0.dp,
+    onRootSurfaceChanged: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var collection by remember(accountId) { mutableStateOf<String?>(null) }
+    var profileMode by remember(accountId) { mutableStateOf(true) }
+    var editing by remember(accountId) { mutableStateOf(false) }
+    var selectedPost by remember(accountId) { mutableStateOf<NativePost?>(null) }
+    val gridState = rememberLazyGridState()
+    val hubScroll = rememberScrollState()
+    var profile by remember(accountId) { mutableStateOf<JSONObject?>(null) }
+    var posts by remember(accountId) { mutableStateOf<List<NativePost>>(emptyList()) }
+    var postCursor by remember(accountId) { mutableStateOf<String?>(null) }
+    var postLoading by remember(accountId) { mutableStateOf(false) }
+    var postError by remember(accountId) { mutableStateOf("") }
+    var nameDraft by remember(accountId) { mutableStateOf("") }
+    var bioDraft by remember(accountId) { mutableStateOf("") }
+    var saveBusy by remember(accountId) { mutableStateOf(false) }
+    var editError by remember(accountId) { mutableStateOf("") }
+    var confirmDiscard by remember(accountId) { mutableStateOf(false) }
+    LaunchedEffect(accountId, collection, editing, selectedPost) {
+        onRootSurfaceChanged(collection == null && !editing && selectedPost == null)
+    }
     collection?.let { kind ->
         BackHandler { collection = null }
         key(kind) {
@@ -53,7 +81,16 @@ internal fun MobsterNativeMeScreen(
         }
         return
     }
-    var profile by remember(accountId) { mutableStateOf<JSONObject?>(null) }
+    selectedPost?.let { post ->
+        BackHandler { selectedPost = null }
+        Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+            MobsterV3SocialHeader("", onBack = { selectedPost = null }, close = true)
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                NativePostCard(accountId, post) { selectedPost = null }
+            }
+        }
+        return
+    }
     var canModerate by remember(accountId) { mutableStateOf(false) }
     LaunchedEffect(accountId) {
         try {
@@ -103,87 +140,206 @@ internal fun MobsterNativeMeScreen(
         }
     }
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(MobsterSpacing.md),
-        verticalArrangement = Arrangement.spacedBy(MobsterSpacing.md)
-    ) {
-        MobsterGlassSurface(modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.fillMaxWidth().padding(MobsterSpacing.md),
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    MobsterProfileAvatar(accountId, profile?.optString("avatarAssetId")?.takeIf { it != "null" && it.isNotBlank() })
-                    Column(Modifier.weight(1f)) {
-                        Text(profile?.optString("displayName")?.takeIf { it.isNotBlank() } ?: "Me",
-                            style = MaterialTheme.typography.titleMedium)
-                        val handle = profile?.optString("username").orEmpty()
-                        if (handle.isNotBlank()) Text("@$handle", style = MaterialTheme.typography.bodySmall)
+    suspend fun loadPosts(next: String? = null) {
+        val result = MobsterSession.authenticated("GET", "/me/posts?limit=20" +
+            (next?.let { "&cursor=" + android.net.Uri.encode(it) } ?: ""), expectedId = accountId)
+        if (MobsterSession.accountId.value != accountId) return
+        val items = result.getJSONArray("items")
+        val page = List(items.length()) { items.getJSONObject(it) }.mapNotNull {
+            runCatching { NativePost(it) }.getOrNull()
+        }
+        posts = if (next == null) page else (posts + page).distinctBy { it.id }
+        postCursor = result.optString("nextCursor").takeIf {
+            !result.isNull("nextCursor") && it.isNotBlank() && it != next
+        }
+    }
+    LaunchedEffect(accountId, profileMode, revision, remoteRevision) {
+        if (!profileMode) return@LaunchedEffect
+        postLoading = true
+        postError = ""
+        try { loadPosts() }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { postError = "Could not load your posts." }
+        finally { postLoading = false }
+    }
+    val avatar = profile?.optString("avatarAssetId")?.takeIf { it != "null" && it.isNotBlank() }
+    val name = profile?.optString("displayName")?.takeIf { it.isNotBlank() } ?: "Mobster member"
+    val handle = profile?.optString("username").orEmpty().takeUnless { it == "null" || it.startsWith("m_") }.orEmpty()
+    fun openEditor() {
+        profile?.let {
+            nameDraft = it.optString("displayName")
+            bioDraft = it.optString("bio")
+            editError = ""
+            editing = true
+        }
+    }
+    if (editing) {
+        val dirty = nameDraft != profile?.optString("displayName").orEmpty() ||
+            bioDraft != profile?.optString("bio").orEmpty()
+        fun closeEditor() {
+            if (!saveBusy && !avatarBusy) {
+                if (dirty) confirmDiscard = true else editing = false
+            }
+        }
+        BackHandler { closeEditor() }
+        Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 16.dp)) {
+            MobsterV3SocialHeader("Edit profile", onBack = { closeEditor() }, trailing = {
+                TextButton(enabled = !saveBusy && !avatarBusy && dirty, onClick = {
+                    saveBusy = true
+                    editError = ""
+                    scope.launch {
+                        try {
+                            MobsterSession.authenticated("PATCH", "/me/profile",
+                                JSONObject().put("displayName", nameDraft.trim()).put("bio", bioDraft.trim()),
+                                expectedId = accountId)
+                            if (MobsterSession.accountId.value == accountId) { editing = false; revision++ }
+                        } catch (cancelled: CancellationException) { throw cancelled }
+                        catch (_: Exception) { editError = "Could not save profile. Your draft is retained." }
+                        finally { saveBusy = false }
                     }
-                    TextButton(onClick = {
-                        manageAccount.launch(Intent(context, MobsterAuthenticationActivity::class.java))
-                    }) { Text("Manage") }
+                }) { Text("Save", color = if (!saveBusy && dirty) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant) }
+            })
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Column(Modifier.fillMaxWidth().padding(vertical = 20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    MobsterProfileAvatar(accountId, avatar, size = 84.dp)
+                    TextButton(enabled = !avatarBusy && !saveBusy, onClick = { chooseAvatar = true }) { Text("Change photo") }
+                    if (avatar != null) TextButton(enabled = !avatarBusy && !saveBusy, onClick = { updateAvatar(null) }) { Text("Remove photo") }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(enabled = !avatarBusy && !loading, onClick = { chooseAvatar = true }) { Text("Change photo") }
-                    if (profile?.optString("avatarAssetId")?.let { it != "null" && it.isNotBlank() } == true)
-                        TextButton(enabled = !avatarBusy, onClick = { updateAvatar(null) }) { Text("Remove photo") }
-                }
+                if (avatarBusy || saveBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (avatarMessage.isNotBlank()) Text(avatarMessage, color = MaterialTheme.colorScheme.error)
-                if (chooseAvatar) MobsterNativeAssetPicker(accountId, onDismiss = { chooseAvatar = false },
-                    onSelect = { chooseAvatar = false; updateAvatar(it.getString("contentId")) }, avatarOnly = true,
-                    onOpenUploads = { chooseAvatar = false; collection = "uploads" })
-                if (loading || avatarBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                if (failed) {
-                    Text("Couldn’t load your profile.", color = MaterialTheme.colorScheme.error)
-                    TextButton(onClick = { revision++ }) { Text("Retry") }
-                }
-                profile?.let { data ->
-                    data.optString("bio").takeIf { it.isNotBlank() }?.let { Text(it) }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        listOf("Published" to "publishedCount", "Followers" to "followerCount",
+                if (editError.isNotBlank()) Text(editError, color = MaterialTheme.colorScheme.error)
+                TextField(nameDraft, { nameDraft = it.take(80) }, enabled = !saveBusy,
+                    singleLine = true, modifier = Modifier.fillMaxWidth(), label = { Text("Display name") },
+                    colors = TextFieldDefaults.colors(focusedContainerColor = MaterialTheme.colorScheme.background,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.background))
+                TextField(bioDraft, { bioDraft = it.take(500) }, enabled = !saveBusy,
+                    modifier = Modifier.fillMaxWidth(), label = { Text("Bio") }, minLines = 2, maxLines = 5,
+                    colors = TextFieldDefaults.colors(focusedContainerColor = MaterialTheme.colorScheme.background,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.background))
+            }
+        }
+        if (chooseAvatar) MobsterNativeAssetPicker(accountId, onDismiss = { chooseAvatar = false },
+            onSelect = { chooseAvatar = false; updateAvatar(it.getString("contentId")) }, avatarOnly = true,
+            onOpenUploads = { chooseAvatar = false; collection = "uploads" })
+        if (confirmDiscard) AlertDialog(onDismissRequest = { confirmDiscard = false },
+            title = { Text("Discard profile changes?") },
+            text = { Text("Unsaved name and bio will be lost.") },
+            confirmButton = { TextButton(onClick = { confirmDiscard = false; editing = false }) { Text("Discard") } },
+            dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("Keep editing") } })
+        return
+    }
+
+    if (profileMode) {
+        LazyVerticalGrid(columns = GridCells.Fixed(3), state = gridState, modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = navigationTailClearance + 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = { profileMode = false }) {
+                            Icon(Icons.Outlined.FolderOpen, null, Modifier.size(18.dp)); Spacer(Modifier.width(5.dp)); Text("Library")
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        MobsterProfileAvatar(accountId, avatar, size = 76.dp)
+                        listOf("Posts" to "publishedCount", "Followers" to "followerCount",
                             "Following" to "followingCount").forEach { (label, field) ->
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(if (data.has(field) && !data.isNull(field)) data.optLong(field).toString() else "—",
-                                    style = MaterialTheme.typography.titleMedium)
-                                Text(label, style = MaterialTheme.typography.labelSmall)
+                            Column(Modifier.weight(1f).clickable {
+                                collection = when (field) { "publishedCount" -> "community"; "followerCount" -> "followers"; else -> "following" }
+                            }, horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(profile?.takeIf { it.has(field) && !it.isNull(field) }?.optLong(field)?.toString() ?: "—",
+                                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }
+                    Text(name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    if (handle.isNotBlank()) Text("@$handle", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    profile?.optString("bio")?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton(onClick = { openEditor() }, enabled = profile != null && !loading) { Text("Edit profile") }
+                        FilledTonalButton(onClick = { collection = "uploads" }) { Text("Upload video") }
+                    }
+                    if (loading || postLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (failed || postError.isNotBlank()) {
+                        Text(if (failed) "Could not load your profile." else postError, color = MaterialTheme.colorScheme.error)
+                        TextButton(onClick = { revision++ }) { Text("Retry") }
+                    }
+                    Text("Posts", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    if (!postLoading && posts.isEmpty() && postError.isBlank()) Text("No posts yet.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 }
             }
+            items(posts, key = { it.id }) { post ->
+                Box(Modifier.aspectRatio(1f).clickable { selectedPost = post }) {
+                    MobsterV3NativeMedia(accountId, post, Modifier.fillMaxSize())
+                }
+            }
+            if (postCursor != null) item(span = { GridItemSpan(maxLineSpan) }) {
+                TextButton(enabled = !postLoading, onClick = {
+                    val next = postCursor ?: return@TextButton
+                    postLoading = true
+                    scope.launch {
+                        try { loadPosts(next) }
+                        catch (cancelled: CancellationException) { throw cancelled }
+                        catch (_: Exception) { postError = "Could not load more posts." }
+                        finally { postLoading = false }
+                    }
+                }) { Text("Load more") }
+            }
         }
-        Text("Library", style = MaterialTheme.typography.titleMedium)
-        Column {
+    } else {
+        Column(Modifier.fillMaxSize().verticalScroll(hubScroll).padding(bottom = navigationTailClearance + 12.dp)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.weight(1f).clickable { profileMode = true },
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    MobsterProfileAvatar(accountId, avatar, size = 52.dp)
+                    Column(Modifier.weight(1f)) {
+                        Text(name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (handle.isNotBlank()) Text("@$handle", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                IconButton(onClick = onOpenSettings) { Icon(Icons.Outlined.Settings, "Settings") }
+            }
+            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (failed) TextButton(onClick = { revision++ }) { Text("Could not load profile · Retry") }
             NativeMeDestination(Icons.Outlined.History, "History", onOpenHistory)
             NativeMeDestination(Icons.Outlined.Download, "Downloads", onOpenDownloads)
             NativeMeDestination(Icons.Outlined.BookmarkBorder, "Watch later") { collection = "saved" }
             NativeMeDestination(Icons.Outlined.PlaylistPlay, "Saved playlists") { collection = "saved-playlists" }
             NativeMeDestination(Icons.Outlined.MusicNote, "Saved music") { collection = "saved-music" }
-            NativeMeDestination(Icons.Outlined.ThumbUp, "Liked videos") { collection = "liked" }
             NativeMeDestination(Icons.Outlined.Person, "Subscriptions") { collection = "subscriptions" }
-        }
-        HorizontalDivider()
-        Text("Your content", style = MaterialTheme.typography.titleMedium)
-        Column {
             NativeMeDestination(Icons.Outlined.CloudUpload, "My uploads") { collection = "uploads" }
             NativeMeDestination(Icons.Outlined.Person, "Public profile") { collection = "public-profile" }
-            NativeMeDestination(Icons.Outlined.Forum, "Posts") { collection = "community" }
-            NativeMeDestination(Icons.Outlined.PersonSearch, "Find people") { collection = "account-search" }
-        }
-        HorizontalDivider()
-        var showPreferences by remember(accountId) { mutableStateOf(false) }
-        NativeMeDestination(Icons.Outlined.Settings, "Settings", onOpenSettings)
-        NativeMeDestination(Icons.Outlined.Tune, if (showPreferences) "Fewer account options" else "More account options") {
-            showPreferences = !showPreferences
-        }
-        if (showPreferences) Column {
-            NativeMeDestination(Icons.Outlined.Groups, "Followers") { collection = "followers" }
-            NativeMeDestination(Icons.Outlined.Person, "Following") { collection = "following" }
-            NativeMeDestination(Icons.Outlined.ThumbDown, "Disliked videos") { collection = "disliked" }
-            NativeMeDestination(Icons.Outlined.Block, "Blocked accounts") { collection = "blocked" }
-            NativeMeDestination(Icons.Outlined.VisibilityOff, "Hidden creators") { collection = "hidden-creators" }
-            NativeMeDestination(Icons.Outlined.Notifications, "Notifications") { collection = "notifications" }
-            if (canModerate) NativeMeDestination(Icons.Outlined.Security, "Moderation") { collection = "moderation" }
+            var showPreferences by remember(accountId) { mutableStateOf(false) }
+            NativeMeDestination(Icons.Outlined.Tune, if (showPreferences) "Fewer account options" else "More account options") {
+                showPreferences = !showPreferences
+            }
+            if (showPreferences) {
+                NativeMeDestination(Icons.Outlined.PersonSearch, "Find people") { collection = "account-search" }
+                NativeMeDestination(Icons.Outlined.Forum, "Posts") { collection = "community" }
+                NativeMeDestination(Icons.Outlined.Groups, "Followers") { collection = "followers" }
+                NativeMeDestination(Icons.Outlined.Person, "Following") { collection = "following" }
+                NativeMeDestination(Icons.Outlined.ThumbUp, "Liked videos") { collection = "liked" }
+                NativeMeDestination(Icons.Outlined.ThumbDown, "Disliked videos") { collection = "disliked" }
+                NativeMeDestination(Icons.Outlined.Block, "Blocked accounts") { collection = "blocked" }
+                NativeMeDestination(Icons.Outlined.VisibilityOff, "Hidden creators") { collection = "hidden-creators" }
+                NativeMeDestination(Icons.Outlined.Notifications, "Notifications") { collection = "notifications" }
+                if (canModerate) NativeMeDestination(Icons.Outlined.Security, "Moderation") { collection = "moderation" }
+                NativeMeDestination(Icons.Outlined.Person, "Manage account") {
+                    manageAccount.launch(Intent(context, MobsterAuthenticationActivity::class.java))
+                }
+            }
         }
     }
 }

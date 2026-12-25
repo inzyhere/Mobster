@@ -1,6 +1,13 @@
 package com.inzyhere.universalvideoextractor
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
@@ -91,6 +98,7 @@ private val rightsQueues = listOf(
     ReviewQueue("asset-rights-declarations", "Media rights", "declarationId", rights = true, patch = true)
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
@@ -100,6 +108,7 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
     var busy by remember(owner) { mutableStateOf(true) }
     var error by remember(owner) { mutableStateOf("") }
     var decision by remember(owner) { mutableStateOf<ReviewDecision?>(null) }
+    var reviewRow by remember(owner) { mutableStateOf<String?>(null) }
     var note by remember(owner) { mutableStateOf("") }
     var reviewed by remember(owner) { mutableStateOf(false) }
     var gifLoaded by remember(owner) { mutableStateOf(false) }
@@ -128,7 +137,7 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
         if (queue?.path in setOf("live-chat","live-chat-reports") && resumed) {
             while (true) {
                 delay(10_000L)
-                if (!busy && decision == null && !menu && error.isBlank()) {
+                if (!busy && decision == null && reviewRow == null && !menu && error.isBlank()) {
                     busy = true
                     revision++
                 }
@@ -151,6 +160,7 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
         if (!resumed) {
             rows = emptyList()
             decision = null
+            reviewRow = null
             commentPreview = null
             gifPreview = null
             gifLoaded = false
@@ -185,24 +195,23 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
         reviewed = false
         gifLoaded = false
         val directGif = gif?.takeIf { selected.path == "comments" && value == "approved" && it.optString("provider") == "klipy" }
+        reviewRow = null
         decision = ReviewDecision(selected, id, value, contentId, directGif)
     }
 
     Column(Modifier.fillMaxSize().padding(MobsterSpacing.md),verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(onClick = onBack) { Text("Back") }
-            TextButton(enabled = !busy,onClick = { busy = true; revision++ }) { Text("Refresh") }
-        }
-        Text("Content moderation",style = MaterialTheme.typography.headlineSmall)
+        MobsterV3SocialHeader("Moderation queue", onBack, trailing = {
+            IconButton(enabled = !busy, onClick = { busy = true; revision++ }) { Icon(Icons.Outlined.Refresh, "Refresh") }
+        })
         Box {
-            OutlinedButton(enabled = !busy && available.isNotEmpty(), onClick = { menu = true }) {
+            FilledTonalButton(enabled = !busy && available.isNotEmpty(), onClick = { menu = true }) {
                 Text(queue?.label ?: "Select queue")
             }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 available.forEach { selected ->
                     DropdownMenuItem(text = { Text(selected.label) }, onClick = {
                         menu = false
-                        if (queue != selected) { queue = selected; busy = true; rows = emptyList(); revision++ }
+                        if (queue != selected) { reviewRow = null; queue = selected; busy = true; rows = emptyList(); revision++ }
                     })
                 }
             }
@@ -218,9 +227,26 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
             LazyColumn(Modifier.weight(1f),verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(rows,key = { it.getString(selected.idKey) }) { row ->
                     val id = row.getString(selected.idKey)
-                    MobsterGlassSurface(modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(12.dp),verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(row.optString("title").ifBlank { selected.label }, style = MaterialTheme.typography.titleSmall)
+                    val title = row.optString("title").ifBlank {
+                        if (selected.path == "reports") {
+                            if (row.optString("commentId").isNotBlank() && !row.isNull("commentId")) "Reported comment"
+                            else "Reported post"
+                        } else selected.label
+                    }
+                    MobsterListRow(Icons.Outlined.Flag, title, subtitle =
+                        if (selected.readOnly) row.optString("scanJobState").ifBlank { "Status" }
+                        else row.optString("contentState").takeIf { it.isNotBlank() && it != "null" } ?: "Pending review",
+                        trailing = {
+                            TextButton(enabled = !busy && resumed, onClick = { reviewRow = id }) {
+                                Text(if (selected.readOnly) "Inspect" else "Review")
+                            }
+                        })
+                    if (reviewRow == id) ModalBottomSheet(onDismissRequest = { reviewRow = null },
+                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = .96f)) {
+                        Column(Modifier.fillMaxWidth().fillMaxHeight(.74f).verticalScroll(rememberScrollState())
+                            .navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                             listOf("creatorUsername" to "Creator", "postType" to "Post type", "mediaType" to "Media",
                                 "reason" to "Reason", "rightsBasis" to "Rights basis", "rightsDetail" to "Rights details",
                                 "rightsState" to "Rights", "safetyState" to "Safety", "availabilityState" to "Availability",

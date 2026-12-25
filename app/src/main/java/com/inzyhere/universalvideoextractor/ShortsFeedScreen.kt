@@ -208,7 +208,8 @@ internal fun ShortsFeedScreen(
     modifier: Modifier = Modifier,
     initialVideos: List<ShortFeedVideo> = emptyList(),
     initialIndex: Int = 0,
-    onBack: (() -> Unit)? = null
+    onBack: (() -> Unit)? = null,
+    navTailClearance: androidx.compose.ui.unit.Dp = 0.dp
 ) {
     val context = LocalContext.current
     val accountToken by YouTubeAccountSession.accessToken.collectAsState()
@@ -780,6 +781,8 @@ internal fun ShortsFeedScreen(
                 val absoluteIndex = feedBaseIndex + index
                 val active = index == pager.settledPage && screenResumed && !musicActive && !VideoPresentation.active
                 if (!video.isClip) {
+                    // Mixed image/live pages retain a safe content inset until their own overlay contracts are available.
+                    Box(Modifier.fillMaxSize().padding(bottom = navTailClearance)) {
                     val owner=nativeAccount
                     if (active && video.externalLive!=null) {
                         val fresh=remember(video.url,video.liveObservedAt) {
@@ -818,6 +821,7 @@ internal fun ShortsFeedScreen(
                     } else Box(Modifier.fillMaxSize().background(Color.Black),contentAlignment=Alignment.Center) {
                         Text(video.title,color=Color.White,modifier=Modifier.padding(24.dp))
                     }
+                    }
                     return@VerticalPager
                 }
                 val shouldPrepare = selectedMixed?.isClip != false && screenResumed && (index == pager.settledPage ||
@@ -828,6 +832,7 @@ internal fun ShortsFeedScreen(
                     playbackCoordinator = playbackCoordinator,
                     isActive = active,
                     shouldPrepare = shouldPrepare && !musicActive && !VideoPresentation.active,
+                    navTailClearance = navTailClearance,
                     onLike = { FeedEngagement.toggleReaction(context, "like", video.url, video.title, video.uploader, video.platform,
                         surface = "shorts", duration = video.duration.toLong(), thumbnail = video.thumbnail) },
                     onDislike = { FeedEngagement.toggleReaction(context, "dislike", video.url, video.title, video.uploader, video.platform,
@@ -881,7 +886,7 @@ internal fun ShortsFeedScreen(
                     Icon(Icons.Outlined.ArrowBack, contentDescription = "Back to search", tint = chromeColor)
                 }
             }
-            Text(if (initialVideos.isNotEmpty()) "Search Shorts" else "Discover",
+            if (onBack != null || videos.isEmpty()) Text(if (initialVideos.isNotEmpty()) "Search Shorts" else "Discover",
                 color = chromeColor, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
             Spacer(Modifier.weight(1f))
             if (musicActive && videos.isNotEmpty()) {
@@ -891,7 +896,7 @@ internal fun ShortsFeedScreen(
             }
         }
         if (loading && videos.isNotEmpty()) {
-            LinearProgressIndicator(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp))
+            LinearProgressIndicator(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = navTailClearance).height(2.dp))
         }
     }
     downloadTarget?.let { video ->
@@ -919,6 +924,7 @@ private fun shortsCreatorKey(video: ShortFeedVideo): String =
 private fun ShortVideoPage(
     video: ShortFeedVideo, index: Int, playbackCoordinator: ShortsPlaybackCoordinator,
     isActive: Boolean, shouldPrepare: Boolean,
+    navTailClearance: androidx.compose.ui.unit.Dp,
     onLike: () -> Unit, onDislike: () -> Unit,
     onSave: () -> Unit, onNotInterested: () -> Unit, onDownload: () -> Unit, onOpen: () -> Unit
 ) {
@@ -1157,7 +1163,7 @@ private fun ShortVideoPage(
                 backgroundAlpha = .38f
             )
         }
-        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(192.dp)
+        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(192.dp + navTailClearance)
             .background(androidx.compose.ui.graphics.Brush.verticalGradient(
                 listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f)))))
         val pausedHere = manuallyPaused && isActive && playbackCoordinator.activeMediaId == video.url
@@ -1172,28 +1178,12 @@ private fun ShortVideoPage(
                         player.seekTo(it)
                     }
                 }, modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp))
+                    .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp + navTailClearance))
             }
         }
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()
-            .padding(start = MobsterSpacing.md, end = 68.dp, bottom = if (pausedHere) 60.dp else MobsterSpacing.xxl),
+            .padding(start = MobsterSpacing.md, end = 68.dp, bottom = navTailClearance + (if (pausedHere) 60.dp else MobsterSpacing.xxl)),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(video.title.removeSuffix(" - YouTube"), color = Color.White, style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            // Keep required license attribution, but never expose the provider/source
-            // name in the user-facing Shorts overlay.
-            if (video.license.isNotBlank()) {
-                Text(
-                    video.license,
-                    modifier = Modifier.clickable(enabled = video.licenseUrl.startsWith("https://")) {
-                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(video.licenseUrl))) }
-                    },
-                    color = Color.White.copy(alpha = 0.88f),
-                    style = MaterialTheme.typography.labelSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
             Row(verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (video.creatorAvatar.isNotBlank()) {
@@ -1235,10 +1225,26 @@ private fun ShortVideoPage(
                         style = MaterialTheme.typography.labelMedium)
                 }
             }
+            Text(video.title.removeSuffix(" - YouTube"), color = Color.White, style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            // Keep required license attribution, but never expose the provider/source
+            // name in the user-facing Shorts overlay.
+            if (video.license.isNotBlank()) {
+                Text(
+                    video.license,
+                    modifier = Modifier.clickable(enabled = video.licenseUrl.startsWith("https://")) {
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(video.licenseUrl))) }
+                    },
+                    color = Color.White.copy(alpha = 0.88f),
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
         Column(
-            Modifier.align(Alignment.CenterEnd).padding(end = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
+            Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 100.dp + navTailClearance),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             ShortActionButton(
@@ -1470,7 +1476,7 @@ private fun ShortActionButton(
             imageVector = icon,
             contentDescription = description,
             tint = tint,
-            modifier = Modifier.size(25.dp).graphicsLayer {
+            modifier = Modifier.size(24.dp).graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }

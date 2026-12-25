@@ -6,7 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -93,9 +93,9 @@ internal fun MobsterImmersiveLiveViewer(
         Row(Modifier.align(Alignment.TopStart).fillMaxWidth().statusBarsPadding().padding(8.dp),
             verticalAlignment=Alignment.CenterVertically) {
             IconButton(onClick=onClose) {
-                Icon(Icons.Outlined.Close,"Close live viewer",tint=Color.White)
+                Icon(Icons.Outlined.ArrowBack,"Back to live rooms",tint=Color.White)
             }
-            Spacer(Modifier.weight(1f))
+            Text("Live room", Modifier.weight(1f), color = Color.White, style = MaterialTheme.typography.titleMedium)
             if (loading) CircularProgressIndicator(Modifier.size(20.dp),strokeWidth=2.dp,color=Color.White)
             if (failure || (noGrowth >= 3 && next != null)) TextButton(onClick={
                 failure=false

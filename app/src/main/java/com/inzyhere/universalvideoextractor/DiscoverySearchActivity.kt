@@ -43,6 +43,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -329,6 +339,7 @@ class DiscoverySearchActivity : ComponentActivity() {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DiscoverySearchScreen(
     initialQuery: String,
@@ -347,11 +358,19 @@ private fun DiscoverySearchScreen(
     var query by remember { mutableStateOf(defaultQuery) }
     var selectedTab by remember {
         mutableStateOf(
-            initialTab.takeIf { it in setOf("All", "Web", "Videos", "Playlists", "Music", "Shorts", "Live", "Movies", "Series") } ?: "All"
+            initialTab.takeIf { it in setOf("All", "Web", "Videos", "Playlists", "Music", "Shorts", "Live", "People", "Movies", "Series") } ?: "All"
         )
     }
     var results by remember { mutableStateOf(emptyList<DiscoverySearchResult>()) }
     val videoSearchOwner by MobsterSession.accountId.collectAsState()
+    // People is a client view over the existing native account directory, not a video provider.
+    // Keep submitted usernames out of video history/recommendation signals.
+    var peopleSubmitted by remember(videoSearchOwner) { mutableStateOf("") }
+    var peopleGeneration by remember(videoSearchOwner) { mutableStateOf(0) }
+    var peopleDetailVisible by remember(videoSearchOwner) { mutableStateOf(false) }
+    LaunchedEffect(selectedTab) {
+        if (selectedTab != "People") peopleDetailVisible = false
+    }
     var directoryJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var directoryBusy by remember(videoSearchOwner) { mutableStateOf(false) }
     var directoryBlocks by remember(videoSearchOwner) { mutableStateOf(emptySet<String>()) }
@@ -419,7 +438,7 @@ private fun DiscoverySearchScreen(
     var hasSearched by remember { mutableStateOf(false) }
     var selectedProvider by remember { mutableStateOf("All providers") }
     var showProviderFilters by remember { mutableStateOf(false) }
-    var searchChromeVisible by remember { mutableStateOf(true) }
+    val searchChromeVisible = !peopleDetailVisible // The real profile is a pushed detail inside Search.
     var activePreviewUrl by remember(videoSearchOwner) { mutableStateOf<String?>(null) }
     DisposableEffect(activePreviewUrl) {
         val owned = activePreviewUrl
@@ -484,16 +503,6 @@ private fun DiscoverySearchScreen(
             nativeMusicBusy = false
         }
     }
-    val searchChromeScrollConnection = remember {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (available.y < -6f) searchChromeVisible = false
-                else if (available.y > 6f) searchChromeVisible = true
-                return Offset.Zero
-            }
-        }
-    }
-
     fun surfaceFor(tab: String): String = when (tab) {
         "Videos" -> "videos"
         "Music" -> "music"
@@ -809,6 +818,27 @@ private fun DiscoverySearchScreen(
             directoryHasMore = false
             directoryError = ""
             directoryEmptyPages = 0
+        }
+        if (tab == "People") {
+            if (append || attempt != 0) return
+            // Do not dispatch usernames to video/provider APIs or record in video search history.
+            searchGeneration += 1
+            query = clean
+            selectedTab = tab
+            hasSearched = true
+            peopleSubmitted = clean
+            peopleGeneration++
+            peopleDetailVisible = false
+            focusManager.clearFocus()
+            suggestions = emptyList()
+            results = emptyList()
+            globalResults = emptyList()
+            playlists = emptyList()
+            hasMore = false
+            loading = false
+            status = ""
+            showProviderFilters = false
+            return
         }
         if (tab == "Web") {
             query = clean
@@ -1140,7 +1170,7 @@ private fun DiscoverySearchScreen(
             clearVideoPreview()
             directoryJob?.cancel()
             previousOwner = videoSearchOwner
-            if (selectedTab == "Web" || IndexedVideoResults.mixed(selectedTab)) {
+            if (selectedTab == "Web" || selectedTab == "People" || IndexedVideoResults.mixed(selectedTab)) {
                 results = emptyList()
                 globalResults = emptyList()
                 playlists = emptyList()
@@ -1156,7 +1186,7 @@ private fun DiscoverySearchScreen(
     // even when the independent Web search service is not connected.
     // Do not persist a second copy of history or fetch full media per keystroke.
     LaunchedEffect(hasSearched, selectedTab, results, playlists, directoryResults) {
-        if (hasSearched) {
+        if (hasSearched && selectedTab != "People") {
             val titles = when (selectedTab) {
                 "Web" -> directoryResults.map { it.title }
                 "Playlists" -> playlists.map { it.title }
@@ -1173,7 +1203,7 @@ private fun DiscoverySearchScreen(
     LaunchedEffect(query, hasSearched, history, selectedTab, suggestionTitles) {
         val prefix = query.trim()
         suggestions = emptyList()
-        if (hasSearched || prefix.isEmpty()) return@LaunchedEffect
+        if (hasSearched || selectedTab == "People" || prefix.isEmpty()) return@LaunchedEffect
         fun matching(values: List<String>): List<String> = values.asSequence()
             .map { it.trim().replace(Regex("\\s+"), " ") }
             .filter { it.length in 2..120 && !it.equals(prefix, ignoreCase = true) &&
@@ -1210,7 +1240,7 @@ private fun DiscoverySearchScreen(
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
     Column(
         Modifier.fillMaxSize().padding(bottom = if (musicMiniVisible && !hasSearched) MobsterMusicMiniPlayerHeight else 0.dp)
-            .statusBarsPadding().nestedScroll(searchChromeScrollConnection)
+            .statusBarsPadding()
     ) {
         AnimatedVisibility(
             visible = searchChromeVisible,
@@ -1224,7 +1254,7 @@ private fun DiscoverySearchScreen(
             IconButton(onClick = onBack) {
                 Icon(Icons.Outlined.ArrowBack, contentDescription = "Back")
             }
-            TextField(
+            BasicTextField(
                 value = query,
                 onValueChange = {
                     if (it != query) {
@@ -1238,44 +1268,50 @@ private fun DiscoverySearchScreen(
                 },
                 modifier = Modifier.weight(1f).focusRequester(searchFocus),
                 singleLine = true,
-                shape = RoundedCornerShape(28.dp),
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent
-                ),
-                placeholder = { Text(if (initialTab == "Music") "Search music" else "Search Mobster", maxLines = 1) },
-                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                trailingIcon = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (hasSearched && selectedTab != "Web") IconButton(
-                            onClick = { showProviderFilters = true },
-                            enabled = true
-                        ) {
-                            Icon(Icons.Outlined.Tune, contentDescription = "Filter results")
-                        }
-                        if (query.isNotBlank()) IconButton(onClick = {
-                            directoryJob?.cancel()
-                            searchGeneration++
-                            loading = false
-                            suggestions = emptyList()
-                            query = ""
-                            results = emptyList()
-                            globalResults = emptyList()
-                            globalCursor = null
-                            playlists = emptyList()
-                            hasMore = false
-                            hasSearched = false
-                        }) {
-                            Icon(Icons.Outlined.Clear, contentDescription = "Clear search")
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                decorationBox = { innerTextField ->
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .shadow(3.dp, RoundedCornerShape(24.dp)),
+                        shape = RoundedCornerShape(24.dp),
+                        // The search fill is fully opaque in both modes; the shadow alone separates it.
+                        color = if (MaterialTheme.colorScheme.background.luminance() > .5f) Color.White
+                            else MaterialTheme.colorScheme.surfaceVariant
+                    ) {
+                        Row(Modifier.fillMaxWidth().padding(start = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.weight(1f)) {
+                                if (query.isEmpty()) Text(
+                                    if (initialTab == "Music") "Search music" else "Search Mobster",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1)
+                                innerTextField()
+                            }
+                            if (query.isNotBlank()) IconButton(onClick = {
+                                directoryJob?.cancel()
+                                searchGeneration++
+                                loading = false
+                                suggestions = emptyList()
+                                query = ""
+                                results = emptyList()
+                                globalResults = emptyList()
+                                globalCursor = null
+                                playlists = emptyList()
+                                hasMore = false
+                                hasSearched = false
+                            }) { Icon(Icons.Outlined.Clear, "Clear search") }
+                            else Spacer(Modifier.width(16.dp))
                         }
                     }
                 },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { runSearch(query) })
             )
+            if (hasSearched && selectedTab !in setOf("Web", "People")) IconButton(onClick = { showProviderFilters = true }) {
+                Icon(Icons.Outlined.Tune, "Filter results")
+            }
         }
         }
 
@@ -1289,13 +1325,13 @@ private fun DiscoverySearchScreen(
             )
         }
 
-        if (suggestions.isNotEmpty() && !hasSearched) {
+        if (selectedTab != "People" && suggestions.isNotEmpty() && !hasSearched) {
             Surface(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md),
-                shape = RoundedCornerShape(MobsterCorners.card),
-                color = MaterialTheme.colorScheme.surfaceVariant
+                shape = RoundedCornerShape(0.dp),
+                color = MaterialTheme.colorScheme.background
             ) {
-                Column {
+                Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
                     suggestions.take(7).forEach { suggestion ->
                         Row(
                             Modifier.fillMaxWidth().heightIn(min = MobsterTouchTarget.minimum).clickable { runSearch(suggestion) }
@@ -1311,12 +1347,13 @@ private fun DiscoverySearchScreen(
             }
         }
 
-        if (!hasSearched && suggestions.isEmpty() && query.isBlank()) {
+        if (!hasSearched && selectedTab != "People" && suggestions.isEmpty() && query.isBlank()) {
             val recent = (syncedHistory?.queries.orEmpty() + history)
                 .distinctBy { it.lowercase(java.util.Locale.ROOT) }.take(5)
             if (historyError.isNotBlank() && MobsterSearchAccountApi.available(videoSearchOwner))
                 Text(historyError, Modifier.padding(horizontal = MobsterSpacing.md), style = MaterialTheme.typography.bodySmall)
             if (recent.isNotEmpty()) {
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                 Row(
                     Modifier.fillMaxWidth().padding(start = MobsterSpacing.md, end = MobsterSpacing.sm, top = MobsterSpacing.lg),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1344,11 +1381,12 @@ private fun DiscoverySearchScreen(
                         }) { Icon(Icons.Outlined.Clear, contentDescription = "Remove search") }
                     }
                 }
+                }
             }
         }
 
         // A Music-library search stays on the audio surface.
-        if (initialTab != "Music") {
+        if (initialTab != "Music" && (hasSearched || selectedTab == "People")) {
             AnimatedVisibility(
                 visible = searchChromeVisible,
                 enter = slideInVertically { -it },
@@ -1357,9 +1395,9 @@ private fun DiscoverySearchScreen(
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
                     .padding(horizontal = MobsterSpacing.sm, vertical = MobsterSpacing.xs),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(0.dp)
             ) {
-                listOf("All", "Movies", "Series", "Web", "Videos", "Playlists", "Music", "Shorts", "Live").forEach { tab ->
+                listOf("All", "Videos", "Playlists", "Music", "Shorts", "Live", "People", "Web", "Movies", "Series").forEach { tab ->
                     MobsterUnderlineTab(if (tab == "Web") "Web videos" else tab, selectedTab == tab) {
                             if (selectedTab != tab) {
                                 if (tab == "Movies" || tab == "Series") {
@@ -1391,7 +1429,32 @@ private fun DiscoverySearchScreen(
             TextButton(onClick={ showRooms=true }) { Text("Live rooms") }
             if(showRooms) MobsterNativeLiveDiscovery(onDismiss={showRooms=false})
         }
-        if (hasSearched) {
+        if (!hasSearched && selectedTab == "People") {
+            MobsterStateMessage("Find people", "Enter a Mobster username to search.")
+        }
+        if (hasSearched && selectedTab == "People") {
+            val owner = videoSearchOwner
+            Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = musicTailClearance)) {
+                if (owner == null) {
+                    MobsterStateMessage("Sign in to find people", "Search the Mobster account directory.",
+                        actionLabel = "Sign in", onAction = {
+                            context.startActivity(Intent(context, MobsterAuthenticationActivity::class.java))
+                        })
+                } else {
+                    key(owner) {
+                        MobsterNativeAccountSearch(owner,
+                            onBack = {
+                                peopleDetailVisible = false
+                                hasSearched = false
+                                searchFocus.requestFocus()
+                            },
+                            embeddedQuery = peopleSubmitted,
+                            embeddedSubmitGeneration = peopleGeneration,
+                            onEmbeddedProfileVisibility = { peopleDetailVisible = it })
+                    }
+                }
+            }
+        } else if (hasSearched) {
             val mixedSearch = IndexedVideoResults.mixed(selectedTab) && webSearchConfigured()
             val searchingVideos = loading || (mixedSearch && directoryBusy)
             val displayedRows = remember(selectedTab, directoryResults, results, directoryBlocks) {
@@ -1444,7 +1507,7 @@ private fun DiscoverySearchScreen(
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = musicTailClearance),
                     verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
                     if (directoryResults.isEmpty() && loading) items(3) {
-                        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(MaterialTheme.colorScheme.surfaceVariant))
+                        Box(Modifier.padding(horizontal = 16.dp).size(width = 106.dp, height = 60.dp).background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(9.dp)))
                     }
                     items(directoryResults,key = { it.id }) { video ->
                         val item = indexedSearchItem(video)
@@ -1478,17 +1541,17 @@ private fun DiscoverySearchScreen(
             } else if (selectedTab == "Shorts") {
                 val visibleShorts = visibleMedia
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
+                    columns = GridCells.Adaptive(104.dp),
                     modifier = Modifier.weight(1f).fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
-                    verticalArrangement = Arrangement.spacedBy(MobsterSpacing.md),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(
                         start = MobsterSpacing.md, end = MobsterSpacing.md, top = MobsterSpacing.sm,
                         bottom = MobsterSpacing.sm + musicTailClearance
                     )
                 ) {
                     if (visibleShorts.isEmpty() && loading) {
-                        gridItems(List(6) { it }) { Box(Modifier.fillMaxWidth().height(270.dp).background(
+                        gridItems(List(6) { it }) { Box(Modifier.fillMaxWidth().aspectRatio(.58f).background(
                             MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(MobsterCorners.card))) }
                     }
                     gridItems(visibleShorts, key = { it.url }) { item ->
@@ -1631,20 +1694,15 @@ private fun DiscoverySearchScreen(
                     if (visibleMedia.isEmpty() && visiblePlaylists.isEmpty() && visibleNativeMusic.isEmpty() &&
                         !searchingVideos && !(nativeMusicEnabled && (nativeMusicBusy || nativeMusicFailed))) {
                         item {
-                            Surface(
-                                onClick = {
+                            Column(Modifier.fillMaxWidth().padding(20.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(if (selectedTab == "Music") "No playable audio tracks found" else "No results found",
+                                    style = MaterialTheme.typography.titleMedium)
+                                TextButton(onClick = {
                                     if (selectedProvider != "All providers") selectedProvider = "All providers"
                                     else runSearch(query, selectedTab, append = hasMore)
-                                },
-                                modifier = Modifier.fillMaxWidth().heightIn(min = MobsterTouchTarget.minimum),
-                                shape = RoundedCornerShape(MobsterCorners.card),
-                                color = MaterialTheme.colorScheme.surfaceVariant
-                            ) {
-                                Column(Modifier.padding(MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
-                                    Text(if (selectedTab == "Music") "No playable audio tracks found" else "No results found", style = MaterialTheme.typography.titleMedium)
-                                    Text(if (selectedProvider != "All providers") "Reset filter" else if (hasMore) "Load more results" else "Retry search",
-                                        style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                                }
+                                }) { Text(if (selectedProvider != "All providers") "Reset filter" else if (hasMore) "Load more results" else "Retry search") }
                             }
                         }
                     }
@@ -1666,7 +1724,7 @@ private fun DiscoverySearchScreen(
                                 horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
                                 verticalAlignment = Alignment.CenterVertically) {
                                 AsyncImage(model = playlist.thumbnail.ifBlank { null }, contentDescription = playlist.title,
-                                    modifier = Modifier.size(width = 112.dp, height = 76.dp), contentScale = ContentScale.Crop)
+                                    modifier = Modifier.size(width = 106.dp, height = 60.dp).clip(RoundedCornerShape(9.dp)), contentScale = ContentScale.Crop)
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     Text("PLAYLIST · ${playlist.platform}", style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.primary)
@@ -1735,35 +1793,32 @@ private fun DiscoverySearchScreen(
         val providers = (searchRows().map { it.platform } + playlists.map { it.platform })
             .plus(if (nativeMusicEnabled) listOf("Mobster") else emptyList())
             .filter { it.isNotBlank() }.distinct().sorted()
-        AlertDialog(
+        var pendingSource by remember { mutableStateOf(selectedProvider) }
+        ModalBottomSheet(
             onDismissRequest = { showProviderFilters = false },
-            title = { Text("Filter search results") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
+            containerColor = MaterialTheme.colorScheme.background.copy(alpha = .98f),
+            contentColor = MaterialTheme.colorScheme.onBackground
+        ) {
+            Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp)) {
+                Text("Sources", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
                     (listOf("All providers") + providers).forEach { provider ->
-                        Row(
-                            Modifier.fillMaxWidth().clickable { selectedProvider = provider },
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            androidx.compose.material3.RadioButton(
-                                selected = selectedProvider == provider,
-                                onClick = { selectedProvider = provider }
-                            )
-                            Text(provider)
+                        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable { pendingSource = provider },
+                            verticalAlignment = Alignment.CenterVertically) {
+                            androidx.compose.material3.RadioButton(selected = pendingSource == provider,
+                                onClick = { pendingSource = provider })
+                            Text(provider, style = MaterialTheme.typography.bodyLarge)
                         }
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { showProviderFilters = false }) { Text("Apply") }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    selectedProvider = "All providers"
-                    showProviderFilters = false
-                }) { Text("Reset") }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { pendingSource = "All providers" }) { Text("Reset") }
+                    Button(onClick = { selectedProvider = pendingSource; showProviderFilters = false },
+                        modifier = Modifier.weight(1f), shape = RoundedCornerShape(24.dp)) { Text("Apply") }
+                }
             }
-        )
+        }
     }
     downloadTarget?.let { item ->
         val headers = org.json.JSONObject().apply {
@@ -1785,82 +1840,46 @@ private fun DiscoverySearchScreen(
 }
 
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ShortsSearchGridCard(
     item: DiscoverySearchResult,
     onPlay: () -> Unit,
     onDownload: () -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        Card(
-            modifier = Modifier.fillMaxWidth().clickable(onClick = onPlay),
-            shape = RoundedCornerShape(MobsterCorners.card),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.background)
-        ) {
-            Box(Modifier.fillMaxWidth().aspectRatio(0.58f)) {
-                if (item.thumbnail.isNotBlank()) {
-                    AsyncImage(model = item.thumbnail, contentDescription = item.title,
-                        modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                } else {
-                    Icon(Icons.Outlined.PlayArrow, null, Modifier.align(Alignment.Center).size(42.dp))
-                }
-                if (item.duration > 0) {
-                    Surface(Modifier.align(Alignment.TopEnd).padding(7.dp),
-                        color = Color.Black.copy(alpha = 0.72f), shape = RoundedCornerShape(6.dp)) {
-                        Text(formatSearchDuration(item.duration), Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
-                            color = Color.White, style = MaterialTheme.typography.labelSmall)
-                    }
-                }
-                Surface(
-                    Modifier.align(Alignment.BottomStart).fillMaxWidth(),
-                    color = Color.Black.copy(alpha = 0.72f),
-                    shape = RoundedCornerShape(bottomStart = MobsterCorners.card, bottomEnd = MobsterCorners.card)
-                ) {
-                    Text(item.title, Modifier.padding(horizontal = 9.dp, vertical = 8.dp),
-                        color = Color.White, style = MaterialTheme.typography.labelLarge,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
+    var actionsOpen by remember(item.url) { mutableStateOf(false) }
+    var discussionOpen by remember(item.url) { mutableStateOf(false) }
+    Box(Modifier.fillMaxWidth().aspectRatio(.58f).clip(RoundedCornerShape(8.dp))
+        .background(MaterialTheme.colorScheme.surfaceVariant).clickable(onClick = onPlay)) {
+        if (item.thumbnail.isNotBlank()) AsyncImage(model = item.thumbnail, contentDescription = item.title,
+            modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        else Icon(Icons.Outlined.PlayArrow, item.title, Modifier.align(Alignment.Center).size(32.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Box(Modifier.align(Alignment.TopEnd)) {
+            IconButton(onClick = { actionsOpen = true }) {
+                Icon(Icons.Outlined.MoreVert, "Short actions", tint = Color.White,
+                    modifier = Modifier.background(Color.Black.copy(alpha = .38f), CircleShape))
             }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            if (item.creatorAvatar.isNotBlank()) {
-                AsyncImage(model = item.creatorAvatar, contentDescription = "Creator avatar",
-                    modifier = Modifier.size(36.dp).clip(CircleShape), contentScale = ContentScale.Crop)
-            } else {
-                Surface(modifier = Modifier.size(36.dp), shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceVariant) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(item.uploader.firstOrNull()?.uppercase() ?: "•",
-                            style = MaterialTheme.typography.labelLarge)
-                    }
-                }
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(item.uploader.ifBlank { item.platform }, style = MaterialTheme.typography.labelMedium,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    buildList {
-                        if (item.viewCount > 0) add("${formatSearchCount(item.viewCount)} views")
-                        add(item.platform)
-                    }.joinToString(" · "),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis
-                )
-                if (item.creatorFollowers > 0L) Text(
-                    "${formatSearchCount(item.creatorFollowers)} ${if (item.platform.contains("youtube", true)) "subscribers" else "followers"}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            MobsterDiscussionAction(item.url, modifier = Modifier.size(38.dp))
-            IconButton(onClick = onDownload, modifier = Modifier.size(38.dp)) {
-                Icon(Icons.Outlined.Download, contentDescription = "Download Short",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            DropdownMenu(expanded = actionsOpen, onDismissRequest = { actionsOpen = false }) {
+                Text(item.title, Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(listOf(item.uploader.ifBlank { item.platform },
+                    if (item.duration > 0) formatSearchDuration(item.duration) else "",
+                    if (item.viewCount > 0) "${formatSearchCount(item.viewCount)} views" else "",
+                    if (item.creatorFollowers > 0L) "${formatSearchCount(item.creatorFollowers)} followers" else "")
+                    .filter { it.isNotBlank() }.joinToString(" · "),
+                    Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                DropdownMenuItem(text = { Text("Comments") },
+                    leadingIcon = { Icon(Icons.Outlined.ChatBubbleOutline, null) },
+                    onClick = { actionsOpen = false; discussionOpen = true })
+                DropdownMenuItem(text = { Text("Download") },
+                    leadingIcon = { Icon(Icons.Outlined.Download, null) },
+                    onClick = { actionsOpen = false; onDownload() })
             }
         }
     }
+    if (discussionOpen) MobsterDiscussionSheet(item.url) { discussionOpen = false }
 }
 
 private fun formatSearchCount(value: Long): String = when {
@@ -1870,6 +1889,7 @@ private fun formatSearchCount(value: Long): String = when {
     else -> value.toString()
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SearchResultCard(
     item: DiscoverySearchResult,
@@ -1879,6 +1899,54 @@ private fun SearchResultCard(
     onExpand: () -> Unit = onPlay,
     onClose: () -> Unit = {}
 ) {
+    if (!active) {
+        var menuOpen by remember(item.url) { mutableStateOf(false) }
+        var discussionOpen by remember(item.url) { mutableStateOf(false) }
+        val metadata = buildList {
+            add(item.uploader.ifBlank { item.platform })
+            if (item.isLive) add("LIVE")
+            else if (item.duration > 0) add(formatSearchDuration(item.duration))
+            if (item.platform.isNotBlank() && !item.platform.equals(item.uploader, true)) add(item.platform)
+        }.filter { it.isNotBlank() }.distinct().joinToString(" · ")
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(width = 106.dp, height = 60.dp)
+                .clip(RoundedCornerShape(9.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
+                .clickable(onClick = onPlay)) {
+                if (item.thumbnail.isNotBlank()) AsyncImage(model = item.thumbnail,
+                    contentDescription = item.title, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                else Icon(Icons.Outlined.PlayArrow, null, Modifier.align(Alignment.Center).size(28.dp))
+                if (item.isLive) Surface(Modifier.align(Alignment.BottomStart).padding(4.dp),
+                    shape = RoundedCornerShape(4.dp), color = MaterialTheme.colorScheme.primary) {
+                    Text("LIVE", Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                        color = Color.White, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+            Column(Modifier.weight(1f).heightIn(min = 60.dp).clickable(onClick = onPlay),
+                verticalArrangement = Arrangement.Center) {
+                Text(item.title, style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(metadata, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis)
+            }
+            Box {
+                IconButton(onClick = { menuOpen = true }) { Icon(Icons.Outlined.MoreVert, "Video actions") }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    MobsterCreatorFollowAction(item.platform, item.channelId, item.channelUrl, item.uploader)
+                    if (!item.isLive) DropdownMenuItem(text = { Text("Comments") },
+                        leadingIcon = { Icon(Icons.Outlined.ChatBubbleOutline, null) },
+                        onClick = { menuOpen = false; discussionOpen = true })
+                    if (onDownload != null) DropdownMenuItem(text = { Text("Download") },
+                        leadingIcon = { Icon(Icons.Outlined.Download, null) },
+                        onClick = { menuOpen = false; onDownload() })
+                }
+            }
+        }
+        if (discussionOpen) MobsterDiscussionSheet(item.url) { discussionOpen = false }
+        return
+    }
     val context = LocalContext.current
     val aspect = if (item.width > 0 && item.height > 0)
         (item.width.toFloat() / item.height).coerceIn(.45f, 2.4f) else 16f / 9f

@@ -1556,13 +1556,12 @@ fun VideoDiscoverySection(
                 ) {
                     if (liveSurface && onBackFromCommunity != null) {
                         IconButton(onClick = onBackFromCommunity) { Icon(Icons.Outlined.ArrowBack, "Back") }
-                    } else Image(painterResource(R.drawable.ic_mobster), contentDescription = null,
-                        modifier = Modifier.size(28.dp))
+                    }
                     Text(
                         if (liveSurface) "Community" else "Mobster",
-                        modifier = Modifier.padding(start = MobsterSpacing.sm).weight(1f),
+                        modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     if (!liveSurface && onOpenCommunity != null) IconButton(onClick = {
@@ -1580,7 +1579,7 @@ fun VideoDiscoverySection(
                             Icon(Icons.Outlined.Notifications, contentDescription = "Notifications")
                         }
                     }
-                    IconButton(onClick = onSearch) {
+                    if (!liveSurface) IconButton(onClick = onSearch) {
                         Icon(Icons.Outlined.Search, contentDescription = "Search")
                     }
                 }
@@ -1619,13 +1618,13 @@ fun VideoDiscoverySection(
                                         }
                                     }
                                 },
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (selected) MaterialTheme.colorScheme.onSurface
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = .16f)
                                     else MaterialTheme.colorScheme.surfaceVariant
                             ) {
-                                Text(category, Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                                    color = if (selected) MaterialTheme.colorScheme.surface
-                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                Text(category, Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    color = if (selected) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurface,
                                     style = MaterialTheme.typography.labelLarge,
                                     maxLines = 1)
                             }
@@ -1640,7 +1639,7 @@ fun VideoDiscoverySection(
         contentPadding = androidx.compose.foundation.layout.PaddingValues(
             start = 0.dp, top = 0.dp, end = 0.dp, bottom = MobsterSpacing.xl + musicTailClearance
         ),
-        verticalArrangement = Arrangement.spacedBy(MobsterSpacing.lg)
+        verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
     ) {
         if (liveSurface) item(key = "community-native-live") {
             Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),
@@ -2257,12 +2256,8 @@ private fun FeedVideoCard(
             if (nativeFooter != null) nativeFooter() else Column(Modifier.fillMaxWidth().mobsterAmbientThumbnail(video.thumbnail)
                 .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(video.title, style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.clickable { if (isPlaying) onFullscreenChange(false, currentPositionMs) else onPlay() })
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (video.creatorAvatar.isNotBlank()) {
                         AsyncImage(model = video.creatorAvatar, contentDescription = null,
                             modifier = Modifier.size(36.dp).clip(CircleShape), contentScale = ContentScale.Crop)
@@ -2274,29 +2269,41 @@ private fun FeedVideoCard(
                             }
                         }
                     }
-                    Column(Modifier.weight(1f).padding(start = 6.dp)) {
-                        Text(video.uploader.ifBlank { video.platform }, style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Column(Modifier.weight(1f)) {
+                        Text(video.title, style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.clickable { if (isPlaying) onFullscreenChange(false, currentPositionMs) else onPlay() })
                         val metadata = buildList {
+                            add(video.uploader.ifBlank { video.platform })
                             if (video.viewCount > 0) add(formatFeedCount(video.viewCount) + " views")
                             if (video.platform.isNotBlank() && !video.platform.equals(video.uploader, true)) add(video.platform)
-                        }.joinToString(" · ")
+                        }.filter { it.isNotBlank() }.distinct().joinToString(" · ")
                         if (metadata.isNotBlank()) Text(metadata, style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
                             overflow = TextOverflow.Ellipsis)
                     }
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween) {
                     if (!video.isLive) {
-                        IconButton(onClick = { setLiked(!liked) }) {
-                            Icon(if (liked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
-                                if (liked) "Unlike" else "Like", modifier = Modifier.size(20.dp),
-                                tint = if (liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { setLiked(!liked) }) {
+                                Icon(if (liked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
+                                    if (liked) "Unlike" else "Like", modifier = Modifier.size(24.dp),
+                                    tint = if (liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                            }
+                            if (video.likeCount > 0) Text(formatFeedCount(video.likeCount),
+                                style = MaterialTheme.typography.labelSmall)
                         }
+                        MobsterDiscussionAction(video.url, tint = MaterialTheme.colorScheme.onSurface)
                     }
-                    if (!video.isLive) MobsterDiscussionAction(video.url)
+                    IconButton(onClick = { shareFeedVideo(context, video) }) {
+                        Icon(Icons.Outlined.Share, "Share", modifier = Modifier.size(24.dp))
+                    }
                     IconButton(onClick = ::toggleSaved) {
                         Icon(if (saved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder, if (saved) "Remove from saved" else "Save",
-                            modifier = Modifier.size(21.dp),
-                            tint = if (saved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                            modifier = Modifier.size(24.dp),
+                            tint = if (saved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
                     }
                     FeedVideoOverflowMenu(
                         expanded = moreExpanded, onExpandedChange = { moreExpanded = it }, video = video,

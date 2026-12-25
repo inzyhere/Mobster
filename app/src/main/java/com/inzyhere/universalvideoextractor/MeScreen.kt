@@ -81,13 +81,16 @@ fun MeScreen(
     notification: MobsterNotification? = null,
     onNotificationHandled: () -> Unit = {},
     startInCommunity: Boolean = false,
-    onExitCommunity: () -> Unit = {}
+    onExitCommunity: () -> Unit = {},
+    navigationTailClearance: androidx.compose.ui.unit.Dp = 0.dp,
+    onRootSurfaceChanged: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val nativeAccount by MobsterSession.accountId.collectAsState()
     nativeAccount?.let { accountId ->
         key(accountId) {
-            MobsterNativeMeScreen(accountId, onOpenHistory, onOpenDownloads, onOpenSettings)
+            MobsterNativeMeScreen(accountId, onOpenHistory, onOpenDownloads, onOpenSettings,
+                navigationTailClearance, onRootSurfaceChanged)
         }
         return
     }
@@ -228,6 +231,10 @@ fun MeScreen(
             }
             onNotificationHandled()
         }
+    }
+
+    LaunchedEffect(showSavedMusic, showCommunity, showDiscoverUsers, showLibrary, showAccountPrivacy, showOwnProfile) {
+        onRootSurfaceChanged(!(showSavedMusic || showCommunity || showDiscoverUsers || showLibrary || showAccountPrivacy || showOwnProfile))
     }
 
     // Android system Back should unwind nested Me destinations before leaving
@@ -511,7 +518,8 @@ fun MeScreen(
             Column(
                 Modifier.fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.md),
+                    .padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.md)
+                    .padding(bottom = navigationTailClearance),
                 verticalArrangement = Arrangement.spacedBy(MobsterSpacing.md)
             ) {
                 if (signedInUid == null) {
@@ -610,8 +618,7 @@ fun MeScreen(
                     }
                 }
 
-                MobsterSectionCard(Modifier.fillMaxWidth()) {
-                Column {
+                Column(Modifier.fillMaxWidth()) {
                     if (signedInUid != null) {
                         MeQuickAction(Icons.Outlined.BookmarkBorder, "Watch later", onClick = { libraryTab = "Watch later"; showLibrary = true })
                         MeQuickAction(Icons.Outlined.ThumbUp, "Liked videos", onClick = { libraryTab = "Liked videos"; showLibrary = true })
@@ -631,7 +638,6 @@ fun MeScreen(
                     }
                     MeQuickAction(Icons.Outlined.MusicNote, "Saved music") { showSavedMusic = true }
                     if (signedInUid != null) MeQuickAction(Icons.Outlined.Forum, "Posts") { showCommunity = true }
-                }
                 }
             }
         }

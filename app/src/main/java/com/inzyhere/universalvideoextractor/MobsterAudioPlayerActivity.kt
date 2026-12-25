@@ -220,6 +220,7 @@ internal fun MobsterAudioContent(service: MobsterPlaybackService.LocalBinder, in
         onSeek = { if (ready && attached) player.seekTo(it) },
         volume = volume, onVolumeChange = { volume = it; player.volume = it },
         album = localMetadata?.album?.takeIf { it.isNotBlank() } ?: track.album,
+        sourceLabel = if (current?.localUri != null) "Offline music" else track.platform,
         playbackReady = ready, playbackError = error,
         sleepRemainingMs = sleepRemaining, onSetSleepTimer = service::setSleepTimer, onClearSleepTimer = service::clearSleepTimer,
         onOpenCreator = if (current != null && current.feedOwner == owner &&

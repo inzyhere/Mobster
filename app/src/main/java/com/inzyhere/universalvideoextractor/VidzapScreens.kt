@@ -42,9 +42,9 @@ internal data class SavedMediaItem(
     val mimeType: String?
 )
 
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
-fun DownloadsScreen() {
+fun DownloadsScreen(onBack: (() -> Unit)? = null) {
     val context = LocalContext.current
     val workManager = remember { WorkManager.getInstance(context) }
     val torrentDownloads by MobsterTorrentEngine.downloads.collectAsState()
@@ -154,25 +154,23 @@ fun DownloadsScreen() {
         "Completed" -> completedJobs
         else -> visibleJobs
     }
-    Column(
-        Modifier.fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = MobsterSpacing.lg, vertical = MobsterSpacing.md),
-        verticalArrangement = Arrangement.spacedBy(MobsterSpacing.md)
-    ) {
-        Column(
-            Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
-        ) {
-            MobsterPageHeading(
-                title = "Downloads",
-                description = if (activeCount + queuedCount == 0) null
-                    else "${activeCount} active · ${queuedCount} queued"
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = { showAddTorrent = true }) { Text("Add torrent") }
+    Column(Modifier.fillMaxSize().padding(horizontal = MobsterSpacing.md)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            onBack?.let { MobsterBackAction(it) }
+            Text("Downloads", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+            var downloadsMenu by remember { mutableStateOf(false) }
+            Box {
+                IconButton(onClick = { downloadsMenu = true }) { Icon(Icons.Outlined.MoreVert, "Download options") }
+                DropdownMenu(expanded = downloadsMenu, onDismissRequest = { downloadsMenu = false }) {
+                    DropdownMenuItem(text = { Text("Add torrent") }, onClick = { downloadsMenu = false; showAddTorrent = true })
+                }
             }
         }
+        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
+            .padding(bottom = MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
+        if (activeCount + queuedCount > 0) Text("${activeCount} active · ${queuedCount} queued",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
@@ -209,8 +207,7 @@ fun DownloadsScreen() {
         }
 
         if (torrentDownloads.isNotEmpty()) {
-            Text("DOWNLOADING", style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary)
+            MobsterSectionHeading("Downloading")
         }
 
         torrentDownloads.forEach { torrent ->
@@ -218,11 +215,10 @@ fun DownloadsScreen() {
             Surface(
                 Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(MobsterCorners.card),
-                color = MaterialTheme.colorScheme.background,
-                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = .24f))
+                color = MaterialTheme.colorScheme.background
             ) {
                 Column(
-                    Modifier.fillMaxWidth().padding(MobsterSpacing.md),
+                    Modifier.fillMaxWidth().padding(vertical = MobsterSpacing.xs),
                     verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
                 ) {
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
@@ -275,12 +271,12 @@ fun DownloadsScreen() {
     if (jobsForTab.isNotEmpty()) {
         Text(
             when (selectedDownloadsTab) {
-                "Downloading" -> "DOWNLOADING"
-                "Completed" -> "COMPLETED"
-                else -> "DOWNLOAD ACTIVITY"
+                "Downloading" -> "Downloading"
+                "Completed" -> "Completed"
+                else -> "Download activity"
             },
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.primary
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
         jobsForTab.sortedByDescending { it.runAttemptCount }.forEach { work ->
@@ -315,11 +311,10 @@ fun DownloadsScreen() {
             Surface(
                 Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(MobsterCorners.card),
-                color = MaterialTheme.colorScheme.background,
-                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = .24f))
+                color = MaterialTheme.colorScheme.background
             ) {
                 Column(
-                    Modifier.fillMaxWidth().padding(MobsterSpacing.md),
+                    Modifier.fillMaxWidth().padding(vertical = MobsterSpacing.xs),
                     verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
                 ) {
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
@@ -397,8 +392,8 @@ fun DownloadsScreen() {
             verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text("COMPLETED FILES", style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary)
+            Text("Completed files", style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
             TextButton(onClick = { refresh++ }) { Text("Refresh") }
         }
         if (items.isEmpty()) {
@@ -406,22 +401,18 @@ fun DownloadsScreen() {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
-            androidx.compose.foundation.layout.FlowRow(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                maxItemsInEachRow = 2,
-                horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
                 verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
             ) {
                 items.forEach { item ->
                     var menuExpanded by remember(item.uri) { mutableStateOf(false) }
                     Surface(
-                        modifier = Modifier.fillMaxWidth(.48f),
-                        shape = RoundedCornerShape(MobsterCorners.control),
-                        color = MaterialTheme.colorScheme.background,
-                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = .24f))
+                        modifier = Modifier.fillMaxWidth(),
+                        color = MaterialTheme.colorScheme.background
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
-                            Box(Modifier.fillMaxWidth()) {
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
+                            Box(Modifier.width(112.dp)) {
                                 Surface(
                                     onClick = {
                                         val isVideo = item.mimeType?.startsWith("video/", true) == true
@@ -459,9 +450,8 @@ fun DownloadsScreen() {
                                                 .background(MaterialTheme.colorScheme.surfaceVariant),
                                             contentAlignment = androidx.compose.ui.Alignment.Center
                                         ) {
-                                            Text(if (item.mimeType?.startsWith("audio/", true) == true) "♫" else "▶",
-                                                style = MaterialTheme.typography.headlineMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Icon(if (item.mimeType?.startsWith("audio/", true) == true) Icons.Outlined.MusicNote else Icons.Outlined.PlayArrow,
+                                                contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                     }
                                 }
@@ -516,8 +506,8 @@ fun DownloadsScreen() {
                             }
                             Text(
                                 item.name,
-                                Modifier.padding(horizontal = MobsterSpacing.sm, vertical = MobsterSpacing.xs),
-                                style = MaterialTheme.typography.bodySmall,
+                                Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodyMedium,
                                 maxLines = 2,
                                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                             )
@@ -528,13 +518,16 @@ fun DownloadsScreen() {
         }
         }
     }
+    }
 
     if (showAddTorrent) {
-        AlertDialog(
-            onDismissRequest = { showAddTorrent = false },
-            title = { Text("Add torrent") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
+        ModalBottomSheet(onDismissRequest = { showAddTorrent = false },
+            containerColor = MaterialTheme.colorScheme.background.copy(alpha = .98f),
+            contentColor = MaterialTheme.colorScheme.onBackground,
+            shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md).imePadding().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
+                    Text("Add torrent", style = MaterialTheme.typography.titleLarge)
                     OutlinedTextField(
                         value = magnetDraft,
                         onValueChange = { magnetDraft = it },
@@ -551,10 +544,10 @@ fun DownloadsScreen() {
                         onClick = { torrentFilePicker.launch(arrayOf("*/*")) },
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("Choose torrent file") }
-                }
-            },
-            confirmButton = {
-                Button(
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    TextButton(onClick = { showAddTorrent = false }) { Text("Cancel") }
+                    Button(
                     enabled = magnetDraft.trim().startsWith("magnet:?"),
                     onClick = {
                         runCatching {
@@ -567,10 +560,11 @@ fun DownloadsScreen() {
                             Toast.makeText(context, it.message ?: "Invalid magnet link", Toast.LENGTH_LONG).show()
                         }
                     }
-                ) { Text("Start") }
-            },
-            dismissButton = { TextButton(onClick = { showAddTorrent = false }) { Text("Cancel") } }
-        )
+                ) { Text("Add torrent") }
+                    }
+                    Spacer(Modifier.height(MobsterSpacing.sm))
+                }
+        }
     }
 }
 
@@ -719,11 +713,14 @@ fun SettingsScreen(
     ) { mediaSessionAccessEnabled = isMediaSessionAccessEnabled(context) }
     val qualities = listOf("Best available", "1080p", "720p", "480p", "360p", "Audio only")
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = MobsterSpacing.lg, vertical = MobsterSpacing.md),
-        verticalArrangement = Arrangement.spacedBy(MobsterSpacing.lg)
+        Modifier.fillMaxSize().padding(horizontal = MobsterSpacing.md)
     ) {
-        MobsterBackAction(onBack)
-        MobsterPageHeading(title = "Settings")
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            MobsterBackAction(onBack)
+            Text("Settings", style = MaterialTheme.typography.titleLarge, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+        }
+        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(bottom = MobsterSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(MobsterSpacing.md)) {
 
         SettingsGroup("APPEARANCE") {
             Column(verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
@@ -733,7 +730,7 @@ fun SettingsScreen(
                 ) {
                     listOf("system" to "System", "light" to "Light", "dark" to "Dark").forEach { (value, label) ->
                         FilterChip(
-                            modifier = Modifier.weight(1f).heightIn(min = MobsterTouchTarget.minimum),
+                            modifier = Modifier.heightIn(min = MobsterTouchTarget.minimum),
                             selected = themeMode == value,
                             onClick = { onThemeModeChange(value) },
                             label = {
@@ -789,20 +786,9 @@ fun SettingsScreen(
                 },
                 onClick = { updateWifiOnlyDownloads(!wifiOnlyDownloads) }
             )
-            ExposedDropdownMenuBox(expanded = qualityOpen, onExpandedChange = { qualityOpen = !qualityOpen }) {
-                TextField(
-                    value = quality, onValueChange = {}, readOnly = true,
-                    label = { Text("Default quality") },
-                    modifier = Modifier.fillMaxWidth().menuAnchor(),
-                    shape = RoundedCornerShape(MobsterCorners.control),
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surface,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                        focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
-                        unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent
-                    )
-                )
-                ExposedDropdownMenu(expanded = qualityOpen, onDismissRequest = { qualityOpen = false }) {
+            Box(Modifier.fillMaxWidth()) {
+                SettingsPreferenceRow("Default quality", summary = quality, onClick = { qualityOpen = true })
+                DropdownMenu(expanded = qualityOpen, onDismissRequest = { qualityOpen = false }) {
                     qualities.forEach { item ->
                         DropdownMenuItem(text = { Text(item) }, onClick = {
                             quality = item
@@ -812,24 +798,14 @@ fun SettingsScreen(
                     }
                 }
             }
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Storage path", style = MaterialTheme.typography.titleSmall)
-                Text(
-                    if (customFolderName.isNotBlank()) customFolderName else location,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { folderPicker.launch(null) }) { Text("Choose folder") }
-                    if (customFolderName.isNotBlank()) {
-                        TextButton(onClick = {
-                            prefs.edit().remove("download_tree_uri").putString("download_location", "Downloads/Mobster").apply()
-                            customFolderName = ""
-                            location = "Downloads/Mobster"
-                        }) { Text("Reset") }
-                    }
-                }
-            }
+            SettingsPreferenceRow("Storage path",
+                summary = if (customFolderName.isNotBlank()) customFolderName else location,
+                onClick = { folderPicker.launch(null) })
+            if (customFolderName.isNotBlank()) TextButton(onClick = {
+                prefs.edit().remove("download_tree_uri").putString("download_location", "Downloads/Mobster").apply()
+                customFolderName = ""
+                location = "Downloads/Mobster"
+            }) { Text("Reset storage path") }
         }
 
         SettingsGroup("ACCESSIBILITY & AUTOMATIC DETECTION") {
@@ -888,6 +864,7 @@ fun SettingsScreen(
             ) { onOpenAbout() }
         }
     }
+    }
     // Preserve the actual permission disclosure rather than decorative copy.
     if (showAccessibilityDisclosure) {
         AlertDialog(onDismissRequest = { showAccessibilityDisclosure = false },
@@ -906,7 +883,11 @@ fun SettingsScreen(
 
 @Composable
 private fun SettingsGroup(title: String, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
-    MobsterSettingsPanel(title = title, content = content)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
+        MobsterSectionHeading(title.lowercase().replaceFirstChar { it.uppercase() })
+        content()
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .45f))
+    }
 }
 
 @Composable
@@ -921,6 +902,8 @@ private fun SettingsPreferenceRow(
         "App notifications" -> Icons.Outlined.Notifications
         "Media session access" -> Icons.Outlined.MusicNote
         "Download on Wi-Fi only" -> Icons.Outlined.Wifi
+        "Default quality" -> Icons.Outlined.SmartDisplay
+        "Storage path" -> Icons.Outlined.Folder
         "Detect media in other apps" -> Icons.Outlined.Search
         "About Mobster" -> Icons.Outlined.Info
         else -> Icons.Outlined.Settings
@@ -939,19 +922,22 @@ fun AboutScreen(onBack: () -> Unit) {
     fun open(url: String) {
         try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) { }
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        TextButton(onClick = onBack) { Text("Back") }
-        MobsterPageHeading(title = "About Mobster")
-        MobsterSectionCard(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                Text("Developer", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                Text("inzyhere", style = MaterialTheme.typography.titleLarge)
-                Text("Independent developer")
-            }
+    Column(Modifier.fillMaxSize().padding(horizontal = MobsterSpacing.md)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            MobsterBackAction(onBack)
+            Text("About Mobster", style = MaterialTheme.typography.titleLarge, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
         }
-        TextButton(onClick = { open("https://github.com/inzyhere") }, modifier = Modifier.fillMaxWidth()) { Text("GitHub profile · @inzyhere") }
-        Button(onClick = { open("https://github.com/inzyhere/Mobster") }, modifier = Modifier.fillMaxWidth()) { Text("Mobster source repository") }
-        Text("Version $versionName · Android", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(bottom = MobsterSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
+            Text("Mobster", style = MaterialTheme.typography.headlineMedium,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+            Text("Version $versionName · Android app", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(MobsterSpacing.md))
+            MobsterListRow(Icons.Outlined.Info, "Project information", subtitle = "Source repository · inzyhere", onClick = { open("https://github.com/inzyhere/Mobster") })
+            MobsterListRow(Icons.Outlined.Person, "Developer", subtitle = "@inzyhere", onClick = { open("https://github.com/inzyhere") })
+            MobsterListRow(Icons.Outlined.Description, "License", onClick = { open("https://github.com/inzyhere/Mobster/blob/feature/mobster-discovery-feed/LICENSE") })
+        }
     }
 }
 

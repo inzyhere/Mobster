@@ -31,7 +31,9 @@ internal fun MobsterDiscussionAction(url: String, modifier: Modifier = Modifier,
 @Composable
 internal fun MobsterDiscussionSheet(url: String, onDismiss: () -> Unit) {
     val owner by MobsterSession.accountId.collectAsState()
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = .96f),
+        contentColor = MaterialTheme.colorScheme.onSurface) {
         val account = owner
         if (account == null) {
             Column(Modifier.fillMaxWidth().padding(24.dp)) {

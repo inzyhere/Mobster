@@ -105,7 +105,9 @@ internal fun MobsterPlayerTopActions(
     LaunchedEffect(showPlayerMenu) {
         if (!showPlayerMenu) menuExpanded = false
     }
-    if (menuExpanded && showPlayerMenu) ModalBottomSheet(onDismissRequest = { menuExpanded = false }) {
+    if (menuExpanded && showPlayerMenu) ModalBottomSheet(onDismissRequest = { menuExpanded = false },
+        containerColor = MaterialTheme.colorScheme.background.copy(alpha = .97f),
+        contentColor = MaterialTheme.colorScheme.onBackground) {
         menuContent { menuExpanded = false }
     }
 }

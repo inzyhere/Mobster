@@ -281,10 +281,12 @@ internal fun MobsterCommentGifPicker(
         }
     }
     if (activeOwner != owner) return
-    ModalBottomSheet(onDismissRequest = { if (!postBusy) onDismiss() }) {
+    ModalBottomSheet(onDismissRequest = { if (!postBusy) onDismiss() },
+        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = .96f)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).imePadding().navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (enabled) OutlinedTextField(
+            Text("GIF", style = MaterialTheme.typography.titleLarge)
+            if (enabled) TextField(
                 value = typed,
                 onValueChange = {
                     if (it.length <= 100) {

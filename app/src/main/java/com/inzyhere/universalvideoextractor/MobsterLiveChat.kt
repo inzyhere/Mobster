@@ -137,7 +137,7 @@ internal fun MobsterLiveChat(owner:String,room:String,modifier:Modifier=Modifier
     }
     Column(modifier.fillMaxWidth()) {
         if (!immersive) Text("Live chat · Messages reviewed before public display",style=MaterialTheme.typography.labelMedium)
-        else Text("Live chat · Reviewed messages",style=MaterialTheme.typography.labelSmall)
+        else Text("Chat",style=MaterialTheme.typography.titleSmall)
         val presenceLabel=remember(pushed) {
             runCatching {
                 val presence=JSONObject(pushed.orEmpty()).getJSONObject("presence")
@@ -213,7 +213,8 @@ internal fun MobsterLiveChat(owner:String,room:String,modifier:Modifier=Modifier
         if(writeError.isNotBlank()) Text(writeError,style=MaterialTheme.typography.bodySmall)
         Row(Modifier.fillMaxWidth()) {
             OutlinedTextField(text,{text=it.take(300)},enabled=!busy && draft==null,
-                modifier=Modifier.weight(1f),singleLine=true,placeholder={Text("Message")})
+                modifier=Modifier.weight(1f),singleLine=true,placeholder={Text("Send a message")},
+                shape=androidx.compose.foundation.shape.RoundedCornerShape(24.dp))
             TextButton(enabled=!busy && polling && (draft!=null || text.isNotBlank()),onClick={
                 val pending=draft ?: (UUID.randomUUID().toString() to text.trim())
                 draft=pending

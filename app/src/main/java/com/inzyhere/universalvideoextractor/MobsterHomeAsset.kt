@@ -179,6 +179,7 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
                            videoCard: (@Composable (@Composable () -> Unit, () -> Unit) -> Unit)? = null,
                            immersiveImage:Boolean=false,
                            recommendationSurface:String="home",
+                           socialLayout: Boolean = false,
                            onHide: (Boolean) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -256,28 +257,35 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
             .putExtra(VideoRequest.EXTRA_PLAYER_SURFACE, if (audio) "music" else "home"))
     }
     if (comments) ModalBottomSheet(onDismissRequest = { comments = false },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = .96f),
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)) {
         MobsterNativeCommentScreen(owner, post.id) { comments = false }
     }
     if (report) MobsterReportDialog(owner, post.id, null) { report = false }
+    val identity: @Composable (Modifier) -> Unit = { modifier ->
+        Row(modifier.clickable(enabled = onAuthor != null) { onAuthor?.invoke() },
+            verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(38.dp)) {
+                MobsterProfileAvatar(owner, post.row.valueOrEmpty("avatarAssetId").ifBlank { null })
+            }
+            Column(Modifier.padding(start = MobsterSpacing.xs)) {
+                Text(post.creator, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.titleSmall)
+                val time = relativePostTime(post.row.optString("createdAt", post.row.optString("publishedAt")))
+                Text(listOf(when (count) { 0L -> ""; 1L -> "1 like"; else -> "$count likes" }, time)
+                    .filter { it.isNotBlank() }.joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
     val footer: @Composable () -> Unit = {
         Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 8.dp)) {
-            if (post.caption.isNotBlank()) Text(post.caption, Modifier.padding(end = 10.dp, bottom = 6.dp),
+            if (!socialLayout && post.caption.isNotBlank()) Text(post.caption, Modifier.padding(end = 10.dp, bottom = 6.dp),
                 style = if (post.kind == "text") MaterialTheme.typography.bodyLarge else MaterialTheme.typography.titleSmall,
                 maxLines = if (immersiveImage) 4 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.weight(1f).clickable(enabled = onAuthor != null) { onAuthor?.invoke() },
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(38.dp)) {
-                        MobsterProfileAvatar(owner, post.row.valueOrEmpty("avatarAssetId").ifBlank { null })
-                    }
-                    Column(Modifier.padding(start = 8.dp)) {
-                        Text(post.creator, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
-                        val time = relativePostTime(post.row.optString("createdAt", post.row.optString("publishedAt")))
-                        Text(listOf(when (count) { 0L -> ""; 1L -> "1 like"; else -> "$count likes" }, time).filter { it.isNotBlank() }.joinToString(" · "),
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
+                if (!socialLayout) identity(Modifier.weight(1f))
                 if (post.public) {
                     IconButton(enabled = !busy, onClick = { react(if (liked) "none" else "like") }) {
                         Icon(if (liked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp, if (liked) "Unlike" else "Like")
@@ -290,6 +298,7 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
                         commentCount?.takeIf { it>0 }?.let { Text(it.toString(),style=MaterialTheme.typography.labelSmall) }
                     }
                 }
+                if (socialLayout) Spacer(Modifier.weight(1f))
                 Box {
                     IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreHoriz, "More actions") }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -348,6 +357,13 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
         color = MaterialTheme.colorScheme.surfaceContainer,
         shape = RoundedCornerShape(bottomStart = MobsterCorners.card, bottomEnd = MobsterCorners.card)) {
         Column(if(immersiveImage) Modifier.fillMaxSize().statusBarsPadding().padding(top=56.dp).navigationBarsPadding() else Modifier) {
+            if (socialLayout) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xs),
+                    verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
+                    identity(Modifier.fillMaxWidth().heightIn(min = MobsterTouchTarget.minimum))
+                    if (post.caption.isNotBlank()) Text(post.caption, style = MaterialTheme.typography.bodyLarge)
+                }
+            }
             if (post.public && post.kind == "video") {
                 val like = { if (!liked) react("like") }
                 if (videoCard != null) videoCard(footer, like)

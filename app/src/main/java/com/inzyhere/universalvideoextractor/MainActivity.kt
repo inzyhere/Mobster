@@ -590,8 +590,15 @@ private fun ExtractorScreen(
 
     var musicMiniVisible by remember { mutableStateOf(false) }
     var musicExpanded by remember { mutableStateOf(false) }
-    val showBottomNavigation = !musicExpanded && activeTab !in setOf(4, 8, 11, 13)
+    var meRootSurface by remember { mutableStateOf(true) }
+    var musicRootSurface by remember { mutableStateOf(true) }
+    val showBottomNavigation = !musicExpanded && (activeTab == 0 || activeTab == 2 ||
+        (activeTab == 5 && meRootSurface) || (activeTab == 12 && musicRootSurface))
     val layoutDirection = LocalLayoutDirection.current
+    LaunchedEffect(activeTab) {
+        if (activeTab != 5) meRootSurface = true
+        if (activeTab != 12) musicRootSurface = true
+    }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing,
@@ -599,13 +606,8 @@ private fun ExtractorScreen(
             Column {
                 if (showBottomNavigation) {
                     MobsterBottomBar(
-                        selectedTab = when (activeTab) {
-                            1 -> historyReturnTab
-                            3 -> downloadsReturnTab
-                            7 -> notificationsReturnTab
-                            9 -> 5
-                            else -> activeTab
-                        }
+                        selectedTab = if (showCreate) 13 else activeTab,
+                        immersive = activeTab == 2
                     ) { destination ->
                         if (destination == 13) showCreate = true
                         else if (destination == 0 && activeTab == 0) homeReselectKey++
@@ -627,7 +629,7 @@ private fun ExtractorScreen(
         Box(Modifier.fillMaxSize()) {
         // Home and Music lists scroll behind the floating capsules. Other destinations
         // retain their existing safe layout clearance for fixed or unaudited content.
-        Box(Modifier.fillMaxSize().padding(bottom = if (musicMiniVisible && activeTab !in setOf(0, 12, 13))
+        Box(Modifier.fillMaxSize().padding(bottom = if (musicMiniVisible && activeTab !in setOf(0, 2, 12, 13) && !(activeTab == 5 && meRootSurface))
             MobsterMusicMiniPlayerHeight else 0.dp)) {
         CompositionLocalProvider(LocalMobsterFeedNavigation provides feedNavigation) {
         key(feedNavigation) {
@@ -646,9 +648,11 @@ private fun ExtractorScreen(
                     musicTailClearance = navigationTailClearance + (if (musicMiniVisible) MobsterMusicMiniPlayerHeight else 0.dp),
                 )
             }
-            1 -> Box(Modifier.fillMaxSize().padding(padding)) { WatchHistoryScreen() }
-            2 -> Box(Modifier.fillMaxSize().padding(bottom=padding.calculateBottomPadding())) {
-                ShortsFeedScreen(modifier=Modifier.fillMaxSize())
+            1 -> Box(Modifier.fillMaxSize().padding(padding)) { WatchHistoryScreen(onBack = { activeTab = historyReturnTab }) }
+            2 -> Box(Modifier.fillMaxSize()) {
+                ShortsFeedScreen(modifier = Modifier.fillMaxSize(),
+                    navTailClearance = padding.calculateBottomPadding() +
+                        (if (musicMiniVisible) MobsterMusicMiniPlayerHeight else 0.dp))
             }
             13 -> Box(Modifier.fillMaxSize().padding(padding)) {
                 val owner = createOwner
@@ -665,9 +669,10 @@ private fun ExtractorScreen(
             }
             12 -> Box(Modifier.fillMaxSize().padding(scrollPadding)) {
                 MobsterMusicLibrary(onDownloads = { downloadsReturnTab = 12; activeTab = 3 },
-                    navigationTailClearance = navigationTailClearance)
+                    navigationTailClearance = navigationTailClearance,
+                    onRootSurfaceChanged = { musicRootSurface = it })
             }
-            3 -> Box(Modifier.fillMaxSize().padding(padding)) { DownloadsScreen() }
+            3 -> Box(Modifier.fillMaxSize().padding(padding)) { DownloadsScreen(onBack = { activeTab = downloadsReturnTab }) }
             4 -> Box(Modifier.fillMaxSize().padding(padding)) {
                 SettingsScreen(
                     themeMode = themeMode,
@@ -694,7 +699,7 @@ private fun ExtractorScreen(
                     )
                 }
             }
-            5 -> Box(Modifier.fillMaxSize().padding(padding)) {
+            5 -> Box(Modifier.fillMaxSize().padding(if (meRootSurface) scrollPadding else padding)) {
                 MeScreen(
                     onOpenHistory = {
                         if (MobsterSession.accountId.value == null && MobsterBackend.currentUser == null) context.startActivity(android.content.Intent(context, MobsterAuthenticationActivity::class.java))
@@ -705,7 +710,10 @@ private fun ExtractorScreen(
                     notificationId = selectedNotification?.id ?: initialNotificationId,
                     notificationLaunchSequence = notificationLaunchSequence + selectedNotificationSequence,
                     notification = selectedNotification,
-                    onNotificationHandled = { selectedNotification = null }
+                    onNotificationHandled = { selectedNotification = null },
+                    navigationTailClearance = navigationTailClearance +
+                        (if (musicMiniVisible && meRootSurface) MobsterMusicMiniPlayerHeight else 0.dp),
+                    onRootSurfaceChanged = { meRootSurface = it }
                 )
             }
             8 -> Box(Modifier.fillMaxSize().padding(padding)) {

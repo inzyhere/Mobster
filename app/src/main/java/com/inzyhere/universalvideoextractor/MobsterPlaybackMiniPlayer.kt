@@ -9,6 +9,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
@@ -249,6 +252,7 @@ internal fun MobsterPlaybackMiniPlayer(
         androidx.activity.compose.BackHandler(enabled = motion.progress > .05f) { motion.settle(false) }
         BoxWithConstraints(modifier.fillMaxWidth()) {
             val compactHeight = minOf(MobsterMusicMiniPlayerHeight, maxHeight)
+            val showSkipButtons = maxWidth >= 350.dp
             val fullHeight = maxHeight
             val travel = with(density) { (fullHeight - compactHeight).toPx() }.coerceAtLeast(1f)
             val p = motion.progress
@@ -277,13 +281,23 @@ internal fun MobsterPlaybackMiniPlayer(
             Column(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
                 Row(Modifier.fillMaxWidth().height(56.dp).clickable { motion.settle(true) }.padding(horizontal = 6.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Box(Modifier.size(44.dp).clip(CircleShape), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
                         if (miniArtwork != null) AsyncImage(miniArtwork, null, Modifier.fillMaxSize(),
                             contentScale = ContentScale.Crop)
                         else Icon(Icons.Outlined.MusicNote, null)
                     }
                     val canNext = session.queue.isNotEmpty() || (session.repeatMode == 2 && session.history.isNotEmpty())
-                    Column(Modifier.weight(1f).pointerInput(session.timeline.current.id) {
+                    Column(Modifier.weight(1f).semantics {
+                        customActions = listOf(
+                            CustomAccessibilityAction("Previous track") {
+                                local.previousAudio(); true
+                            },
+                            CustomAccessibilityAction("Next track") {
+                                if (canNext) local.nextAudio()
+                                canNext
+                            }
+                        )
+                    }.pointerInput(session.timeline.current.id) {
                         var delta = 0f
                         detectHorizontalDragGestures(
                             onDragStart = { delta = 0f },
@@ -301,20 +315,23 @@ internal fun MobsterPlaybackMiniPlayer(
                         if (artist.isNotBlank()) Text(artist, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.bodySmall, color = glassForeground)
                     }
-                    FilledTonalIconButton(onClick = { local.previousAudio() }, modifier = Modifier.size(40.dp),
+                    if (showSkipButtons) IconButton(onClick = { local.previousAudio() }, modifier = Modifier.size(48.dp),
                         enabled = session.history.isNotEmpty() || local.currentPlaybackKey == session.playbackKey) {
                         Icon(Icons.Outlined.SkipPrevious, "Previous track", Modifier.size(20.dp))
                     }
                     FilledIconButton(onClick = { toggle() }, enabled = !session.loading,
-                        modifier = Modifier.size(46.dp),
+                        modifier = Modifier.size(48.dp),
                         colors = IconButtonDefaults.filledIconButtonColors(containerColor = colors.onBackground, contentColor = colors.background)) {
                         if (session.loading) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp,
                             color = LocalContentColor.current)
                         else Icon(if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
                             if (isPlaying) "Pause" else "Play", Modifier.size(24.dp))
                     }
-                    FilledTonalIconButton(onClick = { local.nextAudio() }, modifier = Modifier.size(40.dp), enabled = canNext) {
+                    if (showSkipButtons) IconButton(onClick = { local.nextAudio() }, modifier = Modifier.size(48.dp), enabled = canNext) {
                         Icon(Icons.Outlined.SkipNext, "Next track", Modifier.size(20.dp))
+                    }
+                    IconButton(onClick = { close() }, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Outlined.Close, "Close player", Modifier.size(20.dp))
                     }
                 }
                 LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth()

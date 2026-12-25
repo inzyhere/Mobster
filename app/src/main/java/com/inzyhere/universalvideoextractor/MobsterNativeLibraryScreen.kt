@@ -67,19 +67,16 @@ internal fun MobsterNativeLibraryScreen(
 
     Column(modifier.fillMaxSize().padding(MobsterSpacing.md),
         verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
-        if (onBack != null) MobsterBackAction(onBack)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(title, style = MaterialTheme.typography.headlineSmall)
-            if (kind == "history" && entries.isNotEmpty()) {
+        MobsterV3SocialHeader(if (kind == "history") "History" else title, onBack, trailing = {
+            if (kind == "history" && entries.isNotEmpty())
                 TextButton(enabled = !busy && !loading, onClick = { confirmClear = true }) { Text("Clear") }
-            }
-        }
+        })
         if (loading || busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         failure?.let {
-            Text(it, color = MaterialTheme.colorScheme.error)
-            TextButton(enabled = !busy, onClick = { retry++ }) { Text("Retry") }
+            MobsterStateMessage("Library unavailable", it, actionLabel = "Retry", onAction = { if (!busy) retry++ })
         }
-        if (!loading && failure == null && entries.isEmpty()) Text("No videos yet.")
+        if (!loading && failure == null && entries.isEmpty())
+            MobsterStateMessage("No videos yet.")
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
             items(entries, key = { it.url }) { entry ->
                 HistoryRow(entry, onPlay = {

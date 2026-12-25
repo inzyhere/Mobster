@@ -4,6 +4,20 @@ import android.net.Uri
 import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -61,7 +75,8 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit, cre
             (if (result.isNull("nextCursor")) null else result.getString("nextCursor"))
     }
 
-    LaunchedEffect(owner, own, revision) {
+    LaunchedEffect(owner, own, revision, composing) {
+        if (composing) { loading = false; return@LaunchedEffect }
         loading = true
         error = ""
         try {
@@ -132,49 +147,117 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit, cre
         }
     }
 
-    Column(Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Column(Modifier.padding(horizontal = 14.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(onClick = onBack, enabled = !posting) { Text("Back") }
-                if (creatorId == null) TextButton(onClick = { composing = !composing }, enabled = !posting) {
-                    Text(if (composing) "Close editor" else "Create post")
-                }
+    if (creatorId == null && composing) {
+        var identity by remember(owner) { mutableStateOf<JSONObject?>(null) }
+        var identityFailed by remember(owner) { mutableStateOf(false) }
+        var identityRetry by remember(owner) { mutableIntStateOf(0) }
+        var discard by remember(owner) { mutableStateOf(false) }
+        val focus = LocalFocusManager.current
+        LaunchedEffect(owner, identityRetry) {
+            identityFailed = false
+            try {
+                val result = MobsterSession.authenticated("GET", "/me/profile", expectedId = owner)
+                if (MobsterSession.accountId.value == owner) identity = result
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { identityFailed = true }
+        }
+        fun exitEditor() {
+            composing = false
+            if (startComposing) onBack()
+        }
+        fun closeEditor() {
+            if (posting) return
+            if (draft.isNotBlank() || attachments.isNotEmpty()) discard = true else exitEditor()
+        }
+        BackHandler { closeEditor() }
+        Column(Modifier.fillMaxSize().imePadding(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+                MobsterV3SocialHeader("New post", onBack = { closeEditor() }, close = true, trailing = {
+                    TextButton(enabled = !posting && (draft.isNotBlank() || attachment != null),
+                        onClick = { publish() }) { Text("Post", fontWeight = FontWeight.SemiBold) }
+                })
             }
-            if (creatorId == null && composing) {
-                OutlinedTextField(draft, { draft = it.take(10000) }, modifier = Modifier.fillMaxWidth(),
-                    label = { Text(if (attachment == null) "Write a public post" else "Add a caption (optional)") },
-                    minLines = 2, maxLines = 4, enabled = !posting)
-                attachment?.let { selected ->
-                    if (selected.optString("mediaType") == "image") {
-                        LazyRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(attachments, key = { it.getString("contentId") }) { image ->
-                                InputChip(selected = true, enabled = !posting,
-                                    onClick = { attachments = attachments - image },
-                                    avatar = { MobsterProfileAvatar(owner, image.getString("contentId")) },
-                                    label = { Text("Remove ${attachments.indexOf(image) + 1}") })
+            if (posting) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (message.isNotBlank()) Text(message, Modifier.padding(horizontal = 16.dp),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                val who = identity
+                MobsterV3AccountRow(owner, who?.optString("displayName").orEmpty().ifBlank { "Your profile" },
+                    who?.optString("username")?.takeIf { it.isNotBlank() && !it.startsWith("m_") }?.let { "@$it" }.orEmpty(),
+                    who?.optString("avatarAssetId")?.takeIf { it.isNotBlank() && it != "null" })
+                if (who == null && !identityFailed) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (identityFailed) TextButton(onClick = { identityRetry++ }) { Text("Could not load profile · Retry") }
+                BasicTextField(draft, { draft = it.take(10000) },
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    minLines = 2, enabled = !posting,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    decorationBox = { inner ->
+                        Box {
+                            if (draft.isEmpty()) Text(if (attachment == null) "Write a public post…" else "Add a caption (optional)",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
+                            inner()
+                        }
+                    })
+                @Composable fun SelectedPreview(asset: JSONObject, modifier: Modifier = Modifier) {
+                    val media = remember(asset) {
+                        runCatching { NativePost(JSONObject(asset.toString()).put("assetId", asset.getString("contentId"))) }.getOrNull()
+                    }
+                    Box(modifier) {
+                        if (media != null) MobsterV3NativeMedia(owner, media, Modifier.fillMaxSize())
+                        else Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surfaceVariant) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(asset.optString("title").ifBlank { "Selected attachment" })
                             }
                         }
-                    } else TextButton(enabled = !posting, onClick = { attachments = emptyList() }) {
-                        Text("Remove ${selected.optString("mediaType")}")
+                        Surface(Modifier.align(Alignment.TopEnd).padding(4.dp), shape = androidx.compose.foundation.shape.CircleShape,
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = .92f)) {
+                            IconButton(enabled = !posting, onClick = { attachments = attachments - asset }) {
+                                Icon(Icons.Outlined.Close, "Remove attachment")
+                            }
+                        }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(enabled = !posting && attachments.size < 10 &&
-                        (attachment == null || attachment.optString("mediaType") == "image"),
-                        onClick = { showAttachments = true }) { Text(if (attachment == null) "Add media" else "Add image") }
-                    Button(onClick = { publish() }, enabled = !posting && (draft.isNotBlank() || attachment != null)) {
-                        Text("Post")
+                if (attachments.size == 1) SelectedPreview(attachments.first(), Modifier.fillMaxWidth().aspectRatio(1.72f))
+                else if (attachments.size > 1) LazyRow(Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(attachments, key = { it.getString("contentId") }) { asset ->
+                        SelectedPreview(asset, Modifier.size(width = 256.dp, height = 160.dp))
                     }
                 }
-                if (showAttachments) MobsterNativeAssetPicker(owner, onDismiss = { showAttachments = false },
-                    onSelect = { selected ->
-                        if (attachments.isNotEmpty() && selected.optString("mediaType") != "image")
-                            message = "Only images can be grouped."
-                        else attachments = (attachments + selected).distinctBy { it.getString("contentId") }
-                        showAttachments = false
-                    })
+                MobsterListRow(Icons.Outlined.Image, if (attachment == null) "Add media" else "Add image",
+                    onClick = if (!posting && attachments.size < 10 &&
+                        (attachment == null || attachment.optString("mediaType") == "image")) ({ showAttachments = true }) else null)
             }
+        }
+        if (showAttachments) MobsterNativeAssetPicker(owner, onDismiss = { showAttachments = false },
+            onSelect = { selected ->
+                if (attachments.isNotEmpty() && selected.optString("mediaType") != "image")
+                    message = "Only images can be grouped."
+                else attachments = (attachments + selected).distinctBy { it.getString("contentId") }
+                showAttachments = false
+            })
+        if (discard) AlertDialog(onDismissRequest = { discard = false }, title = { Text("Discard this draft?") },
+            text = { Text("The text and selected attachments have not been posted.") },
+            confirmButton = { TextButton(onClick = {
+                discard = false
+                draft = ""
+                attachments = emptyList()
+                submission = null
+                exitEditor()
+            }) { Text("Discard") } },
+            dismissButton = { TextButton(onClick = { discard = false }) { Text("Keep editing") } })
+        return
+    }
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.padding(horizontal = 14.dp)) {
+            MobsterV3SocialHeader("Posts", onBack, trailing = {
+                if (creatorId == null) IconButton(enabled = !posting,
+                    onClick = { composing = true }) { Icon(Icons.Outlined.Edit, "Write a post") }
+            })
             withdrawPost?.let { id ->
                 AlertDialog(onDismissRequest = { withdrawPost = null }, title = { Text("Withdraw post?") },
                     text = { Text("This removes the post from public listings. The original media asset is retained.") },
@@ -194,10 +277,10 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit, cre
                     dismissButton = { TextButton(onClick = { withdrawPost = null }) { Text("Cancel") } })
             }
             if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 if (creatorId == null) {
-                FilterChip(selected = !own, onClick = { own = false }, label = { Text("Community") }, enabled = !loading && followingBusy == null)
-                FilterChip(selected = own, onClick = { own = true }, label = { Text("My posts") }, enabled = !loading && followingBusy == null)
+                    MobsterUnderlineTab("Community", !own) { if (!loading && followingBusy == null) own = false }
+                    MobsterUnderlineTab("My posts", own) { if (!loading && followingBusy == null) own = true }
                 }
                 TextButton(onClick = { revision++ }, enabled = !loading && followingBusy == null) { Text("Refresh") }
             }
@@ -213,7 +296,8 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit, cre
                     onFollow = if (item.creatorId == owner) null else ({
                         setFollowing(item.creatorId, !post.optBoolean("following"))
                     }),
-                    onWithdraw = if (own) ({ withdrawPost = item.id }) else null
+                    onWithdraw = if (own) ({ withdrawPost = item.id }) else null,
+                    socialLayout = true
                 ) { all ->
                     posts = posts.filterNot { it.optString("postId") == item.id ||
                         (all && it.optString("authorId") == item.creatorId) }

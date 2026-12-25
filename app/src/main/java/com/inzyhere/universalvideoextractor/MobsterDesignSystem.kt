@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.IconButton
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.selection.selectable
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -37,6 +39,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -46,6 +49,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -157,6 +161,7 @@ internal fun MobsterSettingsPanel(
 @Composable
 internal fun MobsterBottomBar(
     selectedTab: Int,
+    immersive: Boolean = false,
     onSelect: (Int) -> Unit
 ) {
     data class Destination(val tab: Int, val label: String, val icon: ImageVector, val selectedIcon: ImageVector)
@@ -169,7 +174,7 @@ internal fun MobsterBottomBar(
         Destination(5, "Me", Icons.Outlined.PersonOutline, Icons.Filled.Person)
     )
 
-    val light = MaterialTheme.colorScheme.background.luminance() > .5f
+    val light = !immersive && MaterialTheme.colorScheme.background.luminance() > .5f
     val foreground = if (light) MobsterPalette.LightForeground else MobsterPalette.DarkForeground
     Surface(
         modifier = Modifier
@@ -177,9 +182,9 @@ internal fun MobsterBottomBar(
             .navigationBarsPadding()
             .padding(horizontal = 8.dp, vertical = 4.dp),
         shape = RoundedCornerShape(32.dp),
-        color = MobsterPalette.glassFill(light),
+        color = MobsterPalette.clearGlassFill(light),
         contentColor = foreground,
-        border = BorderStroke(1.dp, foreground.copy(alpha = .12f)),
+        border = BorderStroke(1.dp, MobsterPalette.White.copy(alpha = if (light) .65f else .28f)),
         tonalElevation = 0.dp,
         shadowElevation = 0.dp
     ) {
@@ -194,7 +199,7 @@ internal fun MobsterBottomBar(
             ) {
                 destinations.forEach { destination ->
                     val selected = when (destination.tab) {
-                        13 -> false
+                        13 -> selectedTab == 13
                         5 -> selectedTab == 5 || selectedTab == 1
                         else -> selectedTab == destination.tab
                     }
@@ -206,9 +211,12 @@ internal fun MobsterBottomBar(
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 52.dp)
-                            .clip(RoundedCornerShape(MobsterCorners.control))
                             .selectable(selected = selected, role = Role.Tab, onClick = { onSelect(destination.tab) })
-                            .padding(vertical = 5.dp),
+                            .padding(horizontal = 2.dp, vertical = 2.dp)
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(if (selected) MobsterPalette.selectedGlassFill(light)
+                                else MobsterPalette.glassControlFill(light))
+                            .padding(vertical = 3.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
@@ -216,7 +224,7 @@ internal fun MobsterBottomBar(
                             imageVector = if (selected) destination.selectedIcon else destination.icon,
                             contentDescription = null,
                             modifier = Modifier.size(24.dp).graphicsLayer { scaleX = iconScale; scaleY = iconScale },
-                            tint = foreground
+                            tint = if (selected) MobsterPalette.BrandRed else foreground
                         )
                         Text(
                             destination.label,
@@ -232,7 +240,7 @@ internal fun MobsterBottomBar(
     }
 }
 
-/** Plain outlined grouping surface, without decorative gray fill. */
+/** Flat grouping surface: let content and whitespace define the section. */
 @Composable
 internal fun MobsterSectionCard(
     modifier: Modifier = Modifier,
@@ -243,7 +251,6 @@ internal fun MobsterSectionCard(
         shape = RoundedCornerShape(MobsterCorners.panel),
         color = MaterialTheme.colorScheme.background,
         contentColor = MaterialTheme.colorScheme.onBackground,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = .24f)),
         tonalElevation = 0.dp,
         shadowElevation = 0.dp,
         content = content
@@ -294,6 +301,58 @@ internal fun MobsterListRow(
 internal fun MobsterBackAction(onBack: () -> Unit) {
     IconButton(onClick = onBack) {
         Icon(Icons.Outlined.ArrowBack, "Back", tint = MaterialTheme.colorScheme.onBackground)
+    }
+}
+
+/** Shared native pushed-screen header. Root screens can omit Back and retain their own primary content. */
+@Composable
+internal fun MobsterNativeTopBar(
+    title: String,
+    onBack: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+    close: Boolean = false,
+    backEnabled: Boolean = true,
+    actions: @Composable RowScope.() -> Unit = {}
+) {
+    Row(
+        modifier = modifier.fillMaxWidth().heightIn(min = 56.dp)
+            .padding(start = if (onBack == null) MobsterSpacing.md else MobsterSpacing.xxs,
+                end = MobsterSpacing.xs),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
+    ) {
+        if (onBack != null) IconButton(onClick = onBack, enabled = backEnabled) {
+            Icon(if (close) Icons.Outlined.Close else Icons.Outlined.ArrowBack,
+                if (close) "Close" else "Back", tint = MaterialTheme.colorScheme.onBackground)
+        }
+        Text(title, modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onBackground,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        actions()
+    }
+}
+
+/** Content-first loading/empty/error/offline messaging; callers own actual state and recovery. */
+@Composable
+internal fun MobsterStateMessage(
+    title: String,
+    description: String? = null,
+    modifier: Modifier = Modifier,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null
+) {
+    Column(modifier.fillMaxWidth().padding(MobsterSpacing.lg),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
+        Text(title, style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onBackground)
+        if (!description.isNullOrBlank()) Text(description,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (!actionLabel.isNullOrBlank() && onAction != null) {
+            TextButton(onClick = onAction) { Text(actionLabel) }
+        }
     }
 }
 

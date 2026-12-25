@@ -1,6 +1,16 @@
 package com.inzyhere.universalvideoextractor
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Videocam
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
@@ -99,19 +109,88 @@ internal fun MobsterLiveStudio(owner: String, modifier: Modifier = Modifier) {
         }
         return
     }
-    val canAct = resumed && !busy
+    val activeOwner by MobsterSession.accountId.collectAsState()
+    val canAct = resumed && !busy && activeOwner == owner
     val current = dashboard
-    LazyColumn(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Your broadcasts",style=MaterialTheme.typography.titleMedium)
-                TextButton(enabled=canAct,onClick={ run { reload() } }) { Text("Refresh") }
+    val previewFrame = if (activeOwner == owner) selected?.let { nativePoster(MobsterCommunityMedia.reference(it.id, true)) } else null
+    Column(modifier.fillMaxWidth()) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = MobsterSpacing.md, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item {
+                Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                    contentAlignment = Alignment.Center) {
+                    if (previewFrame != null) {
+                        Image(previewFrame.asImageBitmap(), "Selected published video preview",
+                            Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    } else {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Outlined.Videocam, null, Modifier.size(44.dp))
+                            Text(if (selected == null) "Choose published video" else "Preview unavailable",
+                                style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    Surface(Modifier.align(Alignment.TopStart).padding(10.dp),
+                        color = MaterialTheme.colorScheme.background.copy(alpha = .92f),
+                        shape = RoundedCornerShape(6.dp)) {
+                        Text("Preview · not broadcasting", modifier = Modifier.padding(8.dp),
+                            style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                CreationCreatorIdentity(owner)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = .35f))
+                selected?.let {
+                    Text("Selected video", style = MaterialTheme.typography.labelMedium)
+                    Text(it.title.ifBlank { "Untitled video" }, style = MaterialTheme.typography.titleMedium)
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Schedule", style = MaterialTheme.typography.titleMedium)
+                    IconButton(enabled = canAct, onClick = { run { reload() } }) {
+                        Icon(Icons.Outlined.Refresh, "Refresh studio")
+                    }
+                }
+                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall)
+                if (current?.truncated == true) Text("Showing up to 100 recent rooms and eligible videos.",
+                    style = MaterialTheme.typography.bodySmall)
+                Text("Schedule a room before authorizing a camera or encoder.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if (message.isNotBlank()) Text(message,style=MaterialTheme.typography.bodySmall)
-            if (current?.truncated == true) Text("Showing up to 100 recent rooms and eligible videos.",style=MaterialTheme.typography.bodySmall)
-        }
-        if (current != null) {
+            if (current != null) {
+            item {
+                Text("Stream setup",style=MaterialTheme.typography.titleMedium)
+                if (current.videos.isEmpty()) Text("No eligible published videos.")
+                if (draft != null) Text("A schedule request is pending confirmation. Retry the same request or refresh.",style=MaterialTheme.typography.bodySmall)
+            }
+            items(current.videos,key={"video-"+it.id}) { video ->
+                Row {
+                    RadioButton(selected=selected?.id==video.id,enabled=canAct && draft==null,
+                        onClick={selected=video})
+                    Text(video.title.ifBlank { "Untitled video" },modifier=Modifier.padding(top=12.dp))
+                }
+            }
+            item {
+                OutlinedTextField(value=date,onValueChange={date=it.take(16)},enabled=canAct && draft==null,
+                    label={Text("Local start (YYYY-MM-DDTHH:mm)")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                OutlinedTextField(value=minutes,onValueChange={minutes=it.filter(Char::isDigit).take(4)},enabled=canAct && draft==null,
+                    label={Text("Duration in minutes")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                if(draft!=null) TextButton(enabled=canAct,onClick={
+                    run {
+                        reload()
+                        // No silent retry with a fresh UUID. Explicit discard only after refresh.
+                        draft=null
+                        selected=null
+                        message="Request cleared. Check your rooms before scheduling again."
+                    }
+                }) { Text("Refresh and clear request") }
+                }
+                item {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = .35f))
+                    Text("Your broadcasts", style = MaterialTheme.typography.titleMedium)
+                }
             items(current.rooms,key={"room-"+it.id}) { room ->
                 Column(Modifier.fillMaxWidth().padding(vertical=4.dp)) {
                     Text(room.title.ifBlank { "Live room" },style=MaterialTheme.typography.titleMedium)
@@ -147,24 +226,15 @@ internal fun MobsterLiveStudio(owner: String, modifier: Modifier = Modifier) {
                     HorizontalDivider()
                 }
             }
-            item {
-                Text("Schedule broadcast",style=MaterialTheme.typography.titleMedium)
-                if (current.videos.isEmpty()) Text("No eligible published videos.")
-                if (draft != null) Text("A schedule request is pending confirmation. Retry the same request or refresh.",style=MaterialTheme.typography.bodySmall)
+
             }
-            items(current.videos,key={"video-"+it.id}) { video ->
-                Row {
-                    RadioButton(selected=selected?.id==video.id,enabled=canAct && draft==null,
-                        onClick={selected=video})
-                    Text(video.title.ifBlank { "Untitled video" },modifier=Modifier.padding(top=12.dp))
-                }
-            }
-            item {
-                OutlinedTextField(value=date,onValueChange={date=it.take(16)},enabled=canAct && draft==null,
-                    label={Text("Local start (YYYY-MM-DDTHH:mm)")},singleLine=true,modifier=Modifier.fillMaxWidth())
-                OutlinedTextField(value=minutes,onValueChange={minutes=it.filter(Char::isDigit).take(4)},enabled=canAct && draft==null,
-                    label={Text("Duration in minutes")},singleLine=true,modifier=Modifier.fillMaxWidth())
-                Button(enabled=canAct && (selected!=null || draft!=null),onClick={
+        }
+        if (current != null) {
+            Surface(color = MaterialTheme.colorScheme.background, tonalElevation = 0.dp) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md, vertical = 8.dp)) {
+                Button(enabled=canAct && (selected!=null || draft!=null),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(24.dp), onClick={
                     val existing=draft
                     val request=existing ?: try {
                         val video=selected ?: return@Button
@@ -183,18 +253,12 @@ internal fun MobsterLiveStudio(owner: String, modifier: Modifier = Modifier) {
                         message="Room scheduled."
                     }
                 }) { Text(if(draft==null) "Schedule" else "Retry schedule") }
-                if(draft!=null) TextButton(enabled=canAct,onClick={
-                    run {
-                        reload()
-                        // No silent retry with a fresh UUID. Explicit discard only after refresh.
-                        draft=null
-                        selected=null
-                        message="Request cleared. Check your rooms before scheduling again."
-                    }
-                }) { Text("Refresh and clear request") }
+
+                }
             }
         }
     }
+
     confirm?.let { (room,action) ->
         AlertDialog(onDismissRequest={confirm=null},
             title={Text(when(action){"issue"->"Rotate stream credential?";"revoke"->"Revoke stream credential?";"end"->"End broadcast?";else->"Cancel broadcast?"})},

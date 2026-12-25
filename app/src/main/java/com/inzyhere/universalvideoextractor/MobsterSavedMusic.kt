@@ -139,8 +139,7 @@ internal fun MobsterSavedMusicScreen(owner: String, onBack: () -> Unit) {
         }
     }
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        MobsterBackAction(onBack)
-        Text("Saved music", style = MaterialTheme.typography.headlineSmall)
+        MobsterV3SocialHeader("Saved music", onBack)
         if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
         if (opening) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (rows.isEmpty()) Text("No saved music yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -149,7 +148,7 @@ internal fun MobsterSavedMusicScreen(owner: String, onBack: () -> Unit) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Row(Modifier.weight(1f).clickable(enabled = !opening) { open(track) },
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Surface(Modifier.size(56.dp), shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
+                        Surface(Modifier.size(50.dp), shape = androidx.compose.foundation.shape.RoundedCornerShape(7.dp),
                             color = MaterialTheme.colorScheme.background) {
                             if (track.thumbnail.isNotBlank()) AsyncImage(track.thumbnail, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                             else Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.MusicNote, null, tint = MaterialTheme.colorScheme.onBackground) }

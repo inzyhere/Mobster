@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.*
@@ -45,64 +44,55 @@ internal data class CreatorCloudOption(
 
 @Composable
 internal fun MobsterConnectStorageScreen(
+    owner: String,
     options: List<CreatorCloudOption>,
     onConnect: (String) -> Unit,
     onBack: () -> Unit,
     message: String? = null,
 ) {
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-            .padding(horizontal = MobsterSpacing.md, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
-            }
-            Text("Connect storage", style = MaterialTheme.typography.headlineSmall)
-        }
-        Text("Connect your cloud account to upload content on Mobster.",
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (options.isEmpty() && message == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-        options.forEachIndexed { index, option ->
-            if (index > 0) HorizontalDivider()
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Icon(Icons.Outlined.Cloud, contentDescription = null,
-                    modifier = Modifier.size(40.dp),
-                    tint = MaterialTheme.colorScheme.primary)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(option.name, style = MaterialTheme.typography.titleMedium)
-                    Text(option.includedStorage, style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                OutlinedButton(
-                    enabled = !option.connecting && if (option.connected) {
-                        option.id == "terabox" && option.disconnectAvailable
-                    } else option.connectAvailable,
-                    onClick = { onConnect(option.id) },
-                ) {
-                    Text(when {
-                        option.connected && option.id == "terabox" -> "Disconnect"
-                        option.connected -> "Authorized"
-                        option.connecting -> "Connecting…"
-                        !option.connectAvailable -> "Unavailable"
-                        else -> "Connect"
-                    })
+    Column(Modifier.fillMaxSize()) {
+        CreationHeader("Connect storage", onBack)
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
+            .padding(horizontal = MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            CreationCreatorIdentity(owner)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = .35f))
+            if (options.isEmpty() && message == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+            options.forEach { option ->
+                val enabled = !option.connecting && if (option.connected) {
+                    option.id == "terabox" && option.disconnectAvailable
+                } else option.connectAvailable
+                Row(Modifier.fillMaxWidth().heightIn(min = 72.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(Icons.Outlined.Cloud, null, Modifier.size(24.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(option.name, style = MaterialTheme.typography.titleMedium)
+                        Text(option.includedStorage, style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    FilledTonalButton(enabled = enabled, onClick = { onConnect(option.id) },
+                        modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(when {
+                            option.connecting -> "Connecting…"
+                            option.connected && option.id == "terabox" -> "Disconnect"
+                            option.connected -> "Authorized"
+                            !option.connectAvailable -> "Unavailable"
+                            else -> "Connect"
+                        })
+                    }
                 }
             }
+            Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Outlined.Shield, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Your files remain in your cloud account.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (!message.isNullOrBlank()) Text(message,
+                style = MaterialTheme.typography.bodySmall)
         }
-        Row(verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(Icons.Outlined.Shield, contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text("Your files remain in your cloud account.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        if (!message.isNullOrBlank()) Text(message,
-            style = MaterialTheme.typography.bodySmall)
     }
+
 }
 
 @Composable
@@ -192,6 +182,7 @@ internal fun MobsterCreatorStorageRoute(owner: String, onBack: () -> Unit) {
         }
     }
     MobsterConnectStorageScreen(
+        owner = owner,
         options = options.map { it.copy(
             connectAvailable = it.connectAvailable && !opening && device == null,
             disconnectAvailable = it.disconnectAvailable && !opening && device == null,
@@ -270,16 +261,27 @@ internal fun MobsterCreatorStorageRoute(owner: String, onBack: () -> Unit) {
             catch (_: Exception) { message = "TeraBox connection failed. Try again." }
             finally { device = null }
         }
-        AlertDialog(onDismissRequest = { cancel() }, title = { Text("Connect TeraBox") },
+        androidx.compose.ui.window.Dialog(onDismissRequest = { cancel() },
             properties = androidx.compose.ui.window.DialogProperties(
-                securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn),
-            text = {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Scan with the TeraBox app on another device and approve access. Keep this code private.")
-                    if (image != null) Image(image, "TeraBox authorization code", Modifier.size(224.dp))
-                    Text("Waiting for approval…")
+                usePlatformDefaultWidth = false,
+                securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn)) {
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                    CreationHeader("Connect TeraBox", { cancel() })
+                    Column(Modifier.fillMaxWidth().padding(MobsterSpacing.md),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                        Text("Scan with the TeraBox app on another device and approve access. Keep this code private.",
+                            modifier = Modifier.fillMaxWidth())
+                        if (image != null) {
+                            Image(image, "TeraBox authorization code", Modifier.size(156.dp))
+                            Text("Waiting for approval…", style = MaterialTheme.typography.bodyMedium)
+                        } else Text("Could not display the authorization code.")
+                        FilledTonalButton(onClick = { cancel() }) { Text("Cancel") }
+                    }
                 }
-            }, confirmButton = { TextButton(onClick = { cancel() }) { Text("Cancel") } })
+            }
+        }
     }
     if (disconnect) {
         AlertDialog(onDismissRequest = { disconnect = false }, title = { Text("Disconnect TeraBox?") },
@@ -303,37 +305,47 @@ internal fun MobsterCreatorStorageRoute(owner: String, onBack: () -> Unit) {
         // Non-saveable state: never put provider secrets in saved state or preferences.
         var keyId by remember { mutableStateOf("") }
         var key by remember { mutableStateOf("") }
-        AlertDialog(onDismissRequest = { if (!opening) showB2 = false },
-            title = { Text("Connect Backblaze") },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("For now Backblaze requires a one-time restricted application key. Do not use your master key.")
-                    Text("Use a private bucket. Enable bucket listing and file read, write and delete permissions. Restrict the key to this file prefix:")
-                    Text(b2Prefix, style = MaterialTheme.typography.bodySmall)
-                    TextButton(onClick = {
-                        CustomTabsIntent.Builder().build().launchUrl(context, Uri.parse("https://secure.backblaze.com/"))
-                    }) { Text("Open Backblaze") }
-                    OutlinedTextField(keyId, { keyId = it.take(128) }, label = { Text("Key ID") },
-                        singleLine = true, enabled = !opening)
-                    OutlinedTextField(key, { key = it.take(512) }, label = { Text("Application key") },
-                        singleLine = true, enabled = !opening, visualTransformation = PasswordVisualTransformation())
-                }
-            },
-            confirmButton = {
-                TextButton(enabled = !opening && keyId.isNotBlank() && key.isNotBlank(), onClick = {
-                    val body = JSONObject().put("keyId", keyId.trim()).put("applicationKey", key.trim())
-                    key = ""; keyId = ""; opening = true
-                    scope.launch {
-                        try {
-                            MobsterSession.authenticated("POST", "/me/storage/backblaze/connect", body, expectedId = owner)
-                            showB2 = false
-                            refresh++
-                        } catch (cancelled: CancellationException) { throw cancelled }
-                        catch (_: Exception) { message = "Could not verify Backblaze key. Check its restrictions and try again."; showB2 = false }
-                        finally { opening = false }
+        androidx.compose.ui.window.Dialog(onDismissRequest = { if (!opening) showB2 = false },
+            properties = androidx.compose.ui.window.DialogProperties(
+                usePlatformDefaultWidth = false,
+                securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn)) {
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                    CreationHeader("Connect Backblaze", { showB2 = false }, enabled = !opening)
+                    Column(Modifier.fillMaxWidth().padding(MobsterSpacing.md),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("Use a restricted application key. Do not use your master key.")
+                        Text("Use a private bucket. Enable bucket listing and file read, write and delete permissions. Restrict the key to this file prefix:")
+                        Text(b2Prefix, style = MaterialTheme.typography.bodySmall)
+                        TextButton(onClick = {
+                            CustomTabsIntent.Builder().build().launchUrl(context, Uri.parse("https://secure.backblaze.com/"))
+                        }) { Text("Open Backblaze") }
+                        OutlinedTextField(keyId, { keyId = it.take(128) }, label = { Text("Key ID") },
+                            singleLine = true, enabled = !opening, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(key, { key = it.take(512) }, label = { Text("Application key") },
+                            singleLine = true, enabled = !opening, visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth())
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(enabled = !opening && keyId.isNotBlank() && key.isNotBlank(), onClick = {
+                                val body = JSONObject().put("keyId", keyId.trim()).put("applicationKey", key.trim())
+                                key = ""; keyId = ""; opening = true
+                                scope.launch {
+                                    try {
+                                        MobsterSession.authenticated("POST", "/me/storage/backblaze/connect", body, expectedId = owner)
+                                        showB2 = false
+                                        refresh++
+                                    } catch (cancelled: CancellationException) { throw cancelled }
+                                    catch (_: Exception) { message = "Could not verify Backblaze key. Check its restrictions and try again."; showB2 = false }
+                                    finally { opening = false }
+                                }
+                            }) { Text("Connect") }
+                            TextButton(enabled = !opening, onClick = { showB2 = false }) { Text("Cancel") }
+                        }
+                        if (opening) LinearProgressIndicator(Modifier.fillMaxWidth())
                     }
-                }) { Text("Connect") }
-            }, dismissButton = { TextButton(enabled = !opening, onClick = { showB2 = false }) { Text("Cancel") } })
+                }
+            }
+        }
     }
 
 }

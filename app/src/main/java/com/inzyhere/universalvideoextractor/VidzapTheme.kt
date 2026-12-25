@@ -40,6 +40,11 @@ internal object MobsterPalette {
     val LightGlassForeground = LightForeground
     val DarkGlassForeground = DarkForeground
     fun glassFill(light: Boolean) = if (light) LightGlass.copy(alpha = .70f) else DarkGlass.copy(alpha = .74f)
+    // Clear V3 shell, with a local contrast backing rather than a nearly opaque
+    // full-width bar. The fallback never blurs or captures private window pixels.
+    fun clearGlassFill(light: Boolean) = if (light) LightGlass.copy(alpha = .36f) else DarkGlass.copy(alpha = .42f)
+    fun glassControlFill(light: Boolean) = if (light) LightGlass.copy(alpha = .54f) else DarkGlass.copy(alpha = .56f)
+    fun selectedGlassFill(light: Boolean) = if (light) LightGlass.copy(alpha = .90f) else DarkBackground.copy(alpha = .90f)
 }
 
 private val MobsterLightColors = lightColorScheme(

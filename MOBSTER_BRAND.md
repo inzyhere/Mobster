@@ -29,6 +29,29 @@ Retain native system SansSerif. Existing display 34–38 sp bold; headings 20–
 - Create and use Figma designs and illustrations aligned with the design system.
 - Audit existing code before UI changes and avoid overlapping or inconsistent styles.
 
+## Clear Glass V3 — Mobster-wide native design system revision (December 25, 2026)
+
+The owner directed that this is a product-wide design system revision, not a cosmetic redesign. Content and real user workflows lead; existing navigation and functionality remain authoritative.
+
+| Element | Required design behavior |
+| --- | --- |
+| Layout | Content first, not container first. |
+| Typography | Legible text sizes and clear hierarchy; avoid competing headings. |
+| Icons | Consistent outlined icons, optical alignment, balanced stroke weight; opaque legibility. |
+| Cards | Use only for functional grouping, not decorative wrapper layers. |
+| Borders | Remove unnecessary borders; use subtle separators only to clarify boundaries. |
+| Spacing | Contextual whitespace with the shared spacing tokens. |
+| Buttons | Distinguish primary, secondary and tertiary actions; preserve 48dp touch targets. |
+| Top bars | Consistent native Back, title and contextual actions on pushed screens; no Back on root destinations. |
+| Bottom navbar | One floating Clear Glass V3 capsule, no duplicate bar on detail screens. |
+| Shadows | Subtle, purposeful separation, never heavy decoration. |
+| Forms | Integrated native app steps, inline inputs and relevant identity/media context. |
+| Animations | Natural transitions and responsive touch feedback; respect reduced motion and accessibility. |
+
+Apply this to Home/search/discovery; video/Shorts/music players; Pulse, posts and comments; profile/auth/account management; history/downloads/playlists; settings/preferences; bottom sheets/dialogs/menus/GIF picker; loading/empty/error/offline; both light and dark themes. Preserve the exact colors above and real backend, privacy, provider, role, and permission boundaries. Do not fabricate unavailable screen data or implement mockup imagery as live content. The approved reference is the Clear Glass V3 catalogue (82 state pairs/164 SVGs), including the explicit distinction between root tabs, pushed details and overlays.
+
+Use existing shared `MobsterPalette`, typography, `MobsterSpacing`, `MobsterNativeTopBar`, `MobsterBackAction`, `MobsterListRow`, `MobsterStateMessage` and the single bottom navigation component rather than inventing separate theme tokens per feature. Contextual controls should be compact while preserving minimum hit targets; content must scroll clear of overlays, keyboard and system insets. Never confuse static reference review with a successful rendered-device UI check.
+
 ## Visual cohesion: native Android screens
 
 Design each Android screen as one intentional composition, not as separate website sections assembled in a phone-sized column. Share the brand system across platforms without reproducing the web layout on Android.
@@ -57,4 +80,4 @@ An action should feel like a continuation of what the user was already doing, no
 - Scroll only the content that needs it, including when large text or the keyboard reduces space. Avoid repeated headings, stacks of boxed inputs, fixed-height panels and unrelated settings. Use the reference pattern without copying features that Mobster does not need.
 
 ## Implementation status
-The centralized Android Compose theme now uses the approved surface and foreground tokens in the combined source review candidate. The floating bottom navigation and compact music player share background-only glass alpha (70% light / 74% dark opacity) with opaque controls and no foreground blur. Home and Music list content can scroll underneath with explicit tail clearance; fixed or unaudited screens retain their safe navigation padding. The expanded player stays opaque. This is the translucent low-cost fallback, not a real-time backdrop-blur claim. Full Android compilation and on-device light/dark, focus, scrolling, and navigation verification remain required; the temporary website and individual custom screens are not claimed migrated.
+The combined source review candidate revises native Explore, player/music, creation/storage, social/profile/library, utility and account screens against the 82 Clear Glass V3 reference state pairs. The root floating capsule uses a 36% light / 42% dark background tint with localized contrast backing and opaque controls; selected state is expressed by the highlighted container, outlined/filled icon and subtle responsive scale. The compact music player retains the readable 70% light / 74% dark background tint and expanded player remains opaque. The Home, Music and root profile lists can scroll beneath the bar with tail clearance; Discover underlaps video while contextual caption/action controls reserve safe clearance. Other detail screens omit the root bar or preserve their required insets. This is the translucent low-cost fallback, not real-time backdrop blur. See [the 82-state verification map](docs/MOBSTER_CLEAR_GLASS_V3_STATE_MAP.md) for source mapping and known fidelity differences. Android compilation, live-device light/dark visuals and accessibility/performance verification remain required. The temporary website is not part of this native Android redesign.

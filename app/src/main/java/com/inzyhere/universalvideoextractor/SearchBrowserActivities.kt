@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -30,6 +32,7 @@ import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -44,6 +47,7 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -564,18 +568,20 @@ class SearchActivity : ComponentActivity() {
                 }
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     Column(
-                        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(17.dp)
+                        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding().padding(horizontal = MobsterSpacing.md)
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
                             IconButton(onClick = { finish() }) {
                                 Icon(Icons.Outlined.ArrowBack, "Back")
                             }
-                            Text(if (openingPlaylist) "Playlist" else "Search & download", modifier = Modifier.weight(1f),
+                            Text(if (openingPlaylist) "Playlist download" else "Find media", modifier = Modifier.weight(1f),
                                 style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                             androidx.compose.material3.TextButton(onClick = { showSavedPlaylists = true }) { Text("Saved") }
                         }
+                        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
+                            .padding(bottom = MobsterSpacing.sm), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
                         if (!openingPlaylist) {
+                        Text("Video link", style = MaterialTheme.typography.titleSmall)
                         TextField(
                             value = link,
                             onValueChange = {
@@ -595,37 +601,26 @@ class SearchActivity : ComponentActivity() {
                             singleLine = true,
                             shape = RoundedCornerShape(MobsterCorners.card),
                             colors = TextFieldDefaults.colors(
-                                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                focusedIndicatorColor = Color.Transparent,
-                                unfocusedIndicatorColor = Color.Transparent
+                                focusedContainerColor = MaterialTheme.colorScheme.background,
+                                unfocusedContainerColor = MaterialTheme.colorScheme.background,
+                                focusedIndicatorColor = MaterialTheme.colorScheme.primary,
+                                unfocusedIndicatorColor = MaterialTheme.colorScheme.outlineVariant
                             ),
                             trailingIcon = {
                                 IconButton(onClick = { pasteLink() }) { Icon(Icons.Outlined.ContentPaste, "Paste link") }
                             }
                         )
-                        Button(onClick = { analyzeLink() }, enabled = !analyzing && link.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
-                            if (analyzing) CircularProgressIndicator(Modifier.height(18.dp), strokeWidth = 2.dp)
-                            else Icon(Icons.Outlined.Search, null)
-                            Spacer(Modifier.padding(horizontal = 4.dp))
-                            Text(if (analyzing) "Analyzing…" else "Find media")
-                        }
                         }
                         Text(status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (
                             !analyzing && status.contains("anti-bot verification", ignoreCase = true) &&
                             (link.contains("youtube.com", ignoreCase = true) || link.contains("youtu.be", ignoreCase = true))
                         ) {
-                            OutlinedButton(
-                                onClick = {
-                                    startActivity(Intent(this@SearchActivity, BrowserActivity::class.java).apply {
-                                        putExtra(BrowserActivity.EXTRA_START_URL, link)
-                                    })
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("Open in Mobster Browser")
-                            }
+                            MobsterListRow(Icons.Outlined.Language, "Open in Mobster Browser", onClick = {
+                                startActivity(Intent(this@SearchActivity, BrowserActivity::class.java).apply {
+                                    putExtra(BrowserActivity.EXTRA_START_URL, link)
+                                })
+                            })
                         }
                         if (playlistEntries.isNotEmpty() || formats.isNotEmpty()) {
                             DownloadScheduleSelector(
@@ -635,7 +630,7 @@ class SearchActivity : ComponentActivity() {
                             )
                         }
                         if (playlistEntries.isNotEmpty()) {
-                            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                             OutlinedButton(
                                 onClick = { showSingleFileQuality = true },
                                 enabled = !playlistQueueing && !analyzing,
@@ -768,6 +763,7 @@ class SearchActivity : ComponentActivity() {
                                     Text(if (alreadySaved) "Remove saved playlist" else "Save playlist")
                                 }
                             }
+                            MobsterSectionHeading("Choose videos")
                             playlistEntries.forEachIndexed { index, item ->
                                 fun playEntry() {
                                     if (playlistQueueing || analyzing) return
@@ -787,21 +783,11 @@ class SearchActivity : ComponentActivity() {
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Checkbox(
-                                        checked = item.url in selectedPlaylistUrls,
-                                        onCheckedChange = { checked ->
-                                            selectedPlaylistUrls = if (checked) {
-                                                selectedPlaylistUrls + item.url
-                                            } else {
-                                                selectedPlaylistUrls - item.url
-                                            }
-                                        }
-                                    )
                                     if (item.thumbnail.isNotBlank()) {
                                         AsyncImage(
                                             model = item.thumbnail,
                                             contentDescription = null,
-                                            modifier = Modifier.size(width = 108.dp, height = 64.dp).clickable { playEntry() },
+                                            modifier = Modifier.size(width = 108.dp, height = 64.dp).clip(RoundedCornerShape(8.dp)).clickable { playEntry() },
                                             contentScale = ContentScale.Crop
                                         )
                                     }
@@ -815,6 +801,16 @@ class SearchActivity : ComponentActivity() {
                                             )
                                         }
                                     }
+                                    Checkbox(
+                                        checked = item.url in selectedPlaylistUrls,
+                                        onCheckedChange = { checked ->
+                                            selectedPlaylistUrls = if (checked) {
+                                                selectedPlaylistUrls + item.url
+                                            } else {
+                                                selectedPlaylistUrls - item.url
+                                            }
+                                        }
+                                    )
                                 }
                             }
                             if (playlistHasMore) {
@@ -839,7 +835,7 @@ class SearchActivity : ComponentActivity() {
                                 Spacer(Modifier.padding(horizontal = 4.dp))
                                 Text(
                                     if (playlistQueueing) "Preparing downloads…"
-                                    else "Download selected (${selectedPlaylistUrls.size})"
+                                    else "Choose download quality (${selectedPlaylistUrls.size})"
                                 )
                             }
                         }
@@ -860,6 +856,15 @@ class SearchActivity : ComponentActivity() {
                         }
                         if (attempted && formats.isEmpty() && playlistEntries.isEmpty() && !analyzing) {
                             Text("If the source requires sign-in, uses DRM, or hides its media URL, Mobster may not be able to extract it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        }
+                        if (!openingPlaylist) {
+                        Button(onClick = { analyzeLink() }, enabled = !analyzing && link.isNotBlank(), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(bottom = 8.dp), shape = RoundedCornerShape(24.dp)) {
+                            if (analyzing) CircularProgressIndicator(Modifier.height(18.dp), strokeWidth = 2.dp)
+                            else Icon(Icons.Outlined.Search, null)
+                            Spacer(Modifier.padding(horizontal = 4.dp))
+                            Text(if (analyzing) "Analyzing…" else "Find media")
+                        }
                         }
                     }
                 }

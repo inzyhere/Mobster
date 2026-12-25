@@ -24,10 +24,7 @@ internal fun MobsterHiddenCreatorsScreen(owner: String, onBack: () -> Unit) {
         loading = false
     }
     Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text("Back") }
-            Text("Hidden creators", style = MaterialTheme.typography.titleLarge)
-        }
+        MobsterV3SocialHeader("Hidden creators", onBack)
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (failed) Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Could not sync preferences.", Modifier.weight(1f))
@@ -44,8 +41,9 @@ internal fun MobsterHiddenCreatorsScreen(owner: String, onBack: () -> Unit) {
                             raw.removePrefix("@id:").chunked(2).map { it.toInt(16).toByte() }
                                 .toByteArray().toString(Charsets.UTF_8)
                         }.getOrDefault(raw) else raw
-                        Text(label)
-                        Text(key.substringBefore(':'), style = MaterialTheme.typography.bodySmall)
+                        Text(label, style = MaterialTheme.typography.bodyLarge)
+                        Text("Hidden from recommendations · " + key.substringBefore(':'),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     TextButton(onClick = { MobsterCreatorSuppression.restore(context, owner, key) }) {
                         Text("Restore")

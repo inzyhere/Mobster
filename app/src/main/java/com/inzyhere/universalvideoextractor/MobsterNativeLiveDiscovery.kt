@@ -6,7 +6,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -58,9 +58,9 @@ internal fun MobsterNativeLiveDiscovery(onDismiss: () -> Unit,
                 }
             } else Column(Modifier.fillMaxSize().padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (managing) "Live studio" else "Mobster Live rooms", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    IconButton(onClick = { close() }) { Icon(Icons.Outlined.ArrowBack, "Back") }
+                    Text(if (managing) "Live studio" else "Live rooms", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                     if (owner != null && !managing && watching == null) TextButton(onClick = { managing = true }) { Text("Studio") }
-                    IconButton(onClick = { close() }) { Icon(Icons.Outlined.Close, if (watching != null) "Close playback" else "Close rooms") }
                 }
                 if (managing && owner != null) {
                     key(owner) { MobsterLiveStudio(owner!!, Modifier.weight(1f)) }
@@ -152,21 +152,32 @@ private fun NativeLiveRoomList(owner: String?, modifier: Modifier, onRefresh: ()
             .withZone(ZoneId.systemDefault())
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("Rooms", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.weight(1f))
         IconButton(onClick = onRefresh, enabled = !busy && resumed) { Icon(Icons.Outlined.Refresh, "Refresh rooms") }
     }
     LazyColumn(modifier.fillMaxWidth(), state = list, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         items(rooms, key = { it.roomId }) { room ->
-            Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                Text(room.status(now, wall), style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary)
-                Text(room.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (room.creator.isNotBlank()) Text(room.creator, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(formatter.format(room.start), style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Surface(modifier = Modifier.size(48.dp), shape = androidx.compose.foundation.shape.CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(room.creator.ifBlank { room.title }.firstOrNull()?.uppercase() ?: "•",
+                            style = MaterialTheme.typography.titleMedium)
+                    }
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(room.title, style = MaterialTheme.typography.bodyLarge, maxLines = 2,
+                        overflow = TextOverflow.Ellipsis)
+                    Text(listOf(room.status(now, wall), room.creator).filter { it.isNotBlank() }.joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(formatter.format(room.start), style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 if (MobsterLivePlayback.configured && room.viewerAccess && room.state == "live" && wall.isBefore(room.end)) {
                     TextButton(enabled = owner != null && resumed && room.status(now, wall) == "Live at last check",
-                        onClick = { onWatch(room) }) { Text(if (owner == null) "Sign in to watch" else "Watch") }
+                        onClick = { onWatch(room) }) { Text(if (owner == null) "Sign in to watch" else "Join") }
                 }
             }
             HorizontalDivider()

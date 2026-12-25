@@ -19,6 +19,9 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Send
 import androidx.compose.material.icons.outlined.EmojiEmotions
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.Gif
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.draw.clip
@@ -37,6 +40,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.util.UUID
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
@@ -174,7 +178,8 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
         var menu by remember(id) { mutableStateOf(false) }
         Row(Modifier.fillMaxWidth().padding(start = if (child) 36.dp else 0.dp)) {
             Box(Modifier.size(if (child) 28.dp else 34.dp)) {
-                MobsterProfileAvatar(owner, if (row.isNull("avatarAssetId")) null else row.getString("avatarAssetId"))
+                MobsterProfileAvatar(owner, if (row.isNull("avatarAssetId")) null else row.getString("avatarAssetId"),
+                    size = if (child) 28.dp else 34.dp)
             }
             Column(Modifier.weight(1f).padding(start = 10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically,
@@ -258,7 +263,9 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
         }
     }
 
-    Column(Modifier.fillMaxWidth().fillMaxHeight(.88f).imePadding().padding(horizontal = 16.dp),
+    val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    Column(Modifier.fillMaxWidth().fillMaxHeight(if (keyboardOpen) .94f else .58f)
+        .imePadding().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             Text("Comments", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
@@ -331,26 +338,20 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically) {
+        Surface(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 8.dp),
+            shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(enabled = !busy, onClick = { showEmoji = !showEmoji }) {
                 Icon(Icons.Outlined.EmojiEmotions, "Emojis",
                     tint = if (showEmoji) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
             }
-            TextButton(enabled = !busy, onClick = { gifError = ""; gifPicker = true },
-                contentPadding = PaddingValues(0.dp), modifier = Modifier.width(48.dp)) { Text("GIF") }
-            IconButton(enabled = !busy, onClick = {
-                sourceMime = MobsterCommentGallery.imageTypes
-            }) { Icon(Icons.Outlined.Image, "Attach image") }
-            Surface(modifier = Modifier.weight(1f), shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant) {
-                BasicTextField(value = draft, onValueChange = {
+            BasicTextField(value = draft, onValueChange = {
                     // Avoid cutting a Unicode surrogate pair at the input limit.
                     if (it.length <= 2000) draft = it
                 }, enabled = !busy, maxLines = 4,
                     textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)
+                    modifier = Modifier.weight(1f).padding(horizontal = 6.dp, vertical = 12.dp)
                         .semantics { contentDescription = if (replying) "Write reply" else "Write comment" },
                     decorationBox = { inner ->
                         Box {
@@ -360,6 +361,8 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
                             inner()
                         }
                     })
+            IconButton(enabled = !busy, onClick = { sourceMime = MobsterCommentGallery.imageTypes }) {
+                Icon(Icons.Outlined.Image, "Add attachment")
             }
             val canSend = !busy && (draft.isNotBlank() || attachment != null || gallery != null)
             IconButton(enabled = canSend, onClick = {
@@ -404,6 +407,7 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
                     tint = if (canSend) MaterialTheme.colorScheme.primary
                         else MaterialTheme.colorScheme.onSurfaceVariant)
             }
+        }
         }
     }
     if (gifPicker) MobsterCommentGifPicker(owner, gifLoader, postBusy = busy, postError = gifError,
@@ -457,25 +461,33 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
         },
         onUseLocalFile = { gifPicker = false; sourceMime = MobsterCommentGallery.gifTypes })
     sourceMime?.let { types ->
-        AlertDialog(onDismissRequest = { sourceMime = null },
-            title = { Text(if (types == MobsterCommentGallery.gifTypes) "Choose GIF" else "Choose image") },
-            text = {
-                Column(Modifier.fillMaxWidth()) {
-                    TextButton(modifier = Modifier.fillMaxWidth(), onClick = {
+        ModalBottomSheet(onDismissRequest = { sourceMime = null },
+            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = .96f)) {
+            Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Text(if (types == MobsterCommentGallery.gifTypes) "Add GIF file" else "Add attachment",
+                    style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(bottom = 8.dp))
+                MobsterListRow(Icons.Outlined.Image, "Gallery", onClick = {
+                    sourceMime = null
+                    galleryMime = types
+                    try { galleryPicker.launch(types.toTypedArray()) }
+                    catch (_: Exception) {
+                        galleryMime = null
+                        message = "Gallery unavailable."
+                    }
+                })
+                MobsterListRow(Icons.Outlined.CloudUpload, "My uploads", onClick = {
+                    sourceMime = null
+                    pickerMime = types
+                })
+                if (types != MobsterCommentGallery.gifTypes)
+                    MobsterListRow(Icons.Outlined.Gif, "GIF", onClick = {
                         sourceMime = null
-                        galleryMime = types
-                        try { galleryPicker.launch(types.toTypedArray()) }
-                        catch (_: Exception) {
-                            galleryMime = null
-                            message = "Gallery unavailable."
-                        }
-                    }) { Text("Gallery") }
-                    TextButton(modifier = Modifier.fillMaxWidth(), onClick = {
-                        sourceMime = null
-                        pickerMime = types
-                    }) { Text("My uploads") }
-                }
-            }, confirmButton = { TextButton(onClick = { sourceMime = null }) { Text("Cancel") } })
+                        gifError = ""
+                        gifPicker = true
+                    })
+            }
+        }
     }
     pickerMime?.let { types ->
         MobsterNativeAssetPicker(owner, onDismiss = { pickerMime = null }, onSelect = {

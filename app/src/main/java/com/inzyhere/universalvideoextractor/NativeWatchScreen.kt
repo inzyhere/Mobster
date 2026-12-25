@@ -786,6 +786,12 @@ private fun PlayerScreen(
                                 Icon(if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
                                     if (playing) "Pause" else "Play", tint = Color.White)
                             }
+                            Column(Modifier.weight(1f).align(Alignment.CenterVertically)) {
+                                Text(title, color = Color.White, style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (uploader.isNotBlank()) Text(uploader, color = Color.White,
+                                    style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                             IconButton(onClick = {
                                 MobsterPlaybackService.stopForSurfaceChange()
                                 onBack()
@@ -811,7 +817,8 @@ private fun PlayerScreen(
                     Text(
                         title,
                         modifier = Modifier.fillMaxWidth().padding(top = MobsterSpacing.xs),
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis
@@ -838,7 +845,7 @@ private fun PlayerScreen(
                             Text(
                                 uploader.ifBlank { "Creator" },
                                 modifier = Modifier.weight(1f),
-                                style = MaterialTheme.typography.titleSmall,
+                                style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1
                             )
@@ -941,7 +948,7 @@ private fun PlayerScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    if (returnToPlaylist) "Up next in playlist" else "Recommended videos",
+                                    if (returnToPlaylist) "Up next in playlist" else "Up next",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -1037,7 +1044,9 @@ private fun PlayerScreen(
         }
     }
 
-    if (descriptionExpanded) ModalBottomSheet(onDismissRequest = { descriptionExpanded = false }) {
+    if (descriptionExpanded) ModalBottomSheet(onDismissRequest = { descriptionExpanded = false },
+        containerColor = MaterialTheme.colorScheme.background.copy(alpha = .97f),
+        contentColor = MaterialTheme.colorScheme.onBackground) {
         Text(description, Modifier.verticalScroll(rememberScrollState()).padding(20.dp))
     }
     if (showDownloadOptions) {
@@ -1773,6 +1782,7 @@ internal fun ResolvedMediaPlayer(
         var ownsCurrentMedia by remember(player, pageUrl) { mutableStateOf(ownsPlayback()) }
         var subtitlesEnabled by remember(player, pageUrl) { mutableStateOf(player.currentTracks.groups.any { it.type == C.TRACK_TYPE_TEXT && it.isSelected }) }
         var showQualityDialog by remember(pageUrl) { mutableStateOf(false) }
+        var showSubtitleSheet by remember(pageUrl) { mutableStateOf(false) }
         DisposableEffect(player, pageUrl, contentContext) {
             val trackListener = object : Player.Listener {
                 override fun onEvents(player: Player, events: Player.Events) {
@@ -1788,7 +1798,10 @@ internal fun ResolvedMediaPlayer(
             onDispose { player.removeListener(trackListener) }
         }
         LaunchedEffect(ownsCurrentMedia) {
-            if (!ownsCurrentMedia) showQualityDialog = false
+            if (!ownsCurrentMedia) {
+                showQualityDialog = false
+                showSubtitleSheet = false
+            }
         }
         LaunchedEffect(player, pageUrl, contentContext, autoplayMuted, attachedExistingSource) {
             if (ownsPlayback()) {
@@ -1813,6 +1826,8 @@ internal fun ResolvedMediaPlayer(
         } else {
             var resize by remember(player) { mutableIntStateOf(androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT) }
             var speed by remember(player) { mutableFloatStateOf(player.playbackParameters.speed) }
+            var showSpeedSheet by remember(pageUrl) { mutableStateOf(false) }
+            LaunchedEffect(ownsCurrentMedia) { if (!ownsCurrentMedia) showSpeedSheet = false }
             var currentPosition by remember(player) { mutableStateOf(player.currentPosition.coerceAtLeast(0L)) }
             var totalDuration by remember(player) { mutableStateOf(player.duration.takeIf { it > 0L } ?: 0L) }
             var isLiveStream by remember(player) {
@@ -1961,7 +1976,7 @@ internal fun ResolvedMediaPlayer(
                 MobsterPlayerTopActions(
                     controlsVisible = fullscreenControlsVisible,
                     captionsEnabled = subtitlesEnabled,
-                    showPlayerMenu = ownsCurrentMedia && showPlayerMenu && isFullscreen,
+                    showPlayerMenu = ownsCurrentMedia && showPlayerMenu && (isFullscreen || presentationMotion != null),
                     showCaptions = false,
                     onToggleCaptions = {
                         revealFullscreenControls()
@@ -1985,18 +2000,11 @@ internal fun ResolvedMediaPlayer(
                     onOpenMenu = { revealFullscreenControls() },
                     modifier = Modifier.align(Alignment.TopEnd).padding(4.dp),
                     menuContent = { closeMenu ->
-                        Text("Playback speed · ${speed}×", Modifier.padding(horizontal = 16.dp))
-                        Row(Modifier.horizontalScroll(rememberScrollState())) {
-                            listOf(.5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { rate ->
-                                TextButton(onClick = {
-                                    if (ownsPlayback()) {
-                                        player.setPlaybackSpeed(rate)
-                                        speed = rate
-                                    }
-                                    closeMenu()
-                                }) { Text("${rate}×") }
-                            }
-                        }
+                        Text("Player options", Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                            style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                        DropdownMenuItem(text = { Text("Playback speed") },
+                            trailingIcon = { Text("${speed}×", color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                            onClick = { closeMenu(); if (ownsPlayback()) showSpeedSheet = true })
                         DropdownMenuItem(text = {
                             Text(if (resize == androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT)
                                 "Zoom to fill" else "Fit to screen")
@@ -2022,8 +2030,12 @@ internal fun ResolvedMediaPlayer(
                             leadingIcon = { Icon(Icons.Outlined.ClosedCaption, null) },
                             onClick = {
                                 closeMenu()
-                                if (ownsPlayback()) showSafeTrackSelectionDialog(context, player, C.TRACK_TYPE_TEXT, "Subtitles") {
-                                    Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+                                if (ownsPlayback()) {
+                                    val available = player.currentTracks.groups.any { group ->
+                                        group.type == C.TRACK_TYPE_TEXT && group.isSupported && group.length > 0
+                                    }
+                                    if (available) showSubtitleSheet = true
+                                    else Toast.makeText(context, "No subtitles available", Toast.LENGTH_SHORT).show()
                                 }
                             }
                         )
@@ -2054,6 +2066,31 @@ internal fun ResolvedMediaPlayer(
                     IconButton(onClick = onClosePlayer,
                         modifier = Modifier.align(Alignment.TopStart).padding(4.dp)) {
                         Icon(Icons.Outlined.Close, "Close video", tint = Color.White)
+                    }
+                }
+                if (showSpeedSheet && ownsCurrentMedia) ModalBottomSheet(
+                    onDismissRequest = { showSpeedSheet = false },
+                    containerColor = MaterialTheme.colorScheme.background.copy(alpha = .97f),
+                    contentColor = MaterialTheme.colorScheme.onBackground
+                ) {
+                    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 8.dp)) {
+                        Text("Playback speed", style = MaterialTheme.typography.titleLarge)
+                        listOf(.5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { rate ->
+                            val label = "${rate}×"
+                            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable {
+                                if (ownsPlayback()) { player.setPlaybackSpeed(rate); speed = rate }
+                                showSpeedSheet = false
+                            }, verticalAlignment = Alignment.CenterVertically) {
+                                androidx.compose.material3.RadioButton(selected = speed == rate, onClick = null)
+                                Spacer(Modifier.width(16.dp))
+                                Column {
+                                    Text(label, style = MaterialTheme.typography.titleMedium)
+                                    if (rate == 1f) Text("Normal", style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(16.dp))
                     }
                 }
                 MobsterPlayerChrome(
@@ -2136,7 +2173,9 @@ internal fun ResolvedMediaPlayer(
                 resolveAttempt += 1
             }
         } else if (showQualityDialog && ownsCurrentMedia) {
-            ModalBottomSheet(onDismissRequest = { showQualityDialog = false }) {
+            ModalBottomSheet(onDismissRequest = { showQualityDialog = false },
+                containerColor = MaterialTheme.colorScheme.background.copy(alpha = .97f),
+                contentColor = MaterialTheme.colorScheme.onBackground) {
                 Text("Video quality", Modifier.padding(16.dp), style = MaterialTheme.typography.titleLarge)
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         listOf(
@@ -2184,9 +2223,74 @@ internal fun ResolvedMediaPlayer(
                                     }
                                 },
                                 modifier = Modifier.fillMaxWidth()
-                            ) { Text(label, modifier = Modifier.fillMaxWidth()) }
+                            ) {
+                                Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+                                    Text(label, style = MaterialTheme.typography.titleMedium)
+                                    if (height == 0) Text("Recommended", style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
                         }
                     }
+            }
+        }
+        if (showSubtitleSheet && ownsCurrentMedia) {
+            ModalBottomSheet(onDismissRequest = { showSubtitleSheet = false },
+                containerColor = MaterialTheme.colorScheme.background.copy(alpha = .97f),
+                contentColor = MaterialTheme.colorScheme.onBackground) {
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 8.dp)) {
+                    Text("Subtitle track", style = MaterialTheme.typography.titleLarge)
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable {
+                        if (ownsPlayback()) {
+                            runCatching {
+                                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                                    .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+                                subtitlesEnabled = false
+                            }.onFailure { Toast.makeText(context, "Couldn't change subtitles.", Toast.LENGTH_SHORT).show() }
+                        }
+                        showSubtitleSheet = false
+                    }, verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.material3.RadioButton(selected = !subtitlesEnabled, onClick = null)
+                        Spacer(Modifier.width(16.dp))
+                        Text("Off", style = MaterialTheme.typography.titleMedium)
+                    }
+                    player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT && it.isSupported }
+                        .forEachIndexed { groupIndex, group ->
+                            for (trackIndex in 0 until group.length) if (group.isTrackSupported(trackIndex)) {
+                                val format = group.getTrackFormat(trackIndex)
+                                val selected = subtitlesEnabled && group.isTrackSelected(trackIndex)
+                                val label = format.label?.takeIf { it.isNotBlank() }
+                                    ?: format.language?.takeIf { it.isNotBlank() && it != "und" }
+                                        ?.let { java.util.Locale.forLanguageTag(it).displayLanguage }
+                                    ?: "Track ${groupIndex + 1}.${trackIndex + 1}"
+                                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable {
+                                    if (ownsPlayback() && player.currentTracks.groups.any {
+                                            it.mediaTrackGroup == group.mediaTrackGroup &&
+                                                trackIndex < it.length && it.isTrackSupported(trackIndex)
+                                        }) {
+                                        runCatching {
+                                            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                                                .setOverrideForType(androidx.media3.common.TrackSelectionOverride(
+                                                    group.mediaTrackGroup, trackIndex)).build()
+                                            subtitlesEnabled = true
+                                        }.onFailure { Toast.makeText(context, "Couldn't change subtitles.", Toast.LENGTH_SHORT).show() }
+                                    }
+                                    showSubtitleSheet = false
+                                }, verticalAlignment = Alignment.CenterVertically) {
+                                    androidx.compose.material3.RadioButton(selected = selected, onClick = null)
+                                    Spacer(Modifier.width(16.dp))
+                                    Column {
+                                        Text(label, style = MaterialTheme.typography.titleMedium)
+                                        if (format.language != null && format.language != "und")
+                                            Text(format.language.orEmpty(), style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            }
+                        }
+                    Spacer(Modifier.height(16.dp))
+                }
             }
         }
     }

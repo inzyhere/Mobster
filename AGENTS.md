@@ -45,6 +45,7 @@ See `docs/MOBSTER_HASSLE_FREE_PRODUCT_RULE.md` for the binding product direction
 - Provide loading, empty, error, and success states. Fully support Light, Dark, and System themes.
 - Omit unnecessary decoration and technical explanations.
 
+- Apply the [Clear Glass V3 Mobster-wide native design system](MOBSTER_BRAND.md#clear-glass-v3--mobster-wide-native-design-system-revision-december-25-2026) across all screen and sheet states, not a superficial color or component refresh.
 - Review Android screens as one cohesive composition, not a stack of web-style sections. Follow the [Mobster brand kit](MOBSTER_BRAND.md#visual-cohesion-native-android-screens) and verify the full screen and its transitions on a phone.
 
 - Apply [intentional design](MOBSTER_BRAND.md#intentional-design-purpose-before-emphasis) to every UI change and mockup: keep only what serves the screen's purpose or essential navigation; don't make every icon extra bold or give secondary actions oversized filled backgrounds.

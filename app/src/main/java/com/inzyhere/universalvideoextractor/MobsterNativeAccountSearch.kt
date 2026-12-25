@@ -13,60 +13,84 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 @Composable
-internal fun MobsterNativeAccountSearch(owner: String, onBack: () -> Unit) {
+internal fun MobsterNativeAccountSearch(owner: String, onBack: () -> Unit,
+    embeddedQuery: String? = null, embeddedSubmitGeneration: Int = 0,
+    onEmbeddedProfileVisibility: (Boolean) -> Unit = {}) {
+    val embedded = embeddedQuery != null
     var target by remember(owner) { mutableStateOf<String?>(null) }
     var query by remember(owner) { mutableStateOf("") }
-    target?.let { id ->
-        BackHandler { target = null }
-        key(id) { MobsterNativePublicProfile(owner, id, onBack = { target = null }) }
-        return
-    }
     val scope = rememberCoroutineScope()
     var rows by remember(owner) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var busy by remember(owner) { mutableStateOf(false) }
     var searched by remember(owner) { mutableStateOf(false) }
     var error by remember(owner) { mutableStateOf("") }
-    val normalized = query.trim().removePrefix("@").lowercase()
+    var lastEmbeddedGeneration by remember(owner) { mutableIntStateOf(-1) }
+    val normalized = (embeddedQuery ?: query).trim().removePrefix("@").lowercase()
     val valid = normalized.matches(Regex("[a-z0-9_]{3,32}")) && !normalized.startsWith("m_")
+    suspend fun find(value: String) {
+        busy = true
+        error = ""
+        rows = emptyList()
+        searched = false
+        try {
+            val result = MobsterSession.authenticated("POST", "/community/accounts/search",
+                JSONObject().put("query", value), expectedId = owner)
+            if (MobsterSession.accountId.value == owner) {
+                val array = result.getJSONArray("items")
+                rows = List(array.length()) { array.getJSONObject(it) }
+                searched = true
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { error = "Could not find accounts. Try again." }
+        finally { busy = false }
+    }
+    LaunchedEffect(owner, embedded, target) {
+        if (embedded) onEmbeddedProfileVisibility(target != null)
+    }
+    LaunchedEffect(owner, embedded, embeddedSubmitGeneration) {
+        if (!embedded || embeddedSubmitGeneration <= 0 || lastEmbeddedGeneration == embeddedSubmitGeneration) return@LaunchedEffect
+        target = null
+        if (valid) {
+            find(normalized)
+        } else {
+            rows = emptyList()
+            searched = true
+            error = "Enter at least three valid username characters."
+        }
+        lastEmbeddedGeneration = embeddedSubmitGeneration
+    }
+    target?.let { id ->
+        BackHandler { target = null }
+        key(id) { MobsterNativePublicProfile(owner, id, onBack = { target = null }) }
+        return
+    }
     Column(Modifier.fillMaxSize().padding(MobsterSpacing.md),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        TextButton(onClick = onBack) { Text("Back") }
-        Text("Find people", style = MaterialTheme.typography.headlineSmall)
-        OutlinedTextField(query, { query = it.take(33); searched = false; rows = emptyList(); error = "" },
-            enabled = !busy, singleLine = true, modifier = Modifier.fillMaxWidth(),
-            label = { Text("Username") }, placeholder = { Text("@username") })
-        Text("Search by at least three username characters. Up to 30 matching accounts.",
-            style = MaterialTheme.typography.bodySmall)
-        Button(enabled = valid && !busy, onClick = {
-            busy = true
-            error = ""
-            rows = emptyList()
-            scope.launch {
-                try {
-                    val result = MobsterSession.authenticated("POST", "/community/accounts/search",
-                        JSONObject().put("query", normalized), expectedId = owner)
-                    if (MobsterSession.accountId.value == owner) {
-                        val array = result.getJSONArray("items")
-                        rows = List(array.length()) { array.getJSONObject(it) }
-                        searched = true
-                    }
-                } catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: Exception) { error = "Search unavailable. Try again." }
-                finally { busy = false }
-            }
-        }) { Text("Search") }
+        if (!embedded) {
+            MobsterV3SocialHeader("Find people", onBack)
+            TextField(query, { query = it.take(33); searched = false; rows = emptyList(); error = "" },
+                enabled = !busy, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                label = { Text("Username") }, placeholder = { Text("@username") })
+            Text("Search by at least three username characters. Up to 30 matching accounts.",
+                style = MaterialTheme.typography.bodySmall)
+            Button(enabled = valid && !busy, onClick = {
+                val value = normalized
+                scope.launch { find(value) }
+            }) { Text("Find people") }
+        } else if (!searched && !busy && error.isBlank()) {
+            Text("Search by username to find people.", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
-        if (searched && !busy && error.isBlank() && rows.isEmpty()) Text("No matching accounts.")
+        if (error.isNotBlank()) MobsterStateMessage("Could not find people", error)
+        if (searched && !busy && error.isBlank() && rows.isEmpty())
+            MobsterStateMessage("No matching accounts", "Try another username.")
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(rows, key = { it.getString("accountId") }) { row ->
-                OutlinedButton(onClick = { target = row.getString("accountId") },
-                    modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.fillMaxWidth()) {
-                        Text(row.optString("displayName"), style = MaterialTheme.typography.titleSmall)
-                        Text("@" + row.optString("username"))
-                    }
-                }
+                MobsterV3AccountRow(owner, row.optString("displayName"),
+                    row.optString("username").takeIf { it.isNotBlank() }?.let { "@$it" }.orEmpty(),
+                    avatarAsset = row.optString("avatarAssetId").takeIf { it.isNotBlank() && it != "null" },
+                    onClick = { target = row.getString("accountId") })
             }
         }
     }
