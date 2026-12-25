@@ -10,12 +10,20 @@ import androidx.compose.foundation.clickable
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import android.graphics.drawable.BitmapDrawable
+import coil.request.ImageRequest
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.SkipNext
+import androidx.compose.material.icons.outlined.SkipPrevious
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -211,6 +219,25 @@ internal fun MobsterPlaybackMiniPlayer(
         val local = binder ?: return
         val liveSession by local.audioState.collectAsState()
         val session = liveSession ?: return
+        val localMetadata by produceState<LocalMusicMetadata?>(null, session.localUri) {
+            value = null
+            val uri = session.localUri ?: return@produceState
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                readLocalMusicMetadata(context, uri)
+            }
+        }
+        val miniArtwork = remember(localMetadata?.artwork, session.track.thumbnail) {
+            localMetadata?.artwork ?: session.track.thumbnail.takeIf { it.isNotBlank() }?.let {
+                ImageRequest.Builder(context).data(it).allowHardware(false).crossfade(true).build()
+            }
+        }
+        var sampled by remember(session.timeline.current.id, localMetadata?.artwork) {
+            mutableStateOf(localMetadata?.artwork?.let(::musicCoverTone))
+        }
+        val colors = MaterialTheme.colorScheme
+        val tone = sampled ?: colors.surfaceVariant
+        val miniBackground = lerp(colors.surfaceVariant, tone,
+            if (colors.background.luminance() > .5f) .12f else .35f)
         val motion = rememberMobsterPlayerMotion(local)
         val expanded = motion.progress >= .99f
         DisposableEffect(expanded) {
@@ -226,10 +253,8 @@ internal fun MobsterPlaybackMiniPlayer(
             val height = compactHeight + (fullHeight - compactHeight) * p
             Surface(Modifier.fillMaxWidth().padding(horizontal = 8.dp * (1f - p))
                 .height(height).graphicsLayer { translationY = motion.downwardOverdrag }.clipToBounds(),
-                shape = RoundedCornerShape(12.dp * (1f - p)),
-                color = MaterialTheme.colorScheme.background,
-                border = androidx.compose.foundation.BorderStroke(1.dp,
-                    MaterialTheme.colorScheme.outline.copy(alpha = .2f * (1f - p)))) {
+                shape = RoundedCornerShape(32.dp * (1f - p)),
+                color = lerp(miniBackground, colors.background, p)) {
                 Box(Modifier.fillMaxSize().clipToBounds()) {
                     if (p > .01f || (motion.dragging && motion.dragStartedExpanded)) {
                         Box(Modifier.align(Alignment.TopCenter).fillMaxWidth()
@@ -243,31 +268,53 @@ internal fun MobsterPlaybackMiniPlayer(
                     if (p < .52f || (motion.dragging && !motion.dragStartedExpanded)) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                         .graphicsLayer { alpha = (1f - p / .52f).coerceIn(0f, 1f) }
                         .mobsterPlayerDrag(motion, travel, onDismiss = { close() })) {
-            Column {
-                Row(Modifier.fillMaxWidth().clickable { motion.settle(true) }.padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
-                        if (artwork.isNotBlank()) AsyncImage(artwork, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            Column(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
+                Row(Modifier.fillMaxWidth().height(56.dp).clickable { motion.settle(true) }.padding(horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Box(Modifier.size(44.dp).clip(CircleShape), contentAlignment = Alignment.Center) {
+                        if (miniArtwork != null) AsyncImage(miniArtwork, null, Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop, onSuccess = {
+                                (it.result.drawable as? BitmapDrawable)?.bitmap?.let(::musicCoverTone)?.let { color -> sampled = color }
+                            })
                         else Icon(Icons.Outlined.MusicNote, null)
                     }
-                    Column(Modifier.weight(1f)) {
-                        Text(title.ifBlank { "Now playing" }, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.titleSmall)
-                        val artist = binder?.audioState?.value?.track?.let { it.artist.ifBlank { it.uploader } }
-                            ?.takeIf { it.isNotBlank() }
-                            ?: binder?.player?.currentMediaItem?.mediaMetadata?.artist?.toString().orEmpty()
+                    val canNext = session.queue.isNotEmpty() || (session.repeatMode == 2 && session.history.isNotEmpty())
+                    Column(Modifier.weight(1f).pointerInput(session.timeline.current.id) {
+                        var delta = 0f
+                        detectHorizontalDragGestures(
+                            onDragStart = { delta = 0f },
+                            onHorizontalDrag = { change, amount -> change.consume(); delta += amount },
+                            onDragEnd = {
+                                if (delta < -42.dp.toPx() && canNext) local.nextAudio()
+                                else if (delta > 42.dp.toPx()) local.previousAudio()
+                            }
+                        )
+                    }) {
+                        Text(localMetadata?.title?.takeIf { it.isNotBlank() } ?: session.track.title.ifBlank { "Now playing" },
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+                        val artist = localMetadata?.artist?.takeIf { it.isNotBlank() }
+                            ?: session.track.artist.ifBlank { session.track.uploader }
                         if (artist.isNotBlank()) Text(artist, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                     }
-                    IconButton(onClick = { toggle() }, enabled = binder?.audioState?.value?.loading != true) {
-                        Icon(if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, if (isPlaying) "Pause" else "Play")
+                    FilledTonalIconButton(onClick = { local.previousAudio() }, modifier = Modifier.size(40.dp),
+                        enabled = session.history.isNotEmpty() || local.currentPlaybackKey == session.playbackKey) {
+                        Icon(Icons.Outlined.SkipPrevious, "Previous track", Modifier.size(20.dp))
                     }
-                    IconButton(onClick = { local.nextAudio() },
-                        enabled = session.queue.isNotEmpty() || (session.repeatMode == 2 && session.history.isNotEmpty())) {
-                        Icon(Icons.Outlined.SkipNext, "Next track")
+                    FilledIconButton(onClick = { toggle() }, enabled = !session.loading,
+                        modifier = Modifier.size(46.dp),
+                        colors = IconButtonDefaults.filledIconButtonColors(containerColor = colors.onBackground, contentColor = colors.background)) {
+                        if (session.loading) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp,
+                            color = LocalContentColor.current)
+                        else Icon(if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                            if (isPlaying) "Pause" else "Play", Modifier.size(24.dp))
+                    }
+                    FilledTonalIconButton(onClick = { local.nextAudio() }, modifier = Modifier.size(40.dp), enabled = canNext) {
+                        Icon(Icons.Outlined.SkipNext, "Next track", Modifier.size(20.dp))
                     }
                 }
-                LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(2.dp))
+                LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth()
+                    .padding(horizontal = 20.dp).height(2.dp))
             }
 
                     }

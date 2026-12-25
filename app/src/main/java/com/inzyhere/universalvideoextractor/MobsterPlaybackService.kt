@@ -244,6 +244,30 @@ class MobsterPlaybackService : MediaSessionService() {
         val repeatMode get() = timeline.repeatMode
     }
     private val audioUiSession = MutableStateFlow<AudioUiSession?>(null)
+    // Timer follows music playback, not a composable or individual track.
+    private val musicSleepDeadline = MutableStateFlow<Long?>(null)
+    private var musicSleepJob: Job? = null
+
+    private fun cancelMusicSleepTimer() {
+        musicSleepJob?.cancel()
+        musicSleepJob = null
+        musicSleepDeadline.value = null
+    }
+
+    private fun setMusicSleepTimer(minutes: Int) {
+        cancelMusicSleepTimer()
+        if (minutes !in 1..120 || audioUiSession.value == null) return
+        val deadline = SystemClock.elapsedRealtime() + minutes * 60_000L
+        musicSleepDeadline.value = deadline
+        musicSleepJob = restoreScope.launch {
+            kotlinx.coroutines.delay((deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+            if (musicSleepDeadline.value == deadline && audioUiSession.value != null) {
+                musicSleepDeadline.value = null
+                localBinder.pauseAudio()
+            }
+        }
+    }
+
     private var audioLoadJob: Job? = null
     private var audioGeneration = 0L
     private var refreshableAudioGeneration = -1L
@@ -414,6 +438,7 @@ class MobsterPlaybackService : MediaSessionService() {
     }
 
     private fun cancelAudioQueue(preserveCheckpoint: Boolean = false) {
+        cancelMusicSleepTimer()
         audioStartupStarted = 0L
         audioStartupKey = null
         clearAudioWarmup()
@@ -619,6 +644,9 @@ class MobsterPlaybackService : MediaSessionService() {
         val isAudioOnlyPlayback: Boolean
             get() = activeAudioOnly
         internal val audioState: StateFlow<AudioUiSession?> get() = audioUiSession
+        internal val sleepTimerDeadline: StateFlow<Long?> get() = musicSleepDeadline
+        internal fun setSleepTimer(minutes: Int) = setMusicSleepTimer(minutes)
+        internal fun clearSleepTimer() = cancelMusicSleepTimer()
         internal fun startAudio(track: PlayerQueueItem, queue: List<PlayerQueueItem>, local: android.net.Uri?, attach: Boolean) {
             if (MobsterPlaybackRouter.youtubeVideoId(track.url) != null) return
             val key = if (local != null) "local-media:" + local.toString().hashCode() else track.url
@@ -687,7 +715,8 @@ class MobsterPlaybackService : MediaSessionService() {
         }
         internal fun selectAudioOccurrence(id: String) {
             val session = audioUiSession.value ?: return
-            switchAudio(session, session.timeline.select(id), forcePlay = true)
+            val upcoming = session.timeline.select(id)
+            switchAudio(session, if (upcoming != session.timeline) upcoming else session.timeline.selectPast(id), forcePlay = true)
         }
         internal fun moveAudioOccurrence(id: String, target: Int) = updateAudioTimeline { it.move(id, target) }
         internal fun removeAudioOccurrence(id: String): MusicTimeline.Removed<PlayerQueueItem>? {

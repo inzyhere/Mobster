@@ -136,6 +136,16 @@ internal fun MobsterAudioContent(service: MobsterPlaybackService.LocalBinder, in
     }
     val current = session
     val track = current?.track ?: initial
+    val sleepDeadline by service.sleepTimerDeadline.collectAsState()
+    var sleepRemaining by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(sleepDeadline) {
+        val deadline = sleepDeadline
+        if (deadline == null) { sleepRemaining = 0L; return@LaunchedEffect }
+        do {
+            sleepRemaining = (deadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+            if (sleepRemaining > 0L) delay(1000L)
+        } while (sleepRemaining > 0L)
+    }
     val downloadAccount by produceState<String?>(null, owner, track.url, current?.localUri, current?.loading) {
         value = null
         val account = owner ?: return@produceState
@@ -203,7 +213,7 @@ internal fun MobsterAudioContent(service: MobsterPlaybackService.LocalBinder, in
         onPrevious = { service.previousAudio() }, onNext = { service.nextAudio() },
         shuffleEnabled = current?.shuffle ?: false, repeatMode = current?.repeatMode ?: 0,
         onShuffleToggle = { service.toggleAudioShuffle() }, onRepeatCycle = { service.cycleAudioRepeat() },
-        queueItems = current?.timeline?.upcoming.orEmpty(), queueCurrentId = current?.timeline?.current?.id.orEmpty(),
+        queuePast = current?.timeline?.past.orEmpty(), queueItems = current?.timeline?.upcoming.orEmpty(), queueCurrentId = current?.timeline?.current?.id.orEmpty(),
         queueSessionId = current?.timeline?.sessionId.orEmpty(),
         onQueueItemClick = service::selectAudioOccurrence, onQueueMove = service::moveAudioOccurrence,
         onQueueRemove = service::removeAudioOccurrence, onQueueUndo = service::undoAudioRemoval,
@@ -211,6 +221,18 @@ internal fun MobsterAudioContent(service: MobsterPlaybackService.LocalBinder, in
         volume = volume, onVolumeChange = { volume = it; player.volume = it },
         album = localMetadata?.album?.takeIf { it.isNotBlank() } ?: track.album,
         playbackReady = ready, playbackError = error,
+        sleepRemainingMs = sleepRemaining, onSetSleepTimer = service::setSleepTimer, onClearSleepTimer = service::clearSleepTimer,
+        onOpenCreator = if (current != null && current.feedOwner == owner &&
+            MobsterMusicFeedApi.contentId(track.url) != null && track.channelId.isNotBlank()) ({
+                onMinimize()
+                MobsterMusicNavigation.openCreator(context, owner, track.channelId, track.artist.ifBlank { track.uploader })
+            }) else null,
+        onShare = if (current != null && current.feedOwner == owner && track.url.startsWith("https://") &&
+            MobsterSavedMusic.canStore(track.url) &&
+            MobsterPlaybackRouter.route(track.url) is MobsterPlaybackRouter.Route.ResolveProvider) ({
+            val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, track.url)
+            runCatching { context.startActivity(Intent.createChooser(send, "Share track source")) }
+        }) else null,
         onRetry = { service.retryAudio() },
         liked = feedback.liked, disliked = feedback.disliked, saved = feedback.saved,
         onLike = if (current != null && MobsterSavedMusic.canStore(libraryTrack.url)) ({ feedbackAction("like") }) else null,

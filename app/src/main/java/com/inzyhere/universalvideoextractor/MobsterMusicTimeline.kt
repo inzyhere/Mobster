@@ -21,6 +21,13 @@ internal data class MusicTimeline<T>(
             upcoming = upcoming.drop(index + 1))
     }
 
+    fun selectPast(id: String): MusicTimeline<T> {
+        val index = past.indexOfFirst { it.id == id }
+        if (index < 0) return this
+        return copy(current = past[index], past = past.take(index),
+            upcoming = past.drop(index + 1) + current + upcoming)
+    }
+
     fun next(): MusicTimeline<T> {
         if (upcoming.isNotEmpty()) return select(upcoming.first().id)
         if (repeatMode != 2 || past.isEmpty()) return this

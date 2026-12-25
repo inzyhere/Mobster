@@ -52,6 +52,16 @@ class MobsterMusicTimelineTest {
         assertEquals(0, cycle.cycleRepeat().repeatMode)
     }
 
+    @Test fun selectingPastOccurrenceRestoresTheOriginalTimelineSuffix() {
+        val first = MusicTimeline.start("A", listOf("B", "C", "A"))
+        val third = first.next().next()
+        val recalled = third.selectPast(first.current.id)
+        assertEquals(first.current, recalled.current)
+        assertEquals(listOf("B", "C", "A"), recalled.upcoming.map { it.track })
+        assertTrue(recalled.past.isEmpty())
+        assertEquals(first.sessionId, recalled.sessionId)
+    }
+
     @Test fun invalidOrStaleActionsAreNoOpsAndBoundedQueueRemainsIntact() {
         val first = MusicTimeline.start("A", (0..120).map { it.toString() })
         assertEquals(100, first.upcoming.size)

@@ -154,3 +154,25 @@ internal fun parseMusicSourceQueue(raw: String): List<PlayerQueueItem> = runCatc
             channelId = row.optString("channelId").take(180), channelUrl = row.optString("channelUrl").take(2048))
     }
 }.getOrDefault(emptyList())
+
+/** One-shot in-app creator navigation, scoped to the originating music account. */
+internal object MobsterMusicNavigation {
+    data class Creator(val owner: String?, val id: String, val title: String)
+    private val pendingCreator = MutableStateFlow<Creator?>(null)
+    val creator = pendingCreator.asStateFlow()
+
+    fun openCreator(context: Context, owner: String?, id: String, title: String) {
+        if (owner != MobsterSession.accountId.value ||
+            runCatching { java.util.UUID.fromString(id).toString() == id }.getOrDefault(false).not()) return
+        pendingCreator.value = Creator(owner, id, title.take(200))
+        context.startActivity(Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra(MainActivity.EXTRA_OPEN_TAB, 12))
+    }
+
+    fun take(request: Creator, owner: String?): Creator? {
+        if (pendingCreator.value !== request) return null
+        pendingCreator.value = null
+        return request.takeIf { it.owner == owner && owner == MobsterSession.accountId.value }
+    }
+}

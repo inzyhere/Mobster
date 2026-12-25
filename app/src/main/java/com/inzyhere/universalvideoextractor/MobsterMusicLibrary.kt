@@ -104,6 +104,14 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
     var creatorError by remember(owner) { mutableStateOf(false) }
     var creatorRefresh by remember(owner) { mutableIntStateOf(0) }
     var creatorTitle by remember(owner) { mutableStateOf("") }
+    val creatorNavigation by MobsterMusicNavigation.creator.collectAsState()
+    LaunchedEffect(owner, creatorNavigation) {
+        val incoming = creatorNavigation ?: return@LaunchedEffect
+        val selected = MobsterMusicNavigation.take(incoming, owner) ?: return@LaunchedEffect
+        creatorTitle = selected.title
+        collection = "creator:" + selected.id
+    }
+
     LaunchedEffect(owner, collection, submittedCreatorQuery, creatorRefresh) {
         if (collection != "creators") return@LaunchedEffect
         creatorBusy = true; creatorError = false; creatorCursor = null; creatorRows = emptyList()
