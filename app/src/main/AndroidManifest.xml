@@ -72,6 +72,17 @@
         android:usesCleartextTraffic="false">
         <meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false" />
         <meta-data android:name="asset_statements" android:resource="@string/mobster_asset_statements" />
+        <!-- VidzapApplication supplies Configuration.Provider; preserve other App Startup initializers. -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data
+                android:name="androidx.work.WorkManagerInitializer"
+                android:value="androidx.startup"
+                tools:node="remove" />
+        </provider>
         <service
             android:name=".MobsterMessagingService"
             android:exported="false">
