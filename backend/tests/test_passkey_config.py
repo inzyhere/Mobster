@@ -62,6 +62,35 @@ class PasskeyConfigTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             configured_passkey_service(self.env)
 
+
+    def test_canonical_and_legacy_android_certificates_are_separately_associated(self):
+        new_cert = ":".join(("56",) * 32)
+        self.env["MOBSTER_ANDROID_ONLINE_CERT_SHA256"] = new_cert
+        payload = {entry["target"]["package_name"]: entry["target"]["sha256_cert_fingerprints"]
+                   for entry in assetlinks_payload(self.env)}
+        self.assertEqual(payload, {
+            "com.inzyhere.universalvideoextractor": [self.fingerprint],
+            "online.mobster": [new_cert],
+        })
+        self.assertEqual(set(configured_passkey_service(self.env).expected_origins),
+                         {android_origin(self.fingerprint), android_origin(new_cert)})
+
+    def test_new_package_alone_is_valid_and_does_not_authorize_legacy_package(self):
+        self.env.pop("MOBSTER_ANDROID_CERT_SHA256")
+        self.env["MOBSTER_ANDROID_ONLINE_CERT_SHA256"] = self.fingerprint
+        payload = assetlinks_payload(self.env)
+        self.assertEqual(len(payload), 1)
+        self.assertEqual(payload[0]["target"]["package_name"], "online.mobster")
+        self.assertEqual(configured_passkey_service(self.env).expected_origins,
+                         (android_origin(self.fingerprint),))
+
+    def test_invalid_new_package_fingerprint_fails_closed(self):
+        self.env["MOBSTER_ANDROID_ONLINE_CERT_SHA256"] = "invalid"
+        with self.assertRaises(ValueError):
+            configured_passkey_service(self.env)
+        with self.assertRaises(ValueError):
+            assetlinks_payload(self.env)
+
     def test_passkey_association_requires_both_official_relations_for_each_package(self):
         self.env["MOBSTER_ANDROID_ONLINE_CERT_SHA256"] = ":".join(("56",) * 32)
         statements = assetlinks_payload(self.env)
@@ -71,15 +100,3 @@ class PasskeyConfigTests(unittest.TestCase):
                 "delegate_permission/common.handle_all_urls",
                 "delegate_permission/common.get_login_creds",
             })
-
-    def test_package_specific_certificates_are_not_exchanged(self):
-        new_cert = ":".join(("56",) * 32)
-        self.env["MOBSTER_ANDROID_ONLINE_CERT_SHA256"] = new_cert
-        by_package = {entry["target"]["package_name"]: entry["target"]["sha256_cert_fingerprints"]
-                      for entry in assetlinks_payload(self.env)}
-        self.assertEqual(by_package, {
-            "com.inzyhere.universalvideoextractor": [self.fingerprint],
-            "online.mobster": [new_cert],
-        })
-        self.assertEqual(set(configured_passkey_service(self.env).expected_origins),
-                         {android_origin(self.fingerprint), android_origin(new_cert)})

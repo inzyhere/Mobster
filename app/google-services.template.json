@@ -8,9 +8,9 @@
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:481768527782:android:de4e5a39da71482d4de167",
+        "mobilesdk_app_id": "__MOBSTER_FIREBASE_ANDROID_APP_ID__",
         "android_client_info": {
-          "package_name": "com.inzyhere.universalvideoextractor"
+          "package_name": "online.mobster"
         }
       },
       "oauth_client": [
