@@ -2924,6 +2924,37 @@ class DurableTests(unittest.TestCase):
         self.assertEqual(publisher_failure(ValueError('unsupported HTTP encoding')),'encoding')
         self.assertEqual(publisher_failure(ValueError('private https://example.org/?token=1')),'invalid')
 
+    def test_tied_watch_leads_reach_the_eight_new_origin_budget(self):
+        from backend.mobster.video_discovery_providers import _web_shortlist
+        from backend.mobster.video_demand import discovery_candidates
+        query = 'ocean currents'
+        pages = [{'url':f'https://p{i}.example.org/programs/1', 'title':query} for i in range(8)]
+        videos = [{'url':f'https://v{i}.example.org/watch/1', 'title':query} for i in range(4)]
+        hits = _web_shortlist(pages + videos, query)
+        self.assertEqual(hits[-1]['url'], videos[-1]['url'])
+        self.assertEqual(discovery_candidates(query, hits), rank(query, hits))
+        self.service.public_index = True
+        self.service.sources = (Provider('web', lambda _:hits, 10, web_hints=True),)
+        with self.connect() as db:
+            ticket = self.service.consider(db, query, [])[1]
+        self.assertEqual(self.service.discover(*ticket), 'partial')
+        with self.connect() as db:
+            jobs = {r[0] for r in db.execute('SELECT watch_url FROM mobster_video_watch_job')}
+            self.assertEqual(jobs, {r['url'] for r in videos + pages[:4]})
+            self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_search_document')
+                             .fetchone(), (0,))
+        self.assertEqual(hits[-1]['url'], videos[-1]['url'])
+
+    def test_opaque_stronger_title_still_wins_over_watch_paths(self):
+        from backend.mobster.video_discovery_providers import _hints
+        from backend.mobster.video_demand import discovery_candidates
+        items = [{'url':ORIGIN+'/programs/topic', 'title':'Ocean currents'},
+                 {'url':'https://films.example.org/watch/1', 'title':'Ocean currents explained'}]
+        hits = list(_hints(items, 'url', public_web_pages=True))
+        result = discovery_candidates('ocean currents', hits, expand=True)
+        self.assertEqual([r['url'] for r in result], [r['url'] for r in items])
+        self.assertGreater(result[0]['relevance_tier'], result[1]['relevance_tier'])
+
     def test_mixed_web_batch_preserves_ranking_across_transports(self):
         metadata='https://www.youtube.com/watch?v=zzzzzzzzzzz'
         weak=[row('Marine biology',f'https://news{i}.example.org/watch/8',provider='web')

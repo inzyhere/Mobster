@@ -54,6 +54,12 @@ def discovery_candidates(query, rows, *, expand=False):
     if support:
         rows = [{k:v for k,v in r.items() if k != '_hint_coverage'} for r in rows]
     video_hints = [hit for hit in rows if not hit.get('_landing_page_hint')]
+    if expand:
+        # The public frontier can register only eight new HTML origins
+        # from a batch. On a title tie, try direct or structured video
+        # leads before opaque pages. The stable ranker still owns intent
+        # tiers and publisher diversity. Leave the provider rows intact.
+        video_hints.sort(key=lambda hit: hit.get('_web_page_hint') is True)
     ranked = rank(query, video_hints)
     if not expand:
         return ranked
