@@ -568,10 +568,11 @@ private fun DiscoverySearchScreen(
             return
         }
         if (!attach) FeedEngagement.record(context, "watch_start", item.url, item.title, item.uploader, item.platform, query)
-        if (!attach) clearVideoPreview()
+        val shortSelection = !item.isLive && (selectedTab == "Shorts" ||
+            (selectedTab != "Music" && isShortSearchResult(item)))
+        if (!attach && !shortSelection) clearVideoPreview()
         else activePreviewUrl = null
-        if (!item.isLive && (selectedTab == "Shorts" ||
-                (selectedTab != "Music" && isShortSearchResult(item)))) {
+        if (shortSelection) {
             val eligible = searchRows().filter {
                 !it.isLive && isShortSearchResult(it) &&
                     (selectedProvider == "All providers" || it.platform.equals(selectedProvider, ignoreCase = true))
@@ -594,10 +595,7 @@ private fun DiscoverySearchScreen(
                 }
             }
             val startIndex = shortResults.indexOfFirst { it.url == item.url }.coerceAtLeast(0)
-            context.startActivity(Intent(context, ShortsSearchPlayerActivity::class.java).apply {
-                putExtra(ShortsSearchPlayerActivity.EXTRA_ITEMS, session.toString())
-                putExtra(ShortsSearchPlayerActivity.EXTRA_INITIAL_INDEX, startIndex)
-            })
+            launchShortsSession(context, session, startIndex)
             return
         }
         launchMobsterAudioOrActivity(context, (if (selectedTab == "Music") Intent(context, MobsterAudioPlayerActivity::class.java) else Intent(VideoRequest.ACTION)).apply {
