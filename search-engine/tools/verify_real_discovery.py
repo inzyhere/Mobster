@@ -25,13 +25,37 @@ from backend.mobster.search_gateway import SearchGateway
 from backend.mobster.video_discovery_providers import Provider, providers, crawlable_hint
 from backend.mobster.video_crawl_runner import open_web_target
 from backend.mobster.video_index import search_index
-from backend.mobster.video_discovery_urls import metadata_only_origin
+from backend.mobster.video_discovery_urls import metadata_only_origin, watch_target
+from backend.mobster.video_watch import landing_target
 from backend.mobster.video_search import rank
 from backend.mobster.video_search_evaluation import score
 import psycopg
 
 QUERIES = ("ocean currents", "python tutorials", "classical music", "cricket",
            "shah rukh khan")
+
+
+def web_yield(hints, jobs, public, cold, delayed):
+    """Exact URL overlap across one empty-index run. Emit counts only.
+
+    A queued URL can also have been found by a link on another page.
+    Overlap cannot identify which provider or page caused a discovery.
+    """
+    groups = {kind:set() for kind in ('metadata', 'direct', 'opaque', 'landing')}
+    for url in hints:
+        if metadata_only_origin(url):
+            kind = 'metadata'
+        elif watch_target(url):
+            kind = 'direct'
+        else:
+            kind = 'landing' if landing_target(url) else 'opaque'
+        groups[kind].add(url)
+    # Keep independent child links and other new jobs visible even when
+    # their URLs were absent from every input. Do not credit them to a hint.
+    groups['outside_inputs'] = (jobs | public | cold | delayed) - hints
+    return {kind:dict(urls=len(urls), queued=len(urls & jobs), public=len(urls & public),
+                      by_25s=len(urls & cold), delayed=len(urls & delayed))
+            for kind,urls in groups.items()}
 
 
 @dataclass
@@ -98,12 +122,16 @@ def main():
                         help='Compare queued jobs and public commits around a deferred read')
     parser.add_argument('--trace-publishers', action='store_true',
                         help='Report host-only claims and committed HTML observations')
+    parser.add_argument('--trace-yield', action='store_true',
+                        help='Count exact web hint, job and result URL overlap after discovery')
     parser.add_argument('--video-paths', action='store_true',
                         help='Diagnose direct video URLs within one ordinary anonymous lookup')
     parser.add_argument('--drain-metadata-seconds', type=int, default=0,
                         choices=range(121), metavar='0..120',
                         help='Observe durable metadata retry after the cold-query window')
     args = parser.parse_args()
+    if args.trace_yield and not args.web_only:
+        parser.error('--trace-yield requires --web-only')
     if args.web_input and not (args.web_only or args.combined):
         parser.error('--web-input requires --web-only or --combined')
     if args.video_paths and (not args.web_only or 'firecrawl' not in (args.web_input or ['firecrawl'])):
@@ -123,6 +151,7 @@ def main():
     os.environ["MOBSTER_WEB_STRICT_ADMISSION"] = "false"
     events = []
     lock = threading.Lock()
+    input_urls, delayed_urls = set(), set()
 
     workload_start = None
 
@@ -134,6 +163,9 @@ def main():
                 event["started_ms"] = round((start-workload_start)*1000)
             try:
                 rows = list(provider.lookup(query))
+                if args.trace_yield:
+                    with lock:
+                        input_urls.update(r['url'] for r in rows)
                 ranked = rank(query,[r for r in rows if not r.get("_landing_page_hint")])
                 event.update(hints=len(rows), relevant_hints=len(ranked),
                              discovery_only_landings=sum(bool(r.get("_landing_page_hint")) for r in rows),
@@ -323,6 +355,8 @@ def main():
                     observed={'query':query,'wait_seconds':delay,
                               'elapsed_ms':round((time.monotonic()-start)*1000),
                               'titles':[r['title'] for r in refreshed['results']]}
+                    if args.trace_yield:
+                        delayed_urls.update(r['url'] for r in refreshed['results'])
                     if args.trace_refresh:
                         # Observe the disposable index after timing the API read.
                         # Never wake a worker or count these rows as served.
@@ -370,11 +404,19 @@ def main():
                             'result_domains':sorted({i['domain'] for i in result['results']})}
                     late_checks.append(late)
                     print(json.dumps({'late_gateway_query':late},ensure_ascii=False),flush=True)
-            if args.probe_query or semantic or args.app_smoke:
+            if args.probe_query or semantic or args.app_smoke or args.trace_yield:
                 # No provider calls or backfill in this phase. Close workers
                 # before comparing retrieval modes on the same committed data.
                 service.close()
                 service = None
+                if args.trace_yield:
+                    with connect() as db:
+                        db.execute("SET TRANSACTION READ ONLY")
+                        jobs = {u for u, in db.execute("SELECT watch_url FROM mobster_video_watch_job")}
+                        public = {u for u, in db.execute("SELECT watch_url FROM mobster_public_video_search_document")}
+                    cold_urls = {r['url'] for c in checks for r in c['results']}
+                    print(json.dumps({'web_url_overlap':web_yield(
+                        input_urls, jobs, public, cold_urls, delayed_urls)}), flush=True)
                 with connect() as db:
                     committed = db.execute("""SELECT domain,title FROM mobster_public_video_search_document
                          ORDER BY domain,title LIMIT 40""").fetchall()

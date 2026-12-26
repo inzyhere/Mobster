@@ -30,11 +30,12 @@ refresh behavior and real response latency still require end-to-end testing.
 ## Current release check, 2026-12-26
 
 The [consolidated source](https://github.com/inzyhere/Mobster/pull/192)
-includes the search repair. Production still runs the 089 gateway.
-See the [current evidence](../docs/MOBSTER_GLOBAL_SEARCH_ROADMAP.md#december-26-independent-discovery).
-The combined checkout expects 097, including two migrations outside
-search. Independent discovery, relevance, provider settings, privacy
-disclosure, device verification and the coordinated release remain open.
+includes the search repair. The later API deployment at 163206c8
+includes [PR 193](https://github.com/inzyhere/Mobster/pull/193) and uses
+the public view. Production and rehearsal matched schema 099.
+See the [current evidence](../docs/MOBSTER_GLOBAL_SEARCH_ROADMAP.md#later-production-and-integration-check-on-december-26).
+Independent discovery, relevance, effective web input settings,
+privacy disclosure and device verification remain open.
 
 Use `[web only] [both samples]` on the existing isolated recipe for
 the four holdout and seven breadth submissions in sequential jobs.
@@ -46,8 +47,12 @@ regression job cannot establish that cold queries have useful results.
 failed both cold checks at 0299fcfe. Only one of four and one of seven
 submissions returned a video within 25 seconds. All eight delayed
 reads returned results. The Hindi actor interview remained unanswered.
-The later same-page action and candidate-ordering fixes passed local
-tests. Measure their live yield together before making a release decision.
+The later same-page action and candidate-ordering fixes ran together
+in [run 45](https://github.com/inzyhere/Mobster/actions/runs/51882209481).
+One of four and three of seven searches returned results within 25 s.
+The interview matched in 7.043 s, but the initial ABBA result was a
+cover. Both deadlines still failed. The optional `--trace-yield`
+diagnostic counts distinct URLs at each step after workers stop.
 
 ## Earlier release check, 2026-12-21
 

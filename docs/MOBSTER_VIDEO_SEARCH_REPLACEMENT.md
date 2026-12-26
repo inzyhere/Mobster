@@ -12,13 +12,13 @@ filtering. The earlier single-word design below is historical.
 The public metadata view and the separately reviewed general view
 have different admission rules. Neither grants playback or reuse.
 The canonical offline tools can already collect and schedule candidates.
-The deployed gateway still selects the general view at schema 089.
-Rehearsal has the search changes through 095. The combined source
-also requires 096 and 097 for unrelated features. Check the exact
-release tree before planning any coordinated upgrade. See the
-[latest verification](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#december-26-independent-discovery).
-The independent 25-second checks failed on both samples in run 44.
-Two subsequent parser and queue changes have local verification only.
+The API at 163206c8 includes [PR 193](https://github.com/inzyhere/Mobster/pull/193)
+and selects the public view. Production and rehearsal both matched
+schema 099. Production had 214 public records across seven domains.
+The independent 25-second checks still failed on both samples in run
+45. The paired web inputs used there were not listed in the API
+service configuration. See the [combined verification](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#combined-source-verification-on-december-26)
+and [current inventory](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#later-production-and-integration-check-on-december-26).
 
 ## December 21 measurements
 

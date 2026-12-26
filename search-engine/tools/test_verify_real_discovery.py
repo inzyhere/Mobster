@@ -1,7 +1,30 @@
-"""Exercise only the real-discovery measurement clock. No network or DB."""
+"""Exercise discovery timing and URL accounting without network or DB."""
 import unittest
 
-from verify_real_discovery import measure_cold
+from verify_real_discovery import measure_cold, web_yield
+
+
+class UrlOverlapTests(unittest.TestCase):
+    def test_distinguishes_input_jobs_public_and_served_without_exposing_urls(self):
+        host = 'https://media.example.org'
+        direct, missing = host+'/watch/one', host+'/video/two'
+        opaque, landing = host+'/programs/series', host+'/articles/from-a-page'
+        metadata, child = 'https://www.youtube.com/watch?v=abcdefghijk', host+'/watch/child'
+        hints = {direct, missing, opaque, landing, metadata}
+        result = web_yield(hints, {direct, opaque, landing, metadata, child},
+                           {direct, metadata, child}, {direct}, {child, metadata})
+        self.assertEqual(result['direct'], dict(urls=2, queued=1, public=1, by_25s=1, delayed=0))
+        self.assertEqual(result['metadata'], dict(urls=1, queued=1, public=1, by_25s=0, delayed=1))
+        self.assertEqual(result['outside_inputs'], result['metadata'])
+        self.assertEqual(result['landing'], dict(urls=1, queued=1, public=0, by_25s=0, delayed=0))
+        self.assertEqual(result['opaque'], result['landing'])
+        self.assertNotIn('https', repr(result))
+
+    def test_withdrawal_does_not_erase_previous_delivery(self):
+        url = 'https://media.example.org/watch/1'
+        result = web_yield(set(), {url}, set(), {url}, set())
+        self.assertEqual(result['outside_inputs'], dict(urls=1, queued=1, public=0, by_25s=1, delayed=0))
+        self.assertEqual(sum(info['urls'] for info in result.values()), 1)
 
 
 class ColdWindowTests(unittest.TestCase):
