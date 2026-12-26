@@ -53,6 +53,14 @@ def harden_socket(source):
             }''')
 
 
+def harden_demo_version(source):
+    # The demo app is configured even for library publication tasks. Preserve
+    # its numeric Android code while keeping the reviewed private Maven suffix.
+    return replace_once(source,
+        'versionCode = project.version.toString().replace(".", "").toInt()',
+        'versionCode = project.version.toString().substringBefore("-").replace(".", "").toInt()')
+
+
 def prepare(root):
     def git(*args):
         return subprocess.check_output(["git","-C",str(root),*args],text=True).strip()
@@ -72,6 +80,10 @@ def prepare(root):
     edits[path]=replace_once(path.read_text(encoding="utf-8"),", data=$data, bodySize=$bodySize",", bodySize=$bodySize")
     path=root/"build.gradle.kts"
     edits[path]=replace_once(path.read_text(encoding="utf-8"), 'version = "2.8.2"', 'version = "2.8.2-mobster-1"')
+    # The demo app is configured even when only library publication tasks run.
+    # Its numeric Android version code must exclude the private Maven suffix.
+    path=root/"app/build.gradle.kts"
+    edits[path]=harden_demo_version(path.read_text(encoding="utf-8"))
     # Validate every replacement before writing any file.
     for path,source in edits.items():
         path.write_text(source,encoding="utf-8")
