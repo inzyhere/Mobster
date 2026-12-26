@@ -1,0 +1,9 @@
+**
+!backend/
+!backend/mobster/
+!backend/mobster/**
+!deploy/
+!deploy/live-edge/
+!deploy/live-edge/Dockerfile
+**/__pycache__
+**/*.pyc

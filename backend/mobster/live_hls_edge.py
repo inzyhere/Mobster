@@ -62,15 +62,19 @@ def validate_playlist(raw):
     return raw
 
 
-def upstream(room, name, password):
+def upstream(room, name, password, *, trusted_cdn=False):
     # Room and basename have already been validated. No forwarded client headers,
     # redirects, query parameters, range requests or upstream cookies.
     room_id(room)
     if not file_name(name):
         raise ValueError("invalid media resource")
     url = "http://127.0.0.1:8888/" + room + "/" + name
+    # MediaMTX 1.22+ supports a separate CDN secret for a trusted loopback
+    # reverse proxy. The PUBLIC edge still authorizes every viewer/resource.
+    # No downstream bearer token, cookie, query or redirect is forwarded.
     basic = base64.b64encode(("preview:" + password).encode()).decode("ascii")
-    request = Request(url, headers={"Authorization": "Basic " + basic, "Accept-Encoding": "identity"})
+    authorization = "Bearer " + password if trusted_cdn else "Basic " + basic
+    request = Request(url, headers={"Authorization": authorization, "Accept-Encoding": "identity"})
     limit = _MAX_PLAYLIST if name.endswith(".m3u8") else _MAX_SEGMENT
     try:
         with _OPENER.open(request, timeout=5) as res:
