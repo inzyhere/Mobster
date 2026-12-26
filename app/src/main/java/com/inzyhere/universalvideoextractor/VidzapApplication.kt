@@ -15,6 +15,8 @@ class VidzapApplication : Application(), Configuration.Provider {
         super.onCreate()
         MediaPlaybackCache.retireLegacyCaches(this)
         MobsterSession.initialize(this)
+        // Screen-scoped upload work cannot survive process termination.
+        MobsterUploadNotice.cancel(this)
         MobsterExternalSubscriptions.start()
         MobsterAccountRecommendationSignals.start()
         MobsterCloudInteractions.start(this)

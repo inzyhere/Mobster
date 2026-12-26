@@ -50,12 +50,24 @@ def emit_post_comment(connection, recipient, actor, post):
 
 _VISIBLE_INBOX = """FROM mobster_notification n JOIN fluxhub_account a ON a.account_id = n.actor_id
                   WHERE n.recipient_id = %s AND n.dismissed_at IS NULL
-                    AND n.kind IN ('new_follower','post_like','post_comment','comment_reply','comment_like','creator_publication','creator_live')
+                    AND n.kind IN ('new_follower','post_like','post_comment','comment_reply','comment_like','creator_publication','creator_live','post_mention','comment_mention','post_share','shared_with_you')
                     AND a.account_status = 'active'
                     AND ((n.kind = 'new_follower' AND EXISTS (
                         SELECT 1 FROM account_follow f
                         WHERE f.follower_account_id = n.actor_id AND f.followed_account_id = n.recipient_id
-                    )) OR (n.kind='creator_live' AND mobster_live_notice_visible(n.room_id,n.recipient_id,n.actor_id)) OR (n.kind='creator_publication' AND mobster_publication_notice_visible(n.post_id,n.recipient_id,n.actor_id)) OR (n.kind='comment_like' AND mobster_comment_like_visible(n.comment_id,n.recipient_id,n.actor_id)) OR EXISTS (
+                    )) OR (n.kind='creator_live' AND mobster_live_notice_visible(n.room_id,n.recipient_id,n.actor_id)) OR (n.kind='creator_publication' AND mobster_publication_notice_visible(n.post_id,n.recipient_id,n.actor_id)) OR (n.kind='comment_like' AND mobster_comment_like_visible(n.comment_id,n.recipient_id,n.actor_id))
+                    OR (n.kind IN ('post_comment','comment_reply','comment_mention') AND n.comment_id IS NOT NULL
+                      AND mobster_activity_comment_visible(n.comment_id,n.recipient_id,n.actor_id,n.kind))
+                    OR (n.kind='shared_with_you' AND mobster_activity_content_visible(n.post_id,n.recipient_id,n.actor_id))
+                    OR (n.kind='post_share' AND mobster_activity_content_visible(n.post_id,n.recipient_id,n.actor_id)
+                      AND EXISTS (SELECT 1 FROM content_item ci WHERE ci.content_id=n.post_id AND ci.creator_account_id=n.recipient_id))
+                    OR (n.kind='post_mention' AND mobster_activity_content_visible(n.post_id,n.recipient_id,n.actor_id)
+                      AND EXISTS (SELECT 1 FROM content_item ci WHERE ci.content_id=n.post_id AND ci.creator_account_id=n.actor_id))
+                    OR (n.kind='post_like' AND mobster_activity_content_visible(n.post_id,n.recipient_id,n.actor_id)
+                      AND EXISTS (SELECT 1 FROM content_item ci JOIN feed_item_feedback f ON f.content_id=ci.content_id
+                          WHERE ci.content_id=n.post_id AND ci.creator_account_id=n.recipient_id
+                            AND f.account_id=n.actor_id AND f.feedback_type='like' AND f.is_active))
+                    OR EXISTS (
                         SELECT 1 FROM social_post sp
                         JOIN content_item ci ON ci.content_id = sp.post_id
                          WHERE sp.post_id = n.post_id
@@ -102,6 +114,64 @@ def unread_count(connection, account_id):
         return {"unreadCount": int(cur.fetchone()[0])}
 
 
+def _notification_rows(connection, owner, boundary, params, limit):
+    # Avatar IDs are approved creator assets, not arbitrary URLs. Media access
+    # is checked separately by the existing authenticated asset grant endpoint.
+    from .creator_assets import ASSET_GATE, AVATAR_GATE
+    with connection.cursor() as cur:
+        cur.execute("""SELECT n.notification_id, n.actor_id, a.display_name,
+                       a.username, n.kind, n.created_at, n.read_at,
+                       COALESCE(n.post_id,(SELECT c.post_id FROM mobster_post_comment c
+                           WHERE c.comment_id=n.comment_id)),
+                       n.comment_id, n.room_id,
+                       (SELECT c.content_id FROM mobster_profile_avatar av JOIN content_item c
+                        ON c.content_id=av.asset_id AND c.creator_account_id=av.account_id
+                        WHERE av.account_id=a.account_id AND """ + ASSET_GATE + " AND " + AVATAR_GATE + ") "
+                    + _VISIBLE_INBOX + boundary
+                    + " ORDER BY n.created_at DESC, n.notification_id DESC LIMIT %s", params + [limit])
+        return cur.fetchall()
+
+
+def _notification_item(r):
+    return {"id": str(r[0]), "actorId": str(r[1]),
+            "actorName": r[2] or ("Mobster member" if r[3].startswith("m_") else r[3]),
+            "actorUsername": "" if r[3].startswith("m_") else r[3],
+            "kind": r[4], "createdAt": r[5].isoformat(), "read": r[6] is not None,
+            "postId": str(r[7]) if r[7] else None,
+            "commentId": str(r[8]) if r[8] else None,
+            "roomId": str(r[9]) if r[9] else None,
+            "avatarAssetId": str(r[10]) if r[10] else None}
+
+
+def notification_detail(connection, account_id, identifier):
+    owner, identifier = _id(account_id), _id(identifier)
+    rows = _notification_rows(connection, owner, " AND n.notification_id = %s",
+                              [owner, identifier], 1)
+    # No cross-account existence signal; unread and read visible entries work.
+    if not rows:
+        return {"item": None}
+    item = _notification_item(rows[0])
+    if item["roomId"]:
+        from .native_live_grants import viewer_access_enabled
+        if not viewer_access_enabled(item["roomId"]):
+            return {"item": None}
+        with connection.cursor() as cur:
+            cur.execute("""SELECT r.content_id,c.title,r.scheduled_start,r.scheduled_end
+                FROM native_live_room r JOIN content_item c ON c.content_id=r.content_id
+                WHERE r.room_id=%s AND mobster_live_notice_visible(r.room_id,%s,%s)""",
+                (item["roomId"],owner,item["actorId"]))
+            room = cur.fetchone()
+        if not room:
+            return {"item": None}
+        item["room"] = {"roomId":item["roomId"],"feedItemId":item["roomId"],"contentId":str(room[0]),
+            "creatorId":item["actorId"],"creatorName":item["actorName"],"title":room[1],
+            "scheduledStart":room[2].isoformat(),"scheduledEnd":room[3].isoformat(),
+            "sourceType":"native_live_room","mediaType":"video","liveState":"live",
+            "statusSource":"trusted_room_state","playbackPolicy":"unavailable",
+            "viewerAccess":True,"mediaUrl":None,"thumbnailUrl":None}
+    return {"item": item}
+
+
 def inbox(connection, account_id, *, limit=20, cursor=None):
     owner = _id(account_id)
     if type(limit) is not int or not 1 <= limit <= 50:
@@ -118,18 +188,8 @@ def inbox(connection, account_id, *, limit=20, cursor=None):
             params.extend([stamp, _id(raw_id)])
         except (ValueError, AttributeError, TypeError, OverflowError):
             raise ValueError("invalid inbox cursor") from None
-    params.append(limit + 1)
-    with connection.cursor() as cur:
-        cur.execute("""SELECT n.notification_id, n.actor_id, a.display_name,
-                       a.username, n.kind, n.created_at, n.read_at, n.post_id
-                  """ + _VISIBLE_INBOX
-                    + boundary + " ORDER BY n.created_at DESC, n.notification_id DESC LIMIT %s", params)
-        rows = cur.fetchall()
-    items = [{"id": str(r[0]), "actorId": str(r[1]),
-              "actorName": r[2] or ("Mobster member" if r[3].startswith("m_") else r[3]),
-              "kind": r[4], "createdAt": r[5].isoformat(),
-              "read": r[6] is not None, "postId": str(r[7]) if r[7] else None} for r in rows[:limit]]
-    return {"items": items, "nextCursor":
+    rows = _notification_rows(connection, owner, boundary, params, limit+1)
+    return {"items": [_notification_item(r) for r in rows[:limit]], "nextCursor":
         rows[limit-1][5].isoformat() + "|" + str(rows[limit-1][0])
         if len(rows) > limit else None}
 
@@ -154,3 +214,17 @@ def change_notification(connection, account_id, payload):
                     transition, (owner, identifier))
         # Same response for absent and another owner's ID.
     return {"accepted": True}
+
+def share_public_post(connection, account_id, payload):
+    import re
+    if not isinstance(payload, dict) or set(payload)!={"postId","username"}:
+        raise ValueError("postId and username required")
+    actor, post = _id(account_id), _id(payload["postId"])
+    handle = payload["username"]
+    if not isinstance(handle,str) or not re.fullmatch(r"[a-zA-Z0-9_]{3,32}",handle):
+        raise ValueError("invalid username")
+    with connection.cursor() as cur:
+        cur.execute("SELECT mobster_share_public_post(%s,%s,%s)",(actor,post,handle.lower()))
+        if not cur.fetchone()[0]:
+            raise ValueError("sharing unavailable for this recipient or post")
+    return {"accepted":True}

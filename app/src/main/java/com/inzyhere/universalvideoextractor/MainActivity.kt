@@ -234,10 +234,11 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         requestedTab = intent.getIntExtra(EXTRA_OPEN_TAB, -1)
-            .takeIf { it in setOf(0, 2, 3, 5, 6, 7, 12) } ?: -1
-        if (MobsterNativePush.tapAllowed(intent)) requestedTab = 7
+            .takeIf { it in setOf(0, 2, 3, 5, 6, 7, 12, 14) } ?: -1
+        val nativeTap = MobsterNativePush.tapAllowed(intent)
+        if (nativeTap) requestedTab = 7
         if (requestedTab >= 0) navigationSequence++
-        incomingNotificationId = intent.getStringExtra("mobster_notification_id")
+        incomingNotificationId = (if (nativeTap) intent.getStringExtra("native_notification_id") else intent.getStringExtra("mobster_notification_id"))
             ?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{16,80}")) }
         if (incomingNotificationId != null) notificationLaunchSequence++
         val payload = SharePayloadInspector.inspect(this, intent, referrer)
@@ -254,10 +255,11 @@ class MainActivity : ComponentActivity() {
         importSharedMedia(payload)
         incomingAnalyzeUrl = null
         requestedTab = intent.getIntExtra(EXTRA_OPEN_TAB, -1)
-            .takeIf { it in setOf(0, 2, 3, 5, 6, 7, 12) } ?: -1
-        if (MobsterNativePush.tapAllowed(intent)) requestedTab = 7
+            .takeIf { it in setOf(0, 2, 3, 5, 6, 7, 12, 14) } ?: -1
+        val nativeTap = MobsterNativePush.tapAllowed(intent)
+        if (nativeTap) requestedTab = 7
         if (requestedTab >= 0) navigationSequence++
-        incomingNotificationId = intent.getStringExtra("mobster_notification_id")
+        incomingNotificationId = (if (nativeTap) intent.getStringExtra("native_notification_id") else intent.getStringExtra("mobster_notification_id"))
             ?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{16,80}")) }
         if (incomingNotificationId != null) notificationLaunchSequence++
         setContent {
@@ -397,7 +399,7 @@ private fun ExtractorScreen(
     }
     var activeTab by rememberSaveable {
         mutableIntStateOf(
-            requestedTab.takeIf { it in setOf(0, 2, 3, 5, 6, 7, 12) }?.let { if(it==6) 2 else it }
+            requestedTab.takeIf { it in setOf(0, 2, 3, 5, 6, 7, 12, 14) }?.let { if(it==6) 2 else if(it==14) 5 else it }
                 ?: if (initialNotificationId != null) 5 else 0
         )
     }
@@ -428,6 +430,8 @@ private fun ExtractorScreen(
     var selectedNotificationSequence by remember { mutableIntStateOf(0) }
     var historyReturnTab by rememberSaveable { mutableIntStateOf(if (initialNotificationId != null) 5 else 0) }
     var downloadsReturnTab by rememberSaveable { mutableIntStateOf(0) }
+    var handledUploadNoticeSequence by rememberSaveable { mutableIntStateOf(-1) }
+    var handledNativeNoticeSequence by rememberSaveable { mutableIntStateOf(-1) }
     var notificationsReturnTab by rememberSaveable { mutableIntStateOf(0) }
     var aboutReturnTab by rememberSaveable { mutableIntStateOf(5) }
     var homeReselectKey by rememberSaveable { mutableIntStateOf(0) }
@@ -445,10 +449,10 @@ private fun ExtractorScreen(
         if (clipboardUrl.isNullOrBlank()) dismissedClipboardUrl = null
     }
     LaunchedEffect(initialNotificationId, notificationLaunchSequence) {
-        if (!initialNotificationId.isNullOrBlank()) activeTab = 5
+        if (!initialNotificationId.isNullOrBlank()) activeTab = if (MobsterSession.accountId.value != null) 7 else 5
     }
     LaunchedEffect(requestedTab, navigationSequence) {
-        if (requestedTab in setOf(0, 2, 3, 5, 6, 7, 12)) activeTab = if(requestedTab==6) 2 else requestedTab
+        if (requestedTab in setOf(0, 2, 3, 5, 6, 7, 12, 14)) activeTab = if(requestedTab==6) 2 else if(requestedTab==14) 5 else requestedTab
     }
     BackHandler(enabled = true) {
         if (showCreate) {
@@ -698,7 +702,9 @@ private fun ExtractorScreen(
                 val nativeOwner = nativeFeedOwner
                 if (nativeOwner != null) {
                     androidx.compose.runtime.key(nativeOwner) {
-                        MobsterNativeNotificationScreen(nativeOwner, onBack = { activeTab = notificationsReturnTab })
+                        MobsterNativeNotificationScreen(nativeOwner, launchId=initialNotificationId,
+                            launchSequence=notificationLaunchSequence, launchHandled=handledNativeNoticeSequence,
+                            onLaunchHandled={ handledNativeNoticeSequence=it }, onBack = { activeTab = notificationsReturnTab })
                     }
                 } else {
                     MobsterNotificationsSection(
@@ -724,6 +730,8 @@ private fun ExtractorScreen(
                     notificationLaunchSequence = notificationLaunchSequence + selectedNotificationSequence,
                     notification = selectedNotification,
                     onNotificationHandled = { selectedNotification = null },
+                    openUploads = requestedTab==14 && navigationSequence!=handledUploadNoticeSequence,
+                    onUploadsOpened = { handledUploadNoticeSequence=navigationSequence },
                     navigationTailClearance = navigationTailClearance +
                         (if (musicMiniVisible && meRootSurface) MobsterMusicMiniPlayerHeight else 0.dp),
                     onRootSurfaceChanged = { meRootSurface = it }

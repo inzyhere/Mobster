@@ -169,8 +169,17 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit,
                 message = if (failure.status == 503) "Storage unavailable. Upload not published."
                     else "Could not confirm the operation. Refresh or retry."
             } catch (_: Exception) { message = "Could not confirm the operation. Refresh or retry." }
-            finally { busy = false; uploading = false; activeRecovery = null }
+            finally {
+                if(uploading && MobsterSession.accountId.value==owner)
+                    MobsterUploadNotice.publish(context,owner,null,message.ifBlank { "Check upload status in Mobster." },complete=true)
+                busy = false; uploading = false; activeRecovery = null
+            }
         }
+    }
+
+    LaunchedEffect(owner,uploading,(progress*100).toInt()) {
+        if(uploading) MobsterUploadNotice.publish(context,owner,progress,
+            if(progress>=1f) "Verifying publication…" else "Uploading "+(progress*100).toInt().coerceIn(0,99)+"%")
     }
 
     LaunchedEffect(owner) {

@@ -84,14 +84,16 @@ fun MeScreen(
     startInCommunity: Boolean = false,
     onExitCommunity: () -> Unit = {},
     navigationTailClearance: androidx.compose.ui.unit.Dp = 0.dp,
-    onRootSurfaceChanged: (Boolean) -> Unit = {}
+    onRootSurfaceChanged: (Boolean) -> Unit = {},
+    openUploads: Boolean = false,
+    onUploadsOpened: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val nativeAccount by MobsterSession.accountId.collectAsState()
     nativeAccount?.let { accountId ->
         key(accountId) {
             MobsterNativeMeScreen(accountId, onOpenHistory, onOpenDownloads, onOpenSettings,
-                navigationTailClearance, onRootSurfaceChanged)
+                navigationTailClearance, onRootSurfaceChanged, openUploads, onUploadsOpened)
         }
         return
     }

@@ -269,11 +269,45 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
         MobsterNativeCommentScreen(owner, post.id) { comments = false }
     }
     if (report) MobsterReportDialog(owner, post.id, null) { report = false }
-    fun sharePost() {
+    fun shareOutside() {
         val link = BuildConfig.MOBSTER_ACCOUNT_API_URL.trimEnd('/') + "/post/" + post.id
         val text = listOf(post.creator, post.caption, link).filter { it.isNotBlank() }.joinToString("\n")
         context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND)
             .setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Share post"))
+    }
+    var shareSheet by remember(owner,post.id) { mutableStateOf(false) }
+    var shareHandle by remember(owner,post.id) { mutableStateOf("") }
+    var shareError by remember(owner,post.id) { mutableStateOf("") }
+    var sendingShare by remember(owner,post.id) { mutableStateOf(false) }
+    fun sharePost() { if(post.public) shareSheet=true else shareOutside() }
+    if(shareSheet) ModalBottomSheet(onDismissRequest={ if(!sendingShare) shareSheet=false },
+        containerColor=MaterialTheme.colorScheme.background) {
+        Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+            Text("Share",style=MaterialTheme.typography.titleLarge)
+            Text("Send privately to someone who follows you on Mobster.",style=MaterialTheme.typography.bodyMedium)
+            OutlinedTextField(value=shareHandle,onValueChange={ shareHandle=it.take(33); shareError="" },
+                label={Text("Username")},singleLine=true,modifier=Modifier.fillMaxWidth(),enabled=!sendingShare)
+            if(shareError.isNotBlank()) Text(shareError,color=MaterialTheme.colorScheme.error)
+            Button(onClick={
+                if(MobsterSession.accountId.value!=owner) return@Button
+                sendingShare=true
+                scope.launch {
+                    try {
+                        val result=MobsterSession.authenticated("POST","/community/shares",
+                            JSONObject().put("postId",post.id).put("username",shareHandle.trim().removePrefix("@")),expectedId=owner)
+                        check(result.optBoolean("accepted"))
+                        if(MobsterSession.accountId.value==owner) {
+                            shareSheet=false; shareHandle=""
+                            Toast.makeText(context,"Shared on Mobster",Toast.LENGTH_SHORT).show()
+                        }
+                    } catch(cancelled:CancellationException) { throw cancelled }
+                    catch(_:Exception) { shareError="Could not share. Check the username and follower relationship." }
+                    finally { sendingShare=false }
+                }
+            },enabled=!sendingShare && shareHandle.trim().removePrefix("@").matches(Regex("[A-Za-z0-9_]{3,32}")),
+                modifier=Modifier.fillMaxWidth()) { Text(if(sendingShare) "Sharing…" else "Send on Mobster") }
+            TextButton(onClick={shareSheet=false;shareOutside()},enabled=!sendingShare) { Text("Share outside Mobster") }
+        }
     }
     val overflow: @Composable () -> Unit = {
         Box {

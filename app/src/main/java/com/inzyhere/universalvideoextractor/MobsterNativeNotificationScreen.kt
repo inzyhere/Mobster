@@ -2,6 +2,10 @@ package com.inzyhere.universalvideoextractor
 
 import android.net.Uri
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
@@ -15,8 +19,10 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 @Composable
-internal fun MobsterNativeNotificationScreen(owner: String, onBack: () -> Unit) {
+internal fun MobsterNativeNotificationScreen(owner: String, launchId: String? = null, launchSequence: Int = 0, launchHandled:Int=-1, onLaunchHandled:(Int)->Unit={}, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    var selectedLive by remember(owner) { mutableStateOf<MobsterNativeLiveApi.Room?>(null) }
     val revision = MobsterRealtimeRevision(owner,"notifications","relationships","content","comments")
     var items by remember(owner) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var cursor by remember(owner) { mutableStateOf<String?>(null) }
@@ -56,12 +62,32 @@ internal fun MobsterNativeNotificationScreen(owner: String, onBack: () -> Unit) 
 
     MobsterRealtimeRefresh(owner,revision,busy) { run { load() } }
 
+    LaunchedEffect(owner,launchId,launchSequence) {
+        if (launchId == null || launchHandled == launchSequence) return@LaunchedEffect
+        onLaunchHandled(launchSequence)
+        try {
+            val fresh = MobsterActivityNotice.get(owner,launchId)
+            if (fresh != null && MobsterSession.accountId.value == owner) {
+                MobsterSession.authenticated("POST","/me/notifications",
+                    JSONObject().put("id",fresh.id).put("action","read"),expectedId=owner)
+                fresh.open(context,owner) { selectedLive=it }
+                load()
+            } else error = "This activity is no longer available."
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { error = "Could not open this activity. Refresh and try again." }
+    }
+
     fun update(id: String, action: String) = run {
         MobsterSession.authenticated("POST", "/me/notifications",
             JSONObject().put("id", id).put("action", action), expectedId = owner)
         load()
     }
 
+    selectedLive?.let { room ->
+        androidx.activity.compose.BackHandler { selectedLive=null }
+        MobsterImmersiveLiveViewer(owner,room,onClose={ selectedLive=null })
+        return
+    }
     Column(Modifier.fillMaxSize().padding(horizontal = MobsterSpacing.md),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         MobsterV3SocialHeader("Notifications", onBack, trailing = {
@@ -75,43 +101,44 @@ internal fun MobsterNativeNotificationScreen(owner: String, onBack: () -> Unit) 
             items(items, key = { it.getString("id") }) { entry ->
                 val read = entry.optBoolean("read")
                 var menu by remember(entry.getString("id")) { mutableStateOf(false) }
-                val actorName = entry.optString("actorName", "Mobster member")
-                        val kind = entry.optString("kind")
-                        MobsterListRow(
-                            icon = when (kind) {
-                                "new_follower" -> Icons.Outlined.PersonAdd
-                                "creator_publication", "creator_live" -> Icons.Outlined.Notifications
-                                "post_like", "comment_like" -> Icons.Outlined.ThumbUp
-                                "post_comment", "comment_reply" -> Icons.Outlined.ChatBubbleOutline
-                                else -> Icons.Outlined.Notifications
-                            },
-                            title = when (kind) {
-                                "new_follower" -> actorName + " followed you."
-                                "creator_publication" -> actorName + " published something new."
-                                "creator_live" -> actorName + " is live."
-                                "post_like" -> actorName + " liked your post."
-                                "comment_like" -> actorName + " liked your comment."
-                                "post_comment" -> actorName + " commented on your post."
-                                "comment_reply" -> actorName + " replied to your comment."
-                                else -> "New account activity."
-                            },
-                            subtitle = relativePostTime(entry.optString("createdAt"))
-                                .ifBlank { entry.optString("createdAt").take(10) },
-                            highlighted = !read,
-                            trailing = {
-                                Box {
-                                    IconButton(enabled = !busy, onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "Notification options") }
-                                    DropdownMenu(menu, onDismissRequest = { menu = false }) {
-                                        DropdownMenuItem(text = { Text(if (read) "Mark unread" else "Mark read") }, onClick = {
+                val notice = MobsterActivityNotice.parse(entry) ?: return@items
+                Row(Modifier.fillMaxWidth().padding(vertical=8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(Modifier.clickable { openMobsterPublicProfile(context,owner,notice.actorId) }) {
+                        MobsterProfileAvatar(owner,notice.avatarId,size=48.dp)
+                    }
+                    Column(Modifier.weight(1f).clickable(enabled=!busy) {
+                        run {
+                            val fresh = MobsterActivityNotice.get(owner,notice.id)
+                            if (fresh != null && MobsterSession.accountId.value == owner) {
+                                MobsterSession.authenticated("POST","/me/notifications",
+                                    JSONObject().put("id",fresh.id).put("action","read"),expectedId=owner)
+                                fresh.open(context,owner) { selectedLive=it }
+                            } else error = "This activity is no longer available."
+                            load()
+                        }
+                    }) {
+                        Text(notice.title,style=MaterialTheme.typography.bodyLarge,
+                            fontWeight=if(read) FontWeight.Normal else FontWeight.SemiBold)
+                        Text(listOf(notice.handle,relativePostTime(entry.optString("createdAt")))
+                            .filter { it.isNotBlank() }.joinToString(" · "),
+                            style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if(!read) Surface(shape=androidx.compose.foundation.shape.CircleShape,
+                        color=MaterialTheme.colorScheme.primary,modifier=Modifier.size(8.dp)) {}
+                    Box {
+                        IconButton(enabled = !busy, onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "Notification options") }
+                        DropdownMenu(menu, onDismissRequest = { menu = false }) {
+                                    DropdownMenuItem(text = { Text(if (read) "Mark unread" else "Mark read") }, onClick = {
                                             menu = false; update(entry.getString("id"), if (read) "unread" else "read")
                                         })
                                         DropdownMenuItem(text = { Text("Dismiss") }, onClick = {
                                             menu = false; update(entry.getString("id"), "dismiss")
                                         })
-                                    }
-                                }
-                            }
-                        )
+                        }
+                    }
+                }
             }
             if (cursor != null) item {
                 TextButton(enabled = !busy, onClick = {
