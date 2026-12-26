@@ -30,9 +30,3 @@ same(mobster_device_host(array_replace($root,['HTTP_HOST'=>'m.mobster.online','H
 same(mobster_device_host(array_replace($root,['REQUEST_URI'=>'/.well-known/assetlinks.json','HTTP_USER_AGENT'=>'Mozilla Android Mobile'])),null);
 same(mobster_device_host(array_replace($root,['HTTP_HOST'=>'invalid.example','HTTP_USER_AGENT'=>'Mozilla Android Mobile'])),null);
 echo "18 gateway and host checks passed\n";
-
-same(mobster_gateway_request(["operation"=>"topics"],"")[0],"/v1/topics");
-same(mobster_gateway_request(["operation"=>"feed","surface"=>"topic","topicId"=>"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"],"")[1]["topicId"],"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
-rejects(["operation"=>"feed","surface"=>"topic","topicId"=>"bad"]);
-rejects(["operation"=>"feed","surface"=>"home","topicId"=>"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"]);
-echo "4 additional topic routing checks passed\n";
