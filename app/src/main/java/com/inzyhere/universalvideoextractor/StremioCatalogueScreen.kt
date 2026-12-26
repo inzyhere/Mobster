@@ -39,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -81,10 +82,10 @@ internal fun StremioCatalogueScreen(
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
     val scope = rememberCoroutineScope()
-    var contentType by remember {
+    var contentType by rememberSaveable {
         mutableStateOf(initialType.takeIf { it in setOf("movie", "series", "anime") } ?: "movie")
     }
-    var searchQuery by remember { mutableStateOf(initialQuery.trim().take(160)) }
+    var searchQuery by rememberSaveable { mutableStateOf(initialQuery.trim().take(160)) }
     var catalogues by remember { mutableStateOf(emptyList<StremioAddonManifest.Catalog>()) }
     var selectedCatalog by remember { mutableStateOf<StremioAddonManifest.Catalog?>(null) }
     var catalogItems by remember { mutableStateOf(emptyList<StremioCatalogApi.CatalogItem>()) }

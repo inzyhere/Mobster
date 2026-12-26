@@ -185,6 +185,9 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
                            socialLayout: Boolean = false,
                            onHide: (Boolean) -> Unit) {
     val context = LocalContext.current
+    val authorAction: (() -> Unit)? = onAuthor ?: if (post.public && mobsterProfileId(post.creatorId) != null) {
+        { openMobsterPublicProfile(context, owner, post.creatorId) }
+    } else null
     val scope = rememberCoroutineScope()
     var comments by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
@@ -335,7 +338,7 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
     val identity: @Composable (Modifier, Boolean) -> Unit = { modifier, mediaTitle ->
         Row(modifier, verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.size(36.dp).clickable(enabled = onAuthor != null) { onAuthor?.invoke() }) {
+            Box(Modifier.size(36.dp).clickable(enabled = authorAction != null) { authorAction?.invoke() }) {
                 MobsterProfileAvatar(owner, post.row.valueOrEmpty("avatarAssetId").ifBlank { null })
             }
             Column(Modifier.weight(1f)) {
@@ -346,7 +349,7 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
                 }
                 val time = relativePostTime(post.row.optString("createdAt", post.row.optString("publishedAt")))
                 Text(listOf(post.creator, time).filter { it.isNotBlank() }.joinToString(" · "),
-                    modifier = Modifier.clickable(enabled = onAuthor != null) { onAuthor?.invoke() },
+                    modifier = Modifier.clickable(enabled = authorAction != null) { authorAction?.invoke() },
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = if (mediaTitle && post.caption.isNotBlank()) MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp)
                         else MaterialTheme.typography.titleMedium,

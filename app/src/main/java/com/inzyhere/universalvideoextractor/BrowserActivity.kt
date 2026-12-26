@@ -54,6 +54,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
@@ -127,8 +128,8 @@ private fun MobsterBrowser(
     }
     var history by remember { mutableStateOf(readBrowserUrls("history")) }
     var bookmarks by remember { mutableStateOf(readBrowserUrls("bookmarks")) }
-    var showHistory by remember { mutableStateOf(false) }
-    var showBookmarks by remember { mutableStateOf(false) }
+    var showHistory by rememberSaveable { mutableStateOf(false) }
+    var showBookmarks by rememberSaveable { mutableStateOf(false) }
     val currentUrl = remember { mutableStateOf(startUrl) }
     val address = remember { mutableStateOf(startUrl.takeUnless { it == "about:blank" }.orEmpty()) }
     val detectedMedia = remember { mutableStateOf("") }
@@ -175,10 +176,7 @@ private fun MobsterBrowser(
             value.startsWith("https://") || value.startsWith("http://") -> value
             value.contains(".") && !value.contains(" ") -> "https://$value"
             else -> {
-                context.startActivity(Intent(context, DiscoverySearchActivity::class.java).apply {
-                    putExtra(DiscoverySearchActivity.EXTRA_QUERY, value)
-                    putExtra(DiscoverySearchActivity.EXTRA_INITIAL_TAB, "Web")
-                })
+                context.startActivity(DiscoverySearchActivity.createIntent(context, value, "Web"))
                 return
             }
         }

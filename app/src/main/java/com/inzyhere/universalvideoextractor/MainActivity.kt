@@ -25,6 +25,8 @@ import androidx.compose.material3.*
 import androidx.compose.material.icons.outlined.*
 
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -393,7 +395,7 @@ private fun ExtractorScreen(
             MobsterSession.accountId.value == native && legacyAuth.currentUser?.uid == legacy
         })
     }
-    var activeTab by remember {
+    var activeTab by rememberSaveable {
         mutableIntStateOf(
             requestedTab.takeIf { it in setOf(0, 2, 3, 5, 6, 7, 12) }?.let { if(it==6) 2 else it }
                 ?: if (initialNotificationId != null) 5 else 0
@@ -402,7 +404,7 @@ private fun ExtractorScreen(
     var showCreate by remember { mutableStateOf(false) }
     var createMode by remember { mutableStateOf<MobsterCreateMode?>(null) }
     var createOwner by remember { mutableStateOf<String?>(null) }
-    var createReturnTab by remember { mutableIntStateOf(0) }
+    var createReturnTab by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(nativeFeedOwner, activeTab) {
         if (activeTab == 13 && (createOwner == null || nativeFeedOwner != createOwner)) {
             createMode = null
@@ -424,11 +426,11 @@ private fun ExtractorScreen(
     }
     var selectedNotification by remember { mutableStateOf<MobsterNotification?>(null) }
     var selectedNotificationSequence by remember { mutableIntStateOf(0) }
-    var historyReturnTab by remember { mutableIntStateOf(if (initialNotificationId != null) 5 else 0) }
-    var downloadsReturnTab by remember { mutableIntStateOf(0) }
-    var notificationsReturnTab by remember { mutableIntStateOf(0) }
-    var aboutReturnTab by remember { mutableIntStateOf(5) }
-    var homeReselectKey by remember { mutableIntStateOf(0) }
+    var historyReturnTab by rememberSaveable { mutableIntStateOf(if (initialNotificationId != null) 5 else 0) }
+    var downloadsReturnTab by rememberSaveable { mutableIntStateOf(0) }
+    var notificationsReturnTab by rememberSaveable { mutableIntStateOf(0) }
+    var aboutReturnTab by rememberSaveable { mutableIntStateOf(5) }
+    var homeReselectKey by rememberSaveable { mutableIntStateOf(0) }
     var url by remember { mutableStateOf("") }
     var title by remember { mutableStateOf("") }
     var formats by remember { mutableStateOf(emptyList<VideoFormat>()) }
@@ -605,6 +607,7 @@ private fun ExtractorScreen(
         if (activeTab != 5) meRootSurface = true
         if (activeTab != 12) musicRootSurface = true
     }
+    val destinationState = key(nativeFeedOwner, legacyFeedOwner) { rememberSaveableStateHolder() }
     val backdrop = rememberHazeState()
     CompositionLocalProvider(LocalMobsterBackdrop provides backdrop) {
     Scaffold(
@@ -641,12 +644,15 @@ private fun ExtractorScreen(
             MobsterMusicMiniPlayerHeight else 0.dp)) {
         CompositionLocalProvider(LocalMobsterFeedNavigation provides feedNavigation) {
         key(feedNavigation) {
+        val stateKey = if (activeTab == 13) "create" else activeTab.toString()
+        LaunchedEffect(activeTab) { if (activeTab != 13) destinationState.removeState("create") }
+        destinationState.SaveableStateProvider(stateKey) {
         when (activeTab) {
             0 -> Box(Modifier.fillMaxSize().padding(scrollPadding)) {
                 HomeDashboard(
                     onSearch = {
                         if (!VideoPresentation.releaseForNavigation()) MobsterPlaybackService.stopForSurfaceChange()
-                        context.startActivity(android.content.Intent(context, DiscoverySearchActivity::class.java).putExtra(DiscoverySearchActivity.EXTRA_QUERY, ""))
+                        context.startActivity(DiscoverySearchActivity.createIntent(context))
                     },
                     onOpenNotifications = { notificationsReturnTab = 0; activeTab = 7 },
                     onOpenMovies = { activeTab = 11 },
@@ -752,6 +758,7 @@ private fun ExtractorScreen(
                     }
                 )
             }
+        }
         }
         }
         }

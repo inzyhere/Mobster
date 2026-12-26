@@ -23,6 +23,7 @@ import androidx.compose.material.icons.outlined.QueueMusic
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -71,10 +72,10 @@ internal fun MobsterMusicLibrary(
             MobsterOfflineAudioIndex.backfill(context.applicationContext, account)
         }
     }
-    var collection by remember(owner) { mutableStateOf("feed") }
+    var collection by rememberSaveable(owner) { mutableStateOf("feed") }
     val musicQuery = ""
     val scope = rememberCoroutineScope()
-    var openQuery by remember(owner) { mutableStateOf("") }
+    var openQuery by rememberSaveable(owner) { mutableStateOf("") }
     var openSubmitted by remember(owner) { mutableStateOf("") }
     var openRows by remember(owner) { mutableStateOf<List<MobsterMusicFeedApi.OpenTrack>>(emptyList()) }
     var openNext by remember(owner) { mutableStateOf<MobsterProviderFeedApi.Continuation?>(null) }
@@ -105,7 +106,7 @@ internal fun MobsterMusicLibrary(
             android.widget.Toast.makeText(context, "No browser available", android.widget.Toast.LENGTH_SHORT).show()
         }
     }
-    var creatorQuery by remember(owner) { mutableStateOf("") }
+    var creatorQuery by rememberSaveable(owner) { mutableStateOf("") }
     var submittedCreatorQuery by remember(owner) { mutableStateOf("") }
     var creatorRows by remember(owner) { mutableStateOf<List<MobsterMusicFeedApi.Creator>>(emptyList()) }
     var creatorCursor by remember(owner) { mutableStateOf<String?>(null) }
@@ -308,9 +309,7 @@ internal fun MobsterMusicLibrary(
         }
     }
     fun search() {
-        context.startActivity(Intent(context, DiscoverySearchActivity::class.java)
-            .putExtra(DiscoverySearchActivity.EXTRA_INITIAL_TAB, "Music")
-            .putExtra(DiscoverySearchActivity.EXTRA_QUERY, musicQuery.trim()))
+        context.startActivity(DiscoverySearchActivity.createIntent(context, musicQuery.trim(), "Music"))
     }
     fun play(index: Int, list: List<SavedMediaItem> = tracks) {
         val track = list.getOrNull(index) ?: return

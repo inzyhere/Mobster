@@ -87,6 +87,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.toArgb
@@ -340,6 +341,11 @@ class DiscoverySearchActivity : ComponentActivity() {
     }
 
     companion object {
+        fun createIntent(context: android.content.Context, query: String = "", tab: String = "All"): Intent =
+            Intent(context, DiscoverySearchActivity::class.java)
+                .putExtra(EXTRA_QUERY, query)
+                .putExtra(EXTRA_INITIAL_TAB, tab)
+
         const val EXTRA_QUERY = "com.inzyhere.mobster.DISCOVERY_QUERY"
         const val EXTRA_INITIAL_TAB = "com.inzyhere.mobster.DISCOVERY_INITIAL_TAB"
         const val EXTRA_RESULTS_JSON = "com.inzyhere.mobster.DISCOVERY_RESULTS_JSON"
@@ -364,7 +370,7 @@ private fun DiscoverySearchScreen(
     val keyboard = LocalSoftwareKeyboardController.current
     val defaultQuery = initialQuery.trim()
     var query by remember { mutableStateOf(defaultQuery) }
-    var selectedTab by remember {
+    var selectedTab by rememberSaveable {
         mutableStateOf(
             initialTab.takeIf { it in setOf("All", "Web", "Videos", "Playlists", "Music", "Shorts", "Live", "People", "Movies", "Series") } ?: "All"
         )

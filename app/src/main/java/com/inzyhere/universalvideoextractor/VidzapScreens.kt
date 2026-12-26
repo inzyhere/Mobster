@@ -17,6 +17,7 @@ import androidx.compose.material3.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.documentfile.provider.DocumentFile
@@ -50,7 +51,7 @@ fun DownloadsScreen(onBack: (() -> Unit)? = null) {
     val torrentDownloads by MobsterTorrentEngine.downloads.collectAsState()
     val hasSavedTorrentTasks by MobsterTorrentEngine.hasSavedTasks.collectAsState()
     var showAddTorrent by remember { mutableStateOf(false) }
-    var selectedDownloadsTab by remember { mutableStateOf("All") }
+    var selectedDownloadsTab by rememberSaveable { mutableStateOf("All") }
     var magnetDraft by remember { mutableStateOf("") }
     var sequentialTorrent by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()

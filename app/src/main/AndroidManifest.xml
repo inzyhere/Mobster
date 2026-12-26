@@ -154,6 +154,7 @@
                 <data android:scheme="mobster" android:host="post"/>
             </intent-filter>
         </activity>
+        <activity android:name=".MobsterPublicProfileActivity" android:exported="false" android:launchMode="singleTop" />
         <activity android:name=".MobsterAuthenticationActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity
             android:name=".MainActivity" android:launchMode="singleTop" android:screenOrientation="portrait"
