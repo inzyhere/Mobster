@@ -1,18 +1,26 @@
 # Mobster video search — staged replacement
 
-## Current development status, December 21, 2026
+## Current development status, December 26, 2026
 
 Follow the [ordered roadmap](MOBSTER_GLOBAL_SEARCH_ROADMAP.md) and
 [release checks](../search-engine/AUTONOMOUS_SEARCH_RELEASE.md).
-[PR 161](https://github.com/inzyhere/UniversalVideoExtractor/pull/161)
-contains the pending gateway, client and schema changes. Its optional
+[PR 161](https://github.com/inzyhere/Mobster/pull/161)
+landed through the source-only merge of [PR 192](https://github.com/inzyhere/Mobster/pull/192).
+The merged gateway's optional
 web inputs can receive a bounded submitted phrase after privacy
 filtering. The earlier single-word design below is historical.
 The public metadata view and the separately reviewed general view
 have different admission rules. Neither grants playback or reuse.
 The canonical offline tools can already collect and schedule candidates.
-Production is still at 089. The repair needs 090–095 as a coordinated
-rollout after independent acquisition and relevance checks pass.
+The deployed gateway still selects the general view at schema 089.
+Rehearsal has the search changes through 095. The combined source
+also requires 096 and 097 for unrelated features. Check the exact
+release tree before planning any coordinated upgrade. See the
+[latest verification](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#december-26-independent-discovery).
+The independent 25-second checks failed on both samples in run 44.
+Two subsequent parser and queue changes have local verification only.
+
+## December 21 measurements
 
 [Run 39](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50724612331)
 returned three of seven searches within 25 seconds. All four delayed

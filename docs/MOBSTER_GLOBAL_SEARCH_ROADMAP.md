@@ -63,7 +63,15 @@ is not freely available; independent broad coverage grows with the
 available crawl budget. No claim of Google-scale completeness or real-time
 freshness without measured evidence.
 
-## Current checkpoint, December 21, 2026
+## Current checkpoint, December 26, 2026
+
+**Stage 1 remains open.** [PR 161](https://github.com/inzyhere/Mobster/pull/161)
+landed in the [source consolidation](https://github.com/inzyhere/Mobster/pull/192)
+at dc81ba0f. The production API still runs the older search gateway.
+See the [December 26 verification](#december-26-independent-discovery) for
+the latest results, deployment inventory and remaining work.
+
+## Previous checkpoint, December 21, 2026
 
 **Resume at stage 1.** The online repair, Android refresh and schema
 changes remain in [PR 161](https://github.com/inzyhere/UniversalVideoExtractor/pull/161).
@@ -3985,3 +3993,198 @@ Track opt-outs, permanent failures, inconclusive pages and successful
 observations separately. Preserve host reservations and the cold
 deadline. Repeat both workloads before a release decision. Rehearsal
 and local success alone cannot authorize migrations or deployment.
+
+### December 26 independent discovery
+
+Compared the merged dc81ba0f source to the last #161 head, 6f0eb6af.
+The search modules match. The combined tree also has migrations 096
+and 097. Traced Android submission, refresh and the single deferred
+read through the WSGI gateway, provider shortlist, PostgreSQL validation
+queue, HTML and metadata observers, index predicates and final ranking.
+The search result contract still permits only verified video metadata.
+
+#### Evidence behind the repair
+
+[Run 42](https://github.com/inzyhere/Mobster/actions/runs/50772558110)
+found one of four topics on the first response at 2.985 s. The other
+three needed delayed reads. The combined reader recovered all four
+from one publisher after indexing. In the separate URL-filter experiment,
+[run 43](https://github.com/inzyhere/Mobster/actions/runs/50774005688)
+returned 0/4 immediately, 1/4 within 25 seconds and 1/4 on warm replay.
+The filtered lookup remains diagnostic only.
+
+* Run 43 had already indexed an interview tutorial using one light, but
+  the query used “with one lamp”. The same concept groups now handle
+  “with” and “using” for counted tools in queued topics and verified
+  titles. “Lighting” can supply the action. A count, matching tool and
+  separate action are still required. No outgoing phrase was changed.
+* For two submissions in run 43, links discovered on other pages waited
+  7 and 15 seconds at the end of polling. Neither had a leading direct
+  job or a deferred read. A controlled test reproduced a 60-second
+  worker sleep for a slot opening in 18 seconds. An active demand can
+  now wake the worker for that slot and get the existing single refresh
+  at 25 seconds in this example. Direct work retains priority. The
+  90-second reservation, lease checks and original deadlines remain.
+* Some pages filled the eight link slots. A local parser test showed
+  that eight links to one publisher hid both later publishers. Keep
+  their first eligible links by replacing repeated origins from the
+  tail. The example retains six original links and two new hosts.
+  All eight links still require independent verification.
+* The WSGI smoke check still expected a new account to have history
+  disabled after #187 changed the default. It now checks the empty
+  second account, explicitly disables recording on that account, and
+  checks isolation again after logout. No history setting was changed
+  in the application.
+
+#### Verification and deployment inventory
+
+The discovery changes at baed505b passed 1,160 local backend tests and
+172 search-tool tests. PostgreSQL 16.2 used a disposable authenticated
+loopback connection because local Unix sockets were unavailable.
+The multi-process check processed two waves of 3,072 simulated
+observations on 96 origins. The WSGI smoke passed 16 requests.
+[Run 44](https://github.com/inzyhere/Mobster/actions/runs/51879017876)
+at 0299fcfe independently passed the same suites, 254 Rust tests and
+nine JVM tests. The extra five pool resets overlap the backend suite.
+
+A separate read-only replay compared the PostgreSQL demand predicate
+and title ranker before and after on 140 query/run pairs from runs 37, 39,
+41, 42 and 43, each against the titles recorded for that run. Both
+lighting titles were recovered in run 43. The other 139 outputs were
+unchanged. This measures matching on retained text only.
+
+One wall-clock comparison ran the maintenance loop on dc81ba0f and
+7b3687f6 with separate disposable databases. A single child job had
+an expired polling window, a live demand and an 18-second host wait.
+The original worker claimed it at 35.190 s and returned no refresh
+hint. The changed worker claimed it at 18.091 s and returned 25 s.
+Both claimed it once. Periodic scans were disabled and the test stopped
+at the claim, before any network call or document write.
+
+The initial local live attempt returned 0/1. One input returned HTTP
+403 and the other finished after the lookup deadline. No candidate
+was promoted from that response. The old history assertion then
+interrupted the report. Keep that attempt separate from hosted tests.
+
+Read-only checks on December 26 found 89 accepted production migrations
+and 95 in rehearsal, with no ledger mismatches. Production had 247
+documents from eight domains, no rows in the deployed general view,
+no enabled watch origins and no queued jobs. Rehearsal had 884 documents
+and 624 public records. Render reported 52e609de for the API and
+78aeb620 for the directory. The API checkout expects 089 and uses the
+general view. The consolidated source expects 097. A search-only
+upgrade through 095 would leave the consolidated tree unready. No
+production or rehearsal writes, rollout, APK or device test were performed.
+
+#### Independent web results on 0299fcfe
+
+Run 44 used separate empty PostgreSQL databases and no catalogues.
+The clock starts at the gateway submission. A delayed read is the
+client's single follow-up after polling. The warm measurements use
+the resulting index, with discovery stopped, and count the original
+submissions only. No manual URLs or titles were added.
+
+| Workload | First response | Within 25 s | Successful delayed reads | Warm lexical | Warm combined |
+| --- | --- | --- | --- | --- | --- |
+| [Four topics](https://github.com/inzyhere/Mobster/actions/runs/51879017876/job/160393736528) | 0/4 | 1/4 | 3/3 | 3/4 | 4/4 |
+| [Seven topics](https://github.com/inzyhere/Mobster/actions/runs/51879017876/job/160393736162) | 0/7 | 1/7 | 5/5 | 5/7 | 6/7 |
+
+| Four topics | Earliest nonempty response | Title evidence |
+| --- | --- | --- |
+| Lighting an interview with one lamp | 7.165 s | One-light interview tutorial |
+| इंद्रधनुष कैसे बनता है | 38.120 s delayed | Hindi explanation of rainbow formation |
+| Beginner salsa footwork tutorial | 43.151 s delayed | Beginner basics, footwork unconfirmed |
+| Sachin Tendulkar retirement speech | 53.156 s delayed | Named speech, completeness unconfirmed |
+
+All eight web lookups returned hints. The worker claimed 132 HTML
+jobs across 49 hosts including retries. The logs show 88 inconclusive
+observations, 17 withdrawals, four landing pages and 23 failed attempts.
+Five metadata claims produced five public records with embeddings from
+YouTube alone. All three delayed matches followed a direct nomination.
+This sample cannot establish any gain from child scheduling. The
+additional “using one lamp” probe found the lighting tutorial. The
+two-lamp and microphone probes returned nothing in either mode.
+The account check passed 22 requests. The salsa title only appeared
+with semantic retrieval in warm testing. The four warm combined reads
+took 8–10 ms on this five-record index.
+
+| Seven topics | Earliest nonempty response | Title evidence |
+| --- | --- | --- |
+| Independent animated short films | 7.068 s | Animated short, independent production unconfirmed |
+| How do glaciers shape valleys | 38.189 s delayed | Glacier erosion and valley formation |
+| Jazz guitar fingerstyle lesson | 48.181 s delayed | Fingerstyle jazz lesson |
+| शाहरुख खान इंटरव्यू | Empty | No verified match, including warm replay |
+| Python tutorial in Hindi | 68.165 s delayed | Hindi tutorial |
+| Cricket highlights | 73.181 s delayed | Match highlights ahead of a news bulletin |
+| ABBA The Winner Takes It All | 83.149 s delayed | Artist and title match |
+
+Thirteen of 14 web lookups returned hints. Of 333 HTML claims on 77
+hosts, 210 were inconclusive, 79 withdrew, four led to discovery pages,
+29 failed and 11 produced verified observations from Febspot. All eight
+metadata observations came from YouTube. All 19 records had embeddings.
+The seven warm combined reads took 10–13 ms on this small index. The
+account check passed 28 requests. The Hindi and Urdu glacier probes
+and misspelled guitar probe returned on-topic titles.
+
+Both jobs **failed the cold requirement**. Each reached just one query
+within 25 seconds. The seven-topic sample previously reached three in
+run 39. No structural faults were recorded in either job. The title
+notes do not establish playback, full relevance or editorial approval.
+All eight delayed hits across the two jobs came after direct YouTube
+nominations. No measurement here establishes sustained capacity.
+
+#### Follow-up parser check at 7b3687f6
+
+On one host the four-topic job recorded 22 action exclusions on
+single-video pages with canonical identity and a main entity. These
+are observations, including repeat visits. The seven-topic job recorded
+12 action exclusions on another host. The logs contain no action
+payloads, so the number of eligible videos is unknown.
+
+The old parser rejected every potential action, including an ordinary
+[watch link](https://schema.org/WatchAction) or
+[timestamp template](https://developers.google.com/search/docs/appearance/structured-data/video#seektoaction).
+Two local fixtures reproduced the loss through the public observer
+and PostgreSQL worker. Only one exact self-link or time offset on the
+canonical page may now be ignored. The video still needs its own
+primary identity, player and thumbnail. The worker never follows or
+saves the action. Conflicting targets, access requirements, additional
+instructions and unknown actions remain excluded. No rating, license
+or general visibility is inferred.
+
+After this change, 1,163 local backend and 172 tool tests passed.
+The 16-request WSGI check and two controlled waves of 3,072 worker
+observations passed again. Run 44 used the earlier parser. Check for
+the fixed `same_page_action` diagnostic and measure resulting public
+matches in the next independent workload before attributing a gain.
+
+#### Candidate ordering at 832dd10b
+
+For the Hindi interview request, Firecrawl timed out at 7.102 s.
+FreeSerp returned 12 hints from 12 hosts and the dispatcher queued
+eight. The worker obtained no matching video. No late or warm read
+recovered it. The logs do not establish that any excluded page had
+a matching video.
+
+Tracing the web shortlist, demand dispatcher, registration limit and
+actual queued URLs uncovered a separate issue. In a controlled test
+with 12 equally relevant titles, the initial shortlist retained four
+direct watch links, but only three reached the eight new origin slots.
+Public discovery now uses direct or structured hints as a tiebreaker
+before the existing stable ranker. All four reached the queue with
+the same budget. A stronger title on an opaque path still won. Neither
+the provider response nor the serving order is changed. The test
+created zero search documents.
+
+At 832dd10b, all 1,165 local backend and 172 tool tests passed along
+with 16 WSGI requests and 6,144 controlled worker observations. This
+second follow-up also postdates the hosted measurement.
+
+**Resume at stage 1.** Repeat both web samples together on the next
+combined verification. Measure the share of tied watch candidates
+that reach a publisher, how many produce verified on-topic videos
+before the next metadata slot, and the effect of losing one discovery
+input. Verify the Hindi interview alongside unrelated unseen queries.
+Keep the single deferred read, 90-second publisher reservation,
+independent evidence and existing 25-second deadline. Production
+activation and all later sign-offs remain open.
