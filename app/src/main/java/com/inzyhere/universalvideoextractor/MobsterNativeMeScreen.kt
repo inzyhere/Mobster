@@ -6,10 +6,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -18,6 +14,7 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Alignment
@@ -43,8 +40,8 @@ internal fun MobsterNativeMeScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var collection by remember(accountId) { mutableStateOf<String?>(null) }
-    var profileMode by remember(accountId) { mutableStateOf(true) }
+    var collection by rememberSaveable(accountId) { mutableStateOf<String?>(null) }
+    var profileMode by rememberSaveable(accountId) { mutableStateOf(true) }
     var editing by remember(accountId) { mutableStateOf(false) }
     var selectedPost by remember(accountId) { mutableStateOf<NativePost?>(null) }
     val gridState = rememberLazyGridState()
@@ -75,7 +72,6 @@ internal fun MobsterNativeMeScreen(
                 "account-search" -> MobsterNativeAccountSearch(accountId, onBack = { collection = null })
                 "hidden-creators" -> MobsterHiddenCreatorsScreen(accountId, onBack = { collection = null })
                 "subscriptions" -> MobsterExternalSubscriptionsScreen(accountId, onBack = { collection = null })
-                "public-profile" -> MobsterNativePublicProfile(accountId, accountId, onBack = { collection = null })
                 "followers", "following", "blocked" -> MobsterNativeRelationshipsScreen(
                     accountId, accountId, kind, onBack = { collection = null })
                 else -> MobsterNativeLibraryScreen(accountId, kind, onBack = { collection = null })
@@ -284,13 +280,9 @@ internal fun MobsterNativeMeScreen(
     }
 
     if (profileMode) {
-        LazyVerticalGrid(columns = GridCells.Fixed(3), state = gridState, modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = navigationTailClearance + 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        MobsterProfileMediaGrid(accountId, gridState, posts, modifier = Modifier.fillMaxSize(),
+            tail = navigationTailClearance,
+            header = {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = { profileMode = false }) {
                             Icon(Icons.Outlined.FolderOpen, "Library", Modifier.size(22.dp))
@@ -299,25 +291,10 @@ internal fun MobsterNativeMeScreen(
                             Icon(Icons.Outlined.Settings, "Settings", Modifier.size(22.dp))
                         }
                     }
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        MobsterProfileAvatar(accountId, avatar, size = 76.dp)
-                        listOf("Posts" to "publishedCount", "Followers" to "followerCount",
-                            "Following" to "followingCount").forEach { (label, field) ->
-                            Column(Modifier.weight(1f).clickable {
-                                collection = when (field) { "publishedCount" -> "community"; "followerCount" -> "followers"; else -> "following" }
-                            }, horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(profile?.takeIf { it.has(field) && !it.isNull(field) }?.optLong(field)?.toString() ?: "—",
-                                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    }
-                    Text(name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                    if (handle.isNotBlank()) Text("@$handle", style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    profile?.optString("bio")?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MobsterProfileIdentity(accountId, profile, name, handle, avatar,
+                        onStat = { field ->
+                            collection = when (field) { "publishedCount" -> "community"; "followerCount" -> "followers"; else -> "following" }
+                        }) {
                         FilledTonalButton(onClick = { openEditor() }, enabled = profile != null && !loading) { Text("Edit profile") }
                         FilledTonalButton(onClick = { collection = "uploads" }) { Text("Upload video") }
                     }
@@ -329,14 +306,8 @@ internal fun MobsterNativeMeScreen(
                     Text("Posts", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     if (!postLoading && posts.isEmpty() && postError.isBlank()) Text("No posts yet.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                }
-            }
-            items(posts, key = { it.id }) { post ->
-                Box(Modifier.aspectRatio(1f).clickable { selectedPost = post }) {
-                    MobsterV3NativeMedia(accountId, post, Modifier.fillMaxSize())
-                }
-            }
-            if (postCursor != null) item(span = { GridItemSpan(maxLineSpan) }) {
+            },
+            footer = if (postCursor != null) ({
                 TextButton(enabled = !postLoading, onClick = {
                     val next = postCursor ?: return@TextButton
                     postLoading = true
@@ -347,8 +318,8 @@ internal fun MobsterNativeMeScreen(
                         finally { postLoading = false }
                     }
                 }) { Text("Load more") }
-            }
-        }
+            }) else null,
+            onOpen = { selectedPost = it })
     } else {
         Column(Modifier.fillMaxSize().verticalScroll(hubScroll).padding(bottom = navigationTailClearance + 12.dp)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
@@ -374,7 +345,7 @@ internal fun MobsterNativeMeScreen(
             NativeMeDestination(Icons.Outlined.MusicNote, "Saved music") { collection = "saved-music" }
             NativeMeDestination(Icons.Outlined.Person, "Subscriptions") { collection = "subscriptions" }
             NativeMeDestination(Icons.Outlined.CloudUpload, "My uploads") { collection = "uploads" }
-            NativeMeDestination(Icons.Outlined.Person, "Public profile") { collection = "public-profile" }
+            NativeMeDestination(Icons.Outlined.Person, "Public profile") { openMobsterPublicProfile(context, accountId, accountId) }
             var showPreferences by remember(accountId) { mutableStateOf(false) }
             NativeMeDestination(Icons.Outlined.Tune, if (showPreferences) "Fewer account options" else "More account options") {
                 showPreferences = !showPreferences

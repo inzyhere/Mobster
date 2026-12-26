@@ -1,11 +1,12 @@
 package com.inzyhere.universalvideoextractor
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -17,8 +18,8 @@ internal fun MobsterNativeAccountSearch(owner: String, onBack: () -> Unit,
     embeddedQuery: String? = null, embeddedSubmitGeneration: Int = 0,
     onEmbeddedProfileVisibility: (Boolean) -> Unit = {}) {
     val embedded = embeddedQuery != null
-    var target by remember(owner) { mutableStateOf<String?>(null) }
-    var query by remember(owner) { mutableStateOf("") }
+    val context = LocalContext.current
+    var query by rememberSaveable(owner) { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     var rows by remember(owner) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var busy by remember(owner) { mutableStateOf(false) }
@@ -44,12 +45,9 @@ internal fun MobsterNativeAccountSearch(owner: String, onBack: () -> Unit,
         catch (_: Exception) { error = "Could not find accounts. Try again." }
         finally { busy = false }
     }
-    LaunchedEffect(owner, embedded, target) {
-        if (embedded) onEmbeddedProfileVisibility(target != null)
-    }
+    LaunchedEffect(owner, embedded) { if (embedded) onEmbeddedProfileVisibility(false) }
     LaunchedEffect(owner, embedded, embeddedSubmitGeneration) {
         if (!embedded || embeddedSubmitGeneration <= 0 || lastEmbeddedGeneration == embeddedSubmitGeneration) return@LaunchedEffect
-        target = null
         if (valid) {
             find(normalized)
         } else {
@@ -58,11 +56,6 @@ internal fun MobsterNativeAccountSearch(owner: String, onBack: () -> Unit,
             error = "Enter at least three valid username characters."
         }
         lastEmbeddedGeneration = embeddedSubmitGeneration
-    }
-    target?.let { id ->
-        BackHandler { target = null }
-        key(id) { MobsterNativePublicProfile(owner, id, onBack = { target = null }) }
-        return
     }
     Column(Modifier.fillMaxSize().padding(MobsterSpacing.md),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -90,7 +83,7 @@ internal fun MobsterNativeAccountSearch(owner: String, onBack: () -> Unit,
                 MobsterV3AccountRow(owner, row.optString("displayName"),
                     row.optString("username").takeIf { it.isNotBlank() }?.let { "@$it" }.orEmpty(),
                     avatarAsset = row.optString("avatarAssetId").takeIf { it.isNotBlank() && it != "null" },
-                    onClick = { target = row.getString("accountId") })
+                    onClick = { openMobsterPublicProfile(context, owner, row.getString("accountId")) })
             }
         }
     }

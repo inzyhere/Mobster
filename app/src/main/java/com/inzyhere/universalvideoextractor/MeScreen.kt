@@ -40,6 +40,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -116,10 +117,10 @@ fun MeScreen(
     var notificationPostSequence by remember { mutableIntStateOf(0) }
     // Keep the opened inbox item highlighted after the parent clears its one-shot payload.
     var activeNotificationId by remember { mutableStateOf(notificationId) }
-    var showLibrary by remember { mutableStateOf(false) }
-    var showSavedMusic by remember(signedInUid) { mutableStateOf(false) }
-    var showOwnProfile by remember { mutableStateOf(false) }
-    var libraryTab by remember { mutableStateOf("Watch later") }
+    var showLibrary by rememberSaveable { mutableStateOf(false) }
+    var showSavedMusic by rememberSaveable(signedInUid) { mutableStateOf(false) }
+    var showOwnProfile by rememberSaveable { mutableStateOf(false) }
+    var libraryTab by rememberSaveable { mutableStateOf("Watch later") }
     val scope = rememberCoroutineScope()
     var profilePhoto by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     var profileUsername by remember { mutableStateOf("") }

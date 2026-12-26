@@ -32,12 +32,6 @@ import java.util.UUID
 
 @Composable
 internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit, creatorId: String? = null, startComposing: Boolean = false) {
-    var profileTarget by remember(owner) { mutableStateOf<String?>(null) }
-    profileTarget?.let { target ->
-        BackHandler { profileTarget = null }
-        key(target) { MobsterNativePublicProfile(owner, target, onBack = { profileTarget = null }) }
-        return
-    }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var withdrawPost by remember(owner) { mutableStateOf<String?>(null) }
@@ -292,7 +286,7 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit, cre
             items(posts, key = { it.getString("postId") }) { post ->
                 val item = remember(post) { NativePost(post) }
                 NativePostCard(owner, item,
-                    onAuthor = if (creatorId == null) ({ profileTarget = item.creatorId }) else null,
+                    onAuthor = { openMobsterPublicProfile(context, owner, item.creatorId) },
                     onFollow = if (item.creatorId == owner) null else ({
                         setFollowing(item.creatorId, !post.optBoolean("following"))
                     }),

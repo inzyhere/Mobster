@@ -1349,10 +1349,7 @@ fun VideoDiscoverySection(
                 putExtra(BrowserActivity.EXTRA_START_URL, candidate)
             })
         } else {
-            context.startActivity(Intent(context, DiscoverySearchActivity::class.java).apply {
-                putExtra(DiscoverySearchActivity.EXTRA_QUERY, value)
-                putExtra(DiscoverySearchActivity.EXTRA_INITIAL_TAB, "Web")
-            })
+            context.startActivity(DiscoverySearchActivity.createIntent(context, value, "Web"))
         }
     }
 
@@ -1383,9 +1380,7 @@ fun VideoDiscoverySection(
                 })
             }
         } else {
-            searchLauncher.launch(Intent(context, DiscoverySearchActivity::class.java).apply {
-                putExtra(DiscoverySearchActivity.EXTRA_QUERY, value)
-            })
+            searchLauncher.launch(DiscoverySearchActivity.createIntent(context, value))
         }
     }
 
