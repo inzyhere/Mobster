@@ -41,6 +41,13 @@ class MobsterNativePlaybackTest {
         assertEquals(listOf(canonical),
             MobsterPlaybackRouter.publicPosterCandidates(page, canonical))
         assertEquals(listOf(canonical),
+            MobsterPlaybackRouter.publicPosterCandidates(page, ""))
+        assertEquals(listOf(canonical),
+            MobsterPlaybackRouter.publicPosterCandidates(page,
+                "https://i.ytimg.com/vi/12345678901/hqdefault.jpg"))
+        assertEquals(emptyList<String>(),
+            MobsterPlaybackRouter.publicPosterCandidates("https://user@youtu.be/abcdefghijk", ""))
+        assertEquals(listOf(canonical),
             MobsterPlaybackRouter.publicPosterCandidates(page, "http://cdn.example.org/poster.jpg"))
         assertEquals(listOf(provided),
             MobsterPlaybackRouter.publicPosterCandidates("https://example.org/video", "//cdn.example.org/poster.jpg"))

@@ -23,3 +23,22 @@ MobsterPlaybackService remains the owner of regular video. NativeWatchScreen kee
 Home/search video tap → watch, controls reveal, pause/resume, left/right double-tap, long hold with a non-default speed and release, cancel hold by moving or navigating, quality/captions, scrub/release, enter/exit fullscreen and restore orientation, pinch fit/fill, Back again → mini-player, browse → drag to move, double-tap to resize, tap to expand, close. For Shorts: tap, vertical swipe both directions, edge hold/release/cancel, check page ownership after swipe, explicit like, comments and share, and no regular-player miniplayer. Repeat with buffering and seekable/non-seekable media. Confirm Music queue and mini-player are unchanged.
 
 Source inspection and documentation alone are not device execution evidence. Do not mark these scenarios passed absent a corresponding Android run.
+
+## YouTube playback correction (26 December 2026)
+
+YouTube page identities use the **visible official IFrame player within Mobster**,
+not direct-stream extraction, native decoder fallback, or a scraped stream URL.
+The actual app ID supplies the documented referring origin. The provider owns
+the controls, ads, playability and captions; Mobster controls navigation outside
+the viewport. Compact or background states release the player (no audio-only
+mini or background playback). Shorts use the same player only for the settled
+visible page, with actions outside the viewport; Media3 remains authoritative
+for other authorized media and Music remains separate. Non-embeddable content
+has an explicit original-YouTube action rather than another extraction attempt.
+An embedded-player route is not an authorization to download YouTube media.
+
+Public thumbnail candidates are shared across regular feed, watch, search,
+history and Shorts; native-account assets retain their authorized poster route.
+See official requirements: https://developers.google.com/youtube/terms/required-minimum-functionality
+and API: https://developers.google.com/youtube/iframe_api_reference.
+Actual provider playability and device/Compose verification require the signed APK.

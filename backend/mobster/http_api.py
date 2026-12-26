@@ -31,6 +31,7 @@ from .feed_repository import (
     ModeratorAccessDenied,
     PostgresFeedRepository,
 )
+from .upload_policy import MAX_UPLOAD_FILE_BYTES
 from .upload_service import (
     PostgresUploadCoordinator,
     UploadIdempotencyConflict,
@@ -84,7 +85,7 @@ class MediaDeliveryAdapter(Protocol):
 class FeedHttpApi:
     def __init__(self, connection_factory, cursor_secret, authenticate_bearer,
                  repository_factory=PostgresFeedRepository, upload_storage=None,
-                 upload_max_size_bytes=5 * 1024**3, media_delivery=None,
+                 upload_max_size_bytes=MAX_UPLOAD_FILE_BYTES, media_delivery=None,
                  auth_service=None, passkey_service=None, recovery_service=None, verify_migration=None,
                  creator_multipart_service=None, creator_publication_service=None,
                  phone_signup_required=False, phone_signup_service=None):
@@ -99,7 +100,7 @@ class FeedHttpApi:
         self.authenticate_bearer = authenticate_bearer
         self.repository_factory = repository_factory
         self.upload_storage = upload_storage
-        self.upload_max_size_bytes = upload_max_size_bytes
+        self.upload_max_size_bytes = min(int(upload_max_size_bytes), MAX_UPLOAD_FILE_BYTES)
         self.media_delivery = media_delivery
         self.verify_migration = verify_migration
         self.auth_service = auth_service
@@ -1755,11 +1756,10 @@ class FeedHttpApi:
                             raise ValueError("publishImmediately must be true")
                         from .public_media_policy import MEDIA
                         from .direct_publication import direct_storage_ready
-                        from .upload_policy import processing_limit
                         if (payload.get("visibility") != "public" or
                             payload.get("declaredMimeType") not in MEDIA or
                             type(payload.get("sizeBytes")) is not int or
-                            not 1 <= payload["sizeBytes"] <= processing_limit()):
+                            payload["sizeBytes"] < 1):
                             raise ValueError("unsupported public media")
                         direct_storage_ready(self.upload_storage)
                     result = upload_coordinator.create_session(
@@ -2028,7 +2028,7 @@ class FeedHttpApi:
 
 
 def create_feed_app(connection_factory, cursor_secret, authenticate_bearer, *,
-                    upload_storage=None, upload_max_size_bytes=5 * 1024**3,
+                    upload_storage=None, upload_max_size_bytes=MAX_UPLOAD_FILE_BYTES,
                     media_delivery=None, auth_service=None, passkey_service=None,
                     recovery_service=None, verify_migration=None, creator_multipart_service=None,
                     creator_publication_service=None, phone_signup_required=False,

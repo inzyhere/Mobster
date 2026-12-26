@@ -14,6 +14,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.VerticalPager
@@ -1042,6 +1044,76 @@ private fun ShortVideoPage(
                 }
         }
     }
+    val youtubeId = officialYouTubeId(video.url)
+    if (youtubeId != null) {
+        // Do not send a YouTube page to the Shorts extractor/preload pipeline or
+        // overlay the provider's controls. Only the settled, resumed page plays.
+        LaunchedEffect(isActive, youtubeId) { if (isActive) playbackCoordinator.pause() }
+        var recorded by remember(video.url) { mutableStateOf(false) }
+        Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding()
+            .padding(bottom = navTailClearance)) {
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                if (isActive) MobsterOfficialYouTubePlayer(youtubeId,
+                    Modifier.fillMaxSize(), active = true, muted = muted,
+                    onPlaybackStarted = {
+                        if (!recorded) {
+                            WatchHistoryStore.record(context, WatchHistoryEntry(url = video.url,
+                                title = video.title, thumbnail = video.thumbnail, uploader = video.uploader,
+                                platform = video.platform))
+                            recorded = true
+                        }
+                    })
+                else MobsterVideoPoster(video.url, video.thumbnail, video.title, Modifier.fillMaxSize())
+            }
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Text(video.title, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.titleMedium)
+                Text(video.uploader + " · YouTube", color = Color.White.copy(alpha = .8f),
+                    style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    ShortActionButton(if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                        "Like", liked, MobsterPalette.BrandRed) {
+                        if (nativeLibraryOwner == null) {
+                            liked = !liked
+                            if (liked) disliked = false
+                            syncYouTubeRating(if (liked) "like" else "none")
+                        }
+                        onLike()
+                    }
+                    if (isActive) MobsterDiscussionAction(video.url, tint = Color.White)
+                    ShortActionButton(Icons.Outlined.Share, "Share") {
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"; putExtra(Intent.EXTRA_TEXT, video.url)
+                        }
+                        runCatching { context.startActivity(Intent.createChooser(send, "Share short")) }
+                    }
+                    ShortActionButton(Icons.Outlined.BookmarkBorder, "Save", saved) {
+                        if (nativeLibraryOwner == null) saved = !saved
+                        onSave()
+                    }
+                    Box {
+                        ShortActionButton(Icons.Outlined.MoreVert, "More") { moreExpanded = true }
+                        DropdownMenu(expanded = moreExpanded, onDismissRequest = { moreExpanded = false }) {
+                            DropdownMenuItem(text = { Text(if (disliked) "Remove dislike" else "Dislike") },
+                                onClick = {
+                                    moreExpanded = false
+                                    if (nativeLibraryOwner == null) {
+                                        disliked = !disliked
+                                        if (disliked) liked = false
+                                        syncYouTubeRating(if (disliked) "dislike" else "none")
+                                    }
+                                    onDislike()
+                                })
+                            DropdownMenuItem(text = { Text("Not interested") }, onClick = { moreExpanded = false; onNotInterested() })
+                            DropdownMenuItem(text = { Text("Open full player") }, onClick = { moreExpanded = false; onOpen() })
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         Box(
             Modifier.fillMaxSize().pointerInput(video.url, isActive) {
@@ -1886,10 +1958,8 @@ private fun ShortInlinePlayer(
 
     Box(modifier) {
         if (!isActive) {
-            if ((thumbnail.isNotBlank() || MobsterCommunityMedia.isReference(pageUrl))) {
-                AsyncImage(model = if (MobsterCommunityMedia.isReference(pageUrl)) nativePoster(pageUrl) else thumbnail, contentDescription = null,
-                    modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-            }
+            MobsterVideoPoster(pageUrl, thumbnail, contentDescription = null,
+                modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
         } else if (failure.isNotBlank()) {
             Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
                 Column(
@@ -1918,10 +1988,8 @@ private fun ShortInlinePlayer(
                 }
             }
         } else if (!prepared || !ownsNativePlayer) {
-            if ((thumbnail.isNotBlank() || MobsterCommunityMedia.isReference(pageUrl))) {
-                AsyncImage(model = if (MobsterCommunityMedia.isReference(pageUrl)) nativePoster(pageUrl) else thumbnail, contentDescription = null,
-                    modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-            }
+            MobsterVideoPoster(pageUrl, thumbnail, contentDescription = null,
+                modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
             ShortsVideoLoader()
         } else {
             AndroidView(
@@ -1937,8 +2005,8 @@ private fun ShortInlinePlayer(
                 update = { view -> view.player = activeNativePlayer },
                 onRelease = { view -> view.player = null }
             )
-            if (!firstFrameRendered && (thumbnail.isNotBlank() || MobsterCommunityMedia.isReference(pageUrl))) {
-                AsyncImage(model = if (MobsterCommunityMedia.isReference(pageUrl)) nativePoster(pageUrl) else thumbnail, contentDescription = null,
+            if (!firstFrameRendered) {
+                MobsterVideoPoster(pageUrl, thumbnail, contentDescription = null,
                     modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
             }
             if (!firstFrameRendered || buffering) {

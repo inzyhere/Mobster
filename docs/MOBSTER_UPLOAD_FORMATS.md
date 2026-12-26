@@ -30,3 +30,13 @@ Verification: backend cross-component tests and generated silent audio /
 solid-color video fixtures; actual Android picker, per-item thumbnail editing,
 publication, playback, retry, account changes and cloud quota cases require the
 combined signed APK and device test.
+
+## Per-file limit (owner revision)
+
+The global per-file processing ceiling is now **1 GiB (1,073,741,824 bytes)**
+for both platform and creator-cloud uploads. Old valid configuration values
+above this are clamped; unavailable or invalid configuration remains fail-closed.
+Selection is independent of transfer eligibility, and the current storage policy
+controls whether a file may be uploaded. Account quota, aggregate capacity,
+provider file limits, and already-authorized recovering uploads are separate.
+No quota increase, storage purchase, or change to existing media is implied.

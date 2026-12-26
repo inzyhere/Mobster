@@ -2210,29 +2210,17 @@ private fun FeedVideoCard(
                 }
             } else {
                 Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
-                    val posters: List<Any> = if (nativeFooter != null) {
-                        listOfNotNull(nativePoster(video.url))
-                    } else {
-                        remember(video.url, video.thumbnail) {
-                            MobsterPlaybackRouter.publicPosterCandidates(video.url, video.thumbnail)
-                        }
-                    }
-                    var posterIndex by remember(video.url, posters) { mutableStateOf(0) }
-                    val poster = posters.getOrNull(posterIndex)
                     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant)
                         .pointerInput(video.url, liked) {
                             detectTapGestures(onTap = { onPlay() },
                                 onDoubleTap = { if (nativeFooter != null) onLike() else if (!video.isLive) setLiked(true) })
                         }, contentAlignment = Alignment.Center) {
-                        if (poster != null) AsyncImage(
-                            model = poster,
-                            contentDescription = video.title,
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Fit,
-                            onError = { if (posters.getOrNull(posterIndex) == poster) posterIndex++ }
-                        ) else IconButton(onClick = onPlay, modifier = Modifier.size(48.dp)) {
-                            Icon(Icons.Outlined.PlayArrow, "Play video", Modifier.size(32.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        MobsterVideoPoster(video.url, video.thumbnail, contentDescription = video.title,
+                            modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit) {
+                            IconButton(onClick = onPlay, modifier = Modifier.size(48.dp)) {
+                                Icon(Icons.Outlined.PlayArrow, "Play video", Modifier.size(32.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                     }
                     val streamBadge = when {

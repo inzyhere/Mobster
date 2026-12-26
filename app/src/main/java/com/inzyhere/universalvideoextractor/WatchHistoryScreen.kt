@@ -24,7 +24,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
 import com.google.firebase.auth.FirebaseAuth
 import org.json.JSONArray
 import org.json.JSONObject
@@ -188,10 +187,10 @@ internal fun HistoryRow(entry: WatchHistoryEntry, onPlay: () -> Unit, onRemove: 
             modifier = Modifier.size(width = 106.dp, height = 60.dp).clip(RoundedCornerShape(8.dp)),
             color = MaterialTheme.colorScheme.surfaceVariant
         ) {
-            val nativeFrame = if (MobsterCommunityMedia.isReference(entry.url)) nativePoster(entry.url) else null
-            if (nativeFrame != null) AsyncImage(nativeFrame, entry.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            else if (entry.thumbnail.isNotBlank()) AsyncImage(entry.thumbnail, entry.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            else Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.History, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+            MobsterVideoPoster(entry.url, entry.thumbnail, contentDescription = entry.title,
+                modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop) {
+                Icon(Icons.Outlined.History, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
         Column(Modifier.weight(1f).heightIn(min = 60.dp).clickable(onClick = onPlay),
             verticalArrangement = Arrangement.Center) {

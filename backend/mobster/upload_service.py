@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 
 from .storage_provider import UploadStorageProvider
 from .storage_lifecycle import quota_limits, reserve_capacity
+from .upload_policy import MAX_UPLOAD_FILE_BYTES, processing_limit
 
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
@@ -87,7 +88,7 @@ class PostgresUploadCoordinator:
     not echo values supplied by the client.
     """
 
-    def __init__(self, connection, storage: UploadStorageProvider, *, max_size_bytes=5 * 1024**3,
+    def __init__(self, connection, storage: UploadStorageProvider, *, max_size_bytes=MAX_UPLOAD_FILE_BYTES,
                  session_ttl=timedelta(hours=24)):
         if storage is None:
             raise UploadStorageUnavailable("a configured storage adapter is required")
@@ -99,7 +100,7 @@ class PostgresUploadCoordinator:
             raise ValueError("storage adapter must issue resumable transfer instructions")
         self.connection = connection
         self.storage = storage
-        self.max_size_bytes = int(max_size_bytes)
+        self.max_size_bytes = min(int(max_size_bytes), MAX_UPLOAD_FILE_BYTES)
         if self.max_size_bytes < 1:
             raise ValueError("max_size_bytes must be positive")
         if not isinstance(session_ttl, timedelta) or session_ttl <= timedelta(0):
@@ -122,7 +123,7 @@ class PostgresUploadCoordinator:
         declared_mime_type = declared_mime_type.strip().lower()
         if not isinstance(size_bytes, int) or isinstance(size_bytes, bool) or size_bytes < 1:
             raise ValueError("sizeBytes must be a positive integer")
-        if size_bytes > self.max_size_bytes:
+        if size_bytes > min(self.max_size_bytes, processing_limit()):
             raise UploadTooLarge("sizeBytes exceeds the configured upload limit")
         if visibility not in {"private", "unlisted", "public"}:
             raise ValueError("unsupported content visibility")
@@ -347,7 +348,6 @@ class PostgresUploadCoordinator:
             if immediate is not None:
                 from .public_media_policy import MEDIA
                 from .direct_publication import promote_direct
-                from .upload_policy import processing_limit
                 def reject(reason):
                     cur.execute("""UPDATE fluxhub_upload_session SET state='rejected',
                         finalize_idempotency_key=%s, failure_code=%s, finalized_at=now(),

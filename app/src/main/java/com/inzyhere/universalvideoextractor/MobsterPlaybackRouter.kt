@@ -108,10 +108,20 @@ internal object MobsterPlaybackRouter {
                     (uri.port == -1 || uri.port == 443)
             }
         }.getOrNull()
-        val canonical = youtubeVideoId(sourceUrl)
-            ?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{11}")) }
-            ?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }
-        return listOfNotNull(explicit, canonical).distinct()
+        val canonicalId = runCatching {
+            val uri = java.net.URI(sourceUrl)
+            if (!uri.scheme.equals("https", ignoreCase = true) || uri.rawUserInfo != null ||
+                uri.port !in listOf(-1, 443)) null
+            else youtubeVideoId(sourceUrl)?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{11}")) }
+        }.getOrNull()
+        val canonical = canonicalId?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }
+        val safeExplicit = explicit?.takeUnless { url ->
+            val uri = java.net.URI(url)
+            val path = uri.path.orEmpty().split('/')
+            canonicalId != null && uri.host.lowercase() in setOf("i.ytimg.com", "img.youtube.com") &&
+                path.getOrNull(1) in setOf("vi", "vi_webp") && path.getOrNull(2) != canonicalId
+        }
+        return listOfNotNull(safeExplicit, canonical).distinct()
     }
 
     fun youtubeVideoId(rawUrl: String): String? {

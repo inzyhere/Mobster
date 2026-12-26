@@ -1,5 +1,6 @@
 import hashlib
 import unittest
+from unittest.mock import patch
 from datetime import datetime, timedelta, timezone
 
 from backend.mobster.upload_service import (
@@ -87,6 +88,20 @@ class UploadCoordinatorTests(unittest.TestCase):
         self.connection = FakeConnection()
         self.storage = FakeStorage()
         self.service = PostgresUploadCoordinator(self.connection, self.storage)
+
+    def test_one_gib_ceiling_even_with_legacy_configuration(self):
+        cap = 1024**3
+        with patch.dict("os.environ", {"MOBSTER_IMMEDIATE_PROCESSING_LIMIT_BYTES": str(5*cap),
+            "MOBSTER_STORAGE_ACCOUNT_QUOTA_BYTES": str(5*cap), "MOBSTER_STORAGE_TOTAL_QUOTA_BYTES": str(5*cap)}):
+            service = PostgresUploadCoordinator(self.connection, self.storage, max_size_bytes=5*cap)
+            with self.assertRaises(UploadTooLarge):
+                service.create_session(ACCOUNT, idempotency_key="too-large-00010001",
+                    display_name="clip.mp4", declared_mime_type="video/mp4", size_bytes=cap+1)
+            self.assertEqual(self.storage.created, [])
+            self.assertEqual(self.connection.calls, [])
+            service.create_session(ACCOUNT, idempotency_key="exact-limit-00010001",
+                display_name="clip.mp4", declared_mime_type="video/mp4", size_bytes=cap)
+            self.assertEqual(self.storage.created[0]["expected_size_bytes"], cap)
 
     def test_create_resumable_session_uses_private_object_key(self):
         result = self.service.create_session(
