@@ -60,6 +60,7 @@ See `docs/MOBSTER_HASSLE_FREE_PRODUCT_RULE.md` for the binding product direction
 - Verify that an implementation exists before reporting it. Report test passes only when verified.
 - Edit the GitHub repository directly. Use a disposable local clone to test, compile, and build. Deliver the verified APK and remove the disposable checkout afterward.
 - Obtain explicit permission before building an APK. Finish and consolidate pending source changes first. Run targeted local checks; do not trigger a separate GitHub workflow or produce an artifact for each patch. Build one reviewed combined candidate only when appropriate and authorized.
+- Deliver the owner-approved candidate as a directly installable, owner-signed, unencrypted `.apk` through a private authorized channel by default. A ZIP, encrypted download, or unsigned APK is not an acceptable final delivery. Keep signing material private; any encrypted transport or CI archive is internal only. Extract/decrypt it privately before delivery, verify the actual delivered file's package, signer certificate, alignment, ZIP integrity and SHA-256, and label the exact merged source commit. Do not publish private test builds or keys to public releases. If a direct verified APK cannot be delivered, report the blocker rather than sending an unusable substitute.
 - Continue authorized implementation without waiting for repeated prompts to proceed.
 
 ## Authentication
