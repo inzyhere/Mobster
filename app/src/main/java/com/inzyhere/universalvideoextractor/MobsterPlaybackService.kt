@@ -521,6 +521,7 @@ class MobsterPlaybackService : MediaSessionService() {
         if (MediaPlaybackCache.isAccountScoped(session.track.url) &&
             session.sessionGeneration != MobsterSession.sessionGeneration.value) return
         suspendedAudioUiSession = null
+        if (!ownsMusic()) MobsterVideoHandoff.retainNativeForDomainSwitch()
         if (session.playRequested) {
             musicYieldedToShorts.value = false
             shortsNativeOwnership.revoke()
@@ -689,7 +690,7 @@ class MobsterPlaybackService : MediaSessionService() {
         internal fun beginRestrictedMedia(lease: Any): Boolean {
             if (destroying) return false
             shortsNativeOwnership.revoke()
-            stopPlayback(preserveMusic = true)
+            stopPlayback(preserveMusic = true, preserveVideoHandoff = true)
             restrictedOwner.value = lease
             mediaSession?.release()
             mediaSession = null
@@ -1137,9 +1138,11 @@ class MobsterPlaybackService : MediaSessionService() {
             player.playWhenReady = startPlaying
             player.prepare()
         }
-        fun stopPlayback(preserveMusic: Boolean = false, restoreSuspendedMusic: Boolean = false) {
+        fun stopPlayback(preserveMusic: Boolean = false, restoreSuspendedMusic: Boolean = false,
+                         preserveVideoHandoff: Boolean = false) {
             restrictedOwner.value = null
-            MobsterVideoHandoff.clearNative()
+            if (preserveVideoHandoff) MobsterVideoHandoff.retainNativeForDomainSwitch()
+            else MobsterVideoHandoff.clearNative()
             recordMusicListening(force = true)
             player.pause()
             if (preserveMusic) suspendMusicQueueForVideo() else cancelAudioQueue()
@@ -1734,7 +1737,7 @@ class MobsterPlaybackService : MediaSessionService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP_PLAYBACK) {
-            localBinder.stopPlayback()
+            localBinder.stopPlayback(preserveVideoHandoff = ownsMusic())
             return START_NOT_STICKY
         }
         if (intent?.action == ACTION_PAUSE_FOR_BACKGROUND) {
@@ -1947,7 +1950,8 @@ class MobsterPlaybackService : MediaSessionService() {
         /** Browsing never stops music; an explicit replacement or close may. */
         fun stopForSurfaceChange() {
             runningInstance?.let { service ->
-                if (service::player.isInitialized && !service.ownsMusic()) service.localBinder.stopPlayback(preserveMusic = true)
+                if (service::player.isInitialized && !service.ownsMusic())
+                    service.localBinder.stopPlayback(preserveMusic = true, preserveVideoHandoff = true)
             }
         }
 

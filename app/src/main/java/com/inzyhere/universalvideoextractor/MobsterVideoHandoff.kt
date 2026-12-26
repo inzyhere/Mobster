@@ -28,6 +28,31 @@ internal object MobsterVideoHandoff {
         }
         return current.takeIf { it.item.url == url }
     }
+    /**
+     * A domain transition may pause a long-form session without forgetting its
+     * queue. Retain stable identities only, scoped to the same account/session.
+     * A live broadcast or credential-bearing direct source is not resumable.
+     */
+    fun retainNativeForDomainSwitch() {
+        val current = native ?: return
+        if (!current.owner.matchesCurrent() || current.sessionGeneration != MobsterSession.sessionGeneration.value ||
+            current.liveStreamId != null || current.liveProviderStreamId != null || current.surface == "live") {
+            clearNative()
+            return
+        }
+        fun safe(url: String) = VideoHandoffRetentionPolicy.stableIdentity(url,
+            MobsterFeedRestore.publicPage(url), MobsterCommunityMedia.isReference(url))
+        fun safeItem(item: PlayerQueueItem): PlayerQueueItem? = item.takeIf {
+            safe(it.url) && (it.contentContext == null || it.contentContext.isValid())
+        }?.copy(
+            thumbnail = item.thumbnail.takeIf { it.startsWith("https://") && safe(it) }.orEmpty(),
+            channelUrl = item.channelUrl.takeIf { it.startsWith("https://") && safe(it) }.orEmpty(),
+            nativeDownloadAccount = null
+        )
+        val active = safeItem(current.item) ?: run { clearNative(); return }
+        native = current.copy(item = active, queue = current.queue.mapNotNull(::safeItem))
+    }
+
     fun clearNative() { native = null }
 
 }
