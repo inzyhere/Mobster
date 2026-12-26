@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {decodeRequestOptions,encodeBase64Url,serializeAssertion} from '../public/assets/v3/passkey-web.js';
+import {decodeRequestOptions,encodeBase64Url,serializeAssertion} from '../public/assets/v4/passkey-web.js';
 test('preserve exact original RP and decode challenge and IDs',()=>{
   const data={rpId:'accounts.example.org',challenge:'AAEC',allowCredentials:[{type:'public-key',id:'AwQ'}]};
   const options=decodeRequestOptions(data);assert.equal(options.rpId,data.rpId);
