@@ -28,7 +28,8 @@ class InvalidScanEvidence(RuntimeError):
 
 class UploadOutboxWorker:
     def __init__(self, connection_factory, storage, scanner=None, metadata_extractor=None, *,
-                 worker_id=None, lease_seconds=120, max_backoff_seconds=3600, max_attempts=8):
+                 worker_id=None, lease_seconds=120, max_backoff_seconds=3600, max_attempts=8,
+                 only_upload_id=None):
         if not callable(connection_factory):
             raise ValueError("connection_factory is required")
         if storage is None:
@@ -41,6 +42,7 @@ class UploadOutboxWorker:
         self.lease_seconds = max(30, min(int(lease_seconds), 900))
         self.max_backoff_seconds = max(60, int(max_backoff_seconds))
         self.max_attempts = max(1, min(int(max_attempts), 50))
+        self.only_upload_id = str(uuid.UUID(str(only_upload_id))) if only_upload_id is not None else None
 
     def _promotion_available(self):
         return all(callable(getattr(self.storage, name, None)) for name in (
@@ -49,11 +51,13 @@ class UploadOutboxWorker:
 
     def _claim(self, connection, event_type='scan_file'):
         with connection.cursor() as cur:
+            scope = " AND upload_id = %s::uuid" if self.only_upload_id else ""
+            scope_params = (self.only_upload_id,) if self.only_upload_id else ()
             cur.execute(
                 """WITH candidate AS (
                        SELECT outbox_id
                        FROM fluxhub_upload_outbox
-                       WHERE event_type = %s
+                       WHERE event_type = %s""" + scope + """
                          AND attempts < %s
                          AND available_at <= now()
                          AND (event_type <> 'extract_metadata' OR EXISTS (
@@ -80,7 +84,7 @@ class UploadOutboxWorker:
                    WHERE o.outbox_id = c.outbox_id
                    RETURNING o.outbox_id, o.upload_id, o.content_id,
                              o.payload, o.attempts""",
-                (event_type, self.max_attempts, self.worker_id, self.lease_seconds),
+                (event_type, *scope_params, self.max_attempts, self.worker_id, self.lease_seconds),
             )
             return cur.fetchone()
 
@@ -249,7 +253,7 @@ class UploadOutboxWorker:
             raise InvalidScanEvidence("metadata_duration_invalid")
         return duration_ms
 
-    def process_metadata_one(self):
+    def process_metadata_one(self, *, claimed_job=None):
         """Process one metadata job using an explicitly configured trusted extractor.
 
         Extractors may return durationMs only. This intentionally avoids trusting
@@ -267,10 +271,13 @@ class UploadOutboxWorker:
                     "reason": "storage_version_check_unavailable"}
         connection = self.connection_factory()
         try:
-            job = self._claim(connection, event_type="extract_metadata")
+            job = claimed_job if claimed_job is not None else self._claim(connection, event_type="extract_metadata")
             if not job:
                 connection.commit()
                 return {"processed": False, "state": "idle"}
+            if claimed_job is not None:
+                with connection.cursor() as cur:
+                    self._assert_active_claim(cur, job)
             connection.commit()
             try:
                 payload = job[3] if isinstance(job[3], dict) else json.loads(job[3] or "{}")
@@ -361,7 +368,7 @@ class UploadOutboxWorker:
         return {"scan": scan_result, "metadata": metadata_result,
                 "recovery": {"processed": recovered > 0, "terminalJobs": recovered}}
 
-    def process_one(self):
+    def process_one(self, *, claimed_job=None):
         if self.scanner is None:
             return {"processed": False, "state": "unavailable",
                     "reason": "scanner_unavailable"}
@@ -374,10 +381,13 @@ class UploadOutboxWorker:
                     "reason": "storage_promotion_unavailable"}
         connection = self.connection_factory()
         try:
-            job = self._claim(connection)
+            job = claimed_job if claimed_job is not None else self._claim(connection)
             if not job:
                 connection.commit()
                 return {"processed": False, "state": "idle"}
+            if claimed_job is not None:
+                with connection.cursor() as cur:
+                    self._assert_active_claim(cur, job)
             connection.commit()
             try:
                 payload = job[3] if isinstance(job[3], dict) else json.loads(job[3] or "{}")

@@ -285,3 +285,7 @@ app = NotificationRelay(connect_database).wrap(app)
 # Free, demand-driven upload staging maintenance. Heavy scanning remains separate.
 from mobster.upload_maintenance_relay import UploadMaintenanceRelay
 app = UploadMaintenanceRelay(connect_database, upload_storage).wrap(app)
+
+# Opt-in, expiring operator-only external scan bridge; never a user endpoint.
+from mobster.remote_upload_worker import RemoteUploadWorker
+app = RemoteUploadWorker(connect_database, upload_storage).wrap(app)

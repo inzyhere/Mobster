@@ -102,7 +102,7 @@ class ClamAVScanner:
             else:
                 raise WorkerToolError("clamav_scan_failed")
             version = subprocess.run(
-                [self.executable, "--version"], capture_output=True,
+                [self.executable, "--database=" + str(self.database_dir), "--version"], capture_output=True,
                 text=True, timeout=15, check=False,
             )
             scanner_version = (version.stdout or version.stderr).strip()[:100]
