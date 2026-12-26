@@ -9,7 +9,7 @@ import os
 import re
 import secrets
 
-from .native_live_control import _ELIGIBLE, identifier, LiveNotFound, LiveConflict
+from .native_live_control import room_eligibility, ephemeral_camera_room, ephemeral_viewers, identifier, LiveNotFound, LiveConflict
 
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 _TTL = {"publish": 600, "view": 120}
@@ -78,7 +78,7 @@ class LiveGrantService:
               JOIN content_item c ON c.content_id=r.content_id
               JOIN fluxhub_account a ON a.account_id=c.creator_account_id
               JOIN fluxhub_account viewer ON viewer.account_id=%s AND viewer.account_status='active'
-              WHERE r.room_id=%s AND {_ELIGIBLE} AND {_ACCESS}
+              WHERE r.room_id=%s AND {room_eligibility(viewer=owner, viewer_scoped=(role=="view"))} AND {_ACCESS}
               FOR UPDATE OF r""", (owner, room_id, role, owner, role, owner, owner))
             if not cur.fetchone():
                 raise LiveNotFound("eligible room not found")
@@ -112,7 +112,7 @@ class LiveGrantService:
                 JOIN content_item c ON c.content_id=r.content_id
                 JOIN fluxhub_account a ON a.account_id=c.creator_account_id
                 JOIN fluxhub_account viewer ON viewer.account_id=%s AND viewer.account_status='active'
-                WHERE r.room_id=%s AND {_ELIGIBLE} AND {_ACCESS}
+                WHERE r.room_id=%s AND {room_eligibility(viewer=owner, viewer_scoped=True)} AND {_ACCESS}
                 FOR UPDATE OF r""", (owner, room_id, "view", owner, "view", owner, owner))
             if not cur.fetchone():
                 raise LiveNotFound("eligible room not found")
@@ -154,6 +154,12 @@ class LiveGrantService:
             raise PermissionError("live playback unavailable")
         # Never authorize using a cached result or only a cryptographic token:
         # recheck account, room lifecycle, rights, moderation and blocks.
+        slot = ephemeral_camera_room()
+        ephemeral_view_sql = "TRUE"
+        if role == "view" and slot and room_id == slot[0]:
+            viewers = sorted(ephemeral_viewers())
+            ephemeral_view_sql = ("(c.source_type<>'live_session' OR g.account_id IN (" +
+                ",".join(f"'{v}'::uuid" for v in viewers)+"))" if viewers else "c.source_type<>'live_session'")
         with self.connection.cursor() as cur:
             cur.execute(f"""SELECT g.account_id,g.expires_at FROM native_live_grant g
                 JOIN native_live_room r ON r.room_id=g.room_id
@@ -162,7 +168,7 @@ class LiveGrantService:
                 JOIN fluxhub_account viewer ON viewer.account_id=g.account_id AND viewer.account_status='active'
                 WHERE g.room_id=%s AND g.purpose=%s AND g.token_sha256=%s
                 AND g.revoked_at IS NULL AND g.expires_at>now()
-                AND {_ELIGIBLE}
+                AND {room_eligibility()} AND ({ephemeral_view_sql})
                 AND (
                     (g.purpose='publish' AND c.creator_account_id=g.account_id
                      AND r.room_state IN ('scheduled','broadcasting')

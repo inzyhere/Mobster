@@ -1,7 +1,7 @@
 """Bounded, moderated near-real-time chat. No anonymous posting or auto-approval."""
 import os
 import unicodedata
-from .native_live_control import _ELIGIBLE, identifier, exact_keys, LiveNotFound, LiveConflict
+from .native_live_control import room_eligibility, identifier, exact_keys, LiveNotFound, LiveConflict
 from .comment_service import _moderator
 from .feed_repository import ModeratorAccessDenied
 
@@ -28,7 +28,7 @@ class LiveChat:
             JOIN content_item c ON c.content_id=r.content_id
             JOIN fluxhub_account a ON a.account_id=c.creator_account_id
             JOIN fluxhub_account viewer ON viewer.account_id=%s AND viewer.account_status='active'
-            WHERE r.room_id=%s AND {_ELIGIBLE}
+            WHERE r.room_id=%s AND {room_eligibility(viewer=owner,viewer_scoped=True)}
               AND r.room_state='broadcasting' AND r.started_at<=now()
               AND r.scheduled_end>now() AND r.heartbeat_at BETWEEN now()-interval '90 seconds' AND now()
               AND NOT EXISTS (SELECT 1 FROM account_block b
@@ -116,7 +116,7 @@ class LiveChat:
             _moderator(cur, reviewer)
             cur.execute(f"""SELECT m.message_id, m.room_id, m.author_id, sender.username,
                 m.body, m.created_at, c.title,
-                COALESCE(({_ELIGIBLE}
+                COALESCE(({room_eligibility()}
                     AND sender.account_status='active' AND r.room_state='broadcasting'
                     AND r.started_at<=now() AND r.scheduled_end>now()
                     AND r.heartbeat_at BETWEEN now()-interval '90 seconds' AND now()

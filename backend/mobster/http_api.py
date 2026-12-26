@@ -128,6 +128,41 @@ class FeedHttpApi:
         for row in rows:
             row["downloadAllowed"] = row.get("contentId") in eligible
 
+    def _annotate_music_artwork(self, connection, result, account_id):
+        from urllib.parse import urlsplit
+        from .video_thumbnail import optional_thumbnail_url
+        rows = result.get("items", [])
+        requests = []
+        for index, item in enumerate(rows):
+            item["mediaUrl"] = None
+            item["thumbnailUrl"] = None
+            if (item.get("mediaType") == "audio" and item.get("sourceType") == "catalogue_asset"
+                    and item.get("hasThumbnail") and item.get("contentId")):
+                requests.append((index, item["contentId"], item, ("thumbnail",)))
+        if not requests or self.media_delivery is None:
+            return
+        batch = getattr(self.media_delivery, "resolve_feed_page_urls", None)
+        if callable(batch):
+            try:
+                with connection.transaction():
+                    found = batch(connection, requests, expires_in_seconds=300, account_id=account_id)
+                if not isinstance(found, dict):
+                    return
+                for index, _, item, _ in requests:
+                    entry = found.get(index, {})
+                    url = entry.get("thumbnail") if isinstance(entry, dict) else None
+                    if not isinstance(url, str) or len(url) > 4096:
+                        continue
+                    parsed = urlsplit(url)
+                    if (parsed.scheme == "https" and parsed.hostname and parsed.username is None
+                            and parsed.password is None and not parsed.fragment and parsed.port in (None, 443)):
+                        item["thumbnailUrl"] = url
+            except Exception:
+                pass  # No fallback after failed bulk authorization.
+        else:
+            for _, asset, item, _ in requests:
+                item["thumbnailUrl"] = optional_thumbnail_url(connection, self.media_delivery, asset, item, account_id)
+
     @staticmethod
     def _rollback(connection):
         if connection is not None:
@@ -230,7 +265,7 @@ class FeedHttpApi:
         if path in creator_cloud_routes:
             return creator_cloud_dispatch(self, environ, start_response, request_id)
         live_schedule_route = path == "/live/rooms"
-        live_owner_match = re.fullmatch(r"/live/rooms/([0-9a-f-]{36})/(cancel|end)", path)
+        live_owner_match = re.fullmatch(r"/live/rooms/([0-9a-f-]{36})/(cancel|end|finish)", path)
         live_ingest_match = re.fullmatch(r"/live/control/rooms/([0-9a-f-]{36})/events", path)
         live_grant_match = re.fullmatch(r"/live/rooms/([0-9a-f-]{36})/grants/(publish|view)/(issue|revoke|renew)", path)
         live_edge_match = re.fullmatch(r"/live/control/rooms/([0-9a-f-]{36})/authorize(?:/(publish|view))?", path)
@@ -684,9 +719,7 @@ class FeedHttpApi:
                                 account_id=account_id,surface="music",limit=30,music_query=native_query)
                             self._annotate_music_downloads(connection,native,account_id)
                             # Native playback still requires the standard per-track grant.
-                            for item in native["items"]:
-                                item["mediaUrl"] = None
-                                item["thumbnailUrl"] = None
+                            self._annotate_music_artwork(connection,native,account_id)
                             connection.commit()
                             result["nativeMusic"] = dict(native,status="ok")
                             result["jointOrder"] = joint_discovery_order(native["items"],result["items"],
@@ -792,6 +825,7 @@ class FeedHttpApi:
                     account_id=account_id, feed_session_token=self._header(environ, "X-Feed-Session") or None,
                     limit=limit, cursor=cursor, **kwargs)
                 self._annotate_music_downloads(connection, result, account_id)
+                self._annotate_music_artwork(connection, result, account_id)
                 connection.commit()
                 return self._response(start_response, "200 OK", result)
 
@@ -1811,7 +1845,7 @@ class FeedHttpApi:
                     extra["video_hints"] = video_metadata(payload["videoMetadata"])
                 if "customThumbnail" in payload:
                     from .custom_video_thumbnail import normalize
-                    extra["custom_thumbnail"] = normalize(payload["customThumbnail"])
+                    extra["custom_thumbnail"] = normalize(payload["customThumbnail"], allow_square=True)
                 result = upload_coordinator.finalize(
                     account_id,
                     upload_finalize_match.group(1),

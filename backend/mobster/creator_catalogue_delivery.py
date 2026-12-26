@@ -113,7 +113,7 @@ class CreatorCatalogueDelivery:
             if state!="completed":
                 return None
             if purpose == "thumbnail":
-                if row[4] != "video":
+                if row[4] not in {"video", "audio"}:
                     return None
                 # Issue a custom poster only after the same public catalogue and viewer checks.
                 from .custom_video_thumbnail import url

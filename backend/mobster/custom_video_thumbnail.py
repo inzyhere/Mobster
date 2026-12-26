@@ -1,4 +1,4 @@
-"""Bounded custom video thumbnails. Only verified public catalogue videos are eligible."""
+"""Bounded custom video thumbnails and square audio covers for verified public catalogue media."""
 import base64
 import binascii
 from io import BytesIO
@@ -17,7 +17,7 @@ PREFIX = "/media/custom-thumbnail/"
 GATE = """ FROM mobster_custom_video_thumbnail t
 JOIN content_item c ON c.content_id=t.content_id AND c.creator_account_id=t.owner_id
 JOIN fluxhub_account a ON a.account_id=t.owner_id
-WHERE t.content_id=%s AND c.source_type='catalogue_asset' AND c.media_type='video'
+WHERE t.content_id=%s AND c.source_type='catalogue_asset' AND c.media_type IN ('video','audio')
   AND c.visibility='public' AND c.publication_state='published'
   AND c.rights_state='cleared' AND c.moderation_state='approved'
   AND c.safety_state IN ('clean','unscanned') AND c.availability_state='available'
@@ -28,7 +28,7 @@ WHERE t.content_id=%s AND c.source_type='catalogue_asset' AND c.media_type='vide
       AND (l.retention_until IS NULL OR l.retention_until>now()))"""
 
 
-def normalize(value):
+def normalize(value, *, allow_square=False):
     if value is None:
         return None
     if not isinstance(value, str) or not 1 <= len(value) <= MAX_INPUT * 4 // 3:
@@ -39,8 +39,8 @@ def normalize(value):
             raise ValueError("invalid custom thumbnail size")
         with Image.open(BytesIO(data), formats=["JPEG"]) as image:
             w, h = image.size
-            if not 1 <= w <= 640 or not 1 <= h <= 360 or w * 9 != h * 16:
-                raise ValueError("custom thumbnail must be a bounded 16:9 JPEG")
+            if not ((1 <= w <= 640 and 1 <= h <= 360 and w*9 == h*16) or (allow_square and 1 <= w == h <= 640)):
+                raise ValueError("custom artwork must be a bounded JPEG in the allowed aspect ratio")
             clean = Image.new("RGB", (w, h))
             clean.paste(image.convert("RGB"))
             for quality in (85, 70, 55, 40):
@@ -51,6 +51,16 @@ def normalize(value):
         raise ValueError("custom thumbnail exceeds normalized limit")
     except (binascii.Error, UnidentifiedImageError, OSError, SyntaxError, Image.DecompressionBombError) as exc:
         raise ValueError("invalid custom thumbnail") from exc
+
+
+def validate_shape(data, mime):
+    if data is None:
+        return
+    with Image.open(BytesIO(data), formats=["JPEG"]) as image:
+        w, h = image.size
+    if not ((mime.startswith("video/") and w * 9 == h * 16) or
+            (mime.startswith("audio/") and w == h)):
+        raise ValueError("custom artwork shape does not match media type")
 
 
 def reserve_capacity(cur, owner, data):
@@ -71,11 +81,11 @@ def store(cur, content_id, owner, data):
     reserve_capacity(cur, owner, data)
     cur.execute("""INSERT INTO mobster_custom_video_thumbnail(content_id,owner_id,jpeg_bytes)
         SELECT content_id, creator_account_id, %s FROM content_item
-        WHERE content_id=%s AND creator_account_id=%s AND media_type='video'
+        WHERE content_id=%s AND creator_account_id=%s AND media_type IN ('video','audio')
           AND source_type='catalogue_asset' AND publication_state='draft'""",
         (data,content_id,owner))
     if cur.rowcount != 1:
-        raise ValueError("custom thumbnail requires creator-owned video")
+        raise ValueError("custom artwork requires creator-owned audio or video")
     cur.execute("UPDATE content_item SET has_thumbnail=TRUE WHERE content_id=%s", (content_id,))
 
 

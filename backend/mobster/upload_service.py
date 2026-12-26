@@ -259,8 +259,11 @@ class PostgresUploadCoordinator:
                 raise UploadNotFound("upload session was not found")
             (display_name, declared_mime, expected_size, visibility, storage_upload_id,
              object_key, row_provider, state, prior_key, content_id, expires_at, failure_code) = row
-            if custom_thumbnail is not None and (immediate is None or not declared_mime.startswith("video/")):
-                raise ValueError("custom thumbnail requires a public video")
+            if custom_thumbnail is not None:
+                if immediate is None or not declared_mime.startswith(("video/", "audio/")):
+                    raise ValueError("custom artwork requires public audio or video")
+                from .custom_video_thumbnail import validate_shape
+                validate_shape(custom_thumbnail, declared_mime)
             if state in {"verified", "rejected"}:
                 if prior_key != idempotency_key:
                     raise UploadIdempotencyConflict("upload was already finalized with another key")

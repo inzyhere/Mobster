@@ -137,16 +137,34 @@ class GuardedObserver(Observer):
     def __init__(self, guard, ingest_token):
         super().__init__(guard.room,guard.origin,guard.observer,ingest_token,guard.request)
         self.guard = guard
+        self.missing_samples = 0
+
+    def missing_source(self, code):
+        self.previous = None
+        # Two explicit local path/source absences terminate a known ephemeral
+        # broadcast; transport errors alone never claim an authoritative finish.
+        if code in (200, 404):
+            self.missing_samples += 1
+        else:
+            self.missing_samples = 0
+        from .native_live_control import ephemeral_camera_room
+        slot = ephemeral_camera_room()
+        if self.started and self.missing_samples >= 2 and slot and slot[0] == self.room:
+            outcome = self.report("end")
+            if outcome == "conflict":
+                # Owner may have already finished. Stop emitting room events.
+                self.terminal = True
+            return outcome
+        return "waiting_for_media"
 
     def tick(self):
         code, value = self.request("http://127.0.0.1:9997/v3/paths/get/"+self.room,self.local_headers)
         if code != 200:
-            self.previous = None
-            return "waiting_for_media"
+            return self.missing_source(code)
         source = value.get("source")
         if not isinstance(source,dict) or source.get("type") not in ("rtmpConn","rtmpsConn"):
-            self.previous = None
-            return "waiting_for_media"
+            return self.missing_source(code)
+        self.missing_samples = 0
         try:
             sid = room_id(source.get("id"))
         except (ValueError,TypeError,AttributeError):

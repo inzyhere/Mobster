@@ -140,7 +140,7 @@ def resolve_post_media(connection, account_id, post_id, delivery, *, include_thu
     if include_caption and kind == "video":
         from .video_caption import optional_caption
         result["caption"] = optional_caption(connection, str(asset), owner)
-    if include_thumbnail and kind == "video":
+    if include_thumbnail and kind in {"video", "audio"}:
         from .video_thumbnail import optional_thumbnail_url
         result["thumbnailUrl"] = optional_thumbnail_url(connection, delivery, str(asset),
             {"sourceType":"social_post","contentId":post,"mediaType":kind},owner)

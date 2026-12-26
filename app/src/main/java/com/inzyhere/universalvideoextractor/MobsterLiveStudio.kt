@@ -49,6 +49,8 @@ internal fun MobsterLiveStudio(owner: String, modifier: Modifier = Modifier) {
     var grant by remember { mutableStateOf<MobsterLiveStudioApi.PublishGrant?>(null) }
     var cameraRoom by remember(owner) { mutableStateOf<MobsterLiveStudioApi.Room?>(null) }
     var publishRoom by remember(owner) { mutableStateOf<MobsterLiveStudioApi.Room?>(null) }
+    var liveTitle by remember(owner) { mutableStateOf("") }
+    var rightsConfirmed by remember(owner) { mutableStateOf(false) }
     var now by remember { mutableStateOf(Instant.now()) }
     val zone = remember { ZoneId.systemDefault() }
     val format = remember(zone) { DateTimeFormatter.ofPattern("dd MMM yyyy, HH:mm").withZone(zone) }
@@ -118,6 +120,24 @@ internal fun MobsterLiveStudio(owner: String, modifier: Modifier = Modifier) {
             contentPadding = PaddingValues(horizontal = MobsterSpacing.md, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {
+                Text("Go live",style=MaterialTheme.typography.headlineSmall)
+                Text("Broadcast from your camera. No video archive or replay is created.",
+                    style=MaterialTheme.typography.bodyMedium)
+                if (current?.cameraCreationAvailable == true && MobsterCameraPublisherAvailable) {
+                    OutlinedTextField(value=liveTitle,onValueChange={liveTitle=it.take(300)},
+                        enabled=canAct,label={Text("Live title")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                    Row(verticalAlignment=Alignment.CenterVertically) {
+                        Checkbox(checked=rightsConfirmed,onCheckedChange={rightsConfirmed=it},enabled=canAct)
+                        Text("I am authorized to broadcast the video and audio.")
+                    }
+                    Button(enabled=canAct && liveTitle.isNotBlank() && rightsConfirmed,
+                        onClick={run {
+                            publishRoom=MobsterLiveStudioApi.createCameraRoom(owner,liveTitle)
+                        }},modifier=Modifier.fillMaxWidth()) { Text("Continue to camera") }
+                } else if (current != null) {
+                    Text("Camera broadcasting is not available for this account or installation.",
+                        color=MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant),
                     contentAlignment = Alignment.Center) {
@@ -208,7 +228,7 @@ internal fun MobsterLiveStudio(owner: String, modifier: Modifier = Modifier) {
                             TextButton(enabled=canAct,onClick={
                                 confirm=room.id to if (room.state=="scheduled") "cancel" else "end"
                             }) { Text(if(room.state=="scheduled") "Cancel" else "End") }
-                            if (!expired && !now.isBefore(room.start.minusSeconds(120))) {
+                            if (!room.ephemeral && !expired && !now.isBefore(room.start.minusSeconds(120))) {
                                 TextButton(enabled=canAct,onClick={
                                     grant=null
                                     confirm=room.id to "issue"
@@ -218,9 +238,9 @@ internal fun MobsterLiveStudio(owner: String, modifier: Modifier = Modifier) {
                         }
                     }
                     if (!expired && room.state in setOf("scheduled","broadcasting")) {
-                        TextButton(enabled=canAct,onClick={cameraRoom=room}) {Text("Camera preview")}
+                        if (!room.ephemeral) TextButton(enabled=canAct,onClick={cameraRoom=room}) {Text("Camera preview")}
                         if (MobsterCameraPublisherAvailable && !now.isBefore(room.start.minusSeconds(120))) {
-                            TextButton(enabled=canAct,onClick={publishRoom=room}) {Text("Camera broadcast (test)")}
+                            TextButton(enabled=canAct,onClick={publishRoom=room}) {Text(if(room.ephemeral) "Open camera" else "Camera broadcast (test)")}
                         }
                     }
                     HorizontalDivider()

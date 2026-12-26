@@ -60,11 +60,13 @@ internal fun MobsterV3NativeMedia(owner: String, post: NativePost, modifier: Mod
     val activeOwner by MobsterSession.accountId.collectAsState()
     val generation by MobsterSession.sessionGeneration.collectAsState()
     var imageUrl by remember(owner, generation, post.id) { mutableStateOf<String?>(null) }
-    if (post.kind == "image" && post.public && owner == activeOwner) LaunchedEffect(owner, generation, post.id) {
+    if (post.kind in setOf("image","audio") && post.public && owner == activeOwner) LaunchedEffect(owner, generation, post.id, post.kind) {
         try {
-            val grant = MobsterCommunityMedia.grant(owner, post.id, post.asset)
-            if (grant.optString("mediaType") == "image" && MobsterSession.accountId.value == owner)
-                imageUrl = grant.getString("url")
+            val grant = MobsterCommunityMedia.grant(owner, post.id, post.asset, includeThumbnail = post.kind=="audio")
+            if (grant.optString("mediaType") == post.kind && MobsterSession.accountId.value == owner &&
+                MobsterSession.sessionGeneration.value == generation)
+                imageUrl = if (post.kind == "audio") grant.optString("thumbnailUrl").takeIf { it.startsWith("https://") }
+                    else grant.getString("url")
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { imageUrl = null }
     }
@@ -73,7 +75,7 @@ internal fun MobsterV3NativeMedia(owner: String, post: NativePost, modifier: Mod
         Box(contentAlignment = Alignment.Center) {
             when {
                 owner != activeOwner -> Unit
-                post.kind == "image" && imageUrl != null -> AsyncImage(
+                post.kind in setOf("image","audio") && imageUrl != null -> AsyncImage(
                     model = ImageRequest.Builder(context).data(imageUrl).size(360)
                         .memoryCachePolicy(CachePolicy.DISABLED).diskCachePolicy(CachePolicy.DISABLED).build(),
                     contentDescription = post.title, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
