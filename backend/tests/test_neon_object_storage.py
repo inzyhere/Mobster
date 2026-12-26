@@ -78,6 +78,19 @@ class NeonTransferExpiryTests(unittest.TestCase):
             self.storage.delete_expired_post_upload(owner,upload,content,digest,version)
             self.assertFalse(objects)
 
+    def test_abandoned_staging_delete_requires_confirmed_absence(self):
+        from botocore.exceptions import ClientError
+        key = "private/mobster/owner/upload"
+        with self.assertRaisesRegex(RuntimeError, "not confirmed"):
+            self.storage.abort_upload("upload", key)
+        self.storage.client.head_object = lambda **kw: (_ for _ in ()).throw(
+            ClientError({"Error": {"Code": "403"}}, "HeadObject"))
+        with self.assertRaises(ClientError):
+            self.storage.abort_upload("upload", key)
+        self.storage.client.head_object = lambda **kw: (_ for _ in ()).throw(
+            ClientError({"Error": {"Code": "404"}}, "HeadObject"))
+        self.assertIsNone(self.storage.abort_upload("upload", key))
+
     def test_upload_url_is_capped_at_one_hour(self):
         transfer = self.storage._transfer("private/object")
         self.assertEqual(transfer["expiresInSeconds"], 3600)

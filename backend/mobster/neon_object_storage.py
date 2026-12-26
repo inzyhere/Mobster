@@ -425,4 +425,13 @@ class NeonObjectStorage:
         return {"items": objects, "nextCursor": next_cursor}
 
     def abort_upload(self, storage_upload_id, object_key):
+        """Confirm removal of the known staging key before releasing quota."""
+        from botocore.exceptions import ClientError
         self.client.delete_object(Bucket=self.bucket, Key=object_key)
+        try:
+            self.client.head_object(Bucket=self.bucket, Key=object_key)
+        except ClientError as error:
+            if error.response.get("Error", {}).get("Code") in {"404", "NoSuchKey", "NotFound"}:
+                return
+            raise
+        raise RuntimeError("staging deletion not confirmed")
