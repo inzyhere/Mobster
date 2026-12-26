@@ -25,11 +25,11 @@ def storage_options(*, cloudflare_ready=False, backblaze_ready=False):
         {"id": "backblaze_b2", "name": "Backblaze B2",
          "description": "10 GB included storage",
          "onboarding": "guided_scoped_key", "connectAvailable": backblaze_ready is True,
-         "publicUploadAvailable": False},
+         "disconnectAvailable": True, "publicUploadAvailable": False},
         {"id": "cloudflare_r2", "name": "Cloudflare R2",
          "description": "10 GB-month included storage",
          "onboarding": "oauth", "connectAvailable": cloudflare_ready is True,
-         "publicUploadAvailable": False},
+         "disconnectAvailable": True, "publicUploadAvailable": False},
     ]
 
 

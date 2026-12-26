@@ -61,7 +61,7 @@ internal fun MobsterConnectStorageScreen(
             if (options.isEmpty() && message == null) LinearProgressIndicator(Modifier.fillMaxWidth())
             options.forEach { option ->
                 val enabled = !option.connecting && if (option.connected) {
-                    option.id == "terabox" && option.disconnectAvailable
+                    option.disconnectAvailable
                 } else option.connectAvailable
                 Row(Modifier.fillMaxWidth().heightIn(min = 64.dp)
                     .then(if (enabled && !option.connected) Modifier.clickable { onConnect(option.id) } else Modifier),
@@ -75,7 +75,7 @@ internal fun MobsterConnectStorageScreen(
                     }
                     when {
                         option.connecting -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                        option.connected && option.id == "terabox" -> TextButton(enabled = enabled, onClick = { onConnect(option.id) }) { Text("Disconnect") }
+                        option.connected && option.disconnectAvailable -> TextButton(enabled = enabled, onClick = { onConnect(option.id) }) { Text("Disconnect") }
                         option.connected -> Text("Authorized", style = MaterialTheme.typography.bodySmall)
                         !option.connectAvailable -> Text("Unavailable", style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -108,7 +108,8 @@ internal fun MobsterCreatorStorageRoute(owner: String, onBack: () -> Unit) {
     var opening by remember(owner) { mutableStateOf(false) }
     var device by remember(owner) { mutableStateOf<JSONObject?>(null) }
     var teraId by remember(owner) { mutableStateOf<String?>(null) }
-    var disconnect by remember(owner) { mutableStateOf(false) }
+    var disconnect by remember(owner) { mutableStateOf<Pair<String, String>?>(null) }
+    var connectionIds by remember(owner) { mutableStateOf<Map<String, String>>(emptyMap()) }
     suspend fun terabox(action: String, data: JSONObject) =
         MobsterSession.authenticated("POST", "/me/storage/terabox/$action", data, expectedId = owner)
     var b2Prefix by remember(owner) { mutableStateOf("") }
@@ -131,6 +132,8 @@ internal fun MobsterCreatorStorageRoute(owner: String, onBack: () -> Unit) {
             val authorized = authorizedConnections.map { it.optString("provider") }.toSet()
             val r2Connection = authorizedConnections.filter { it.optString("provider") == "cloudflare_r2" }.singleOrNull()
             if (MobsterSession.accountId.value == owner) {
+                connectionIds = authorizedConnections.groupBy { it.getString("provider") }
+                    .mapValues { (_, entries) -> entries.first().getString("connectionId") }
                 options = (0 until rows.length()).map { rows.getJSONObject(it) }.map {
                     CreatorCloudOption(it.getString("id"), it.getString("name"),
                         it.getString("description"), it.optBoolean("connectAvailable"),
@@ -162,6 +165,7 @@ internal fun MobsterCreatorStorageRoute(owner: String, onBack: () -> Unit) {
                         catch (_: Exception) { "r2_unavailable" }
                         when (status) {
                             "reauthorization_required" -> {
+                                connectionIds = connectionIds - "cloudflare_r2"
                                 options = options.map { if (it.id == "cloudflare_r2") it.copy(connected = false) else it }
                                 "Authorization expired. Reconnect to continue."
                             }
@@ -192,9 +196,9 @@ internal fun MobsterCreatorStorageRoute(owner: String, onBack: () -> Unit) {
         onBack = onBack, message = message,
         onConnect = { id ->
             activeProvider = id
-            if (!opening && id == "terabox" && MobsterSession.accountId.value == owner) {
-                if (teraId != null) disconnect = true
-                else {
+            if (!opening && MobsterSession.accountId.value == owner && connectionIds[id] != null) {
+                disconnect = id to connectionIds.getValue(id)
+            } else if (!opening && id == "terabox" && MobsterSession.accountId.value == owner) {
                     opening = true
                     scope.launch {
                         try {
@@ -203,7 +207,6 @@ internal fun MobsterCreatorStorageRoute(owner: String, onBack: () -> Unit) {
                         catch (_: Exception) { message = "Could not connect to TeraBox. Try again." }
                         finally { opening = false }
                     }
-                }
             } else if (!opening && id == "backblaze_b2" && b2Prefix.isNotBlank() && MobsterSession.accountId.value == owner) {
                 showB2 = true
             } else if (!opening && id == "cloudflare_r2" && MobsterSession.accountId.value == owner) {
@@ -288,23 +291,31 @@ internal fun MobsterCreatorStorageRoute(owner: String, onBack: () -> Unit) {
             }
         }
     }
-    if (disconnect) {
-        AlertDialog(onDismissRequest = { disconnect = false }, title = { Text("Disconnect TeraBox?") },
-            text = { Text("Your TeraBox uploads will stop playing on Mobster. Files stay in TeraBox. Remove Mobster access in TeraBox to revoke the grant there too.") },
+    disconnect?.let { (provider, cid) ->
+        val name = options.firstOrNull { it.id == provider }?.name ?: provider
+        val route = when (provider) {
+            "backblaze_b2" -> "backblaze"
+            "cloudflare_r2" -> "cloudflare"
+            else -> "terabox"
+        }
+        AlertDialog(onDismissRequest = { disconnect = null }, title = { Text("Disconnect $name?") },
+            text = { Text("This removes Mobster's stored access. Your files stay in $name. Revoke the grant or key in $name too. Mobster uploads using this connection will stop playing.") },
             confirmButton = {
                 TextButton(onClick = {
-                    disconnect = false
+                    disconnect = null
                     opening = true
                     scope.launch {
                         try {
-                            terabox("disconnect", JSONObject().put("connectionId", teraId))
+                            MobsterSession.authenticated("POST", "/me/storage/$route/disconnect",
+                                JSONObject().put("connectionId", cid), expectedId = owner)
                             refresh++
                         } catch (cancelled: CancellationException) { throw cancelled }
                         catch (_: Exception) { message = "Could not disconnect. Try again." }
                         finally { opening = false }
                     }
                 }) { Text("Disconnect") }
-            }, dismissButton = { TextButton(onClick = { disconnect = false }) { Text("Cancel") } })
+            },
+            dismissButton = { TextButton(onClick = { disconnect = null }) { Text("Cancel") } })
     }
     if (showB2) {
         // Non-saveable state: never put provider secrets in saved state or preferences.

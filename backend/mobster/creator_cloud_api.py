@@ -17,7 +17,8 @@ from .creator_cloud_onboarding import (
     CloudConsentError, begin_cloudflare_consent, exchange_cloudflare_code,
     storage_options, refresh_cloudflare_credentials, CloudReauthorizationRequired,
 )
-from .creator_cloud_store import CredentialVault, CreatorCloudStore
+from .creator_cloud_store import (CredentialVault, CreatorCloudStore,
+    list_local_standard_connections, disconnect_standard_local)
 
 from .terabox import ROOT as TB_ROOT, ACTIONS as TB_ACTIONS, disconnect_local, list_local_connections
 
@@ -27,7 +28,9 @@ CALLBACK = "/storage/cloudflare/callback"
 PREFLIGHT = "/me/storage/cloudflare/preflight"
 B2_CONNECT = "/me/storage/backblaze/connect"
 UPLOAD_POLICY = "/me/uploads/policy"
-ROUTES = {OPTIONS, START, CALLBACK, PREFLIGHT, B2_CONNECT, UPLOAD_POLICY} | {TB_ROOT + action for action in TB_ACTIONS}
+DISCONNECT = {"/me/storage/backblaze/disconnect": "backblaze_b2",
+              "/me/storage/cloudflare/disconnect": "cloudflare_r2"}
+ROUTES = {OPTIONS, START, CALLBACK, PREFLIGHT, B2_CONNECT, UPLOAD_POLICY} | set(DISCONNECT) | {TB_ROOT + action for action in TB_ACTIONS}
 CF_ACCOUNTS = "https://api.cloudflare.com/client/v4/accounts"
 _ACCOUNT = re.compile(r"^[a-f0-9]{32}$")
 
@@ -173,7 +176,7 @@ def dispatch(api, environ, start_response, request_id):
     def respond(status, code, title):
         return api._response(start_response, status,
             api._problem(request_id, int(status[:3]), code, title))
-    if method != ("POST" if path.startswith(TB_ROOT) or path in {START, PREFLIGHT, B2_CONNECT} else "GET"):
+    if method != ("POST" if path.startswith(TB_ROOT) or path in ({START, PREFLIGHT, B2_CONNECT} | set(DISCONNECT)) else "GET"):
         return respond("405 Method Not Allowed", "method_not_allowed", "Method not allowed")
     try:
         service = CreatorCloudService.from_environment(api.connection_factory)
@@ -187,6 +190,12 @@ def dispatch(api, environ, start_response, request_id):
             raise PermissionError("sign-in required")
         if environ.get("QUERY_STRING"):
             raise CloudConsentError("unexpected query")
+        if path in DISCONNECT:
+            data = api._read_json(environ)
+            if set(data) != {"connectionId"} or not isinstance(data["connectionId"], str):
+                raise CloudConsentError("invalid connection request")
+            return api._response(start_response, "200 OK", disconnect_standard_local(
+                api.connection_factory, owner, DISCONNECT[path], data["connectionId"]))
         if path == UPLOAD_POLICY:
             from .upload_policy import platform_upload_policy
             with api.connection_factory() as db:
@@ -212,7 +221,10 @@ def dispatch(api, environ, start_response, request_id):
         # Leave off until safe free-tier onboarding and revocation are verified.
         b2_store = None
         if os.getenv("MOBSTER_CREATOR_B2_LINK_ENABLED") == "true":
-            b2_store = CreatorCloudStore(api.connection_factory, CredentialVault.from_environment())
+            try:
+                b2_store = CreatorCloudStore(api.connection_factory, CredentialVault.from_environment())
+            except CloudConsentError:
+                pass
         if path == OPTIONS:
             payload = service.options(owner) if service else {
                 "options": storage_options(), "connections": []}
@@ -230,6 +242,8 @@ def dispatch(api, environ, start_response, request_id):
                 # are unavailable. Do not advertise new connection/upload.
                 payload["connections"] = [c for c in payload["connections"] if c["provider"] != "terabox"]
                 payload["connections"].extend(list_local_connections(api.connection_factory, owner))
+            payload["connections"] = [c for c in payload["connections"] if c["provider"] == "terabox"]
+            payload["connections"].extend(list_local_standard_connections(api.connection_factory, owner))
             payload["options"].insert(0, {"id":"terabox", "name":"TeraBox",
                 "description":"Use your own cloud storage", "onboarding":"device_code",
                 "connectAvailable":terabox is not None, "disconnectAvailable":True,
