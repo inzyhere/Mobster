@@ -1,7 +1,10 @@
 # Mobster completion tracker
 
-## Video search, December 26, 2026
+## Video search, December 27, 2026
 
+- [Guest search](https://search.mobster.online/) is live at `8f06c418`.
+  Verified search and refresh on the public site. See the
+  [web release checks](../web/search/README.md).
 - Production API beta shipped at `71acd172`. Health, readiness and search
   were verified. [Deployment record](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#beta-deployment-on-december-26)
 - Independent discovery, breadth, latency and relevance remain in progress.

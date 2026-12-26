@@ -90,7 +90,23 @@ is not freely available; independent broad coverage grows with the
 available crawl budget. No claim of Google-scale completeness or real-time
 freshness without measured evidence.
 
-## Current checkpoint, December 26, 2026
+## Current checkpoint, December 27, 2026
+
+The [video search beta](https://search.mobster.online/) is live on its
+own HTTPS host. [PR 237](https://github.com/inzyhere/Mobster/pull/237)
+shipped the guest client at `8f06c418` using the existing production API.
+See the [web verification and rollback steps](../web/search/README.md).
+The earlier API release and the coverage measurements below remain separate.
+
+At the December 27 check, the public index held 107 records on five
+domains. The earlier “Interview with Kim Cameron” control had a
+`withdrawn` watch outcome and a `legacy` record. It was correctly absent
+from the public view and the guest results. The reason for the publisher
+check outcome was not recorded in that row. Keep withdrawals in effect.
+Measure new admissions, withdrawals and successful rechecks separately
+to explain changes in coverage.
+
+## API checkpoint, December 26, 2026
 
 **Production beta and discovery work are running in parallel.**
 The search API now includes [PR 211](https://github.com/inzyhere/Mobster/pull/211).
