@@ -26,30 +26,24 @@ not invent completion. Android's background restrictions, process termination,
 force-stop and unavailable storage still apply; never promise uninterrupted
 transmission or indefinite background execution.
 
-For posts, the existing API accepts only already published, owned, available,
-rights-cleared and moderated catalogue assets. The composer retains the existing
-library picker and supports device files under the platform storage policy.
-Before submitting new files it discloses that they enter the user's **public
-uploads** and may remain if the following post fails or is cancelled. The user
-must explicitly attest publication rights. This existing public catalogue
-contract avoids silently treating a private/draft asset as public. BYOS media
-already published in My uploads can still be selected. Direct new device
-attachments currently use the platform upload policy. No user auth credentials
-or provider bearer upload grants should be placed in a journal. A stable job ID
-is the post idempotency key and a stable local-file ID is the upload idempotency
-basis, including after retry.
+Create → Post and Photo share the [ordered composer](MOBSTER_CAROUSEL.md).
+A post may contain text, one audio file, or up to ten photos and videos.
+Already published, owned and eligible items from My uploads remain reusable,
+including creator-hosted media. New device attachments use platform storage,
+require publication rights confirmation and stay private until the parent
+transaction commits. Only the parent appears in discovery. Persist the selected
+order, stable job key, per-file upload keys and URI access across retries.
+Keep credentials and provider bearer grants out of the journal.
 
-Validation: text, one video or one audio or up to ten images; no duplicate
-attachment IDs; no mixture of audio/video with other files. After enqueue,
-return to the originating destination or My posts, show queue progress in My
-uploads, and refresh the actual feed upon confirmed publication. The existing
+After enqueue, return to the originating destination or My posts. Track progress
+in My uploads and refresh the feed after confirmed publication. Existing
 moderation and ownership policy remains authoritative.
 
 Device validation: queue two videos, navigate Home/Music/Me, background the app,
 reopen, verify progress and server publication; retry after disconnect and app
 restart; switch accounts during upload; cancel before and during transfer;
 post text, existing attachment, direct gallery video/audio/image carousel; confirm
-public uploads disclosure, no duplicate posts on retry, and notification tap/retry.
+no public device attachments on cancellation, no duplicate posts on retry, and notification tap/retry.
 Test local synthetic media; do not fetch copyrighted music.
 
 ## Implementation details
@@ -65,8 +59,8 @@ uses data-sync foreground progress for transfer jobs; if Android denies long
 foreground execution it retries boundedly and exposes a retry action rather than
 pretending upload succeeded. The account, session generation and worker
 attempt fence publication; a cancel racing an already accepted server request
-may require checking My uploads. Public attachments already uploaded are not
-silently withdrawn on a failed post. A successful queue receipt does not retain
+may require checking My posts. A cancelled draft leaves only private staged
+files for expiration. Reusable uploads keep their independent lifecycle. A successful queue receipt does not retain
 post body, device URI, cover bytes or file fingerprint. Source URI grants may be
 shared with other pending/legacy uploads, so they are not blindly revoked.
 

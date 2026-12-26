@@ -114,7 +114,7 @@ class DatabaseRateLimitMiddleware:
             return ("moderation-preview",30,60)
         if path == "/community/reports":
             return ("content-report", 10, 60)
-        if path in {"/moderation/reports", "/me/posts/withdraw"}:
+        if path in {"/moderation/reports", "/me/posts/withdraw", "/me/posts/edit"}:
             return ("content-management", 30, 60)
         if path in {"/me/avatar", "/me/avatar/draft"}:
             return ("profile-avatar", 10, 60)

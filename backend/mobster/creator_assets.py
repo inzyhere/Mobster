@@ -4,12 +4,13 @@ from datetime import datetime
 from urllib.parse import urlsplit
 from .relationship_service import _id, _visible
 
-ASSET_GATE = """c.source_type = 'catalogue_asset'
+PUBLIC_MEDIA_GATE = """c.source_type = 'catalogue_asset'
     AND c.media_type IN ('image','video','audio')
     AND c.visibility = 'public' AND c.publication_state = 'published'
     AND c.rights_state = 'cleared' AND c.moderation_state = 'approved'
     AND c.safety_state IN ('clean','unscanned') AND c.availability_state = 'available'
     AND c.deleted_at IS NULL"""
+ASSET_GATE = PUBLIC_MEDIA_GATE + " AND c.post_job IS NULL"
 AVATAR_GATE = """c.media_type = 'image'
     AND c.mime_type IN ('image/jpeg','image/png','image/webp')
     AND EXISTS (SELECT 1 FROM fluxhub_upload_session u WHERE u.content_id = c.content_id
@@ -90,7 +91,26 @@ def resolve_asset(connection, account_id, asset_id, delivery, *, include_thumbna
                    OR (b.blocked_account_id = %s AND b.blocker_account_id = a.account_id))
               AND """ + ASSET_GATE, (asset, owner, owner))
         row = cur.fetchone()
-    if not row or delivery is None:
+    if delivery is None:
+        return None
+    if not row:
+        # Older gallery clients resolve subsequent images by asset ID. Require
+        # the same live parent authorization as the indexed grant on that path.
+        from .community_service import resolve_post_media
+        with connection.cursor() as cur:
+            cur.execute("""SELECT p.post_id, array_position(array_prepend(p.attachment_content_id,
+                            p.extra_image_ids),c.content_id)-1
+                FROM content_item c JOIN social_post_idempotency i ON c.creator_account_id=i.creator_account_id
+                    AND c.post_job::text=i.idempotency_key
+                JOIN social_post p ON p.post_id=i.post_id WHERE c.content_id=%s""", (asset,))
+            parent = cur.fetchone()
+        if not parent or parent[1] is None:
+            return None
+        grant = resolve_post_media(connection,owner,parent[0],delivery,position=parent[1],
+            include_thumbnail=include_thumbnail,include_caption=include_caption,include_qualities=include_qualities,
+            quality=quality,adaptive_secret=adaptive_secret)
+        if grant and grant["attachmentContentId"] == asset:
+            return dict(grant,assetId=asset)
         return None
     kind, mime = row
     from .media_delivery import playback_grant_scope

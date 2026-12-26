@@ -12,7 +12,8 @@ def _eligible(cur, owner, post):
     cur.execute("""SELECT ci.creator_account_id FROM content_item ci
         LEFT JOIN social_post sp ON ci.content_id = sp.post_id
         JOIN fluxhub_account a ON a.account_id = ci.creator_account_id
-        WHERE ci.content_id = %s AND (
+        WHERE ci.content_id = %s AND ci.post_job IS NULL
+          AND mobster_gallery_ready(sp.creator_account_id,sp.extra_image_ids) AND (
           (ci.source_type='catalogue_asset' AND ci.media_type IN ('image','video','audio')
            AND ci.rights_state='cleared') OR
           (ci.source_type='social_post' AND sp.post_type IN ('text','image','video','audio')

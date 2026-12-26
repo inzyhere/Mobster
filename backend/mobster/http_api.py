@@ -327,7 +327,7 @@ class FeedHttpApi:
         is_owner_uploads_route = path == "/me/uploads"
         is_account_profile_route = path == "/me/account-profile"
         library_match = re.fullmatch(r"/me/library/(saved|liked|disliked|history)", path)
-        community_media_match = re.fullmatch(r"/community/media/([0-9a-fA-F-]{36})", path)
+        community_media_match = re.fullmatch(r"/community/media/([0-9a-fA-F-]{36})(?:/([1-9]))?", path)
         is_community_media_route = community_media_match is not None
         is_comment_route = path == "/community/comments"
         discussion_resolve = path == "/community/discussions/resolve"
@@ -351,7 +351,7 @@ class FeedHttpApi:
         is_safety_queue_route = path == "/moderation/safety"
         preview_match = re.fullmatch(r"/moderation/preview/([0-9a-fA-F-]{36})",path)
         is_preview_route = preview_match is not None
-        is_withdraw_route = path == "/me/posts/withdraw"
+        is_withdraw_route = path in {"/me/posts/withdraw", "/me/posts/edit"}
         is_post_like_route = path == "/community/likes"
         is_post_share_route = path == "/community/shares"
         asset_grant_match = re.fullmatch(r"/community/assets/([0-9a-fA-F-]{36})", path)
@@ -918,6 +918,9 @@ class FeedHttpApi:
                 from .report_service import submit_report, report_queue, review_report, withdraw_post
                 if is_report_route:
                     result = submit_report(connection,account_id,self._read_json(environ))
+                elif path == "/me/posts/edit":
+                    from .community_service import edit_caption
+                    result = edit_caption(connection, account_id, self._read_json(environ))
                 elif is_withdraw_route:
                     result = withdraw_post(connection,account_id,self._read_json(environ))
                 elif method == "GET":
@@ -993,6 +996,7 @@ class FeedHttpApi:
                     raise PermissionError("sign-in is required")
                 from .community_service import resolve_post_media
                 result = resolve_post_media(connection, account_id, community_media_match.group(1), self.media_delivery,
+                    position=int(community_media_match.group(2) or 0),
                     **native_media_options(environ.get("QUERY_STRING", ""), self.cursor_secret))
                 if result is None:
                     return self._response(start_response, "503 Service Unavailable",
@@ -1831,7 +1835,7 @@ class FeedHttpApi:
                     return self._response(start_response, status, result)
                 payload = self._read_json(environ)
                 immediate = None
-                if set(payload) - {"videoMetadata", "customThumbnail"} == {"sha256", "publishImmediately", "attested"}:
+                if set(payload) - {"videoMetadata", "customThumbnail", "postJob"} == {"sha256", "publishImmediately", "attested"}:
                     if payload["publishImmediately"] is not True or payload["attested"] is not True:
                         raise ValueError("public publication requires explicit attestation")
                     from .direct_publication import direct_storage_ready
@@ -1840,6 +1844,10 @@ class FeedHttpApi:
                     raise ValueError("unsupported finalize fields")
                 extra = {} if immediate is None else {
                     "immediate": immediate, "attestation": True, "repository": repository}
+                if "postJob" in payload:
+                    if not isinstance(payload["postJob"], str):
+                        raise ValueError("invalid post job")
+                    extra["post_job"] = payload["postJob"]
                 if "videoMetadata" in payload:
                     from .direct_publication import video_metadata
                     extra["video_hints"] = video_metadata(payload["videoMetadata"])

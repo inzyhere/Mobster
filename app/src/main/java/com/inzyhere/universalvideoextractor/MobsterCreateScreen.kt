@@ -68,8 +68,8 @@ internal fun MobsterCreateSheet(onDismiss: () -> Unit, onSelect: (MobsterCreateM
 @Composable
 internal fun MobsterCreateScreen(owner: String, mode: MobsterCreateMode, onBack: () -> Unit) {
     when (mode) {
-        MobsterCreateMode.POST -> MobsterNativeCommunityScreen(owner, onBack = onBack,
-            startComposing = true)
+        MobsterCreateMode.POST, MobsterCreateMode.PHOTO -> MobsterNativeCommunityScreen(
+            owner, onBack = onBack, startComposing = true, startGallery = mode == MobsterCreateMode.PHOTO)
         MobsterCreateMode.LIVE -> Column(Modifier.fillMaxSize()) {
             CreationHeader("Live studio", onBack, close = true)
             MobsterLiveStudio(owner, Modifier.weight(1f))

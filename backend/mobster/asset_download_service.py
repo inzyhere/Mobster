@@ -47,7 +47,7 @@ def create_owner_download_url(connection, storage, creator_account_id, content_i
 
 def create_published_owner_download(connection, delivery, creator_account_id, content_id, *, post=False):
     """Grant original bytes only to the verified owner of a public, approved asset."""
-    from .creator_assets import ASSET_GATE, resolve_asset
+    from .creator_assets import PUBLIC_MEDIA_GATE, resolve_asset
     import re
 
     owner = str(uuid.UUID(str(creator_account_id)))
@@ -73,7 +73,7 @@ def create_published_owner_download(connection, delivery, creator_account_id, co
             JOIN fluxhub_account a ON a.account_id=c.creator_account_id
             WHERE c.content_id=%s AND c.creator_account_id=%s
               AND u.creator_account_id=c.creator_account_id AND u.state='verified'
-              AND a.account_status='active' AND """ + ASSET_GATE + " LIMIT 1", (asset, owner))
+              AND a.account_status='active' AND """ + PUBLIC_MEDIA_GATE + " LIMIT 1", (asset, owner))
         row = cur.fetchone()
     if not row:
         raise PermissionError("published owner media unavailable")

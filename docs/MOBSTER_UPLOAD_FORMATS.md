@@ -1,6 +1,8 @@
 # Native gallery uploads (26 December 2026)
 
-The existing creation route now selects multiple documents, not individual files.
+Dedicated catalogue uploads use independent entries per file. This applies to
+My uploads and dedicated media imports. Create → Post and Photo instead use
+[one ordered post](MOBSTER_CAROUSEL.md) for a batch.
 Video and audio entry actions share the audiovisual picker. My uploads also
 accepts images. Selected items are deduplicated by URI; each has its own title,
 thumbnail, and removal action. One explicit rights confirmation covers the

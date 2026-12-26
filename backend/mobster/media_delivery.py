@@ -34,7 +34,7 @@ _ASSET_LOOKUP = """SELECT u.storage_object_key, u.object_version, u.verified_sha
                          AND owner.account_status = 'active'
                      )
                      AND (
-                       ( %s = 'catalogue_asset' AND c.visibility = 'public'
+                       ( %s = 'catalogue_asset' AND c.visibility = 'public' AND c.post_job IS NULL
                          AND %s::uuid = c.content_id )
                        OR
                        ( %s = 'social_post' AND EXISTS (
@@ -44,7 +44,8 @@ _ASSET_LOOKUP = """SELECT u.storage_object_key, u.object_version, u.verified_sha
                            JOIN fluxhub_account owner ON owner.account_id = p.creator_account_id
                              AND owner.account_status = 'active'
                            WHERE sp.post_id = %s
-                             AND sp.attachment_content_id = c.content_id
+                             AND (sp.attachment_content_id = c.content_id OR c.content_id=ANY(sp.extra_image_ids))
+                             AND mobster_gallery_ready(sp.creator_account_id,sp.extra_image_ids)
                              AND sp.publication_state = 'published'
                              AND sp.visibility IN ('public','followers')
                              AND p.source_type = 'social_post'

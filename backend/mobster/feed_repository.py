@@ -375,12 +375,12 @@ class PostgresFeedRepository:
         body = body.strip()
         extras = []
         if attachment_content_ids is not None:
-            if (post_type != "image" or visibility != "public" or attachment_content_id is not None
+            if (post_type not in {"image","video"} or visibility != "public" or attachment_content_id is not None
                     or not isinstance(attachment_content_ids, list) or not 1 <= len(attachment_content_ids) <= 10):
-                raise ValueError("expected one to ten public image IDs")
+                raise ValueError("expected one to ten public photo or video IDs")
             ids = [str(uuid.UUID(str(value))) for value in attachment_content_ids]
             if len(set(ids)) != len(ids):
-                raise ValueError("duplicate image")
+                raise ValueError("duplicate attachment")
             attachment_content_id, *extras = ids
         if post_type == "text":
             if not body or attachment_content_id is not None:
@@ -439,24 +439,26 @@ class PostgresFeedRepository:
         }[visibility]
         with self.connection.cursor() as cur:
             if attachment_content_id is not None:
-                cur.execute(
-                    """SELECT media_type, mime_type, duration_ms, safety_state, is_short
+                # Lock the complete set before any visible write. Stable lock order
+                # avoids deadlocks when concurrent requests reuse the same assets.
+                ordered = [attachment_content_id, *extras]
+                cur.execute("""SELECT media_type, mime_type, duration_ms, safety_state, is_short,
+                                      content_id, post_job
                        FROM content_item
-                       WHERE content_id = %s
-                         AND creator_account_id = %s
+                       WHERE content_id = ANY(%s::uuid[]) AND creator_account_id = %s
                          AND source_type = 'catalogue_asset'
-                         AND publication_state = 'published'
-                         AND rights_state = 'cleared'
-                         AND moderation_state = 'approved'
+                         AND rights_state = 'cleared' AND moderation_state = 'approved'
                          AND safety_state IN ('clean','unscanned')
-                         AND availability_state = 'available'
-                         AND deleted_at IS NULL
-                         AND (%s <> 'public' OR visibility = 'public')""",
-                    (attachment_content_id, creator_id, visibility),
-                )
-                asset = cur.fetchone()
-                if not asset:
-                    raise ValueError("attachment is not an eligible asset owned by this account")
+                         AND availability_state = 'available' AND deleted_at IS NULL
+                         AND ((post_job IS NULL AND publication_state='published'
+                              AND (%s <> 'public' OR visibility = 'public'))
+                           OR (post_job::text=%s AND publication_state='draft' AND %s='public'))
+                       ORDER BY content_id FOR UPDATE""",
+                    (ordered, creator_id, visibility, idempotency_key, visibility))
+                assets = {str(row[5]): row for row in cur.fetchall()}
+                if len(assets) != len(ordered) or any(assets[key][0] not in {"image", "video"} for key in extras):
+                    raise ValueError("attachment unavailable")
+                asset = assets[attachment_content_id]
                 expected = "audio" if post_type == "audio" else post_type
                 if asset[0] != expected:
                     raise ValueError("attachment media type does not match post type")
@@ -464,7 +466,15 @@ class PostgresFeedRepository:
                 if post_type == "audio" and (asset[1] or "").lower() not in AUDIO:
                     raise ValueError("unsupported social audio format")
                 mime_type, duration_ms = asset[1], int(asset[2] or 0)
-                post_safety = asset[3]
+                post_safety = "unscanned" if any(a[3]=="unscanned" for a in assets.values()) else asset[3]
+                staged = [key for key, value in assets.items() if value[6]]
+                if staged:
+                    cur.execute("""UPDATE content_item SET visibility='public', publication_state='published',
+                            published_at=now(), updated_at=now()
+                        WHERE content_id=ANY(%s::uuid[]) AND post_job::text=%s AND creator_account_id=%s
+                          AND publication_state='draft'""", (staged, idempotency_key, creator_id))
+                    if cur.rowcount != len(staged):
+                        raise ValueError("post transfer changed")
             else:
                 mime_type, duration_ms = None, 0
                 post_safety = 'clean'
@@ -484,22 +494,14 @@ class PostgresFeedRepository:
             cur.execute(
                 """INSERT INTO social_post
                    (post_id, creator_account_id, post_type, body_text,
-                    attachment_content_id, visibility)
-                   VALUES (%s, %s, %s, %s, %s, %s)
+                    attachment_content_id, visibility, extra_image_ids)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s::uuid[])
                    RETURNING created_at, updated_at""",
-                (post_id, creator_id, post_type, body, attachment_content_id, visibility),
+                (post_id, creator_id, post_type, body, attachment_content_id, visibility, extras),
             )
             timestamps = cur.fetchone()
-            if post_type == "video" and len(asset) > 4 and asset[4]:
+            if post_type == "video" and not extras and len(asset) > 4 and asset[4]:
                 cur.execute("UPDATE content_item SET is_short=true WHERE content_id=%s", (post_id,))
-            if extras:
-                from .creator_assets import ASSET_GATE
-                cur.execute("""SELECT c.content_id FROM content_item c
-                    WHERE c.content_id = ANY(%s::uuid[]) AND c.creator_account_id=%s
-                      AND c.media_type='image' AND """ + ASSET_GATE + " FOR SHARE", (extras, creator_id))
-                if len(cur.fetchall()) != len(extras):
-                    raise ValueError("image unavailable")
-                cur.execute("UPDATE social_post SET extra_image_ids=%s::uuid[] WHERE post_id=%s", (extras, post_id))
             cur.execute(
                 """INSERT INTO social_post_idempotency
                    (creator_account_id, idempotency_key, request_sha256, post_id)
@@ -1122,7 +1124,7 @@ class PostgresFeedRepository:
                 """SELECT publication_state,visibility,rights_state,moderation_state,
                           safety_state,availability_state,deleted_at,media_type,title,published_at
                    FROM content_item WHERE content_id=%s AND creator_account_id=%s
-                     AND source_type='catalogue_asset' FOR UPDATE""",
+                     AND source_type='catalogue_asset' AND post_job IS NULL FOR UPDATE""",
                 (content_id,creator_id))
             row = cur.fetchone()
             if not row:
@@ -1282,7 +1284,7 @@ class PostgresFeedRepository:
                   AND (%s = '' OR strpos(lower(a.username), %s) > 0)
                   AND EXISTS (SELECT 1 FROM content_item c
                     WHERE c.creator_account_id = a.account_id
-                      AND c.media_type = 'audio' AND c.source_type = 'catalogue_asset'
+                      AND c.media_type = 'audio' AND c.source_type = 'catalogue_asset' AND c.post_job IS NULL
                       AND c.visibility = 'public' AND c.publication_state = 'published'
                       AND c.rights_state = 'cleared' AND c.moderation_state = 'approved'
                       AND c.safety_state IN ('clean','unscanned') AND c.availability_state = 'available'
@@ -1361,7 +1363,7 @@ class PostgresFeedRepository:
                 cur.execute("""SELECT 1 FROM feed_session_item e JOIN content_item c ON c.content_id = e.content_id
                     JOIN fluxhub_account a ON a.account_id = c.creator_account_id
                     WHERE e.feed_session_id = %s AND c.content_id = %s
-                      AND c.media_type = 'audio' AND c.source_type = 'catalogue_asset'
+                      AND c.media_type = 'audio' AND c.source_type = 'catalogue_asset' AND c.post_job IS NULL
                       AND c.visibility = 'public' AND c.publication_state = 'published'
                       AND c.rights_state = 'cleared' AND c.moderation_state = 'approved'
                       AND c.safety_state IN ('clean','unscanned') AND c.availability_state = 'available'
@@ -1425,7 +1427,7 @@ class PostgresFeedRepository:
             FROM {source} JOIN content_item c ON c.content_id = l.content_id
             JOIN fluxhub_account a ON a.account_id = c.creator_account_id
             WHERE l.account_id = %s {condition}
-              AND c.source_type = 'catalogue_asset' AND c.media_type = 'audio'
+              AND c.source_type = 'catalogue_asset' AND c.media_type = 'audio' AND c.post_job IS NULL
               AND c.visibility = 'public' AND c.publication_state = 'published'
               AND c.rights_state = 'cleared' AND c.moderation_state = 'approved'
               AND c.safety_state IN ('clean','unscanned') AND c.availability_state = 'available'
@@ -1462,7 +1464,7 @@ class PostgresFeedRepository:
             cur.execute("""SELECT c.content_id FROM feed_session_item e
                 JOIN content_item c ON c.content_id = e.content_id
                 WHERE e.feed_session_id = %s AND c.content_id = %s
-                  AND c.media_type = 'audio' AND c.source_type = 'catalogue_asset'
+                  AND c.media_type = 'audio' AND c.source_type = 'catalogue_asset' AND c.post_job IS NULL
                   AND c.visibility = 'public'""", (session_id, content_id))
             if not cur.fetchone():
                 return None
@@ -1692,7 +1694,9 @@ class PostgresFeedRepository:
                    LEFT JOIN content_item_topic cit ON cit.content_id = c.content_id
                    LEFT JOIN content_topic t ON t.topic_id = cit.topic_id
                    LEFT JOIN social_post sp ON sp.post_id = c.content_id
-                   WHERE (
+                   WHERE c.post_job IS NULL
+                     AND mobster_gallery_ready(sp.creator_account_id,sp.extra_image_ids)
+                     AND (
                          c.visibility = 'public'
                          OR (
                            c.source_type = 'social_post'

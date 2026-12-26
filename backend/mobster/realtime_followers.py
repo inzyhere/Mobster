@@ -5,7 +5,8 @@ BATCH_SIZE=100
 
 # Do not distribute pending, private, blocked or ineligible publications.
 # Actual feed reads additionally enforce ranking, hidden creators and delivery.
-PUBLIC_CONTENT = """c.visibility='public' AND c.publication_state='published'
+PUBLIC_CONTENT = """c.post_job IS NULL AND mobster_gallery_ready(sp.creator_account_id,sp.extra_image_ids)
+    AND c.visibility='public' AND c.publication_state='published'
     AND c.moderation_state='approved' AND c.availability_state='available'
     AND c.safety_state IN ('clean','unscanned') AND c.deleted_at IS NULL
     AND a.account_status='active'
