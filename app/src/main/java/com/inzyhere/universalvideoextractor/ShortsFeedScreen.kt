@@ -836,8 +836,6 @@ internal fun ShortsFeedScreen(
                     playbackCoordinator = playbackCoordinator,
                     isActive = active && (!providerPage || !pager.isScrollInProgress),
                     providerTopClearance = if (onBack != null || musicActive) 64.dp else 0.dp,
-                    onPrevious = if (index > 0) ({ scope.launch { pager.animateScrollToPage(index - 1) }; Unit }) else null,
-                    onNext = if (index < videos.lastIndex) ({ scope.launch { pager.animateScrollToPage(index + 1) }; Unit }) else null,
                     shouldPrepare = shouldPrepare && !musicActive && !VideoPresentation.active,
                     navTailClearance = navTailClearance,
                     onLike = { FeedEngagement.toggleReaction(context, "like", video.url, video.title, video.uploader, video.platform,
@@ -933,8 +931,6 @@ private fun ShortVideoPage(
     isActive: Boolean, shouldPrepare: Boolean,
     navTailClearance: androidx.compose.ui.unit.Dp,
     providerTopClearance: androidx.compose.ui.unit.Dp,
-    onPrevious: (() -> Unit)?,
-    onNext: (() -> Unit)?,
     onLike: () -> Unit, onDislike: () -> Unit,
     onSave: () -> Unit, onNotInterested: () -> Unit, onDownload: () -> Unit, onOpen: () -> Unit
 ) {
@@ -1151,10 +1147,6 @@ private fun ShortVideoPage(
                         }
                     }
                 }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(enabled = onPrevious != null, onClick = { onPrevious?.invoke() }) { Text("Previous", color = Color.White) }
-                TextButton(enabled = onNext != null, onClick = { onNext?.invoke() }) { Text("Next", color = Color.White) }
             }
         }
         return
