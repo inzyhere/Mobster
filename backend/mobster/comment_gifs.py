@@ -207,5 +207,31 @@ def lookup(provider, key):
     return None
 
 
-def reference(provider, key):
-    return {"provider": provider, "id": key} if provider and key else None
+def validate_delivery(provider, value):
+    """Original direct-client delivery metadata is a reference, not a fetch grant."""
+    if provider != "klipy" or not isinstance(value, dict) or set(value) != {
+            "url", "previewUrl", "title", "attribution"}:
+        raise ValueError("invalid GIF delivery reference")
+    media = _media(provider, value["url"], (".gif", ".webp"))
+    preview = _media(provider, value["previewUrl"], (".gif", ".webp", ".jpg", ".jpeg", ".png"))
+    if not media or not preview:
+        raise ValueError("invalid GIF delivery URL")
+    for field in ("title", "attribution"):
+        if not isinstance(value[field], str) or len(value[field]) > 320 or any(
+                ord(ch) < 32 for ch in value[field]):
+            raise ValueError("invalid GIF delivery label")
+    return {"url": media, "previewUrl": preview, "title": value["title"],
+            "attribution": value["attribution"]}
+
+
+def reference(provider, key, delivery=None):
+    if not provider or not key:
+        return None
+    result = {"provider": provider, "id": key}
+    if delivery is not None:
+        try:
+            result["delivery"] = validate_delivery(provider, delivery)
+        except ValueError:
+            # Fail closed to identifier-only for any malformed persisted data.
+            pass
+    return result
