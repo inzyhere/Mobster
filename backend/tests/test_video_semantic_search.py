@@ -1,3 +1,4 @@
+import threading
 import unittest
 from unittest.mock import MagicMock, patch
 from backend.mobster.video_semantic_search import literal, recall
@@ -20,6 +21,37 @@ class SemanticTests(unittest.TestCase):
         self.assertEqual(refresh_public(connect,encoder)['written'],1)
         for call in cur.execute.call_args_list:
             self.assertIn('FROM mobster_public_video_search_document',call.args[0])
+
+    def test_worker_retries_a_busy_reservation_once_without_another_scan(self):
+        from backend.mobster.video_demand import Discovery
+        for still_busy in (False, True):
+            with self.subTest(still_busy=still_busy):
+                service=Discovery(MagicMock(),b'x'*32,[],public_index=True,semantic=(MagicMock(),0.85))
+                checkpoint=service.embedding_checkpoint()
+                retried=threading.Event()
+                extra=threading.Event()
+                def attempt(*_):
+                    if retried.is_set():
+                        extra.set()
+                    if refresh.call_count == 1:
+                        return None
+                    retried.set()
+                    if not still_busy:
+                        return {'written':1,'next_after_key':None}
+                with patch.object(service,'scan') as scan, \
+                     patch('backend.mobster.video_demand._EMBEDDING_RETRY_SECONDS',0.02), \
+                     patch('backend.mobster.video_demand.run_one',return_value=False), \
+                     patch('backend.mobster.video_demand.validation_delay',return_value=60), \
+                     patch('backend.mobster.video_semantic_search.refresh_public',side_effect=attempt) as refresh:
+                    try:
+                        service.start()
+                        self.assertTrue(retried.wait(2))
+                        self.assertFalse(extra.wait(0.15))
+                        self.assertEqual(checkpoint.is_set(),not still_busy)
+                        self.assertEqual(refresh.call_count,2)
+                        scan.assert_called_once()
+                    finally:
+                        service.close()
 
     def test_refresh_failure_does_not_discard_next_request_or_leak_queries(self):
         from backend.mobster.video_demand import Discovery

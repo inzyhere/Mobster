@@ -1,10 +1,23 @@
 """Exercise discovery timing and URL accounting without network or DB."""
 import unittest
 
-from verify_real_discovery import measure_cold, web_yield
+from verify_real_discovery import delayed_slots, measure_cold, probe_reuse, web_yield
 
 
 class UrlOverlapTests(unittest.TestCase):
+    def test_delayed_read_uses_distinct_exact_urls_and_keeps_unknowns_separate(self):
+        slots = {'a':'publisher_wait', 'b':'ready', 'c':'in_flight', 'd':'ready'}
+        rows = [{'url':url, 'title':'Same title'} for url in ('a','a','b','e','d')]
+        self.assertEqual(delayed_slots(slots,rows), {'publisher_wait':1,'ready':2,'not_pending':1})
+        self.assertEqual(delayed_slots(slots,[]),{})
+
+    def test_reuse_excludes_submissions_and_coalesces_spelling_equivalents(self):
+        probes = [('ＯＣＥＡＮ currents',{'seen'}), ('Glacier',{'one','two'}),
+                  ('  glacier ',{'one'}), ('Glaciers',{'two','three'}), ('शून्य',set())]
+        self.assertEqual(probe_reuse(['ocean  currents'], probes, {'one','two'}, {'seen','two'}),
+                         dict(queries=3, nonempty=2, urls=3, outside_inputs=1, previously_served=1))
+        self.assertEqual(probe_reuse(['glacier'],[('GLACIER',{'two'})],set(),set())['urls'],0)
+
     def test_distinguishes_input_jobs_public_and_served_without_exposing_urls(self):
         host = 'https://media.example.org'
         direct, missing = host+'/watch/one', host+'/video/two'

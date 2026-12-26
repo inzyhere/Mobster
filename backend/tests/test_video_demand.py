@@ -2770,6 +2770,48 @@ class DurableTests(unittest.TestCase):
             self.assertIsNone(claim(db,public_metadata=True))
             self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_watch_job').fetchone(),(4,))
 
+    def test_retained_metadata_shares_one_lead_with_index_and_next_topic_gets_a_turn(self):
+        from backend.mobster.video_frontier import enqueue_metadata_only
+        host = 'https://www.youtube.com'
+        first, second, hint, newer = [host+'/watch?v='+c*11 for c in 'abcf']
+        self.service.public_index = True
+        with self.connect() as db:
+            enqueue_metadata_only(db,[hint],0,hint_titles={hint:'Ocean currents'})
+            import_documents(db, [(identity(u),u,host,'www.youtube.com','Ocean currents',
+                                   host+'/picture.jpg',180,None,None,None) for u in (first,second)])
+            ticket = self.service.consider(db,'ocean currents',[])[1]
+        self.assertEqual(self.service.prioritize(*ticket),3)
+        with self.connect() as db:
+            priorities = dict(db.execute('SELECT watch_url,priority FROM mobster_video_watch_job'))
+            self.assertEqual(sorted(priorities.values()),[1,1,2])
+            self.assertEqual(priorities[hint],1)
+            # Let the first publisher slot finish and both validation windows pass.
+            db.execute("UPDATE mobster_video_watch_job SET due=now()+interval '1 day' WHERE priority=2")
+            key = self.service.consider(db,'planet formation',[])[1][0]
+            enqueue_metadata_only(db,[newer],2,key)
+            db.execute('DELETE FROM mobster_video_demand')
+            self.assertEqual(claim(db,public_metadata=True)[0],newer)
+            self.assertIsNone(claim(db,public_metadata=True))
+
+    def test_strict_promotion_only_links_jobs_its_workers_can_claim(self):
+        from backend.mobster.video_frontier import enqueue_metadata_only
+        host = 'https://www.youtube.com'
+        indexed, hint = [host+'/watch?v='+c*11 for c in 'ab']
+        self.service.public_index = True
+        with self.connect() as db:
+            enqueue_metadata_only(db,[hint],0,hint_titles={hint:'Ocean currents'})
+            import_documents(db, [(identity(indexed),indexed,host,'www.youtube.com','Ocean currents',
+                                   host+'/picture.jpg',180,None,None,None)])
+            enqueue(db,[URL],0,hint_titles={URL:'Ocean currents'})
+            ticket = self.service.consider(db,'ocean currents',[])[1]
+        with patch.dict(os.environ, MOBSTER_WEB_STRICT_ADMISSION='true'):
+            self.assertEqual(self.service.prioritize(*ticket),1)
+        with self.connect() as db:
+            self.assertEqual(db.execute('SELECT watch_url FROM mobster_video_validation').fetchall(),[(URL,)])
+            self.assertEqual(claim(db)[0],URL)
+            self.assertIsNone(claim(db))
+            self.assertEqual(claim(db,public_metadata=True)[0],hint)
+
     def test_child_only_metadata_slot_survives_short_poll_window_for_active_demand(self):
         from backend.mobster.video_frontier import enqueue_metadata_only, validation_delay
         host = 'https://www.youtube.com'

@@ -5,6 +5,7 @@ results. Uses the production SearchGateway, Discovery and maintenance worker.
 Requires native PostgreSQL and psycopg. Results remain source-page metadata.
 """
 import argparse
+from collections import Counter
 from dataclasses import dataclass
 import json
 import logging
@@ -20,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from backend.tests.native_postgres import NativePostgres, native_available
 from backend.mobster.migrations import apply_migrations, migration_status
-from backend.mobster.video_demand import Discovery
+from backend.mobster.video_demand import Discovery, normalize_demand
 from backend.mobster.search_gateway import SearchGateway
 from backend.mobster.video_discovery_providers import Provider, providers, crawlable_hint
 from backend.mobster.video_crawl_runner import open_web_target
@@ -56,6 +57,39 @@ def web_yield(hints, jobs, public, cold, delayed):
     return {kind:dict(urls=len(urls), queued=len(urls & jobs), public=len(urls & public),
                       by_25s=len(urls & cold), delayed=len(urls & delayed))
             for kind,urls in groups.items()}
+
+
+def pending_slots(db, fingerprint):
+    """Read this demand's remaining links just after its last timed response."""
+    return dict(db.execute("""SELECT j.watch_url, CASE
+            WHEN NOT s.enabled OR NOT s.watch_allowed THEN 'disabled'
+            WHEN j.lease_until>statement_timestamp() THEN 'in_flight'
+            WHEN j.due>statement_timestamp() THEN 'job_wait'
+            WHEN greatest(s.watch_after,s.lease_until)>statement_timestamp() THEN 'publisher_wait'
+            ELSE 'ready' END
+        FROM mobster_video_validation v
+        JOIN mobster_video_demand d USING(fingerprint)
+        JOIN mobster_video_watch_job j USING(watch_url)
+        JOIN mobster_video_crawl_source s USING(origin)
+        WHERE v.fingerprint=%s AND d.expires_at>statement_timestamp()""", (fingerprint,)))
+
+
+def delayed_slots(slots, results):
+    """Exact URL intersection only. A missing link may have committed between reads."""
+    return dict(Counter(slots.get(url, 'not_pending') for url in {r['url'] for r in results}))
+
+
+def probe_reuse(submitted, probes, hints, delivered):
+    """Count distinct held-out requests and URLs on the frozen, unseeded index."""
+    seen = {normalize_demand(q) for q in submitted}
+    unseen = {}
+    for query, urls in probes:
+        key = normalize_demand(query)
+        if key not in seen:
+            unseen.setdefault(key, set()).update(urls)
+    hits = set().union(*unseen.values())
+    return dict(queries=len(unseen), nonempty=sum(bool(urls) for urls in unseen.values()),
+                urls=len(hits), outside_inputs=len(hits - hints), previously_served=len(hits & delivered))
 
 
 @dataclass
@@ -124,6 +158,8 @@ def main():
                         help='Report host-only claims and committed HTML observations')
     parser.add_argument('--trace-yield', action='store_true',
                         help='Count exact web hint, job and result URL overlap after discovery')
+    parser.add_argument('--trace-slots', action='store_true',
+                        help='Compare pending publisher slots with URLs in the deferred read')
     parser.add_argument('--video-paths', action='store_true',
                         help='Diagnose direct video URLs within one ordinary anonymous lookup')
     parser.add_argument('--drain-metadata-seconds', type=int, default=0,
@@ -307,6 +343,8 @@ def main():
                 first_elapsed, first_hit = sample.first_seconds, sample.hit_seconds
                 first_hit_ids = sample.first_ids
                 with connect() as db:
+                    if args.trace_slots:
+                        slots = pending_slots(db, service._fingerprint(normalize_demand(query)))
                     indexed = db.execute("SELECT count(*) FROM mobster_video_search_document").fetchone()[0]
                     visible = db.execute("SELECT count(*) FROM mobster_public_video_search_document").fetchone()[0]
                     origins = db.execute("SELECT count(*) FROM mobster_video_crawl_source").fetchone()[0]
@@ -339,6 +377,8 @@ def main():
                              {"title":item["title"],"url":item["url"],"tier":item.get("relevance_tier")} for item in result['results']],
                          "result_domains": sorted({item["domain"] for item in result["results"]}),
                          "elapsed_ms":round((time.monotonic()-start)*1000)}
+                if args.trace_slots:
+                    check['pending_after_read'] = dict(Counter(slots.values()))
                 checks.append(check)
                 print(json.dumps(check,ensure_ascii=False),flush=True)
                 # Keep the original cold score and observe the separate
@@ -357,6 +397,8 @@ def main():
                               'titles':[r['title'] for r in refreshed['results']]}
                     if args.trace_yield:
                         delayed_urls.update(r['url'] for r in refreshed['results'])
+                    if args.trace_slots:
+                        observed['prior_slots'] = delayed_slots(slots, refreshed['results'])
                     if args.trace_refresh:
                         # Observe the disposable index after timing the API read.
                         # Never wake a worker or count these rows as served.
@@ -440,20 +482,28 @@ def main():
                     retained=0
                     warm_nonempty=0
                     warm_domains=set()
+                    probes=[]
                     for query in (*queries,*args.probe_query):
                         started=time.monotonic()
                         response=request(query,reader)
+                        latency=round((time.monotonic()-started)*1000)
+                        if args.trace_yield:
+                            probes.append((query, {r['url'] for r in response['results']}))
                         if query in queries:
                             warm_nonempty += int(bool(response['results']))
                             warm_domains.update(item['domain'] for item in response['results'])
                             original=next(check for check in checks if check['query']==query)
-                            cold_urls={entry['url'] for entry in original['results']}
-                            retained+=int(any(r['url'] in cold_urls for r in response['results']))
+                            original_urls={entry['url'] for entry in original['results']}
+                            retained+=int(any(r['url'] in original_urls for r in response['results']))
                         print(json.dumps({'warm_mode':mode,'probe':query,
-                           'latency_ms':round((time.monotonic()-started)*1000),
+                           'latency_ms':latency,
                            'partial':response.get('partial'),
                            'hits':[(r['title'],r['domain'],r['relevance_tier']) for r in response['results']]},
                            ensure_ascii=False),flush=True)
+                    if args.trace_yield:
+                        submitted = (*queries, args.previous_query) if args.previous_query else queries
+                        print(json.dumps({'mode':mode,'probe_reuse':probe_reuse(
+                            submitted, probes, input_urls, cold_urls | delayed_urls)}),flush=True)
                     print(json.dumps({'mode':mode,'warm_queries_with_results':warm_nonempty,
                                       'warm_result_domains':sorted(warm_domains),
                                       'cold_queries_retaining_a_hit':retained,
