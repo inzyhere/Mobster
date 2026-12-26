@@ -11,11 +11,47 @@ from playwright.sync_api import sync_playwright
 ROOT=pathlib.Path(__file__).resolve().parents[1]/"public"
 
 class Server(SimpleHTTPRequestHandler):
+    account_id='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+    post_id='bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
+    def respond(self,data,status=200):
+        raw=json.dumps(data).encode();self.send_response(status)
+        self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(raw)))
+        self.end_headers();self.wfile.write(raw)
+    def do_POST(self):
+        url=urlsplit(self.path);q=parse_qs(url.query);op=q.get('operation',[''])[0]
+        body=json.loads(self.rfile.read(int(self.headers.get('Content-Length','0'))) or b'{}')
+        if url.path!='/account.php': self.send_error(404);return
+        if op=='login':
+            assert body=={'username':'fixture','password':'fixture-password'}
+            return self.respond({'signedIn':True,'accountId':self.account_id})
+        assert self.headers.get('X-Mobster-Account')==self.account_id
+        if op=='logout':return self.respond({'signedIn':False,'revoked':True})
+        if op=='create-post':return self.respond({'postId':self.post_id},201)
+        if op=='playlists':return self.respond({'playlistId':body['playlistId'],'name':body.get('name')})
+        if op in ['reaction','comments','library','search-history','notifications']:return self.respond({'accepted':True,'liked':True,'likeCount':2,'selected':True})
+        return self.respond({'code':'invalid_request'},400)
+    def do_PATCH(self):
+        assert self.headers.get('X-Mobster-Account')==self.account_id
+        body=json.loads(self.rfile.read(int(self.headers.get('Content-Length','0'))) or b'{}')
+        assert body.get('displayName')=='Updated fixture'
+        return self.respond({'accountId':self.account_id})
+
     def do_GET(self):
         url=urlsplit(self.path)
         if url.path=='/':
-            self.path='/assets/shell.html'
+            self.path='/assets/v2/shell.html'
             return super().do_GET()
+        if url.path=='/account.php':
+            q=parse_qs(url.query);op=q.get('operation',[''])[0]
+            if op=='session':return self.respond({'signedIn':False,'accountId':None})
+            assert self.headers.get('X-Mobster-Account')==self.account_id
+            if op=='profile':return self.respond({'accountId':self.account_id,'displayName':'Fixture account','username':'fixture','bio':'Fixture profile','followerCount':2})
+            if op=='search-history':return self.respond({'queries':['Synced query'],'enabled':True})
+            if op=='library':return self.respond({'items':[{'url':'https://example.com/watch','title':'Saved fixture'}],'nextCursor':None})
+            if op=='posts':return self.respond({'items':[{'postId':self.post_id,'authorId':self.account_id,'displayName':'Fixture account','body':'Fixture post','publicationState':'published','moderationState':'approved'}],'nextCursor':None})
+            if op=='comments':return self.respond({'items':[{'authorName':'Test commenter','body':'Fixture comment','state':'approved'}],'nextCursor':None})
+            if op=='playlists':return self.respond({'items':[{'playlistId':self.post_id,'name':'Fixture playlist'}]})
+            return self.respond({'items':[]})
         if url.path=='/api.php':
             q=parse_qs(url.query)
             op=q.get('operation',[''])[0]
@@ -58,7 +94,7 @@ class BrowserTests(unittest.TestCase):
         for viewport in ({'width':1440,'height':900},{'width':390,'height':844}):
             with self.subTest(viewport=viewport):
                 page=self.browser.new_page(viewport=viewport)
-                errors=[];page.on('pageerror',lambda err:errors.append(str(err)))
+                page.set_default_timeout(7000);errors=[];page.on('pageerror',lambda err:errors.append(str(err)))
                 page.goto(self.url);page.get_by_text('First fixture').wait_for()
                 self.assertEqual(page.evaluate('document.documentElement.scrollWidth'),viewport['width'])
                 page.get_by_role('button',name='Load more').click();page.get_by_text('Second fixture').wait_for()
@@ -66,6 +102,7 @@ class BrowserTests(unittest.TestCase):
                 page.get_by_role('link',name='Music').click();page.get_by_text('Fixture music row').wait_for()
                 page.get_by_role('button',name='Play Fixture music row').click();page.get_by_text('Playback unavailable. Try again from the item.').wait_for()
                 page.get_by_role('button',name='Close player').click()
+                page.get_by_role('link',name='Home',exact=True).click();page.get_by_text('First fixture').wait_for()
                 page.get_by_role('searchbox').fill('Example query');page.get_by_role('button',name='Search',exact=True).click()
                 page.get_by_text('Fixture video').wait_for();self.assertEqual(page.get_by_text('Fixture article').count(),0)
                 self.assertEqual(page.get_by_role('link').filter(has_text='Fixture video').get_attribute('href'),'https://example.com/watch')
@@ -73,11 +110,46 @@ class BrowserTests(unittest.TestCase):
                 self.assertEqual(page.evaluate('document.documentElement.dataset.theme'),'light')
                 page.get_by_role('button',name='Change color theme',exact=False).click()
                 self.assertEqual(page.evaluate('document.documentElement.dataset.theme'),'dark')
-                page.get_by_role('link',name='History').click();page.get_by_role('button',name='Example query',exact=True).wait_for()
+                page.get_by_role('link',name='Library').click();page.get_by_role('button',name='Example query',exact=True).wait_for()
                 page.go_back();page.get_by_text('Fixture video').wait_for()
-                page.get_by_role('link',name='History').click();page.get_by_role('button',name='Example query',exact=True).wait_for()
-                page.get_by_role('button',name='Clear').click();page.get_by_text('No recent searches').wait_for()
+                page.get_by_role('link',name='Library').click();page.get_by_role('button',name='Example query',exact=True).wait_for()
+                page.get_by_role('button',name='Clear recent searches').click();page.get_by_text('No recent searches.').wait_for()
                 page.get_by_role('searchbox').fill('failure');page.get_by_role('button',name='Search',exact=True).click()
                 page.get_by_text('Couldn’t load search results').wait_for()
                 self.assertEqual(errors,[]);page.close()
+    def test_authenticated_workflows(self):
+        page=self.browser.new_page(viewport={'width':390,'height':844})
+        page.set_default_timeout(7000);errors=[];page.on('pageerror',lambda err:errors.append(str(err)))
+        page.goto(self.url);page.get_by_role('link',name='Me',exact=True).click()
+        page.get_by_label('Username',exact=True).fill('fixture')
+        page.get_by_label('Password',exact=True).fill('fixture-password')
+        page.get_by_role('button',name='Sign in',exact=True).click()
+        page.get_by_text('Fixture account',exact=True).wait_for()
+        page.get_by_label('Display name',exact=True).fill('Updated fixture')
+        page.get_by_role('button',name='Save profile').click()
+        page.get_by_text('Fixture account',exact=True).wait_for()
+        page.get_by_role('link',name='Library').click()
+        page.get_by_role('button',name='Synced query',exact=True).wait_for()
+        page.get_by_role('button',name='Saved',exact=True).click()
+        page.get_by_text('Saved fixture').wait_for()
+        page.get_by_role('link',name='Me',exact=True).click()
+        page.get_by_role('button',name='My posts').click()
+        page.get_by_text('Fixture post').wait_for()
+        page.get_by_role('button',name='Like',exact=True).click()
+        page.get_by_role('button',name='Liked · 2',exact=True).wait_for()
+        page.get_by_role('button',name='Comments',exact=True).click()
+        page.get_by_text('Fixture comment').wait_for()
+        page.get_by_label('Write a comment').fill('Test comment')
+        page.get_by_role('button',name='Post comment').click()
+        page.get_by_role('button',name='Close dialog').click()
+        page.get_by_role('button',name='Music playlists').click()
+        page.get_by_role('button',name='Fixture playlist').wait_for()
+        page.get_by_label('Playlist name').fill('New playlist')
+        page.get_by_role('button',name='Create playlist').click()
+        page.get_by_role('button',name='Close dialog').click()
+        page.get_by_role('button',name='Sign out').click()
+        page.get_by_role('button',name='Sign in',exact=True).wait_for()
+        self.assertEqual(page.evaluate("Object.keys(localStorage).some(k=>/token|password/i.test(k))"),False)
+        self.assertEqual(errors,[]);page.close()
+
 if __name__=='__main__':unittest.main()
