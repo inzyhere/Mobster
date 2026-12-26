@@ -54,7 +54,7 @@ class _FakeCursor:
         elif "INSERT INTO social_post_rights_declaration" in query:
             self._one = (datetime(2026, 12, 3, tzinfo=timezone.utc),)
         elif "SELECT media_type, mime_type, duration_ms" in query:
-            self._one = ("image", "image/png", 0, "unscanned")
+            self._all = [("image", "image/png", 0, "unscanned", False, params[0][0], None)]
         elif "INSERT INTO social_post" in query:
             now = datetime.now(timezone.utc)
             self._one = (now, now)

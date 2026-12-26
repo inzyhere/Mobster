@@ -27,7 +27,7 @@ import psycopg
 try:
     from mobster.neon_object_storage import NeonObjectStorage
     from mobster.upload_outbox_worker import UploadOutboxWorker
-    from mobster.storage_lifecycle import cleanup_abandoned
+    from mobster.storage_lifecycle import cleanup_abandoned, expire_post_drafts, cleanup_post_drafts
     from mobster.comment_media_cleanup import cleanup_comment_media
     from mobster.video_thumbnail import process_one as process_thumbnail, cleanup_one as cleanup_thumbnail, DEFAULT_SOURCE_LIMIT
     from mobster.hls_package_storage import process_one as process_hls, cleanup_one as cleanup_hls
@@ -40,7 +40,7 @@ try:
 except ModuleNotFoundError:
     from backend.mobster.neon_object_storage import NeonObjectStorage
     from backend.mobster.upload_outbox_worker import UploadOutboxWorker
-    from backend.mobster.storage_lifecycle import cleanup_abandoned
+    from backend.mobster.storage_lifecycle import cleanup_abandoned, expire_post_drafts, cleanup_post_drafts
     from backend.mobster.comment_media_cleanup import cleanup_comment_media
     from backend.mobster.video_thumbnail import process_one as process_thumbnail, cleanup_one as cleanup_thumbnail, DEFAULT_SOURCE_LIMIT
     from backend.mobster.hls_package_storage import process_one as process_hls, cleanup_one as cleanup_hls
@@ -310,6 +310,9 @@ def main() -> None:
             next_cleanup = time.monotonic() + 3600
             try:
                 with psycopg.connect(database_url, connect_timeout=10) as cleanup_connection:
+                    expire_post_drafts(cleanup_connection)
+                    cleanup_connection.commit()
+                    cleanup_post_drafts(cleanup_connection, storage)
                     result = cleanup_abandoned(cleanup_connection, storage)
                     logger.info("Abandoned staging cleanup: %s", result)
             except Exception:

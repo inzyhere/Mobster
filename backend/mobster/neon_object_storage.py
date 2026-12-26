@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 from datetime import datetime, timezone
 from urllib.parse import quote
 
@@ -316,6 +317,34 @@ class NeonObjectStorage:
                     raise
         destination_version = self.get_object_version(destination_key, sha256)
         return destination_key, destination_version
+
+    def delete_expired_post_upload(self, owner, upload, content, digest, version):
+        """Called under the lifecycle worker's never-published origin lock."""
+        import uuid
+        from botocore.exceptions import ClientError
+
+        owner, upload, content = (str(uuid.UUID(str(value))) for value in (owner, upload, content))
+        if not re.fullmatch("[0-9a-f]{64}", digest):
+            raise ValueError("invalid post digest")
+        original = f"private/fluxhub/immutable/{content}/{digest}"
+        staging = f"private/mobster/{owner}/{upload}"
+
+        def present(key):
+            try:
+                observed = self.get_object_version(key, digest)
+            except ClientError as error:
+                if error.response["Error"]["Code"] in {"404", "NoSuchKey"}:
+                    return False
+                raise
+            if key == original and observed != version:
+                raise ValueError("post origin changed")
+            return True
+
+        for key in (staging, original):
+            if present(key):
+                self.client.delete_object(Bucket=self.bucket, Key=key)
+                if present(key):
+                    raise RuntimeError("post transfer deletion not confirmed")
 
     def delete_object(self, object_key):
         """Delete a private staging object after its promoted copy is committed."""

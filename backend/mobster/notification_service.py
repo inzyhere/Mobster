@@ -71,6 +71,7 @@ _VISIBLE_INBOX = """FROM mobster_notification n JOIN fluxhub_account a ON a.acco
                         SELECT 1 FROM social_post sp
                         JOIN content_item ci ON ci.content_id = sp.post_id
                          WHERE sp.post_id = n.post_id
+                          AND mobster_gallery_ready(sp.creator_account_id,sp.extra_image_ids)
                           AND (n.kind = 'comment_reply' OR sp.creator_account_id = n.recipient_id)
                           AND sp.visibility = 'public' AND sp.publication_state = 'published'
                           AND ci.visibility = 'public' AND ci.publication_state = 'published'

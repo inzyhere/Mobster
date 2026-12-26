@@ -70,6 +70,7 @@ def list_text_posts(connection, account_id, *, own=False, limit=20, cursor=None,
                    JOIN content_item ci ON ci.content_id = sp.post_id
                    JOIN fluxhub_account a ON a.account_id = sp.creator_account_id
                    WHERE sp.publication_state = 'published'
+                     AND mobster_gallery_ready(sp.creator_account_id,sp.extra_image_ids)
                      AND ci.deleted_at IS NULL AND a.account_status = 'active' AND """
                     + where + " ORDER BY sp.created_at DESC, sp.post_id DESC LIMIT %s", [account_id, account_id] + params)
         rows = cur.fetchall()
@@ -86,14 +87,18 @@ def list_text_posts(connection, account_id, *, own=False, limit=20, cursor=None,
             if len(rows) > limit else None}
 
 
-def resolve_post_media(connection, account_id, post_id, delivery, *, include_thumbnail=False, include_caption=False, include_qualities=False, quality=None, adaptive_secret=None):
+def resolve_post_media(connection, account_id, post_id, delivery, *, position=0, include_thumbnail=False, include_caption=False, include_qualities=False, quality=None, adaptive_secret=None):
     """Resolve a stable public post ID to a short-lived grant, only on demand."""
     from urllib.parse import urlsplit
     owner, post = str(uuid.UUID(str(account_id))), str(uuid.UUID(str(post_id)))
+    if type(position) is not int or not 0 <= position < 10:
+        raise ValueError("invalid attachment position")
     with connection.cursor() as cur:
-        cur.execute("""SELECT sp.attachment_content_id, sp.post_type, asset.mime_type
+        cur.execute("""SELECT asset.content_id, asset.media_type, asset.mime_type
             FROM social_post sp JOIN content_item p ON p.content_id = sp.post_id
-            JOIN content_item asset ON asset.content_id = sp.attachment_content_id
+            JOIN content_item asset ON asset.content_id =
+              (array_prepend(sp.attachment_content_id,sp.extra_image_ids))[%s]
+            JOIN content_item cover ON cover.content_id=sp.attachment_content_id
             JOIN fluxhub_account a ON a.account_id = sp.creator_account_id
             WHERE sp.post_id = %s AND sp.post_type IN ('image','video','audio')
               AND sp.visibility = 'public' AND sp.publication_state = 'published'
@@ -102,7 +107,12 @@ def resolve_post_media(connection, account_id, post_id, delivery, *, include_thu
               AND p.safety_state IN ('clean','unscanned') AND p.availability_state = 'available'
               AND p.deleted_at IS NULL AND a.account_status = 'active'
               AND asset.creator_account_id = sp.creator_account_id
-              AND asset.media_type = sp.post_type
+              AND cover.creator_account_id=sp.creator_account_id AND cover.media_type=sp.post_type
+              AND cover.source_type='catalogue_asset' AND cover.visibility='public'
+              AND cover.publication_state='published' AND cover.moderation_state='approved'
+              AND cover.safety_state IN ('clean','unscanned') AND cover.rights_state='cleared'
+              AND cover.availability_state='available' AND cover.deleted_at IS NULL
+              AND mobster_gallery_ready(sp.creator_account_id,sp.extra_image_ids)
               AND asset.source_type='catalogue_asset' AND asset.visibility='public'
               AND asset.publication_state='published' AND asset.moderation_state='approved'
               AND asset.safety_state IN ('clean','unscanned') AND asset.rights_state='cleared'
@@ -110,7 +120,7 @@ def resolve_post_media(connection, account_id, post_id, delivery, *, include_thu
               AND NOT EXISTS (SELECT 1 FROM account_block b
                 WHERE (b.blocker_account_id = %s AND b.blocked_account_id = a.account_id)
                    OR (b.blocked_account_id = %s AND b.blocker_account_id = a.account_id))""",
-            (post, owner, owner))
+            (position + 1, post, owner, owner))
         row = cur.fetchone()
     if not row or delivery is None:
         return None
@@ -127,7 +137,7 @@ def resolve_post_media(connection, account_id, post_id, delivery, *, include_thu
     parsed = urlsplit(url)
     if parsed.scheme != "https" or not parsed.hostname or parsed.username is not None or parsed.password is not None or parsed.fragment:
         return None
-    result = {"postId": post, "mediaType": kind, "mimeType": mime, "url": url,
+    result = {"postId": post, "position": position, "attachmentContentId": str(asset), "mediaType": kind, "mimeType": mime, "url": url,
               "expiresInSeconds": 300}
     if (include_qualities or quality is not None) and kind == "video":
         from .video_rendition import add_quality_grant
@@ -180,10 +190,10 @@ def annotate_posts(connection, account_id, items):
                 (SELECT c.content_id FROM mobster_profile_avatar av JOIN content_item c
                  ON c.content_id=av.asset_id AND c.creator_account_id=av.account_id
                  WHERE av.account_id=a.account_id AND """ + ASSET_GATE + " AND " + AVATAR_GATE + """),
-                ARRAY(SELECT c.content_id FROM unnest(p.extra_image_ids)
-                     WITH ORDINALITY AS extra(id,idx) JOIN content_item c ON c.content_id=extra.id
-                     WHERE c.creator_account_id=a.account_id AND c.media_type='image' AND """ + ASSET_GATE + """
-                     ORDER BY extra.idx),
+                ARRAY(SELECT ARRAY[c.content_id::text,c.media_type] FROM
+                     unnest(array_prepend(p.attachment_content_id,p.extra_image_ids))
+                     WITH ORDINALITY AS entry(id,idx) JOIN content_item c ON c.content_id=entry.id
+                     WHERE c.creator_account_id=a.account_id ORDER BY entry.idx),
                 (SELECT count(*) FROM feed_item_feedback f WHERE f.content_id=i.content_id
                     AND f.is_active AND f.feedback_type='like'),
                 ARRAY(SELECT f.feedback_type FROM feed_item_feedback f WHERE f.content_id=i.content_id
@@ -194,11 +204,12 @@ def annotate_posts(connection, account_id, items):
         """, (account_id, list(by_id)))
         for cid, username, name, duration, avatar, extra, likes, flags, visibility in cur.fetchall():
             item = by_id[str(cid)]
-            first = item.get("attachmentContentId")
+            # Fetch IDs and kinds in one ordered projection, including the cover.
             item.update(username="" if username.startswith("m_") else username,
                         displayName=name or ("Mobster member" if username.startswith("m_") else username),
                         avatarAssetId=str(avatar) if avatar else None, durationMs=duration,
-                        attachmentContentIds=([first] if first else []) + list(map(str, extra)),
+                        attachmentContentIds=[entry[0] for entry in extra],
+                        attachmentMediaTypes=[entry[1] for entry in extra],
                         likeCount=likes, liked="like" in flags, disliked="dislike" in flags,
                         notInterested="not_interested" in flags, visibility=visibility or item.get("visibility", "public"))
 
@@ -220,3 +231,30 @@ def shared_post(connection, account_id, content_id):
                 attachmentContentId=str(first) if first else None)
     annotate_posts(connection, account_id, [item])
     return item
+
+
+def edit_caption(connection, account_id, payload):
+    if set(payload) != {"postId", "body"} or not isinstance(payload["body"], str):
+        raise ValueError("post ID and caption required")
+    post, owner = str(uuid.UUID(str(payload["postId"]))), str(uuid.UUID(str(account_id)))
+    body = payload["body"].strip()
+    if len(body) > 10000:
+        raise ValueError("caption too long")
+    with connection.cursor() as cur:
+        cur.execute("""UPDATE social_post sp SET body_text=%s,updated_at=now()
+            WHERE sp.post_id=%s AND sp.creator_account_id=%s AND sp.publication_state='published'
+              AND sp.post_type IN ('image','video','audio') AND EXISTS (
+                 SELECT 1 FROM content_item i WHERE i.content_id=sp.post_id
+                 AND i.creator_account_id=sp.creator_account_id AND i.publication_state='published'
+                 AND i.moderation_state='approved' AND i.deleted_at IS NULL)
+            RETURNING post_type""", (body, post, owner))
+        row = cur.fetchone()
+        if not row:
+            raise ValueError("post unavailable")
+        cur.execute("""UPDATE content_item SET body_text=%s,title=%s,updated_at=now()
+            WHERE content_id=%s AND creator_account_id=%s AND publication_state='published'
+              AND moderation_state='approved' AND deleted_at IS NULL""",
+            (body, body[:300] or row[0].capitalize()+" post", post, owner))
+        if cur.rowcount != 1:
+            raise ValueError("post unavailable")
+    return {"postId": post, "body": body}

@@ -98,3 +98,68 @@ def cleanup_abandoned(connection, storage, *, limit=10):
             connection.rollback()
             raise
     return {"cleaned":cleaned,"skipped":skipped}
+
+
+def expire_post_drafts(connection, limit=10):
+    """Queue only abandoned post-exclusive origins for the storage deletion ledger.
+
+    Take the same row lock as publication. Do not release quota before the
+    provider confirms deletion. Never call staging cleanup on immutable media.
+    """
+    with connection.cursor() as cur:
+        cur.execute("""WITH expired AS (
+              SELECT content_id FROM content_item
+              WHERE post_job IS NOT NULL AND publication_state='draft'
+                AND updated_at < clock_timestamp()-interval '7 days'
+              ORDER BY updated_at LIMIT %s FOR UPDATE SKIP LOCKED
+            ), removed AS (
+              UPDATE content_item SET publication_state='removed',updated_at=now()
+              FROM expired WHERE content_item.content_id=expired.content_id
+              RETURNING content_item.content_id
+            )
+            UPDATE fluxhub_content_storage_location l
+            SET state='deletion_pending',deletion_status='pending'
+            FROM removed WHERE l.content_id=removed.content_id
+              AND l.provider_class='platform' AND l.location_role='origin'
+              AND l.deletion_status='not_requested'""", (limit,))
+        return cur.rowcount
+
+
+def cleanup_post_drafts(connection, storage, limit=10):
+    """Retire only never-published, expired post transfers, one locked origin at a time."""
+    if not callable(getattr(storage, "delete_expired_post_upload", None)):
+        return 0
+    cleaned = 0
+    for _ in range(limit):
+        with connection.transaction(), connection.cursor() as cur:
+            cur.execute("""SELECT c.content_id, u.upload_id, c.creator_account_id,
+                       u.verified_sha256, u.object_version, l.storage_location_id
+                FROM content_item c
+                JOIN fluxhub_upload_session u ON u.content_id=c.content_id
+                    AND u.creator_account_id=c.creator_account_id
+                JOIN fluxhub_content_storage_location l ON l.content_id=c.content_id
+                    AND l.content_sha256=u.verified_sha256 AND l.provider_key=u.storage_provider
+                    AND l.provider_object_ref=u.storage_object_key
+                WHERE c.post_job IS NOT NULL AND c.publication_state='removed'
+                  AND c.published_at IS NULL AND c.visibility='private'
+                  AND c.source_type='catalogue_asset' AND u.state='verified'
+                  AND u.storage_provider=%s AND u.staging_cleaned_at IS NULL
+                  AND u.expires_at < clock_timestamp()-interval '24 hours'
+                  AND u.storage_object_key='private/fluxhub/immutable/' || c.content_id::text || '/' || u.verified_sha256
+                  AND l.state='deletion_pending' AND l.deletion_status='pending'
+                  AND l.provider_class='platform' AND l.location_role='origin'
+                  AND (l.retention_until IS NULL OR l.retention_until<clock_timestamp())
+                  AND NOT EXISTS (SELECT 1 FROM social_post p WHERE p.attachment_content_id=c.content_id
+                     OR (cardinality(p.extra_image_ids)>0 AND p.extra_image_ids @> ARRAY[c.content_id]))
+                ORDER BY c.updated_at LIMIT 1 FOR UPDATE OF c,u,l SKIP LOCKED""", (storage.PROVIDER,))
+            row = cur.fetchone()
+            if not row:
+                break
+            cid, upload, owner, digest, version, location = row
+            storage.delete_expired_post_upload(owner, upload, cid, digest, version)
+            cur.execute("""UPDATE fluxhub_content_storage_location
+                SET state='deleted',deletion_status='confirmed',updated_at=now()
+                WHERE storage_location_id=%s""", (location,))
+            cur.execute("UPDATE fluxhub_upload_session SET staging_cleaned_at=now() WHERE upload_id=%s", (upload,))
+            cleaned += 1
+    return cleaned

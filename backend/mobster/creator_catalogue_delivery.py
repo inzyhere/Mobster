@@ -58,13 +58,14 @@ class CreatorCatalogueDelivery:
                 with connection.cursor() as cur:
                     cur.execute("""SELECT 1 FROM social_post sp
                         JOIN content_item p ON p.content_id=sp.post_id
-                        JOIN content_item c ON c.content_id=sp.attachment_content_id
+                        JOIN content_item c ON c.content_id=sp.attachment_content_id OR c.content_id=ANY(sp.extra_image_ids)
                         JOIN fluxhub_account a ON a.account_id=p.creator_account_id
-                        WHERE sp.post_id=%s AND sp.attachment_content_id=%s
+                        WHERE sp.post_id=%s AND c.content_id=%s
+                          AND mobster_gallery_ready(sp.creator_account_id,sp.extra_image_ids)
                           AND sp.creator_account_id=c.creator_account_id
                           AND p.creator_account_id=sp.creator_account_id
-                          AND p.source_type='social_post' AND p.media_type=c.media_type
-                          AND sp.post_type=c.media_type
+                          AND p.source_type='social_post' AND p.media_type=sp.post_type
+                          AND (sp.attachment_content_id<>c.content_id OR sp.post_type=c.media_type)
                           AND p.publication_state='published' AND sp.publication_state='published'
                           AND p.rights_state='cleared' AND p.moderation_state='approved'
                           AND p.safety_state IN ('clean','unscanned')

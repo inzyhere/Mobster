@@ -471,7 +471,7 @@ fun VideoDiscoverySection(
         isGenericHomeDiscoveryQuery(feedQuery),interestOwner)
     val exposedRankKeys=remember(interestOwner,feedQuery,requestGeneration) { linkedSetOf<String>() }
     val rankDisplayMap=rowsByKey.map { (id,row) ->
-        (row.first?.url ?: row.second?.takeIf { it.kind=="video" }?.reference ?: "native:"+row.second!!.id) to id
+        (row.first?.url ?: row.second?.takeIf { it.kind=="video" && !it.carousel }?.reference ?: "native:"+row.second!!.id) to id
     }.toMap()
     val currentRankDisplayMap by rememberUpdatedState(rankDisplayMap)
     fun visibleRankKeys():Set<String> = listState.layoutInfo.visibleItemsInfo.mapNotNull { info ->
@@ -513,7 +513,7 @@ fun VideoDiscoverySection(
     val mixedRows = remember(rowsByKey,rankedKeys,rankReady,liveSurface) {
         val ordered = if (liveSurface || !rankReady) rowsByKey.values else rankedKeys.mapNotNull(rowsByKey::get)
         ordered.map { (video,post) ->
-            (video ?: post?.takeIf { it.kind=="video" }?.asFeedVideo()) to post
+            (video ?: post?.takeIf { it.kind=="video" && !it.carousel }?.asFeedVideo()) to post
         }
     }
     val playbackRows = remember(mixedRows) { mixedRows.mapNotNull { it.first } }
@@ -521,7 +521,7 @@ fun VideoDiscoverySection(
         mixedRows.associateBy { it.first?.url ?: "native:" + it.second!!.id }
     }
     val rankToDisplay=rowsByKey.mapValues { (_,row) ->
-        row.first?.url ?: row.second?.takeIf { it.kind=="video" }?.reference ?: "native:"+row.second!!.id
+        row.first?.url ?: row.second?.takeIf { it.kind=="video" && !it.carousel }?.reference ?: "native:"+row.second!!.id
     }
     var previousCommunityOrder by remember(interestOwner,requestGeneration) { mutableStateOf(emptyList<String>()) }
     val displayKeys = if(liveSurface) mergeCommunityLiveOrder(previousCommunityOrder,

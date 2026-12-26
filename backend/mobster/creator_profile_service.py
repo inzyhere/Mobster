@@ -6,6 +6,7 @@ import secrets
 import uuid
 
 from .auth_service import UsernameUnavailable
+from .community_service import native_catalogue_filter
 
 
 def get_account_profile(connection, account_id):
@@ -22,15 +23,18 @@ def get_account_profile(connection, account_id):
                       (SELECT count(*) FROM account_follow f
                        WHERE f.follower_account_id = a.account_id) AS following_count,
                       (SELECT count(*) FROM content_item c
+                       LEFT JOIN social_post sp ON sp.post_id=c.content_id
                        WHERE c.creator_account_id = a.account_id
-                         AND c.publication_state = 'published'
+                         AND c.post_job IS NULL AND c.publication_state = 'published'
                          AND c.visibility = 'public'
                          AND (c.rights_state = 'cleared'
                               OR (c.source_type = 'social_post' AND c.rights_state = 'pending'))
                          AND c.moderation_state = 'approved'
                          AND c.safety_state IN ('clean','unscanned')
                          AND c.availability_state = 'available'
-                         AND c.deleted_at IS NULL) AS published_count
+                         AND c.deleted_at IS NULL
+                         AND mobster_gallery_ready(sp.creator_account_id,sp.extra_image_ids)
+                         """ + native_catalogue_filter + """) AS published_count
                FROM fluxhub_account a
                WHERE a.account_id = %s AND a.account_status = 'active'""",
             (account_id,),
@@ -39,19 +43,21 @@ def get_account_profile(connection, account_id):
         if not row:
             raise ValueError("account not found")
         cur.execute(
-            """SELECT content_id, title, media_type, mime_type, duration_ms,
-                      published_at, view_count, is_short
-               FROM content_item
-               WHERE creator_account_id = %s
-                 AND publication_state = 'published'
-                 AND visibility = 'public'
-                 AND (rights_state = 'cleared'
-                      OR (source_type = 'social_post' AND rights_state = 'pending'))
-                 AND moderation_state = 'approved'
-                 AND safety_state IN ('clean','unscanned')
-                 AND availability_state = 'available'
-                 AND deleted_at IS NULL
-               ORDER BY published_at DESC, content_id DESC
+            """SELECT c.content_id, c.title, c.media_type, c.mime_type, c.duration_ms,
+                      c.published_at, c.view_count, c.is_short
+               FROM content_item c LEFT JOIN social_post sp ON sp.post_id=c.content_id
+               WHERE c.creator_account_id = %s
+                 AND c.post_job IS NULL AND c.publication_state = 'published'
+                 AND c.visibility = 'public'
+                 AND (c.rights_state = 'cleared'
+                      OR (c.source_type = 'social_post' AND c.rights_state = 'pending'))
+                 AND c.moderation_state = 'approved'
+                 AND c.safety_state IN ('clean','unscanned')
+                 AND c.availability_state = 'available'
+                 AND c.deleted_at IS NULL
+                 AND mobster_gallery_ready(sp.creator_account_id,sp.extra_image_ids)
+                 """ + native_catalogue_filter + """
+               ORDER BY c.published_at DESC, c.content_id DESC
                LIMIT 30""",
             (account_id,),
         )

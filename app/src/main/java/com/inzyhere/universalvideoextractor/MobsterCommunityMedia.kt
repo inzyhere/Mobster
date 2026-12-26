@@ -37,10 +37,10 @@ internal object MobsterCommunityMedia {
 
     suspend fun grant(owner: String, post: String, asset: Boolean = false,
                       includeThumbnail: Boolean = false, includeCaption: Boolean = false, includeQualities: Boolean = false,
-                      quality: Int? = null): JSONObject {
+                      quality: Int? = null, position: Int = 0): JSONObject {
         val generation = MobsterSession.sessionGeneration.value
         val id = UUID.fromString(post).toString()
-        val route = if (asset) "/community/assets/$id" else "/community/media/$id"
+        val route = if (asset) "/community/assets/$id" else "/community/media/$id" + if (position == 0) "" else "/$position"
         val result = MobsterSession.authenticated("POST",
             route + when {
                 quality == AUTO_QUALITY -> "?adaptive=1"

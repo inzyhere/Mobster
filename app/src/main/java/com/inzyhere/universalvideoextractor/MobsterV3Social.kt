@@ -8,6 +8,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Article
+import androidx.compose.material.icons.outlined.Collections
+import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -90,6 +93,10 @@ internal fun MobsterV3NativeMedia(owner: String, post: NativePost, modifier: Mod
                     style = MaterialTheme.typography.bodySmall, maxLines = 4, overflow = TextOverflow.Ellipsis)
                 else -> Icon(Icons.Outlined.Article, null, Modifier.size(24.dp))
             }
+            if (post.carousel) Icon(Icons.Outlined.Collections, "Carousel, ${post.pages.size} items",
+                modifier = Modifier.align(Alignment.TopEnd).padding(5.dp)
+                    .background(Color.Black.copy(alpha = .65f), RoundedCornerShape(5.dp)).padding(4.dp).size(18.dp),
+                tint = Color.White)
         }
     }
 }

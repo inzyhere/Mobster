@@ -21,16 +21,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.ui.draw.clip
-import coil.compose.AsyncImage
-import coil.request.CachePolicy
-import coil.request.ImageRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -64,11 +59,11 @@ internal class NativePost(val row: JSONObject, private val exposureOwner:String?
     val creator = row.valueOrEmpty("username").takeIf { it.isNotBlank() && !it.startsWith("m_") }?.let { "@$it" }
         ?: row.valueOrEmpty("displayName").ifBlank { row.valueOrEmpty("creatorName") }
             .takeUnless { it.isBlank() || it.startsWith("m_") } ?: "Mobster member"
-    val caption = row.valueOrEmpty("body").ifBlank {
+    val caption get() = row.valueOrEmpty("body").ifBlank {
         if (asset) row.valueOrEmpty("title").trim().takeUnless(fileTitle::matches).orEmpty() else ""
     }
     val duration = (row.optLong("durationMs") / 1000).toInt()
-    val title = caption.take(300).ifBlank { creator }
+    val title get() = caption.take(300).ifBlank { creator }
     val reference = MobsterCommunityMedia.reference(id, asset)
     val public = row.optString("publicationState", "published") == "published" &&
         row.optString("moderationState", "approved") == "approved" && row.optString("visibility", "public") == "public"
@@ -86,12 +81,23 @@ internal class NativePost(val row: JSONObject, private val exposureOwner:String?
         } catch(cancelled:CancellationException) { throw cancelled }
         catch(_:Exception) { /* Local evidence remains available; never retry under a different session. */ }
     }
-    val images = buildList {
-        add(id to asset)
-        val gallery = row.optJSONArray("attachmentContentIds")
-        if (!asset && gallery != null) for (index in 1 until minOf(10, gallery.length()))
-            add(UUID.fromString(gallery.getString(index)).toString() to true)
+    val pages: List<PostAttachment> = run {
+        val ids = row.optJSONArray("attachmentContentIds")
+        val types = row.optJSONArray("attachmentMediaTypes")
+        if (asset || ids == null || ids.length() == 0) listOf(PostAttachment(id, kind))
+        else {
+            require(ids.length() <= 10 && (types == null || types.length() == ids.length()))
+            List(ids.length()) { index ->
+                val type = types?.getString(index) ?: if (index == 0) kind else "image"
+                PostAttachment(UUID.fromString(ids.getString(index)).toString(), type)
+            }.also { pages ->
+                require(pages.first().kind == kind)
+                MobsterPostMediaPolicy.validateSubmission("", pages.map { it.kind }, pages.map { it.key })
+            }
+        }
     }
+    val carousel = pages.size > 1
+
 }
 
 internal data class NativePage(val posts: List<NativePost>, val token: String, val cursor: String?)
@@ -113,47 +119,22 @@ internal suspend fun nativePage(owner: String, surface: String, previous: Native
 
 @Composable
 private fun PostGallery(owner: String, post: NativePost, immersive: Boolean = false, modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    NativeCarousel(post.images.size,modifier=modifier,immersive=immersive) { index, onRatio ->
-        val (id, asset) = post.images[index]
-        var url by remember(owner, id) { mutableStateOf<String?>(null) }
-        var failed by remember(owner, id) { mutableStateOf(false) }
-        var attempt by remember(owner, id) { mutableIntStateOf(0) }
-        LaunchedEffect(owner, id, attempt) {
-            failed = false
-            url = null
-            try {
-                val grant = MobsterCommunityMedia.grant(owner, id, asset)
-                check(grant.getString("mediaType") == "image")
-                url = grant.getString("url")
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { failed = true }
-        }
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            when {
-                failed -> TextButton(onClick = { attempt++ }) { Text("Retry image") }
-                url == null -> CircularProgressIndicator(Modifier.size(24.dp))
-                else -> AsyncImage(model = ImageRequest.Builder(context).data(url)
-                    .diskCachePolicy(CachePolicy.DISABLED).memoryCachePolicy(CachePolicy.DISABLED)
-                    .build(),
-                    contentDescription = "Image ${index + 1} of ${post.images.size}",
-                    modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit,
-                    onSuccess = { state ->
-                        val image = state.result.drawable
-                        if (image.intrinsicWidth > 0 && image.intrinsicHeight > 0)
-                            onRatio(image.intrinsicWidth.toFloat() / image.intrinsicHeight)
-                    }, onError = { if (attempt == 0) attempt++ else failed = true })
-            }
+    key(owner, post.id) {
+        val pager = rememberPagerState { post.pages.size }
+        NativeCarousel(post.pages.size, modifier, immersive, pager) { index, onRatio ->
+            PostMediaPage(owner, post.pages[index], index, post.pages.size,
+                active = pager.settledPage == index && !pager.isScrollInProgress,
+                parent = post.id.takeUnless { post.asset }, onRatio = onRatio)
         }
     }
 }
 
 @Composable
 internal fun NativeCarousel(count: Int, modifier:Modifier=Modifier, immersive:Boolean=false,
+                            pager: androidx.compose.foundation.pager.PagerState = rememberPagerState { count },
                             page: @Composable (Int, (Float) -> Unit) -> Unit) {
-    val pager = rememberPagerState { count }
     val ratios = remember(count) { mutableStateMapOf<Int, Float>() }
-    val ratio = ratios[pager.settledPage] ?: ratios[0] ?: 1f
+    val ratio = if (count > 1) 1f else ratios[0] ?: 1f
     Column(modifier.fillMaxWidth()) {
     Box(if (immersive) Modifier.weight(1f).fillMaxWidth() else Modifier.fillMaxWidth().animateContentSize()) {
         HorizontalPager(state = pager, modifier = if (immersive) Modifier.fillMaxSize() else Modifier.fillMaxWidth().aspectRatio(ratio),
@@ -223,7 +204,33 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
         applyReaction(result)
         commentCount=result.optLong("commentCount").coerceAtLeast(0L)
     }
-    val playable = post.kind == "video" || post.kind == "audio"
+    val playable = !post.carousel && post.kind in setOf("video","audio")
+    val canSave = playable || post.carousel
+    var editing by remember(owner, post.id) { mutableStateOf(false) }
+    var caption by remember(owner, post.row) { mutableStateOf(post.caption) }
+    if (editing) {
+        var text by androidx.compose.runtime.saveable.rememberSaveable(owner, post.id) { mutableStateOf(caption) }
+        AlertDialog(onDismissRequest = { if (!busy) editing = false }, title = { Text("Edit caption") },
+            text = { OutlinedTextField(text, { text = it.take(10000) }, enabled = !busy,
+                label = { Text("Caption") }, maxLines = 6) },
+            dismissButton = { TextButton(enabled = !busy, onClick = { editing = false }) { Text("Cancel") } },
+            confirmButton = { TextButton(enabled = !busy, onClick = {
+                busy = true
+                scope.launch {
+                    try {
+                        val result = MobsterSession.authenticated("POST", "/me/posts/edit",
+                            JSONObject().put("postId", post.id).put("body", text), expectedId = owner)
+                        check(result.getString("postId") == post.id && MobsterSession.accountId.value == owner)
+                        caption = result.getString("body")
+                        post.row.put("body", caption)
+                        editing = false
+                        MobsterHomePublication.published()
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { Toast.makeText(context,"Could not save caption.", Toast.LENGTH_SHORT).show() }
+                    finally { busy = false }
+                }
+            }) { Text("Save") } })
+    }
     if (playable) LaunchedEffect(owner, post.row) {
         MobsterNativeLibrary.postReactions.collect { (viewer, result) ->
             if (viewer == owner && result.optString("postId") == post.id) applyReaction(result)
@@ -318,12 +325,14 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
                         leadingIcon = { Icon(if (disliked) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown, null) },
                         enabled = !busy, onClick = { menu = false; react(if (disliked) "none" else "dislike") })
                     if (post.creatorId == owner && post.kind in setOf("image", "video", "audio")) {
-                        val downloadReferences = if (post.kind == "image") post.images.map { (id, asset) ->
-                            MobsterCommunityMedia.reference(id, asset)
-                        } else listOf(post.reference)
+                        if (!post.asset) DropdownMenuItem(text = { Text("Edit caption") },
+                            onClick = { menu = false; editing = true })
+                        val downloadReferences = post.pages.mapIndexed { index, item ->
+                            if (index == 0) post.reference else MobsterCommunityMedia.reference(item.key, true)
+                        }
                         downloadReferences.forEachIndexed { index, reference ->
                             DropdownMenuItem(
-                                text = { Text(if (downloadReferences.size > 1) "Download image ${index + 1}" else "Download original") },
+                                text = { Text(if (downloadReferences.size > 1) "Download item ${index + 1}" else "Download original") },
                                 leadingIcon = { Icon(Icons.Outlined.Download, null) },
                                 onClick = {
                                     menu = false
@@ -360,7 +369,7 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
     val libraryRevision by MobsterNativeLibrary.changes.collectAsState()
     val signedInOwner by MobsterSession.accountId.collectAsState()
     var confirmedSaved by remember(owner, post.reference) { mutableStateOf<Boolean?>(null) }
-    if (playable && post.public) LaunchedEffect(owner, post.reference, signedInOwner, libraryRevision) {
+    if (canSave && post.public) LaunchedEffect(owner, post.reference, signedInOwner, libraryRevision) {
         if (signedInOwner != owner) { confirmedSaved = null; return@LaunchedEffect }
         try {
             val state = MobsterNativeLibrary.reactionState(owner, post.reference)
@@ -398,7 +407,7 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
         Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             identity(Modifier.fillMaxWidth(), mediaTitle)
-            if (!mediaTitle && post.caption.isNotBlank()) Text(post.caption,
+            if (!mediaTitle && caption.isNotBlank()) Text(caption,
                 modifier = Modifier.padding(end = 8.dp),
                 style = MaterialTheme.typography.bodyLarge,
                 maxLines = if (immersiveImage) 4 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
@@ -416,7 +425,7 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
                 MobsterFeedAction(Icons.Outlined.ChatBubbleOutline, "Comments", { comments = true },
                     label = commentCount?.takeIf { it > 0 }?.toString())
                 MobsterFeedAction(Icons.Outlined.Share, "Share", ::sharePost, label = "Share")
-                if (playable) {
+                if (canSave) {
                     MobsterFeedAction(if (saved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
                         if (saved) "Remove from saved" else "Save", {
                             MobsterNativeLibrary.requestReaction(context, owner, "saved",
@@ -437,12 +446,12 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
             // Text and image posts identify the creator and caption before the media.
             // Video feed titles sit immediately below the player, separate from actions.
             if (!mediaTitle || post.kind != "video" || !post.public) header()
-            if (post.public && post.kind == "video") {
+            if (post.public && playable && post.kind == "video") {
                 val like = { if (!liked) react("like") }
                 if (videoCard != null) videoCard(footer, like)
                 else NativeFeedVideo(post, ::play, like, footer)
             } else {
-                if (post.public && post.kind == "image") PostGallery(owner, post,immersiveImage,
+                if (post.public && (post.carousel || post.kind == "image")) PostGallery(owner, post,immersiveImage,
                     if(immersiveImage) Modifier.weight(1f) else Modifier)
                 if (post.public && post.kind == "audio") FilledTonalButton(onClick = ::play,
                     modifier = Modifier.padding(start = 14.dp, top = 10.dp)) {

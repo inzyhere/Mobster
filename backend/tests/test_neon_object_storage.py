@@ -52,6 +52,32 @@ class NeonTransferExpiryTests(unittest.TestCase):
         self.storage.client = FakeS3Client()
         self.storage.bucket = "private-bucket"
 
+    def test_expired_post_cleanup_checks_identity_and_confirms_deletion(self):
+        from botocore.exceptions import ClientError
+        import uuid
+        owner, upload, content = (str(uuid.uuid4()) for _ in range(3))
+        digest = "a"*64
+        original = f"private/fluxhub/immutable/{content}/{digest}"
+        staging = f"private/mobster/{owner}/{upload}"
+        version = self.storage.get_object_version(original, digest)
+        objects = {original, staging}
+        client = self.storage.client
+        head = client.head_object
+
+        def lookup(**kwargs):
+            if kwargs["Key"] not in objects:
+                raise ClientError({"Error":{"Code":"404"}}, "HeadObject")
+            return head(**kwargs)
+
+        client.head_object = lookup
+        client.delete_object = lambda **kwargs: objects.remove(kwargs["Key"])
+        with self.assertRaises(ValueError):
+            self.storage.delete_expired_post_upload(owner,upload,content,digest,version+"changed")
+        self.assertIn(original,objects)
+        for _ in range(2):
+            self.storage.delete_expired_post_upload(owner,upload,content,digest,version)
+            self.assertFalse(objects)
+
     def test_upload_url_is_capped_at_one_hour(self):
         transfer = self.storage._transfer("private/object")
         self.assertEqual(transfer["expiresInSeconds"], 3600)

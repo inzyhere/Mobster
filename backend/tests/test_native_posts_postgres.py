@@ -28,7 +28,7 @@ class Routing(unittest.TestCase):
 
 
 @unittest.skipUnless(os.getenv("MOBSTER_AUTH_TEST_DATABASE_URL"), "requires disposable PostgreSQL")
-class NativePosts(unittest.TestCase):
+class PostDatabase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         import psycopg
@@ -56,6 +56,199 @@ class NativePosts(unittest.TestCase):
         for user in (self.author, self.viewer):
             self.db.execute("INSERT INTO fluxhub_account(account_id,username) VALUES(%s,%s)", (user,"u"+user[:8]))
 
+
+class CarouselHttp(PostDatabase):
+    def test_staged_mixed_upload_retry_and_parent_lifecycle(self):
+        import hashlib
+        import io
+        import shutil
+        import subprocess
+        import psycopg
+        from PIL import Image
+        from backend.mobster.http_api import FeedHttpApi
+        from backend.mobster.media_delivery import NeonMediaDeliveryAdapter
+        from backend.mobster.asset_download_service import create_published_owner_download
+        from backend.tests.test_http_api import FeedHttpApiTests
+        from backend.mobster.community_service import edit_caption, shared_post, resolve_post_media
+        from backend.mobster.report_service import withdraw_post
+        from backend.mobster.storage_lifecycle import expire_post_drafts, cleanup_post_drafts
+        from backend.mobster.neon_object_storage import NeonObjectStorage
+        from backend.tests.test_upload_service import FakeStorage
+
+        class Store(FakeStorage):
+            objects = {}
+            PROVIDER = "test-provider"
+
+            def delete_expired_post_upload(self, owner, upload, cid, digest, version):
+                del self.objects[f"private/fluxhub/immutable/{cid}/{digest}"]
+                del self.objects[f"private/mobster/{owner}/{upload}"]
+
+            def create_resumable_upload(self, **kwargs):
+                return dict(super().create_resumable_upload(**kwargs), storage_upload_id=kwargs["upload_id"])
+
+            def promote_object(self, source, cid, digest, version):
+                key = f"private/fluxhub/immutable/{cid}/{digest}"
+                self.objects[key] = self.objects[source]
+                return key, self.get_object_version(key, digest)
+
+            def get_object_version(self, key, digest):
+                return "sha256:" + hashlib.sha256(self.objects[key]).hexdigest() + ":etag:v1"
+
+            def create_media_url(self, key, mime, expires_in):
+                return "https://media.example/" + key, expires_in
+
+            def inspect_completed_upload(self, *, object_key, storage_upload_id):
+                raw = self.objects[object_key]
+                return dict(actual_size_bytes=len(raw), sha256=hashlib.sha256(raw).hexdigest(),
+                            detected_mime_type=NeonObjectStorage._detect_mime(raw),
+                            object_version=self.get_object_version(object_key, None))
+
+        store = Store()
+        job = uid()
+
+        self.db.execute("INSERT INTO account_follow(follower_account_id,followed_account_id) VALUES (%s,%s)",
+                        (self.viewer,self.author))
+        schema = self.db.execute("SELECT current_schema()").fetchone()[0]
+        self.db.commit()
+
+        def connect():
+            return psycopg.connect(os.environ["MOBSTER_AUTH_TEST_DATABASE_URL"],
+                                   options="-c lock_timeout=3000 -c search_path="+schema)
+
+        delivery = NeonMediaDeliveryAdapter(store)
+        client = FeedHttpApiTests()
+        client.app = FeedHttpApi(connect, os.urandom(32),
+            {"author":self.author,"viewer":self.viewer}.get, upload_storage=store, media_delivery=delivery)
+
+        def call(path, body=None, key=None, user="author", expected=200, query=""):
+            headers = {"Authorization":"Bearer "+user}
+            if key:
+                headers["Idempotency-Key"] = key
+            status, data = client.request(path, method="POST" if body is not None else "GET",
+                                          headers=headers, payload=body, query=query)
+            self.assertEqual(int(status["status"][:3]), expected, data)
+            return data
+
+        def stage(data, mime, rejected=False):
+            key = uid()
+            request = dict(displayName="file", declaredMimeType=mime, sizeBytes=len(data),
+                           visibility="public", publishImmediately=True)
+            session = call("/uploads",request,key,expected=201)
+            store.objects[store.created[-1]["object_key"]] = data
+            result = call("/uploads/"+session["uploadId"]+"/finalize",
+                          dict(sha256=hashlib.sha256(data).hexdigest(), publishImmediately=True,
+                               postJob=job, attested=True),key+"-final",expected=200 if rejected else 202)
+            replay = call("/uploads",request,key)
+            self.assertEqual(replay["contentId"], result.get("contentId"))
+            if not rejected:
+                recovered = call("/catalogue/assets/" + replay["contentId"])
+                self.assertEqual(recovered["publicationState"], "draft")
+                self.assertEqual(recovered["contentId"], result["contentId"])
+            return result
+
+        def clip(color):
+            return subprocess.check_output(["ffmpeg","-loglevel","error","-f","lavfi","-i",
+                "color="+color+":s=32x32:d=0.2","-an","-c:v","mpeg4","-movflags",
+                "frag_keyframe+empty_moov","-f","mp4","pipe:1"])
+
+        if not shutil.which("ffmpeg"):
+            self.skipTest("silent MP4 fixture requires ffmpeg")
+        image = io.BytesIO()
+        Image.new("RGB",(16,16),"blue").save(image,format="PNG")
+        call("/social/posts",{},uid(),user="invalid",expected=401)
+        self.assertEqual(stage(b"bogus", "image/png",True)["state"], "rejected")
+        first = stage(clip("red"), "video/mp4")
+        self.assertEqual(first["publicationState"], "draft")
+        photo = stage(image.getvalue(), "image/png")["contentId"]
+        video = stage(clip("green"), "video/mp4")["contentId"]
+        ids = [first["contentId"], photo, video]
+        self.assertFalse(self.repo.get_ranked_feed(account_id=self.viewer)["items"])
+        def publish(key, sequence):
+            return self.repo.create_social_post(self.author,idempotency_key=key,
+                post_type="video", body="Caption", attachment_content_ids=sequence)
+        for key, sequence in [(uid(),ids),(job,ids+[uid()]),(job,ids+[photo])]:
+            with self.assertRaises(ValueError), self.db.transaction():
+                publish(key,sequence)
+        self.assertFalse(list_text_posts(self.db,self.viewer)["items"])
+        request = dict(postType="video",body="Caption",attachmentContentIds=ids,visibility="public")
+        call("/social/posts",request,job,user="viewer",expected=400)
+        parent = call("/social/posts",request,job,expected=201)["postId"]
+        self.assertEqual(call("/social/posts",request,job,expected=201)["postId"],parent)
+        self.assertEqual(publish(job,ids)["postId"],parent)
+        with self.assertRaises(IdempotencyConflict):
+            publish(job,ids[::-1])
+        self.assertEqual(self.db.execute("SELECT content_id::text FROM mobster_publication_notice_job").fetchall(),[(parent,)])
+        from backend.mobster.publication_notifications import drain_publication_notices
+        from backend.mobster.notification_service import inbox
+        from backend.mobster.creator_profile_service import get_account_profile
+        self.assertEqual(drain_publication_notices(connect),1)
+        self.assertEqual(drain_publication_notices(connect),0)
+        self.assertEqual([n["postId"] for n in inbox(self.db,self.viewer)["items"]
+                          if n["kind"]=="creator_publication"],[parent])
+        self.assertEqual(get_account_profile(self.db,self.author)["publishedCount"],1)
+        page = call("/feed",user="viewer",query="surface=home&limit=6")
+        self.assertEqual([item["contentId"] for item in page["items"]], [parent])
+        profile = call("/community/profiles/"+self.author+"/posts",user="viewer")
+        self.assertEqual(len(profile["items"]),1)
+        for row in (page["items"][0],profile["items"][0],call("/community/posts/"+parent,user="viewer")):
+            self.assertEqual(row["attachmentContentIds"],ids)
+            self.assertEqual(row["attachmentMediaTypes"],["video","image","video"])
+        for position, expected in enumerate(ids):
+            path = "/community/media/"+parent+("/"+str(position) if position else "")
+            grant = call(path,{},user="viewer")
+            self.assertIn(expected,grant["url"])
+            self.assertEqual(create_published_owner_download(self.db,delivery,self.author,
+                             parent if not position else expected,post=not position)["contentId"],expected)
+            self.assertEqual(grant["attachmentContentId"],expected)
+        self.assertIsNone(resolve_post_media(self.db,self.viewer,parent,delivery,position=3))
+        for _ in range(2):
+            self.assertEqual(set_post_like(self.db,self.viewer,dict(postId=parent,liked=True))["likeCount"],1)
+        self.assertEqual(shared_post(self.db,self.viewer,parent)["likeCount"],1)
+        reference = "https://media.example/v1/community/media/" + parent
+        for _ in range(2):
+            call("/me/library/saved", dict(action="put", url=reference, title="Caption"), user="viewer")
+        self.assertTrue(call("/me/library/state", dict(url=reference), user="viewer")["saved"])
+        self.assertFalse(call("/me/library/state", dict(url=reference))["saved"])
+        saved = call("/me/library/saved", user="viewer")["items"]
+        self.assertEqual([row["url"] for row in saved], [reference])
+        root, reply = uid(), uid()
+        change_comment(self.db,self.viewer,dict(action="create",postId=parent,commentId=root,body="Root"))
+        self.db.execute("UPDATE mobster_post_comment SET state='approved' WHERE comment_id=%s",(root,))
+        change_comment(self.db,self.author,dict(action="create",postId=parent,commentId=reply,
+                                                parentId=root,body="Reply"))
+        self.assertEqual(list_comments(self.db,self.author,parent)["items"][0]["replyCount"],1)
+        from backend.mobster.notification_service import share_public_post
+        for _ in range(2):
+            share_public_post(self.db,self.author,dict(postId=parent,username="u"+self.viewer[:8]))
+        self.assertEqual([n["postId"] for n in inbox(self.db,self.viewer)["items"]
+                          if n["kind"]=="shared_with_you"],[parent])
+        with self.assertRaises(ValueError):
+            set_post_like(self.db,self.viewer,dict(postId=photo,liked=True))
+        with self.assertRaises(ValueError):
+            edit_caption(self.db,self.viewer,dict(postId=parent,body="wrong"))
+        edit_caption(self.db,self.author,dict(postId=parent,body="New caption"))
+        self.assertEqual(shared_post(self.db,self.viewer,parent)["body"],"New caption")
+        with self.assertRaises(ValueError):
+            withdraw_post(self.db,self.viewer,dict(postId=parent))
+        withdraw_post(self.db,self.author,dict(postId=parent))
+        self.assertIsNone(resolve_post_media(self.db,self.viewer,parent,delivery,position=1))
+        self.assertFalse(self.repo.get_ranked_feed(account_id=self.viewer)["items"])
+        job = uid()
+        self.db.commit()
+        orphan=stage(image.getvalue(), "image/png")["contentId"]
+        self.assertEqual(expire_post_drafts(self.db),0)
+        self.db.execute("UPDATE content_item SET updated_at=now()-interval '8 days' WHERE content_id=%s",(orphan,))
+        self.assertEqual(expire_post_drafts(self.db),1)
+        self.assertEqual(expire_post_drafts(self.db),0)
+        self.assertEqual(cleanup_post_drafts(self.db,store),0)
+        self.db.execute("""UPDATE fluxhub_upload_session SET created_at=now()-interval '9 days',
+                         expires_at=now()-interval '8 days' WHERE content_id=%s""",(orphan,))
+        self.assertEqual(cleanup_post_drafts(self.db,store),1)
+        self.assertEqual(cleanup_post_drafts(self.db,store),0)
+        self.assertTrue(all(orphan not in key for key in store.objects))
+
+
+class NativePosts(PostDatabase):
     def asset(self, kind="image", owner=None):
         cid = uid()
         self.db.execute("""INSERT INTO content_item
@@ -65,6 +258,20 @@ class NativePosts(unittest.TestCase):
                     'available',now(),%s)""", (cid,owner or self.author,kind,
                     dict(image="image/jpeg",video="video/mp4",audio="audio/mpeg")[kind], kind=="video"))
         return cid
+
+    def test_reused_library_items_retained_after_parent_withdrawal(self):
+        from backend.mobster.creator_profile_service import get_account_profile
+        from backend.mobster.report_service import withdraw_post
+        ids = [self.asset("image"), self.asset("video")]
+        post = self.repo.create_social_post(self.author, idempotency_key=uid(),
+                                            post_type="image", attachment_content_ids=ids)
+        profile = get_account_profile(self.db, self.author)
+        self.assertEqual(profile["publishedCount"], 1)
+        self.assertEqual([row["contentId"] for row in profile["posts"]], [post["postId"]])
+        withdraw_post(self.db, self.author, dict(postId=post["postId"]))
+        profile = get_account_profile(self.db, self.author)
+        self.assertEqual(profile["publishedCount"], 2)
+        self.assertCountEqual([row["contentId"] for row in profile["posts"]], ids)
 
     def test_gallery_page_and_withdrawal(self):
         ids = [self.asset() for _ in range(7)]
@@ -81,10 +288,22 @@ class NativePosts(unittest.TestCase):
         self.assertEqual([i["attachmentContentIds"] for i in page["items"]], [ids])
         self.db.execute("UPDATE content_item SET publication_state='removed' WHERE content_id=%s", (ids[2],))
         result = list_text_posts(self.db,self.viewer,details=True)
-        self.assertEqual(result["items"][0]["attachmentContentIds"], ids[:2]+ids[3:])
-        for invalid in [[],ids*2,[ids[0],ids[0]],[ids[0],self.asset(owner=self.viewer)],[ids[0],self.asset("video")]]:
+        self.assertEqual(result["items"], [])
+        for invalid in [[],ids*2,[ids[0],ids[0]],[ids[0],self.asset(owner=self.viewer)],[ids[0],self.asset("audio")]]:
             with self.assertRaises(ValueError), self.db.transaction():
                 self.repo.create_social_post(self.author,idempotency_key=uid(),post_type="image",attachment_content_ids=invalid)
+
+    def test_mixed_cover_types_single_media_and_video_collections(self):
+        for kinds in (["image"], ["video"], ["audio"], ["image","video"], ["video","video"]):
+            ids = [self.asset(kind) for kind in kinds]
+            params = dict(attachment_content_ids=ids) if len(ids)>1 else dict(attachment_content_id=ids[0])
+            post = self.repo.create_social_post(self.author,idempotency_key=uid(),post_type=kinds[0],**params)
+            rows = list_text_posts(self.db,self.viewer,details=True)["items"]
+            row = next(p for p in rows if p["postId"]==post["postId"])
+            self.assertEqual((row["attachmentMediaTypes"],row["attachmentContentIds"]),(kinds,ids))
+            if len(ids)>1:
+                self.assertFalse(self.db.execute("SELECT is_short FROM content_item WHERE content_id=%s",
+                                                 (post["postId"],)).fetchone()[0])
 
     def test_feedback_and_replies(self):
         for post in [self.asset(),self.asset("audio"),self.asset("video"),

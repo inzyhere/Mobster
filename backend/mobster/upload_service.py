@@ -235,7 +235,11 @@ class PostgresUploadCoordinator:
         }
 
     def finalize(self, creator_account_id, upload_id, *, idempotency_key, sha256,
-                 immediate=None, attestation=None, repository=None, video_hints=None, custom_thumbnail=None):
+                 immediate=None, attestation=None, repository=None, video_hints=None, custom_thumbnail=None, post_job=None):
+        if post_job is not None:
+            post_job = _canonical_uuid(post_job, "post job")
+            if immediate is None or custom_thumbnail is not None:
+                raise ValueError("invalid post transfer")
         creator_id = _canonical_uuid(creator_account_id, "creator account ID")
         upload_id = _canonical_uuid(upload_id, "upload ID")
         if not isinstance(idempotency_key, str) or not 16 <= len(idempotency_key) <= 128:
@@ -412,6 +416,13 @@ class PostgresUploadCoordinator:
                     moderation_state='approved',updated_at=now()
                     WHERE content_id=%s AND publication_state='draft' AND safety_state='unscanned'""",
                     (content_id,))
+                if post_job is not None:
+                    cur.execute("""UPDATE content_item SET post_job=%s, visibility='private', is_short=false
+                                   WHERE content_id=%s AND publication_state='draft'""", (post_job,content_id))
+                    if cur.rowcount != 1:
+                        raise RuntimeError("post attachment staging failed")
+                    return {"uploadId":upload_id, "state":"verified", "contentId":content_id,
+                            "publicationState":"draft", "replayed":False}
                 current = repository.get_catalogue_asset_status(creator_id,content_id)
                 if current["publicationState"] != "published":
                     repository.publish_catalogue_asset(creator_id,content_id,

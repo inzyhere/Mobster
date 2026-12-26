@@ -72,7 +72,7 @@ def withdraw_post(connection, account_id, payload):
         asset = _id(payload["assetId"])
         with connection.cursor() as cur:
             cur.execute("""UPDATE content_item SET publication_state='removed',updated_at=now()
-                WHERE content_id=%s AND creator_account_id=%s AND source_type='catalogue_asset'
+                WHERE content_id=%s AND creator_account_id=%s AND source_type='catalogue_asset' AND post_job IS NULL
                   AND publication_state IN ('published','removed') AND deleted_at IS NULL
                 RETURNING content_id""",(asset,owner))
             if cur.fetchone() is None:
@@ -90,6 +90,11 @@ def withdraw_post(connection, account_id, payload):
                 withdrawn_at = now(), updated_at = now() WHERE post_id = %s""", (post,))
             cur.execute("""UPDATE content_item SET publication_state = 'removed',
                 updated_at = now() WHERE content_id = %s AND creator_account_id = %s""", (post,owner))
+            # Never remove an independently published library item.
+            cur.execute("""UPDATE content_item c SET publication_state='removed',updated_at=now()
+                FROM social_post p WHERE p.post_id=%s AND c.creator_account_id=p.creator_account_id
+                AND c.post_job IS NOT NULL AND (c.content_id=p.attachment_content_id
+                  OR c.content_id=ANY(p.extra_image_ids))""",(post,))
     return {"postId":post,"withdrawn":True}
 
 

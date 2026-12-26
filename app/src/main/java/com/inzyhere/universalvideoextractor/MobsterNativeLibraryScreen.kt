@@ -80,7 +80,12 @@ internal fun MobsterNativeLibraryScreen(
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
             items(entries, key = { it.url }) { entry ->
                 HistoryRow(entry, onPlay = {
-                    if (MobsterSession.accountId.value == owner) launchMobsterAudioOrActivity(context, Intent(VideoRequest.ACTION).apply {
+                    if (MobsterSession.accountId.value == owner && MobsterCommunityMedia.isReference(entry.url)
+                        && "/community/media/" in entry.url) {
+                        context.startActivity(Intent(context, SharedPostActivity::class.java)
+                            .setData(android.net.Uri.parse("mobster://post/" + entry.url.substringAfterLast('/')))
+                            .putExtra("notice_owner", owner))
+                    } else if (MobsterSession.accountId.value == owner) launchMobsterAudioOrActivity(context, Intent(VideoRequest.ACTION).apply {
                             putExtra(VideoRequest.EXTRA_PLAYER_URL, entry.url)
                             putExtra(VideoRequest.EXTRA_PLAYER_TITLE, entry.title)
                             putExtra(VideoRequest.EXTRA_PLAYER_THUMBNAIL, entry.thumbnail)

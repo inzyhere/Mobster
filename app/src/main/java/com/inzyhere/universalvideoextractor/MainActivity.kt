@@ -404,8 +404,8 @@ private fun ExtractorScreen(
         )
     }
     var showCreate by remember { mutableStateOf(false) }
-    var createMode by remember { mutableStateOf<MobsterCreateMode?>(null) }
-    var createOwner by remember { mutableStateOf<String?>(null) }
+    var createMode by rememberSaveable { mutableStateOf<MobsterCreateMode?>(null) }
+    var createOwner by rememberSaveable { mutableStateOf<String?>(null) }
     var createReturnTab by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(nativeFeedOwner, activeTab) {
         if (activeTab == 13 && (createOwner == null || nativeFeedOwner != createOwner)) {

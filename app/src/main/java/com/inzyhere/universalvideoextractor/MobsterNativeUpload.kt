@@ -39,18 +39,34 @@ internal object MobsterNativeUpload {
     suspend fun upload(context: Context, owner: String, selection: Selection, title: String = selection.name, customPoster: ByteArray? = null,
                        shouldContinue: () -> Boolean = { true },
                        expectedSha256: String? = null,
+                       postJob: String? = null,
                        onProgress: (Float) -> Unit): JSONObject = withContext(Dispatchers.IO) {
         fun checkOwner() { check(MobsterSession.accountId.value == owner && shouldContinue()) { "Upload no longer active." } }
         checkOwner()
         require(title.isNotBlank() && title.length <= 255 && title.none { it.code < 32 })
         require(customPoster == null || selection.mime.startsWith("video/") || selection.mime.startsWith("audio/"))
-        val requestKey = UUID.nameUUIDFromBytes((selection.key + ":" + title + ":" +
+        var requestKey = UUID.nameUUIDFromBytes((selection.key + ":" + title + ":" +
             MobsterUploadPoster.encoded(customPoster).orEmpty()).toByteArray(Charsets.UTF_8)).toString()
-        val created = MobsterSession.authenticated("POST", "/uploads",
+        suspend fun createSession() = MobsterSession.authenticated("POST", "/uploads",
             JSONObject().put("displayName", title).put("declaredMimeType", selection.mime)
                 .put("sizeBytes", selection.bytes).put("visibility", "public")
                 .put("publishImmediately", true),
             expectedId = owner, idempotencyKey = requestKey, requestGuard = shouldContinue)
+        // A dead transfer session cannot be resumed. Follow a deterministic key
+        // chain only after the API confirms expiry. A timeout always retries the
+        // same key, including after process death.
+        var renewals = 0
+        var created: JSONObject
+        while (true) {
+            try {
+                created = createSession()
+                break
+            } catch (failure: AccountError) {
+                if (postJob == null || failure.status != 410 || renewals++ >= 7) throw failure
+                checkOwner()
+                requestKey = UUID.nameUUIDFromBytes("$postJob:$requestKey".toByteArray()).toString()
+            }
+        }
         if (created.optString("state") == "verified") {
             val id = created.getString("contentId")
             return@withContext MobsterSession.authenticated("GET", "/catalogue/assets/$id", expectedId = owner, requestGuard = shouldContinue)
@@ -117,7 +133,7 @@ internal object MobsterNativeUpload {
         val sha = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
         check(expectedSha256 == null || expectedSha256 == sha) { "Original media changed; publication stopped." }
         MobsterSession.authenticated("POST", "/uploads/$uploadId/finalize",
-            JSONObject().put("sha256", sha).put("publishImmediately", true).put("attested", true)
+            JSONObject().put("sha256", sha).put("postJob", postJob).put("publishImmediately", true).put("attested", true)
                 .withVideoMetadata(context, selection.uri, selection.mime)
                 .withCustomPoster(customPoster),
             expectedId = owner, idempotencyKey = requestKey + "-finalize", requestGuard = shouldContinue)

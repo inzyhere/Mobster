@@ -78,8 +78,8 @@ internal object MobsterBackgroundUploads {
             canonical(item.id); require(item.owner == owner && item.kind in setOf("media","post","creatorRecovery","assetPublish"))
             require(item.title.isNotBlank() && item.title.length <= 255)
             if (item.kind == "media") holdUri(context,item.payload.getString("uri"))
-            if (item.kind == "post") item.payload.optJSONArray("localAttachments")?.let { a ->
-                repeat(a.length()) { holdUri(context,a.getJSONObject(it).getString("uri")) }
+            if (item.kind == "post") PostAttachment.read(item.payload).forEach { attachment ->
+                attachment.file?.let { holdUri(context, it.uri.toString()) }
             }
         }
         synchronized(gate) {
@@ -278,7 +278,7 @@ class MobsterBackgroundUploadWorker(context:Context,params:WorkerParameters):Cor
         try {
             // Long-running transfers require a real foreground execution context.
             if(item.kind in setOf("media","creatorRecovery") ||
-                (item.kind=="post" && (item.payload.optJSONArray("localAttachments")?.length() ?: 0)>0)) {
+                (item.kind=="post" && PostAttachment.read(item.payload).any { it.file != null })) {
                 try {
                     val n=notice(0)
                     setForeground(if(Build.VERSION.SDK_INT>=29)
@@ -328,7 +328,9 @@ class MobsterBackgroundUploadWorker(context:Context,params:WorkerParameters):Cor
                     Result.success()
                 }
                 result.optString("state")=="rejected" -> {
-                    MobsterBackgroundUploads.finish(applicationContext,item,"failed","Upload rejected. Review your media before retrying.",attempt)
+                    val position = result.optInt("failedPosition")
+                    val label = if (position > 0) "Attachment $position" else "Upload"
+                    MobsterBackgroundUploads.finish(applicationContext,item,"failed","$label rejected. Review your media before retrying.",attempt)
                     Result.success()
                 }
                 else -> {

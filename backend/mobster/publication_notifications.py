@@ -23,7 +23,7 @@ def drain_publication_notices(connect):
                 LEFT JOIN social_post sp ON sp.post_id=c.content_id
                 WHERE c.content_id=%s AND (c.source_type<>'catalogue_asset' OR (c.media_type='video'
         AND NOT EXISTS (SELECT 1 FROM social_post attached
-            WHERE attached.creator_account_id=c.creator_account_id AND attached.attachment_content_id=c.content_id))) AND """+PUBLIC_CONTENT,(content,))
+            WHERE attached.creator_account_id=c.creator_account_id AND (attached.attachment_content_id=c.content_id OR attached.extra_image_ids @> ARRAY[c.content_id])))) AND """+PUBLIC_CONTENT,(content,))
             row=cur.fetchone()
             followers=[]
             if row:

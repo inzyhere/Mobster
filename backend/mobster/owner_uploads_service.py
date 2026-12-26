@@ -27,7 +27,7 @@ def list_owner_uploads(connection, creator_account_id, *, limit=50):
                LEFT JOIN content_item c
                  ON c.content_id = u.content_id
                 AND c.creator_account_id = u.creator_account_id
-               WHERE u.creator_account_id = %s
+               WHERE u.creator_account_id = %s AND c.post_job IS NULL
                ORDER BY u.created_at DESC, u.upload_id DESC
                LIMIT %s""",
             (creator_id, limit),
