@@ -29,3 +29,7 @@ Operator prerequisites: prepare clean pinned upstream source with existing scrip
 
 ## Integration follow-up
 Explicit Stop now shuts down local capture first, then attempts exact-credential revocation while the screen remains active. It cannot revoke a replacement credential. Closing/backgrounding or cancelling an in-flight grant request still relies on the bounded lease and observer. No automatic background network operation is introduced.
+
+## Owner-only combined pilot packaging
+
+When the experimental camera publisher is explicitly selected, the debug source variant is non-debuggable and unsigned by default. The owner-only private test workflow signs it with the already registered owner certificate, verifies its package, actual signer and non-debuggable manifest, and delivers the direct APK privately. The production release gate still rejects the experimental encoder. Do not publish this test candidate. The protected WSS media service remains a private rehearsal until explicit guarded owner/viewer configuration and actual physical device verification.

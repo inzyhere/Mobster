@@ -77,6 +77,15 @@ android {
         }
     }
 
+    // Owner-only camera pilot uses the debug source variant, but must not expose
+    // the owner's app data through a debuggable APK or use the SDK debug key.
+    if (mobsterEncoderEnabled) {
+        buildTypes.getByName("debug").apply {
+            isDebuggable = false
+            signingConfig = null
+        }
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true
