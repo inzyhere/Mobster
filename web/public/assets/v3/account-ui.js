@@ -1,4 +1,5 @@
 import {safeUrl} from '../core.js';
+import {passkeySupported,signInWithPasskey} from './passkey-web.js';
 export function createAccountUI({state,el,make,svg,message,storage,submitSearch,switchView,closePlayer,play,thumbnail,nativeFeedCard}){
   const account={id:null,ready:false,generation:0};
   let dialogGeneration=0;let libraryGeneration=0;
@@ -60,7 +61,21 @@ export function createAccountUI({state,el,make,svg,message,storage,submitSearch,
       try{const r=await request('login',{method:'POST',body:{username:username.value.trim(),password:password.value},accountRequired:false});password.value='';setIdentity(r.accountId);closePlayer();switchView('account');}
       catch(err){password.value='';status.textContent=errorText(err);}finally{submit.disabled=false;}
     });
-    parent.append(make('h2','section-title','Sign in to your Mobster account'),f,make('p','form-note','Existing password sign-in is available. Passkey-only web sign-in and mobile-verified new accounts are not yet enabled. Your Android account is unchanged.'));
+    const note=make('p','form-note','Existing password sign-in is available. Passkey-only web sign-in requires browser and server related-origin support. Your Android account is unchanged.');
+    parent.append(make('h2','section-title','Sign in to your Mobster account'),f,note);
+    const generation=state.generation;
+    void (async()=>{
+      try{
+        if(!await passkeySupported())return;
+        const capability=await request('passkey-status',{accountRequired:false});
+        if(!capability.available||state.generation!==generation||account.id)return;
+        const passkey=button('Sign in with passkey',async()=>{
+          try{const r=await signInWithPasskey(request);setIdentity(r.accountId);closePlayer();switchView('account');}
+          catch(e){status.textContent=e.name==='NotAllowedError'?'Passkey sign-in cancelled or unavailable. Try again.':errorText(e);}
+        },'primary');
+        parent.insertBefore(passkey,f);note.textContent='Use your existing Mobster passkey or password. New account creation requires verified mobile signup.';
+      }catch{}
+    })();
   }
   function profileHeader(profile){
     const row=make('div','account-profile'),avatar=make('div','account-avatar'),url=safeUrl(profile.avatarUrl,{media:true});

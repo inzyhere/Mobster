@@ -39,11 +39,12 @@ class Server(SimpleHTTPRequestHandler):
     def do_GET(self):
         url=urlsplit(self.path)
         if url.path=='/':
-            self.path='/assets/v2/shell.html'
+            self.path='/assets/v3/shell.html'
             return super().do_GET()
         if url.path=='/account.php':
             q=parse_qs(url.query);op=q.get('operation',[''])[0]
             if op=='session':return self.respond({'signedIn':False,'accountId':None})
+            if op=='passkey-status':return self.respond({'available':False})
             assert self.headers.get('X-Mobster-Account')==self.account_id
             if op=='profile':return self.respond({'accountId':self.account_id,'displayName':'Fixture account','username':'fixture','bio':'Fixture profile','followerCount':2})
             if op=='search-history':return self.respond({'queries':['Synced query'],'enabled':True})

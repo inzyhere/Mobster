@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/account-session.php';
 require_once __DIR__.'/account-routes.php';
+require_once __DIR__.'/passkey-web.php';
 web_headers();
 $method=$_SERVER['REQUEST_METHOD']??'';
 if(!in_array($method,['GET','POST','PATCH'],true))web_json(405,['code'=>'method_not_allowed']);
@@ -9,6 +10,7 @@ if($method!=='GET'&&!web_origin_allowed($_SERVER))web_json(403,['code'=>'origin_
 $operation=$_GET['operation']??'';
 try{
     $body=$method==='GET'?null:web_body();
+    if(count($_GET)===1&&in_array($operation,['passkey-status','passkey-options','passkey-verify'],true))web_passkey_operation($operation,$method,$body);
     if($operation==='session'&&$method==='GET'&&count($_GET)===1){
         $active=web_open_session()&&isset($_SESSION['account']['accountId']);
         web_json(200,['signedIn'=>$active,'accountId'=>$active?$_SESSION['account']['accountId']:null]);

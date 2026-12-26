@@ -13,7 +13,7 @@ from mobster.db_pool import DatabaseConnector
 from mobster.firebase_identity import FirebaseIdentityVerifier, resolve_mobster_account_id
 from mobster.http_api import create_feed_app
 from mobster.terabox import configure_terabox
-from mobster.passkey_config import assetlinks_payload, configured_passkey_service
+from mobster.passkey_config import assetlinks_payload, configured_passkey_service, related_origins_payload
 from mobster.phone_signup import configured_phone_signup
 from mobster.migrations import apply_migrations, migration_status
 from mobster.optional_storage import optional_upload_storage
@@ -152,6 +152,18 @@ class PrefixAndHealthMiddleware:
         path = environ.get("PATH_INFO", "")
         if path == MAINTENANCE_PATH and self.maintenance is not None:
             return self.maintenance(environ, start_response)
+        if path == "/.well-known/webauthn":
+            if environ.get("REQUEST_METHOD") != "GET":
+                start_response("405 Method Not Allowed", [("Allow", "GET"), ("Content-Length", "0")])
+                return [b""]
+            payload = related_origins_payload(passkey_auth)
+            if payload is None:
+                start_response("404 Not Found", [("Content-Length", "0")])
+                return [b""]
+            body = json.dumps(payload).encode()
+            start_response("200 OK", [("Content-Type", "application/json"),
+                                      ("Cache-Control", "no-store"), ("Content-Length", str(len(body)))])
+            return [body]
         if path == "/.well-known/assetlinks.json":
             try:
                 payload = assetlinks_payload(os.environ) if passkey_auth is not None else None

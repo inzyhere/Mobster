@@ -43,3 +43,7 @@ The initial release was published through the existing Hostinger plugin on Decem
 Version 2 uses an immutable asset directory so the previously deployed client can keep functioning during upload; only switch the root entry after source verification and file staging. Server-side tokens are never exposed in localStorage or client JSON. Test-only browser fixtures use synthetic account and post IDs; real credentials and production mutations were not exercised by automated tests.
 
 Account iteration checks: PHP syntax (10 files), 18 gateway/host and 25 auth/route assertions, four JS unit tests, desktop/phone guest Chromium smoke and authenticated fixture workflow passed. PHP HTTP checks verified anonymous session, private endpoint rejection, cross-origin mutation rejection, invalid login payload rejection and stale account-header rejection. These are not production credential or post tests.
+
+### Web passkey capability (staged)
+
+Related Origin Requests now have a gated implementation in the canonical source. Read `docs/MOBSTER_NATIVE_AUTH.md`. Version 3 may be hosted while the backend remains unchanged: the passkey button remains absent until the existing RP serves the exact approved related-origin document. The new backend trust setting is separately gated and does not change Android's RP. Source tests exercise standard cryptographic assertions with the original RP and the explicit web origins; they do not establish real-device authentication.

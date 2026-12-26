@@ -37,8 +37,9 @@ def configured_passkey_service(environ):
     rp_id = environ.get("MOBSTER_WEBAUTHN_RP_ID", "").strip()
     rp_name = environ.get("MOBSTER_WEBAUTHN_RP_NAME", "").strip()
     raw = environ.get("MOBSTER_WEBAUTHN_ORIGINS", "").strip()
+    related_raw = environ.get("MOBSTER_WEBAUTHN_RELATED_ORIGINS", "").strip()
     fingerprints = tuple(dict.fromkeys(value for _, values in android_associations(environ) for value in values))
-    if not any((rp_id, rp_name, raw, fingerprints)):
+    if not any((rp_id, rp_name, raw, related_raw, fingerprints)):
         return None
     if not rp_id or not rp_name:
         raise ValueError("Configure the WebAuthn RP ID and name together")
@@ -55,7 +56,24 @@ def configured_passkey_service(environ):
     if any(not origin.startswith("https://") for origin in origins):
         raise ValueError("MOBSTER_WEBAUTHN_ORIGINS accepts only HTTPS web origins; configure Android signing fingerprints separately")
     origins.extend(android_origin(value) for value in fingerprints)
-    return PasskeyAuthService(rp_id=rp_id, rp_name=rp_name, expected_origins=origins)
+    related = []
+    if related_raw:
+        try:
+            related = json.loads(related_raw)
+        except json.JSONDecodeError as exc:
+            raise ValueError("MOBSTER_WEBAUTHN_RELATED_ORIGINS must be a JSON array") from exc
+        if not isinstance(related, list):
+            raise ValueError("MOBSTER_WEBAUTHN_RELATED_ORIGINS must be a JSON array")
+    return PasskeyAuthService(rp_id=rp_id, rp_name=rp_name, expected_origins=origins,
+                              related_origins=related)
+
+
+def related_origins_payload(service):
+    """Publish exactly the opt-in origins also accepted by assertion verification."""
+    if service is None or not service.related_origins:
+        return None
+    return {"origins": list(service.related_origins)}
+
 
 
 def assetlinks_payload(environ):

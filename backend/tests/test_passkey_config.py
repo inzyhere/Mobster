@@ -2,7 +2,7 @@ import base64
 import unittest
 
 from mobster.passkey_config import (
-    android_fingerprints, android_origin, assetlinks_payload, configured_passkey_service,
+    android_fingerprints, android_origin, assetlinks_payload, configured_passkey_service, related_origins_payload,
 )
 
 
@@ -100,3 +100,31 @@ class PasskeyConfigTests(unittest.TestCase):
                 "delegate_permission/common.handle_all_urls",
                 "delegate_permission/common.get_login_creds",
             })
+
+    def test_related_origins_are_opt_in_and_share_exact_server_allowlist(self):
+        self.assertIsNone(related_origins_payload(configured_passkey_service(self.env)))
+        self.env["MOBSTER_WEBAUTHN_RELATED_ORIGINS"] = '["https://mobster.online","https://m.mobster.online"]'
+        service = configured_passkey_service(self.env)
+        self.assertEqual(service.rp_id, "accounts.example.org")
+        self.assertEqual(set(service.expected_origins), {
+            "https://mobster.online", "https://m.mobster.online", android_origin(self.fingerprint),
+        })
+        self.assertEqual(related_origins_payload(service), {
+            "origins": ["https://m.mobster.online", "https://mobster.online"],
+        })
+        self.assertEqual(assetlinks_payload(self.env)[0]["target"]["sha256_cert_fingerprints"], [self.fingerprint])
+
+    def test_related_origins_refuse_other_domains_or_noncanonical_origins(self):
+        for invalid in ['"https://mobster.online"', '["https://evil.example"]',
+                        '["http://mobster.online"]', '["https://mobster.online.evil.example"]',
+                        '["https://mobster.online/path"]', '["https://mobster.online:8443"]',
+                        '["https://mobster.online/"]', '[null]']:
+            with self.subTest(invalid=invalid):
+                self.env["MOBSTER_WEBAUTHN_RELATED_ORIGINS"] = invalid
+                with self.assertRaises(ValueError):
+                    configured_passkey_service(self.env)
+
+    def test_existing_origin_config_cannot_grant_new_related_domain(self):
+        self.env["MOBSTER_WEBAUTHN_ORIGINS"] = '["https://mobster.online"]'
+        with self.assertRaises(ValueError):
+            configured_passkey_service(self.env)
