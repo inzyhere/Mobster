@@ -1,4 +1,5 @@
 """Bounded, origin-authorized primary watch-page revalidation."""
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from html.parser import HTMLParser
@@ -107,6 +108,7 @@ class WatchPage(HTMLParser):
         self.head_descriptions = set()
         self.links = {}
         self.external_links = {}
+        self.external_hosts = Counter()
         self.declared_links = {}
         self.anchor = None
         self.jsonld = False
@@ -130,6 +132,24 @@ class WatchPage(HTMLParser):
             return
         if watch and watch != self.url and target(watch):
             self.declared_links.setdefault(watch, title[:300] if isinstance(title, str) else '')
+
+    def note_external_anchor(self, link, title):
+        # Keep the first link for each publisher. A repeated navigation
+        # menu can otherwise consume every slot before the topic is known.
+        if link not in self.external_links:
+            host = urlsplit(link).hostname.removeprefix('www.')
+            if len(self.external_links) >= 8:
+                if host in self.external_hosts or len(self.external_hosts) == 8:
+                    return
+                for previous in reversed(self.external_links):
+                    other = urlsplit(previous).hostname.removeprefix('www.')
+                    if self.external_hosts[other] > 1:
+                        self.external_hosts[other] -= 1
+                        del self.external_links[previous]
+                        break
+            self.external_links[link] = title[:300]
+            self.external_hosts[host] += 1
+        self.anchor = link
 
     def handle_starttag(self, name, attrs):
         if name == 'template':
@@ -208,9 +228,8 @@ class WatchPage(HTMLParser):
                     if len(self.links) < 8:
                         self.links.setdefault(link, (a.get('title') or '')[:300])
                         self.anchor = link
-                elif len(self.external_links) < 8 or link in self.external_links:
-                    self.external_links.setdefault(link, (a.get('title') or '')[:300])
-                    self.anchor = link
+                else:
+                    self.note_external_anchor(link, a.get('title') or '')
         if name == 'iframe' and 'nofollow' not in rel:
             embedded = a.get('src')
             if not embedded or embedded == 'about:blank':

@@ -15,7 +15,9 @@ import unicodedata
 import uuid
 
 from .video_discovery_providers import Provider, crawlable_hint, lookup_phrase, providers, public_words
-from .video_frontier import enqueue, enqueue_indexed, nominate_metadata_only, promote_discovery_hints, run_one, validation_delay
+from .video_frontier import (enqueue, enqueue_indexed, nominate_metadata_only,
+                             pending_metadata_fallback, promote_discovery_hints,
+                             run_one, validation_delay)
 from .video_search import episode, identity, rank, row, tokens, _EPISODE, topic_query
 from .video_watch import landing_target, target
 
@@ -212,8 +214,8 @@ class Discovery:
         if (not self.public_index or state not in ('discovering', 'partial')
                 or os.getenv('MOBSTER_WEB_STRICT_ADMISSION', 'false').lower() == 'true'):
             return state, None
-        # Only a leading nomination waiting for its publisher can justify
-        # a later read. Never expose a URL, host, digest or exact time.
+        # Use a pending metadata child when the only route was a landing
+        # page. Never expose a URL, host, digest or exact time.
         # Ignore leased work, failed jobs and background queue entries.
         # Do not let a short HTML host delay mask an outstanding official
         # metadata reservation when the client has only one read left.
@@ -226,13 +228,14 @@ class Discovery:
                 JOIN mobster_video_watch_job j USING(watch_url)
                 JOIN mobster_video_crawl_source s USING(origin)
                 WHERE v.fingerprint=%s AND d.expires_at>now()
-                  AND s.enabled AND s.watch_allowed AND j.priority=2
+                  AND s.enabled AND s.watch_allowed
+                  AND (j.priority=2 OR {pending_metadata_fallback()})
                   AND j.outcome IS NULL AND j.lease_id IS NULL
                   AND s.watch_after>now() AND s.watch_after<=now()+interval '90 seconds'
                   AND greatest(j.due,s.lease_until)<=now()+interval '90 seconds'
                   AND NOT EXISTS (SELECT 1 FROM mobster_video_watch_job active
                       WHERE active.origin=j.origin AND active.lease_until>now())
-                ORDER BY ({html_origin_predicate('s.origin')}),
+                ORDER BY ({html_origin_predicate('s.origin')}), j.priority DESC,
                          greatest(j.due,s.watch_after,s.lease_until) LIMIT 1""", (key,))
             row = cur.fetchone()
             buckets = row[0] if row else None

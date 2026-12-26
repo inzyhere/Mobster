@@ -132,6 +132,13 @@ class SemanticTests(unittest.TestCase):
     def test_instructional_interviews_preserve_the_task_and_equipment_count(self):
         cases=[
             ('how to light an interview with one lamp',
+             'Quick Tip - Lighting an Interview with One Light',
+             ['Interview using one light', 'Lighting an interview using two lamps',
+              'Recording an interview using one microphone']),
+            ('how to record a podcast using two microphones',
+             'Record a podcast with two wireless mics',
+             ['Edit a podcast with two mics', 'Record a podcast with one mic']),
+            ('how to light an interview with one lamp',
              'How to film a professional interview with only one light',
              ['How to film an interview with one camera',
               'How to light an interview with two lights',

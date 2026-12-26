@@ -77,13 +77,20 @@ def exercise(runtime, queries):
         return session['accessToken']
 
     first, second = signup(), signup()
-    call('/search/history', token=first, body={'action': 'enable'})
+    empty = {'enabled': True, 'queries': []}
+    if call('/search/history', token=first) != empty:
+        raise RuntimeError('unexpected initial history')
     call('/search/history', token=first, body={'action': 'record', 'query': queries[0]})
     expected_history = {'enabled': True, 'queries': [queries[0]]}
     if call('/search/history', token=first) != expected_history:
-        raise RuntimeError('opted-in search history missing')
-    if call('/search/history', token=second) != {'enabled': False, 'queries': []}:
+        raise RuntimeError('submitted search history missing')
+    if call('/search/history', token=second) != empty:
         raise RuntimeError('history isolation failed')
+    disabled = {'enabled': False, 'queries': []}
+    if (call('/search/history', token=second, body={'action': 'disable'}) != disabled
+            or call('/search/history', token=second,
+                    body={'action': 'record', 'query': queries[0]}) != disabled):
+        raise RuntimeError('explicit history opt-out ignored')
     answered = 0
     for query in queries:
         params = {'kind': 'refresh', 'page': 0, 'limit': 20, 'q': query}
@@ -108,7 +115,8 @@ def exercise(runtime, queries):
     if not call('/auth/logout', body={}, token=first)['revoked']:
         raise RuntimeError('logout failed')
     call('/search', params=dict(params, personalized=1), token=first, expected=401)
-    call('/search/history', token=second)
+    if call('/search/history', token=second) != disabled:
+        raise RuntimeError('second account history changed after logout of first account')
     with runtime['connect_database']() as db:
         if not db.execute("SELECT EXISTS (SELECT 1 FROM api_rate_limit_bucket)").fetchone()[0]:
             raise RuntimeError('rate limiter was not exercised')
