@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import Mock, patch
 
-from mobster.creator_b2_onboarding import authorize_b2, creator_prefix, b2_readiness
+from mobster.creator_b2_onboarding import authorize_b2, creator_prefix, b2_readiness, B2ConnectionError
 from mobster.creator_cloud_onboarding import CloudConsentError
 from mobster.creator_cloud_api import connect_backblaze
 
@@ -25,8 +25,8 @@ class CreatorB2Tests(unittest.TestCase):
         self.bucket = {"accountId":"abc123","bucketId":"abc123","bucketName":"mobster-test","bucketType":"allPrivate"}
         self.post.return_value.json.return_value = {"buckets":[self.bucket]}
 
-    def authorize(self):
-        return authorize_b2(self.OWNER,key_id="key123",application_key="secret123",http_get=self.get,http_post=self.post)
+    def authorize(self, **kwargs):
+        return authorize_b2(self.OWNER,key_id="key123",application_key="secret123",http_get=self.get,http_post=self.post,**kwargs)
 
     def test_scoped_key(self):
         result = self.authorize()
@@ -36,6 +36,32 @@ class CreatorB2Tests(unittest.TestCase):
         self.assertFalse(self.get.call_args.kwargs["allow_redirects"])
         self.assertFalse(self.post.call_args.kwargs["allow_redirects"])
         self.assertEqual(self.post.call_args.kwargs["json"],{"accountId":"abc123","bucketId":"abc123"})
+
+    def test_console_read_only_key_with_listing_and_metadata_is_accepted(self):
+        self.allowed["capabilities"] = ["listBuckets","listFiles","readFiles","listAllBucketNames",
+            "readBuckets","readBucketEncryption","readBucketRetentions","readFileLegalHolds","readFileRetentions"]
+        result = self.authorize(require_write=False)
+        self.assertIn("listAllBucketNames", result.capabilities)
+        self.assertNotIn("writeFiles", result.capabilities)
+        with self.assertRaises(B2ConnectionError):
+            self.authorize()  # transfer resolver still requires writes and deletes
+        self.assertFalse(b2_readiness()["publicUploadAvailable"])
+
+    def test_specific_reason_codes_without_provider_secret(self):
+        self.allowed["namePrefix"] = "wrong/"
+        with self.assertRaises(B2ConnectionError) as failed:
+            self.authorize()
+        self.assertEqual(failed.exception.code, "b2_prefix_scope")
+        self.allowed["namePrefix"] = creator_prefix(self.OWNER)
+        self.post.return_value.status_code = 401
+        with self.assertRaises(B2ConnectionError) as failed:
+            self.authorize()
+        self.assertEqual(failed.exception.code, "b2_bucket_listing")
+        self.get.return_value.status_code = 401
+        with self.assertRaises(B2ConnectionError) as failed:
+            self.authorize()
+        self.assertEqual(failed.exception.code, "b2_key_rejected")
+        self.assertNotIn("secret123", str(failed.exception))
 
     def test_master_or_broad_key_rejected(self):
         for buckets in (None, [], self.allowed["buckets"]*2):

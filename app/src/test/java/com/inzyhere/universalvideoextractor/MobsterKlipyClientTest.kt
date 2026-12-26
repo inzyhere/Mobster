@@ -64,6 +64,13 @@ class MobsterKlipyClientTest {
         assertEquals("https://static1.klipy.com/preview.gif?track=keep", parsed.previewUrl)
     }
 
+    @Test fun backblazeGuidanceUsesSafeSpecificCodes() {
+        assertTrue(creatorB2ErrorMessage("b2_prefix_scope").contains("prefix"))
+        assertTrue(creatorB2ErrorMessage("b2_bucket_listing").contains("Allow List All Bucket Names"))
+        assertTrue(creatorB2ErrorMessage("b2_bucket_scope").contains("one private bucket"))
+        assertFalse(creatorB2ErrorMessage("unexpected secret").contains("secret"))
+    }
+
     @Test fun pseudonymIsStableAndNotRawAccountId() {
         val owner = "11111111-1111-4111-8111-111111111111"
         val stable = MobsterKlipyClient.customerId(owner)

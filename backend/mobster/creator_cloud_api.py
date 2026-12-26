@@ -17,6 +17,7 @@ from .creator_cloud_onboarding import (
     CloudConsentError, begin_cloudflare_consent, exchange_cloudflare_code,
     storage_options, refresh_cloudflare_credentials, CloudReauthorizationRequired,
 )
+from .creator_b2_onboarding import B2ConnectionError
 from .creator_cloud_store import (CredentialVault, CreatorCloudStore,
     list_local_standard_connections, disconnect_standard_local)
 
@@ -162,11 +163,11 @@ def connect_backblaze(store, owner, payload):
     if set(payload) != {"keyId", "applicationKey"}:
         raise CloudConsentError("invalid connection request")
     result = authorize_b2(owner, key_id=payload["keyId"],
-                          application_key=payload["applicationKey"])
+                          application_key=payload["applicationKey"], require_write=False)
     credentials = {"key_id": payload["keyId"], "application_key": payload["applicationKey"],
                    "bucket_id": result.bucket_id, "bucket_name": result.bucket_name,
                    "prefix": result.prefix, "s3_endpoint": result.s3_endpoint,
-                   "region": result.region}
+                   "region": result.region, "capabilities": list(result.capabilities)}
     connection = store.save_authorization(owner, "backblaze_b2", result.account_id, credentials)
     return dict(b2_readiness(), connectionId=connection, provider="backblaze_b2")
 
@@ -268,6 +269,10 @@ def dispatch(api, environ, start_response, request_id):
         return api._response(start_response, "200 OK", payload)
     except PermissionError:
         return respond("401 Unauthorized", "unauthorized", "Sign-in required")
+    except B2ConnectionError as error:
+        # The exception carries only our fixed reason code and safe explanation,
+        # never provider tokens or arbitrary error response content.
+        return respond("400 Bad Request", error.code, error.title)
     except CloudConsentError:
         if path == CALLBACK:
             return _completion(start_response, False)

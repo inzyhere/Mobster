@@ -30,6 +30,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 
+internal fun creatorB2ErrorMessage(code: String?): String = when (code) {
+    "b2_invalid_key_format" -> "Check the application key ID and key format."
+    "b2_key_rejected" -> "Backblaze rejected this key. Check the key ID, secret and expiry."
+    "b2_bucket_scope" -> "Choose exactly one private bucket. Do not use an all-buckets or master key."
+    "b2_prefix_scope" -> "Enter the exact Mobster file name prefix shown above when creating your key."
+    "b2_key_permissions" -> "Choose Read Only with bucket and file listing; do not grant administration permissions."
+    "b2_bucket_listing" -> "Enable Allow List All Bucket Names on the restricted key."
+    "b2_private_bucket" -> "The selected bucket must be private and match the key."
+    "b2_provider_response", "b2_provider_unavailable" -> "Backblaze verification is temporarily unavailable. Try again."
+    else -> "Could not verify this key. Check the bucket, prefix and permissions."
+}
+
 /** Provider picker. The parent must supply server-confirmed readiness and
  * launch provider-hosted consent. No local "connected" state or fake success.
  * Authorization does not indicate upload readiness.
@@ -321,6 +333,7 @@ internal fun MobsterCreatorStorageRoute(owner: String, onBack: () -> Unit) {
         // Non-saveable state: never put provider secrets in saved state or preferences.
         var keyId by remember { mutableStateOf("") }
         var key by remember { mutableStateOf("") }
+        var b2Error by remember { mutableStateOf("") }
         androidx.compose.ui.window.Dialog(onDismissRequest = { if (!opening) showB2 = false },
             properties = androidx.compose.ui.window.DialogProperties(
                 usePlatformDefaultWidth = false,
@@ -331,27 +344,36 @@ internal fun MobsterCreatorStorageRoute(owner: String, onBack: () -> Unit) {
                     Column(Modifier.fillMaxWidth().padding(MobsterSpacing.md),
                         verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text("Use a restricted application key. Do not use your master key.")
-                        Text("Use a private bucket. Enable bucket listing and file read, write and delete permissions. Restrict the key to this file prefix:")
-                        Text(b2Prefix, style = MaterialTheme.typography.bodySmall)
+                        Text("For the connection test, choose one private bucket, Read Only, and Allow List All Bucket Names. No files will be uploaded. Set this exact file name prefix:")
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(b2Prefix, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                            TextButton(onClick = {
+                                context.getSystemService(android.content.ClipboardManager::class.java)
+                                    ?.setPrimaryClip(android.content.ClipData.newPlainText("Mobster folder prefix", b2Prefix))
+                            }) { Text("Copy prefix") }
+                        }
                         TextButton(onClick = {
                             CustomTabsIntent.Builder().build().launchUrl(context, Uri.parse("https://secure.backblaze.com/"))
                         }) { Text("Open Backblaze") }
-                        OutlinedTextField(keyId, { keyId = it.take(128) }, label = { Text("Key ID") },
+                        OutlinedTextField(keyId, { keyId = it.take(128); b2Error = "" }, label = { Text("Key ID") },
                             singleLine = true, enabled = !opening, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(key, { key = it.take(512) }, label = { Text("Application key") },
+                        OutlinedTextField(key, { key = it.take(512); b2Error = "" }, label = { Text("Application key") },
                             singleLine = true, enabled = !opening, visualTransformation = PasswordVisualTransformation(),
                             modifier = Modifier.fillMaxWidth())
+                        if (b2Error.isNotBlank()) Text(b2Error, color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodyMedium)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(enabled = !opening && keyId.isNotBlank() && key.isNotBlank(), onClick = {
                                 val body = JSONObject().put("keyId", keyId.trim()).put("applicationKey", key.trim())
-                                key = ""; keyId = ""; opening = true
+                                b2Error = ""; opening = true
                                 scope.launch {
                                     try {
                                         MobsterSession.authenticated("POST", "/me/storage/backblaze/connect", body, expectedId = owner)
-                                        showB2 = false
+                                        key = ""; keyId = ""; showB2 = false
                                         refresh++
                                     } catch (cancelled: CancellationException) { throw cancelled }
-                                    catch (_: Exception) { message = "Could not verify Backblaze key. Check its restrictions and try again."; showB2 = false }
+                                    catch (error: AccountError) { b2Error = creatorB2ErrorMessage(error.code); key = "" }
+                                    catch (_: Exception) { b2Error = creatorB2ErrorMessage(null); key = "" }
                                     finally { opening = false }
                                 }
                             }) { Text("Connect") }

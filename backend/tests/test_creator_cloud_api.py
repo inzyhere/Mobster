@@ -220,6 +220,22 @@ class CreatorCloudApiTests(unittest.TestCase):
             self.assertEqual(api._response.call_args.args[1], "503 Service Unavailable")
             connect.assert_called_once()
 
+    def test_b2_owner_receives_only_safe_specific_error(self):
+        from mobster.creator_b2_onboarding import B2ConnectionError
+        api = Mock()
+        api._account_id.return_value = self.OWNER
+        api._read_json.return_value = {"keyId": "example", "applicationKey": "hiddensecret"}
+        with patch.dict("os.environ", {"MOBSTER_CREATOR_B2_DEV_ACCOUNT_ID": self.OWNER}, clear=True), patch.object(
+                CreatorCloudService, "from_environment", return_value=None), patch(
+                "mobster.creator_cloud_api.CredentialVault.from_environment", return_value=Mock()), patch(
+                "mobster.creator_cloud_api.CreatorCloudStore"), patch(
+                "mobster.creator_cloud_api.connect_backblaze",
+                side_effect=B2ConnectionError("b2_prefix_scope", "Set the exact Mobster file name prefix.")):
+            dispatch(api, {"PATH_INFO": "/me/storage/backblaze/connect", "REQUEST_METHOD": "POST"}, Mock(), "request")
+            self.assertEqual(api._response.call_args.args[1], "400 Bad Request")
+            self.assertEqual(api._problem.call_args.args[2], "b2_prefix_scope")
+            self.assertNotIn("hiddensecret", repr(api._problem.call_args))
+
     def test_configuration_requires_public_versioned_callback(self):
         config = {"MOBSTER_CREATOR_CLOUD_CONSENT_ENABLED":"true",
                   "MOBSTER_CF_OAUTH_CLIENT_ID":"id",
