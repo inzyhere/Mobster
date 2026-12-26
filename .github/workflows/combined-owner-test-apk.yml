@@ -174,7 +174,7 @@ jobs:
           retention-days: 2
 
   sign-existing:
-    if: ${{ github.event.repository.id == 1462986075 && startsWith(github.event.head_commit.message, '[owner-sign-diag-51894349399]') }}
+    if: ${{ github.event.repository.id == 1462986075 && startsWith(github.event.head_commit.message, '[owner-sign-cert-api-51894349399]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
     permissions:
@@ -225,8 +225,8 @@ jobs:
           mkdir -p signed-dist
           input=verified-input/Mobster-combined-owner-unsigned.apk
           out=signed-dist/Mobster-owner-signed.apk
-          "$align" -c -P 16 4 "$input"
-          echo "Input alignment verified; signing."
+          # Exact source hash already verifies the previously aligned input bytes.
+          echo "Exact verified source APK; signing."
           "$signer" sign --ks "$key" --ks-type PKCS12 --ks-key-alias mobster --ks-pass env:MOBSTER_SIGNING_KEY_PASSWORD --key-pass env:MOBSTER_SIGNING_KEY_PASSWORD --v4-signing-enabled false --out "$out" "$input"
           unset MOBSTER_SIGNING_KEY_PASSWORD
           echo "Signing completed; verifying signature."
@@ -235,9 +235,27 @@ jobs:
             echo "::error::APK signature verification failed"; exit 1
           fi
           grep -Ei '^(Verifies|Verified using|Number of signers|Signer #[0-9]+ certificate SHA-256 digest)' "$RUNNER_TEMP/owner-signature.txt" || true
-          actual_apk="$(awk 'tolower($0) ~ /^signer #1 certificate sha-256 digest:/ {print tolower($NF)}' "$RUNNER_TEMP/owner-signature.txt" | tr -d ':')"
-          test "$actual_apk" = "$actual" || { echo "::error::Signed APK fingerprint mismatch"; exit 1; }
-          test "$(grep -Eic '^Signer #[0-9]+ certificate SHA-256 digest:' "$RUNNER_TEMP/owner-signature.txt")" = 1 || { echo "::error::Unexpected number of APK signers"; exit 1; }
+          # Do not parse CLI labels: Android build-tools releases change certificate labels.
+          # Verify the actual X.509 signer certificate from the signed APK using apksig.
+          apkjar="$(find "$sdk" -path '*/build-tools/*/lib/apksigner.jar' -type f | sort -V | tail -n 1)"
+          test -s "$apkjar"
+          cat > "$RUNNER_TEMP/VerifyOwner.java" <<'JAVA'
+          import com.android.apksig.ApkVerifier;
+          import java.io.File;
+          import java.security.MessageDigest;
+          import java.util.HexFormat;
+          class VerifyOwner {
+              public static void main(String[] args) throws Exception {
+                  var result = new ApkVerifier.Builder(new File(args[0])).build().verify();
+                  var certs = result.getSignerCertificates();
+                  if (!result.isVerified() || certs.size() != 1) throw new IllegalStateException("Expected exactly one verified APK signer");
+                  String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(certs.get(0).getEncoded()));
+                  System.out.println("Actual APK signer SHA256: " + digest);
+                  if (!digest.equals(args[1])) throw new IllegalStateException("Actual APK signer differs from registered owner");
+              }
+          }
+          JAVA
+          java -cp "$apkjar" "$RUNNER_TEMP/VerifyOwner.java" "$out" "$actual"
           echo "Signature and certificate verified."
           "$align" -c -P 16 4 "$out" || { echo "::error::Signed APK alignment failed"; exit 1; }
           echo "Signed APK alignment verified."
