@@ -43,6 +43,27 @@ class MobsterKlipyClientTest {
         }
     }
 
+    @Test fun selectedGifDeliveryRoundTripsOriginalUrlsWithoutLookup() {
+        val selected = MobsterKlipyClient.parsePage(response(gif("two")), 0).items.single()
+        val reference = selected.reference(includeDelivery = true)
+        assertEquals(selected.id, reference.gifFromReference()?.id)
+        assertEquals(selected.url, reference.gifFromReference()?.url)
+        assertEquals(selected.previewUrl, reference.gifFromReference()?.previewUrl)
+        val altered = JSONObject(reference.toString())
+        altered.getJSONObject("delivery").put("url", "https://evil.example/a.gif")
+        assertNull(altered.gifFromReference())
+        assertNull(selected.reference().gifFromReference())
+    }
+
+    @Test fun pickerUsesAnimatedSmallPreviewInsteadOfJpeg() {
+        val row = gif("small")
+        row.getJSONObject("file").put("xs", JSONObject()
+            .put("gif", JSONObject().put("url", "https://static1.klipy.com/preview.gif?track=keep"))
+            .put("jpg", JSONObject().put("url", "https://static1.klipy.com/still.jpg")))
+        val parsed = MobsterKlipyClient.parsePage(response(row), 0).items.single()
+        assertEquals("https://static1.klipy.com/preview.gif?track=keep", parsed.previewUrl)
+    }
+
     @Test fun pseudonymIsStableAndNotRawAccountId() {
         val owner = "11111111-1111-4111-8111-111111111111"
         val stable = MobsterKlipyClient.customerId(owner)

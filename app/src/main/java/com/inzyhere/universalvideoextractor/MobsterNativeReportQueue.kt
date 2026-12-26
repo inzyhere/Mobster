@@ -343,8 +343,7 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
                 val method = if (selected.queue.patch) "PATCH" else "POST"
                 if (selected.queue.patch) body.put("reviewNote",note.trim())
                 else if (!selected.queue.musicOffline) body.put(selected.queue.idKey,selected.id)
-                selected.reviewedGif?.let { body.put("reviewedGif", JSONObject()
-                    .put("provider", it.getString("provider")).put("id", it.getString("id"))) }
+                selected.reviewedGif?.let { body.put("reviewedGif", JSONObject(it.toString())) }
                 decision = null
                 busy = true
                 error = ""

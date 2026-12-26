@@ -133,7 +133,10 @@ class NativePosts(unittest.TestCase):
         self.db.execute("INSERT INTO fluxhub_account(account_id,username) VALUES(%s,%s)",
                         (moderator, "u" + moderator[:8]))
         self.db.execute("INSERT INTO fluxhub_moderator(account_id,can_review_content) VALUES(%s,true)", (moderator,))
-        gif = {"provider": "klipy", "id": "clap"}
+        gif = {"provider": "klipy", "id": "clap", "delivery": {
+            "url": "https://static.klipy.com/a.gif?tracking=keep",
+            "previewUrl": "https://static1.klipy.com/a.webp",
+            "title": "Clap", "attribution": "Creator"}}
         payload = dict(action="create", postId=post, commentId=comment, body="", gif=gif)
         with patch.dict("os.environ", {"MOBSTER_KLIPY_CLIENT_GIF_ENABLED":"1", "MOBSTER_COMMENT_GIF_PROVIDER":"klipy"}), \
                 patch("backend.mobster.comment_service.lookup") as lookup:
@@ -148,14 +151,17 @@ class NativePosts(unittest.TestCase):
             self.assertEqual(recent_comment_gifs(self.db, self.viewer, "gifs_so")["items"], [])
             with self.assertRaisesRegex(ValueError, "independent client inspection"):
                 review_comment(self.db, moderator, {"commentId": comment, "decision": "approved"})
+            with self.assertRaisesRegex(ValueError, "independent client inspection"):
+                review_comment(self.db, moderator, {"commentId": comment, "decision": "approved",
+                    "reviewedGif": {"provider": "klipy", "id": "clap"}})
             review_comment(self.db, moderator, {"commentId": comment, "decision": "approved", "reviewedGif":gif})
             lookup.assert_not_called()
             self.assertEqual(list_comments(self.db, self.author, post)["items"][0]["gif"], gif)
         change_comment(self.db, self.viewer, {"action": "remove", "commentId": comment})
         self.assertEqual(recent_comment_gifs(self.db, self.viewer, "klipy")["items"], [])
-        self.assertEqual(self.db.execute("""SELECT state,external_gif_provider,external_gif_key
+        self.assertEqual(self.db.execute("""SELECT state,external_gif_provider,external_gif_key,external_gif_delivery
             FROM mobster_post_comment WHERE comment_id=%s""", (comment,)).fetchone(),
-            ("removed", None, None))
+            ("removed", None, None, None))
 
     def test_attachment_only_comment_contract_and_asset_deletion(self):
         from unittest.mock import patch

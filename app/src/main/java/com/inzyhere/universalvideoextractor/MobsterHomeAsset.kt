@@ -260,7 +260,7 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
             .putExtra(VideoRequest.EXTRA_PLAYER_SURFACE, if (audio) "music" else "home"))
     }
     if (comments) ModalBottomSheet(onDismissRequest = { comments = false },
-        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = .96f),
+        containerColor = MaterialTheme.colorScheme.background,
         contentColor = MaterialTheme.colorScheme.onSurface,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)) {
         MobsterNativeCommentScreen(owner, post.id) { comments = false }

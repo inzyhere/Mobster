@@ -55,7 +55,7 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
     var pickerMime by remember(owner, post) { mutableStateOf<Set<String>?>(null) }
     var gifPicker by remember(owner, post) { mutableStateOf(false) }
     var gifError by remember(owner, post) { mutableStateOf("") }
-    var gifPending by remember(owner, post) { mutableStateOf<Pair<String,String>?>(null) }
+    var gifPending by remember(owner, post) { mutableStateOf<Triple<String,String,MobsterGif>?>(null) }
     val gifLoader = rememberCommentGifLoader()
     var sourceMime by remember(owner, post) { mutableStateOf<Set<String>?>(null) }
     var galleryMime by remember(owner, post) { mutableStateOf<Set<String>?>(null) }
@@ -217,7 +217,8 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
                         galleryMedia = media.optString("source") == "comment_gallery")
                 }
                 row.optJSONObject("gif")?.let { reference ->
-                    MobsterCommentGifReference(owner, reference, gifLoader)
+                    MobsterCommentGifReference(owner, reference, gifLoader,
+                        useOwnerRecent = row.optString("authorId") == owner)
                 }
                 if (row.optString("state") == "pending") Text("Awaiting review", style = MaterialTheme.typography.labelSmall)
                 if (!child && row.optString("state") == "approved") Row {
@@ -373,6 +374,9 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
                             inner()
                         }
                     })
+            IconButton(enabled = !busy, onClick = { gifError = ""; gifPicker = true; showEmoji = false }) {
+                Icon(Icons.Outlined.Gif, "Search GIFs")
+            }
             IconButton(enabled = !busy, onClick = { sourceMime = MobsterCommentGallery.imageTypes }) {
                 Icon(Icons.Outlined.Image, "Add attachment")
             }
@@ -429,14 +433,14 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
                 val thread = parent.takeIf { replying }
                 val parentId = thread?.getString("commentId")
                 val key = "${gif.provider}:${gif.id}:${parentId.orEmpty()}"
-                val submission = gifPending?.takeIf { it.first == key } ?: (key to UUID.randomUUID().toString())
+                val submission = gifPending?.takeIf { it.first == key } ?: Triple(key, UUID.randomUUID().toString(), gif)
                 gifPending = submission
                 gifError = ""
                 run {
                     val response = try {
                         MobsterSession.authenticated("POST", "/community/comments", JSONObject()
                             .put("action", "create").put("postId", post).put("body", "")
-                            .put("parentId", parentId).put("gif", gif.reference())
+                            .put("parentId", parentId).put("gif", submission.third.reference(includeDelivery = true))
                             .put("commentId", submission.second), expectedId = owner).also {
                             check(it.optString("commentId") == submission.second)
                             check(it.optString("state") in setOf("pending", "approved"))
@@ -452,7 +456,7 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
                     if (MobsterSession.accountId.value == owner && gif.provider == "klipy") {
                         scope.launch {
                             if (MobsterSession.accountId.value != owner) return@launch
-                            try { MobsterKlipyClient.share(owner, gif) }
+                            try { MobsterKlipyClient.share(owner, submission.third) }
                             catch (cancelled: CancellationException) { throw cancelled }
                             catch (_: Exception) { /* Already submitted to Mobster; no automatic retries. */ }
                         }
@@ -474,7 +478,7 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
         onUseLocalFile = { gifPicker = false; sourceMime = MobsterCommentGallery.gifTypes })
     sourceMime?.let { types ->
         ModalBottomSheet(onDismissRequest = { sourceMime = null },
-            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = .96f)) {
+            containerColor = MaterialTheme.colorScheme.background) {
             Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
                 Text(if (types == MobsterCommentGallery.gifTypes) "Add GIF file" else "Add attachment",
                     style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
@@ -492,12 +496,6 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
                     sourceMime = null
                     pickerMime = types
                 })
-                if (types != MobsterCommentGallery.gifTypes)
-                    MobsterListRow(Icons.Outlined.Gif, "GIF", onClick = {
-                        sourceMime = null
-                        gifError = ""
-                        gifPicker = true
-                    })
             }
         }
     }

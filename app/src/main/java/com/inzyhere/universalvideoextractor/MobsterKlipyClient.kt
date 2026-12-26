@@ -96,13 +96,16 @@ internal object MobsterKlipyClient {
             val file = raw.optJSONObject("file")
             fun format(size: String, kind: String): String? =
                 file?.optJSONObject(size)?.optJSONObject(kind)?.optString("url")?.takeIf { it.isNotBlank() }
-            val media = format("sm", "gif") ?: format("xs", "gif")
-                ?: format("sm", "webp") ?: format("xs", "webp")
-                ?: throw IOException("GIF media unavailable")
-            val thumb = format("xs", "jpg") ?: format("sm", "jpg") ?: media
-            val title = raw.optString("title").trim().take(160).ifBlank { "Reaction GIF" }
+            // Use upstream animated renditions for both picker and comments.
+            // Preserve exact URLs, including any provider tracking parameters.
+            fun animation(vararg sizes: String): String? = sizes.firstNotNullOfOrNull {
+                format(it, "webp") ?: format(it, "gif")
+            }
+            val media = animation("sm", "md", "xs", "hd") ?: throw IOException("GIF media unavailable")
+            val thumb = animation("xs", "sm", "md", "hd") ?: media
+            val title = raw.optString("title").replace(Regex("\\s+"), " ").trim().take(160).ifBlank { "Reaction GIF" }
             val creator = raw.optString("username").ifBlank { raw.optJSONObject("user")?.optString("username").orEmpty() }
-                .trim().take(160)
+                .replace(Regex("\\s+"), " ").trim().take(160)
             val source = Uri.parse(raw.optString("sourceUrl").ifBlank { raw.optString("url") }).host
                 ?.takeUnless { it in setOf("klipy.com", "www.klipy.com") }.orEmpty().take(160)
             JSONObject().put("provider", "klipy").put("id", raw.optString("slug"))
@@ -130,12 +133,29 @@ internal object MobsterKlipyClient {
         return parsePage(request(url), page, query)
     }
 
-    suspend fun lookup(ids: List<String>): List<MobsterGif> {
+    suspend fun lookup(ids: List<String>, recentOwner: String? = null): List<MobsterGif> {
         require(ids.size in 1..12 && ids.all { slugPattern.matches(it) })
-        val rows = parsePage(request(endpoint("items").addQueryParameter("slugs", ids.joinToString(",")).build()), 0)
-            .items.associateBy { it.id }
-        // Saved references, unlike provider search, follow Mobster's own recency.
-        return ids.mapNotNull { rows[it] }
+        val rows = try {
+            parsePage(request(endpoint("items").addQueryParameter("slugs", ids.joinToString(",")).build()), 0)
+                .items.associateBy { it.id }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (failure: IOException) {
+            if (recentOwner == null) throw failure
+            emptyMap()
+        }
+        if (recentOwner == null || ids.all { it in rows }) return ids.mapNotNull { rows[it] }
+        // Some older Mobster comments stored only a slug. A single documented
+        // provider recents request can restore the author's exact previously
+        // shared item without guessing slug aliases or fetching media server-side.
+        val recent = try {
+            parsePage(request(endpoint("recent", customerId(recentOwner))
+                .addQueryParameter("page", "1").addQueryParameter("per_page", "16").build()), 0)
+                .items.associateBy { it.id }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: IOException) { emptyMap() }
+        return ids.mapNotNull { rows[it] ?: recent[it] }
     }
 
     suspend fun share(owner: String, gif: MobsterGif) {

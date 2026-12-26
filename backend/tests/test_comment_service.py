@@ -24,8 +24,8 @@ class CommentTests(unittest.TestCase):
         insert = next(call for call in calls if "INSERT INTO mobster_post_comment" in call.args[0])
         readback = next(call for call in calls if "SELECT state FROM mobster_post_comment" in call.args[0])
         self.assertEqual(collision.args[1], (COMMENT,))
-        self.assertEqual(insert.args[1], (COMMENT, POST, OWNER, "Hello", None, None, None, None))
-        self.assertEqual(readback.args[1], (COMMENT, OWNER, POST, "Hello", None, None, None, None))
+        self.assertEqual(insert.args[1], (COMMENT, POST, OWNER, "Hello", None, None, None, None, None))
+        self.assertEqual(readback.args[1], (COMMENT, OWNER, POST, "Hello", None, None, None, None, None))
         self.assertLess(calls.index(collision), calls.index(insert))
 
     @patch.dict(os.environ, {"MOBSTER_KLIPY_CLIENT_GIF_ENABLED":"1"}, clear=True)
@@ -37,13 +37,46 @@ class CommentTests(unittest.TestCase):
         self.assertEqual(change_comment(self.conn, OWNER, request)["state"], "pending")
         lookup.assert_not_called()
         insert = next(call for call in self.cur.execute.call_args_list if "INSERT INTO mobster_post_comment" in call.args[0])
-        self.assertEqual(insert.args[1], (COMMENT, POST, OWNER, "", None, None, "klipy", "clap"))
+        self.assertEqual(insert.args[1], (COMMENT, POST, OWNER, "", None, None, "klipy", "clap", None))
         self.cur.reset_mock(side_effect=True)
         self.cur.fetchone.side_effect = [(AUTHOR,), None, ("pending",)]
         self.assertEqual(change_comment(self.conn, OWNER, request)["state"], "pending")
         lookup.assert_not_called()
         self.assertFalse(any("INSERT INTO mobster_post_comment" in call.args[0]
             for call in self.cur.execute.call_args_list))
+
+    @patch.dict(os.environ, {"MOBSTER_KLIPY_CLIENT_GIF_ENABLED":"1"}, clear=True)
+    def test_moderator_must_attest_to_exact_saved_delivery(self):
+        delivery = {"url":"https://static.klipy.com/a.gif?track=keep",
+                    "previewUrl":"https://static.klipy.com/a.webp", "title":"Clap", "attribution":""}
+        for claimed in ({"provider":"klipy","id":"clap"},
+                        {"provider":"klipy","id":"clap","delivery":dict(delivery, url="https://static.klipy.com/b.gif")}):
+            self.cur.reset_mock(side_effect=True)
+            self.cur.fetchone.side_effect = [(1,), (POST,AUTHOR,"pending",None,None,None,"klipy","clap",delivery),
+                                            (OWNER,), (1,)]
+            with self.assertRaisesRegex(ValueError, "independent client inspection"):
+                review_comment(self.conn, OWNER, {"commentId":COMMENT,"decision":"approved","reviewedGif":claimed})
+            self.assertFalse(any("INSERT INTO mobster_comment_review" in call.args[0] for call in self.cur.execute.call_args_list))
+
+    @patch.dict(os.environ, {"MOBSTER_KLIPY_DEV_ACCOUNT_ID": OWNER}, clear=True)
+    @patch("backend.mobster.comment_service.lookup")
+    def test_direct_gif_delivery_preserves_original_urls_and_validates_before_insert(self, lookup):
+        import json
+        delivery = {"url": "https://static.klipy.com/a.gif?tracking=exact%2Bvalue",
+                    "previewUrl": "https://static1.klipy.com/a.webp",
+                    "title": "Clap", "attribution": "Creator"}
+        gif = {"provider": "klipy", "id": "clap", "delivery": delivery}
+        request = {"action":"create", "postId":POST, "commentId":COMMENT, "body":"", "gif":gif}
+        self.cur.fetchone.side_effect = [(AUTHOR,), None, None, ("pending",)]
+        self.assertEqual(change_comment(self.conn, OWNER, request)["state"], "pending")
+        insert = next(call for call in self.cur.execute.call_args_list if "INSERT INTO mobster_post_comment" in call.args[0])
+        self.assertEqual(json.loads(insert.args[1][-1]), delivery)
+        self.cur.reset_mock(side_effect=True)
+        gif["delivery"] = dict(delivery, url="https://static.klipy.com.evil.test/a.gif")
+        with self.assertRaisesRegex(ValueError, "invalid GIF delivery URL"):
+            change_comment(self.conn, OWNER, request)
+        self.cur.execute.assert_not_called()
+        lookup.assert_not_called()
 
     @patch.dict(os.environ, {"MOBSTER_KLIPY_DEV_ACCOUNT_ID": OWNER}, clear=True)
     @patch("backend.mobster.comment_service.lookup")

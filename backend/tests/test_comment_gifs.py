@@ -91,6 +91,16 @@ class TestCommentGifs(unittest.TestCase):
         self.assertIn("author_id=%s AND external_gif_provider=%s", stmt)
         self.assertIn("state IN ('approved','pending')", stmt)
 
+    def test_recent_reference_retains_valid_original_delivery_and_deduplicates(self):
+        delivery = {"url": "https://static.klipy.com/a.gif?track=keep", "previewUrl": "https://static1.klipy.com/a.webp",
+                    "title": "Clap", "attribution": ""}
+        c = MagicMock()
+        cur = c.cursor.return_value.__enter__.return_value
+        cur.fetchall.return_value = [("one",None), ("one",delivery), ("two",dict(delivery,url="https://example.org/a.gif"))]
+        result = comment_service.recent_comment_gifs(c, "00000000-0000-4000-8000-000000000001", "klipy")
+        self.assertEqual(result["items"], [{"provider":"klipy","id":"one","delivery":delivery},
+                                          {"provider":"klipy","id":"two"}])
+
     def test_only_provider_media_hosts_allowed(self):
         for bad in ("https://evil.example/a.gif", "https://media.gifs.so.evil.example/a.gif",
                     "http://media.gifs.so/a.gif", "https://media.gifs.so@evil.example/a.gif",
