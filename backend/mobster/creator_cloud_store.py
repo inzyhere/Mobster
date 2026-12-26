@@ -235,3 +235,36 @@ def hide_connection_media(cur, connection_id):
         (SELECT p.content_id FROM mobster_creator_upload_publication p
          JOIN mobster_creator_multipart_session s USING(upload_id) WHERE s.connection_id=%s)""",
         (connection_id,))
+
+
+def list_local_standard_connections(connect, owner):
+    """Read owner-scoped metadata without loading provider credentials."""
+    owner = _owner(owner)
+    with connect() as db, db.cursor() as cur:
+        cur.execute("SELECT to_regclass('mobster_creator_cloud_connection')")
+        if not cur.fetchone()[0]:
+            return []
+        cur.execute("""SELECT connection_id,provider,state FROM mobster_creator_cloud_connection
+            WHERE owner_account_id=%s AND provider IN ('backblaze_b2','cloudflare_r2')
+            ORDER BY created_at,connection_id""", (owner,))
+        return [{"connectionId": str(row[0]), "provider": row[1], "state": row[2],
+                 "publicUploadAvailable": False} for row in cur.fetchall()]
+
+
+def disconnect_standard_local(connect, owner, provider, cid):
+    """Revoke only the selected owner's local connection, even without a vault."""
+    owner, cid = _owner(owner), _owner(cid)
+    if provider not in {"backblaze_b2", "cloudflare_r2"}:
+        raise CloudConsentError("invalid provider")
+    with connect() as db, db.cursor() as cur:
+        cur.execute("""UPDATE mobster_creator_cloud_connection SET state='revoked',
+            sealed_credentials=NULL,updated_at=clock_timestamp()
+            WHERE owner_account_id=%s AND provider=%s AND connection_id=%s AND state='authorized'""",
+            (owner, provider, cid))
+        if cur.rowcount != 1:
+            raise CloudConsentError("cloud connection unavailable")
+        if provider == "cloudflare_r2":
+            cur.execute("DELETE FROM mobster_creator_cloud_attempt WHERE owner_account_id=%s AND provider=%s",
+                        (owner, provider))
+        hide_connection_media(cur, cid)
+    return {"state": "revoked"}

@@ -67,7 +67,8 @@ class CreatorCloudApiTests(unittest.TestCase):
         api = Mock()
         api._account_id.return_value = self.OWNER
         with patch.object(CreatorCloudService, "from_environment", return_value=None), patch(
-                "mobster.creator_cloud_api.list_local_connections", return_value=[]):
+                "mobster.creator_cloud_api.list_local_connections", return_value=[]), patch(
+                "mobster.creator_cloud_api.list_local_standard_connections", return_value=[]):
             dispatch(api, {"PATH_INFO":OPTIONS,"REQUEST_METHOD":"GET"}, Mock(), "request")
         payload = api._response.call_args.args[2]
         self.assertTrue(all(not p["connectAvailable"] for p in payload["options"]))
@@ -82,6 +83,7 @@ class CreatorCloudApiTests(unittest.TestCase):
         api._read_json.return_value = {"connectionId": cid}
         with patch.object(CreatorCloudService, "from_environment", return_value=None), patch(
                 "mobster.creator_cloud_api.list_local_connections", return_value=[connection]) as listing, patch(
+                "mobster.creator_cloud_api.list_local_standard_connections", return_value=[]), patch(
                 "mobster.creator_cloud_api.disconnect_local", return_value={"state": "revoked"}) as disconnect:
             dispatch(api, {"PATH_INFO":OPTIONS, "REQUEST_METHOD":"GET"}, Mock(), "request")
             payload = api._response.call_args.args[2]
@@ -135,6 +137,56 @@ class CreatorCloudApiTests(unittest.TestCase):
         with self.assertRaises(CloudConsentError):
             disconnect_local(connect, self.OWNER, cid)
         self.assertEqual(cur.execute.call_count, 2)  # no publication changes on mismatch
+
+    def test_standard_revocation_does_not_require_vault_or_provider(self):
+        cid = "00000000-0000-0000-0000-000000000002"
+        api = Mock()
+        api._account_id.return_value = self.OWNER
+        api._read_json.return_value = {"connectionId": cid}
+        connection = {"connectionId": cid, "provider": "backblaze_b2",
+                      "state": "authorized", "publicUploadAvailable": False}
+        with patch.object(CreatorCloudService, "from_environment", return_value=None), patch(
+                "mobster.creator_cloud_api.list_local_connections", return_value=[]), patch(
+                "mobster.creator_cloud_api.list_local_standard_connections", return_value=[connection]), patch(
+                "mobster.creator_cloud_api.disconnect_standard_local", return_value={"state": "revoked"}) as revoke:
+            dispatch(api, {"PATH_INFO": OPTIONS, "REQUEST_METHOD": "GET"}, Mock(), "request")
+            payload = api._response.call_args.args[2]
+            self.assertEqual(payload["connections"], [connection])
+            self.assertTrue(all(p["disconnectAvailable"] for p in payload["options"]))
+            self.assertFalse(any(p["connectAvailable"] for p in payload["options"]))
+            for route, provider in (("backblaze", "backblaze_b2"), ("cloudflare", "cloudflare_r2")):
+                dispatch(api, {"PATH_INFO": "/me/storage/"+route+"/disconnect", "REQUEST_METHOD": "POST"},
+                         Mock(), "request")
+                revoke.assert_called_with(api.connection_factory, self.OWNER, provider, cid)
+                self.assertEqual(api._response.call_args.args[1], "200 OK")
+            api._account_id.return_value = None
+            dispatch(api, {"PATH_INFO": "/me/storage/backblaze/disconnect", "REQUEST_METHOD": "POST"},
+                     Mock(), "request")
+            self.assertEqual(api._response.call_args.args[1], "401 Unauthorized")
+            self.assertEqual(revoke.call_count, 2)
+
+    def test_standard_disconnect_scopes_owner_provider_and_id(self):
+        from mobster.creator_cloud_store import disconnect_standard_local
+        cid = "00000000-0000-0000-0000-000000000002"
+        connect = MagicMock()
+        db = connect.return_value.__enter__.return_value
+        cur = db.cursor.return_value.__enter__.return_value
+        for provider in ("backblaze_b2", "cloudflare_r2"):
+            cur.reset_mock()
+            cur.rowcount = 1
+            self.assertEqual(disconnect_standard_local(connect, self.OWNER, provider, cid),
+                             {"state": "revoked"})
+            sql, args = cur.execute.call_args_list[0].args
+            self.assertIn("sealed_credentials=NULL", sql)
+            self.assertIn("owner_account_id=%s AND provider=%s AND connection_id=%s", sql)
+            self.assertEqual(args, (self.OWNER, provider, cid))
+            self.assertEqual(cur.execute.call_args_list[-1].args[1], (cid,))
+            self.assertEqual(cur.execute.call_count, 3 if provider == "cloudflare_r2" else 2)
+            cur.reset_mock()
+            cur.rowcount = 0
+            with self.assertRaises(CloudConsentError):
+                disconnect_standard_local(connect, self.OWNER, provider, cid)
+            self.assertEqual(cur.execute.call_count, 1)
 
     def test_configuration_requires_public_versioned_callback(self):
         config = {"MOBSTER_CREATOR_CLOUD_CONSENT_ENABLED":"true",
