@@ -171,6 +171,8 @@ class WatchPage(HTMLParser):
                         break
             self.external_links[link] = title[:300]
             self.external_hosts[host] += 1
+        elif not self.external_links[link].strip():
+            self.external_links[link] = title[:300]
         self.anchor = link
 
     def handle_starttag(self, name, attrs):
@@ -247,8 +249,12 @@ class WatchPage(HTMLParser):
             link = discovery_link_url(link)
             if 'nofollow' not in rel and link != self.url and target(link):
                 if same_origin(link, self.url):
-                    if len(self.links) < 8:
-                        self.links.setdefault(link, (a.get('title') or '')[:300])
+                    # A thumbnail grid can fill the shortlist before its
+                    # captions appear. Accept a label for an existing URL
+                    # without admitting a ninth link or replacing a label.
+                    if len(self.links) < 8 or (link in self.links and not self.links[link].strip()):
+                        if not self.links.get(link, '').strip():
+                            self.links[link] = (a.get('title') or '')[:300]
                         self.anchor = link
                 else:
                     self.note_external_anchor(link, a.get('title') or '')

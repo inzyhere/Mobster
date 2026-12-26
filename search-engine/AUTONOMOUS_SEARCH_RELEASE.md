@@ -54,6 +54,13 @@ The interview matched in 7.043 s, but the initial ABBA result was a
 cover. Both deadlines still failed. The optional `--trace-yield`
 diagnostic counts distinct URLs at each step after workers stop.
 
+The [run 46 field workload](../docs/MOBSTER_GLOBAL_SEARCH_ROADMAP.md#publisher-slots-and-field-queries-on-december-26)
+also missed the deadline. One of four returned within 25 seconds.
+The new `--trace-slots` counts show both later results were waiting for
+publisher slots. The raw warm count included a repeated episode probe.
+Use the corrected 3/4 count in both modes. Keep new read-only probes
+separate from submitted queries and from the cold release check.
+
 ## Earlier release check, 2026-12-21
 
 The verification workflow in this repair uses disposable runners on the

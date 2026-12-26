@@ -3247,6 +3247,34 @@ class DurableTests(unittest.TestCase):
             self.assertNotIn('hint_terms',results[0])
             dispatch.assert_not_called()
 
+    def test_late_captions_can_name_existing_thumbnail_links_after_the_cap(self):
+        # The first eight thumbnails have no labels. Later text links
+        # point back to them, sometimes with only a title attribute.
+        html = page()+''.join(f'<a href="/watch/item{i}"></a>' for i in range(1,8))
+        html += ('<a href="/watch/item1?utm_source=caption">Ocean waves</a>'
+                 '<a href="/watch/item2" title="Jazz guitar lesson"></a>'
+                 '<a href="/watch/item3" rel="nofollow">Jazz guitar lesson</a>'
+                 '<a href="/watch/item9">Jazz guitar lesson</a>'
+                 '<a href="https://other.example.org/watch/2" title="City lights"></a>')
+        observation = parse(html)
+        self.assertEqual(len(observation.links),8)
+        self.assertNotIn(ORIGIN+'/watch/item9',observation.links)
+        labels = dict(observation.link_titles)
+        self.assertEqual(labels[ORIGIN+'/watch/item1'].strip(),'Ocean waves')
+        self.assertEqual(labels[ORIGIN+'/watch/item3'],'')
+        self.assertEqual(dict(observation.external_links)['https://other.example.org/watch/2'],'City lights')
+        self.service.public_index = True
+        with self.connect() as db:
+            enqueue(db,[URL],2)
+            self.assertTrue(finish(db,claim(db),observation,0))
+        with self.connect() as db:
+            ticket = self.service.consider(db,'jazz guitar lesson',[])[1]
+        self.assertEqual(self.service.prioritize(*ticket),1)
+        with self.connect() as db:
+            self.assertEqual(claim(db)[0],ORIGIN+'/watch/item2')
+            self.assertEqual(db.execute('SELECT watch_url FROM mobster_public_video_search_document').fetchall(),
+                             [(URL,)])
+
     def test_background_anchor_does_not_rename_an_active_demand_hint(self):
         with self.connect() as db:
             enqueue(db,[URL],2,hint_titles={URL:'Ocean currents'})

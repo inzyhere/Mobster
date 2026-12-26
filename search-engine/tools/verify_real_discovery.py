@@ -79,16 +79,23 @@ def delayed_slots(slots, results):
     return dict(Counter(slots.get(url, 'not_pending') for url in {r['url'] for r in results}))
 
 
-def probe_reuse(submitted, probes, hints, delivered):
-    """Count distinct held-out requests and URLs on the frozen, unseeded index."""
-    seen = {normalize_demand(q) for q in submitted}
-    unseen = {}
-    for query, urls in probes:
+def warm_workload(checks, probes, previous=None):
+    """Replay each submission against its own cold response, then only new probes."""
+    seen = {normalize_demand(previous)} if previous else set()
+    for check in checks:
+        seen.add(normalize_demand(check['query']))
+        yield check['query'], check
+    for query in probes:
         key = normalize_demand(query)
         if key not in seen:
-            unseen.setdefault(key, set()).update(urls)
-    hits = set().union(*unseen.values())
-    return dict(queries=len(unseen), nonempty=sum(bool(urls) for urls in unseen.values()),
+            seen.add(key)
+            yield query, None
+
+
+def probe_reuse(probes, hints, delivered):
+    """Count distinct held-out requests and URLs on the frozen, unseeded index."""
+    hits = set().union(*probes)
+    return dict(queries=len(probes), nonempty=sum(map(bool,probes)),
                 urls=len(hits), outside_inputs=len(hits - hints), previously_served=len(hits & delivered))
 
 
@@ -483,27 +490,25 @@ def main():
                     warm_nonempty=0
                     warm_domains=set()
                     probes=[]
-                    for query in (*queries,*args.probe_query):
+                    for query,original in warm_workload(checks,args.probe_query,args.previous_query):
                         started=time.monotonic()
                         response=request(query,reader)
                         latency=round((time.monotonic()-started)*1000)
-                        if args.trace_yield:
-                            probes.append((query, {r['url'] for r in response['results']}))
-                        if query in queries:
+                        if original is not None:
                             warm_nonempty += int(bool(response['results']))
                             warm_domains.update(item['domain'] for item in response['results'])
-                            original=next(check for check in checks if check['query']==query)
                             original_urls={entry['url'] for entry in original['results']}
                             retained+=int(any(r['url'] in original_urls for r in response['results']))
+                        elif args.trace_yield:
+                            probes.append({r['url'] for r in response['results']})
                         print(json.dumps({'warm_mode':mode,'probe':query,
                            'latency_ms':latency,
                            'partial':response.get('partial'),
                            'hits':[(r['title'],r['domain'],r['relevance_tier']) for r in response['results']]},
                            ensure_ascii=False),flush=True)
                     if args.trace_yield:
-                        submitted = (*queries, args.previous_query) if args.previous_query else queries
                         print(json.dumps({'mode':mode,'probe_reuse':probe_reuse(
-                            submitted, probes, input_urls, cold_urls | delayed_urls)}),flush=True)
+                            probes, input_urls, cold_urls | delayed_urls)}),flush=True)
                     print(json.dumps({'mode':mode,'warm_queries_with_results':warm_nonempty,
                                       'warm_result_domains':sorted(warm_domains),
                                       'cold_queries_retaining_a_hit':retained,

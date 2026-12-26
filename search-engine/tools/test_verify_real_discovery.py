@@ -3,7 +3,8 @@ import tempfile
 import unittest
 
 import psycopg
-from verify_real_discovery import delayed_slots, measure_cold, pending_slots, probe_reuse, web_yield
+from verify_real_discovery import (delayed_slots, measure_cold, pending_slots,
+                                   probe_reuse, warm_workload, web_yield)
 from backend.mobster.migrations import apply_migrations
 from backend.mobster.video_demand import Discovery, normalize_demand
 from backend.mobster.video_frontier import enqueue
@@ -17,12 +18,22 @@ class UrlOverlapTests(unittest.TestCase):
         self.assertEqual(delayed_slots(slots,rows), {'publisher_wait':1,'ready':2,'not_pending':1})
         self.assertEqual(delayed_slots(slots,[]),{})
 
-    def test_reuse_excludes_submissions_and_coalesces_spelling_equivalents(self):
-        probes = [('ＯＣＥＡＮ currents',{'seen'}), ('Glacier',{'one','two'}),
-                  ('  glacier ',{'one'}), ('Glaciers',{'two','three'}), ('शून्य',set())]
-        self.assertEqual(probe_reuse(['ocean  currents'], probes, {'one','two'}, {'seen','two'}),
+    def test_warm_probe_cannot_count_as_another_submission(self):
+        checks = [{'query':'ocean currents'}, {'query':'series s01e06'}]
+        probes = ['series s01e06','ＯＣＥＡＮ  currents','Glacier','  glacier ','earlier']
+        self.assertEqual(list(warm_workload(checks,probes,previous='Earlier')),
+                         [('ocean currents',checks[0]),('series s01e06',checks[1]),('Glacier',None)])
+
+    def test_repeat_submissions_keep_their_own_cold_results(self):
+        checks = [{'query':'glacier','results':[]},{'query':'glacier','results':['one']}]
+        self.assertEqual(list(warm_workload(checks,['glacier'])),
+                         [('glacier',checks[0]),('glacier',checks[1])])
+
+    def test_reuse_counts_each_distinct_url_once_across_unseen_queries(self):
+        probes = [{'one','two'},{'two','three'},set()]
+        self.assertEqual(probe_reuse(probes, {'one','two'}, {'seen','two'}),
                          dict(queries=3, nonempty=2, urls=3, outside_inputs=1, previously_served=1))
-        self.assertEqual(probe_reuse(['glacier'],[('GLACIER',{'two'})],set(),set())['urls'],0)
+        self.assertEqual(probe_reuse([],set(),set())['urls'],0)
 
     def test_distinguishes_input_jobs_public_and_served_without_exposing_urls(self):
         host = 'https://media.example.org'

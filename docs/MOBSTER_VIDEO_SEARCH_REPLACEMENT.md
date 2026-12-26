@@ -19,6 +19,9 @@ The independent 25-second checks still failed on both samples in run
 45. The paired web inputs used there were not listed in the API
 service configuration. See the [combined verification](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#combined-source-verification-on-december-26)
 and [current inventory](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#later-production-and-integration-check-on-december-26).
+The later [field check](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#publisher-slots-and-field-queries-on-december-26)
+returned one of four within 25 seconds and two more on delayed reads.
+The privacy-limited camera request remained empty. Stage 1 is still active.
 
 ## December 21 measurements
 
