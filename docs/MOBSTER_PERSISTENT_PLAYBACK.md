@@ -63,8 +63,12 @@ not active; that is distinct from keeping three hardware decoding pipelines aliv
    directions of every cross-domain transition and signed-out/account switch.
    Initial slice: explicit Shorts Play yields the managed music session without
    dismissing it; pending audio completion receives the paused intent. The
-   remaining long-form/restricted-media queue retention and synchronous owner
-   transfer test matrix are not implemented in this slice.
+   remaining long-form/restricted-media queue retention is not implemented.
+   Next slice: a process-local foreground Shorts route lease and synchronous
+   native audio-revocation guard prevent stale screen callbacks and service
+   starts from leaving two active native Shorts decoders. This does not retain
+   the actual decoder across navigation; resume checkpoints remain the durable
+   logical session mechanism. Physical device and full lifecycle tests are pending.
 3. Preserve a single Shorts session owner across route/rotation (no retained
    stale Compose callback or private grant). Reuse the bounded preloader and
    release idle decoding resources safely. Normalize all entry points including

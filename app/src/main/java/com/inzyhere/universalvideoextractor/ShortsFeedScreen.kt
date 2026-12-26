@@ -218,7 +218,10 @@ internal fun ShortsFeedScreen(
     val accountToken by YouTubeAccountSession.accessToken.collectAsState()
     val playbackTuning by MobsterInstantPlaybackEngine.observeTuning(context).collectAsState()
     val playbackGeneration by MobsterSession.sessionGeneration.collectAsState()
-    val playbackCoordinator = remember(context, playbackGeneration) { ShortsPlaybackCoordinator(context) }
+    val route = remember { Any() }
+    val foregroundRoute by shortsForegroundOwnership.owner.collectAsState()
+    val routeOwnsPlayback = foregroundRoute === route
+    val playbackCoordinator = remember(context, playbackGeneration) { ShortsPlaybackCoordinator(context, route) }
     DisposableEffect(playbackCoordinator) {
         onDispose { playbackCoordinator.release() }
     }
@@ -296,31 +299,39 @@ internal fun ShortsFeedScreen(
     val musicActive by MobsterPlaybackService.musicSessionActive.collectAsState()
     val musicYielded by MobsterPlaybackService.musicSuspendedForShorts.collectAsState()
     val musicBlocksShorts = musicActive && !musicYielded
-    LaunchedEffect(VideoPresentation.active, musicBlocksShorts) {
-        if (VideoPresentation.active || musicBlocksShorts) playbackCoordinator.pause()
+    LaunchedEffect(playbackCoordinator, VideoPresentation.active, musicBlocksShorts, routeOwnsPlayback) {
+        if (VideoPresentation.active || musicBlocksShorts || !routeOwnsPlayback) playbackCoordinator.pause()
     }
     val lifecycleOwner = LocalLifecycleOwner.current
     var screenResumed by remember(lifecycleOwner) {
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
     }
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, playbackCoordinator, route) {
         // Stop Home video only; preserve active music.
-        if (screenResumed && !VideoPresentation.active) MobsterPlaybackService.stopForSurfaceChange()
+        if (screenResumed) {
+            shortsForegroundOwnership.enter(route)
+            if (!VideoPresentation.active) MobsterPlaybackService.stopForSurfaceChange()
+        }
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
                     if (!screenResumed && !VideoPresentation.active) MobsterPlaybackService.stopForSurfaceChange()
                     screenResumed = true
+                    shortsForegroundOwnership.enter(route)
                 }
                 Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
                     screenResumed = false
+                    shortsForegroundOwnership.leave(route)
                     playbackCoordinator.pause()
                 }
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            shortsForegroundOwnership.leave(route)
+        }
     }
     var error by remember { mutableStateOf("") }
     var downloadTarget by remember { mutableStateOf<ShortFeedVideo?>(null) }
@@ -785,7 +796,7 @@ internal fun ShortsFeedScreen(
             ) { index ->
                 val video = videos.getOrNull(index) ?: return@VerticalPager
                 val absoluteIndex = feedBaseIndex + index
-                val active = index == pager.settledPage && screenResumed && !musicBlocksShorts && !VideoPresentation.active
+                val active = index == pager.settledPage && screenResumed && routeOwnsPlayback && !musicBlocksShorts && !VideoPresentation.active
                 if (!video.isClip) {
                     // Mixed image/live pages retain a safe content inset until their own overlay contracts are available.
                     Box(Modifier.fillMaxSize().padding(bottom = navTailClearance)) {
@@ -830,7 +841,7 @@ internal fun ShortsFeedScreen(
                     }
                     return@VerticalPager
                 }
-                val shouldPrepare = selectedMixed?.isClip != false && screenResumed && (index == pager.settledPage ||
+                val shouldPrepare = selectedMixed?.isClip != false && screenResumed && routeOwnsPlayback && (index == pager.settledPage ||
                     (speculationAllowed && index >= pager.currentPage && index <= pager.currentPage + playbackTuning.preloadDepth))
                 val providerPage = officialYouTubeId(video.url) != null
                 ShortVideoPage(

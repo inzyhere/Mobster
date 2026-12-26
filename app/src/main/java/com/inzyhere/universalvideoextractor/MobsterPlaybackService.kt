@@ -461,7 +461,10 @@ class MobsterPlaybackService : MediaSessionService() {
                           restartAtBeginning: Boolean = false) {
         if (MediaPlaybackCache.isAccountScoped(session.track.url) &&
             session.sessionGeneration != MobsterSession.sessionGeneration.value) return
-        if (session.playRequested) musicYieldedToShorts.value = false
+        if (session.playRequested) {
+            musicYieldedToShorts.value = false
+            shortsNativeOwnership.revoke()
+        }
         restrictedOwner.value = null
         recordMusicListening(force = true)
         musicEvidence.discontinuity()
@@ -625,6 +628,7 @@ class MobsterPlaybackService : MediaSessionService() {
 
         internal fun beginRestrictedMedia(lease: Any): Boolean {
             if (destroying) return false
+            shortsNativeOwnership.revoke()
             stopPlayback()
             restrictedOwner.value = lease
             mediaSession?.release()
@@ -691,6 +695,7 @@ class MobsterPlaybackService : MediaSessionService() {
         internal fun resumeAudio() {
             val session = audioUiSession.value ?: return
             musicYieldedToShorts.value = false
+            shortsNativeOwnership.revoke()
             val revised = session.copy(playRequested = true)
             audioUiSession.value = revised
             if (session.loading) return
@@ -770,6 +775,7 @@ class MobsterPlaybackService : MediaSessionService() {
             check(scopedGeneration == null || scopedGeneration == MobsterSession.sessionGeneration.value) {
                 "Playback account changed"
             }
+            if (startPlaying) shortsNativeOwnership.revoke()
             restrictedOwner.value = null
             val wasAudioOnly = activeAudioOnly
             activeAudioOnly = false
@@ -886,6 +892,7 @@ class MobsterPlaybackService : MediaSessionService() {
             check(scopedGeneration == null || scopedGeneration == MobsterSession.sessionGeneration.value) {
                 "Playback account changed"
             }
+            if (startPlaying) shortsNativeOwnership.revoke()
             restrictedOwner.value = null
             if (!managedAudio) cancelAudioQueue()
             musicActive.value = true
@@ -997,6 +1004,7 @@ class MobsterPlaybackService : MediaSessionService() {
             restoreJob = null
             require(offlineProgressKey == null ||
                 (!audioOnly && uri.scheme == "content" && offlineProgressKey.matches(Regex("p_[a-f0-9]{64}"))))
+            if (startPlaying) shortsNativeOwnership.revoke()
             val currentUri = player.currentMediaItem?.localConfiguration?.uri
             if (activeOfflineProgressKey == offlineProgressKey && wasAudioOnly == audioOnly && activePlaybackKey == playbackKey && currentUri == uri &&
                 activeNativeSessionGeneration == scopedGeneration && player.playerError == null && player.playbackState != Player.STATE_IDLE &&
@@ -1813,6 +1821,14 @@ class MobsterPlaybackService : MediaSessionService() {
         private val musicYieldedToShorts = MutableStateFlow(false)
         internal val musicSuspendedForShorts: StateFlow<Boolean> = musicYieldedToShorts
 
+        internal fun permitsNativeShorts(): Boolean {
+            if (VideoPresentation.active || (musicActive.value && !musicYieldedToShorts.value)) return false
+            val service = runningInstance ?: return true
+            if (service.restrictedOwner.value != null) return false
+            return !service::player.isInitialized || !service.player.playWhenReady ||
+                service.activePlaybackKey == null
+        }
+
         /** Explicit Shorts play suspends the managed music queue without dismissing it.
          * Pending audio resolution also observes playRequested=false before starting. */
         internal fun yieldMusicToShorts() {
@@ -1876,6 +1892,7 @@ class MobsterPlaybackService : MediaSessionService() {
 
         /** A new explicit selection replaces unrelated media immediately; surface handoffs do not. */
         internal fun selectExplicitVideo(key: String, contentContext: CatalogContentContext? = null) {
+            shortsNativeOwnership.revoke()
             val service = runningInstance ?: return
             // A pending process-restoration request is not an active media item.
             // Cancel it even if the player has not been assigned a key yet.
@@ -1890,6 +1907,7 @@ class MobsterPlaybackService : MediaSessionService() {
         }
 
         internal fun stopForExplicitVideo() {
+            shortsNativeOwnership.revoke()
             runningInstance?.let { service ->
                 if (service::player.isInitialized) service.localBinder.stopPlayback()
             }
