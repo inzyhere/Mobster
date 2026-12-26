@@ -79,6 +79,41 @@ class VideoSessionTest {
         }
     }
 
+    @Test fun explicitShortsPlaySuspendsManagedMusicWithoutDiscardingQueueOrPosition() {
+        val controller = Robolectric.buildService(MobsterPlaybackService::class.java).create()
+        try {
+            val binder = controller.get().onBind(Intent(MobsterPlaybackService.ACTION_LOCAL_BIND))
+                as MobsterPlaybackService.LocalBinder
+            val uri = Uri.parse("content://media/external/audio/media/91")
+            val track = PlayerQueueItem(uri.toString(), "Current track")
+            val next = PlayerQueueItem("content://media/external/audio/media/92", "Next track")
+            binder.playLocalMedia(uri, track.title, "local-media:" + uri.toString().hashCode(), audioOnly = true)
+            binder.startAudio(track, listOf(next), uri, attach = true)
+            val player = binder.player
+            player.seekTo(4321L)
+            val timeline = requireNotNull(binder.audioState.value).timeline
+
+            MobsterPlaybackService.yieldMusicToShorts()
+
+            assertTrue(MobsterPlaybackService.musicSessionActive.value)
+            assertTrue(MobsterPlaybackService.musicSuspendedForShorts.value)
+            assertFalse(player.playWhenReady)
+            assertFalse(requireNotNull(binder.audioState.value).playRequested)
+            assertEquals(timeline, binder.audioState.value?.timeline)
+            assertSame(player, binder.player)
+            assertEquals(4321L, player.currentPosition)
+
+            binder.resumeAudio()
+            assertFalse(MobsterPlaybackService.musicSuspendedForShorts.value)
+            assertTrue(requireNotNull(binder.audioState.value).playRequested)
+            assertEquals(timeline, binder.audioState.value?.timeline)
+            assertTrue(player.playWhenReady)
+        } finally {
+            controller.destroy()
+        }
+        assertFalse(MobsterPlaybackService.musicSuspendedForShorts.value)
+    }
+
     @Test fun socialPagesRequireResolutionAndManifestsStayNative() {
         for (host in listOf("www.facebook.com", "www.instagram.com", "vimeo.com")) {
             assertTrue(MobsterPlaybackRouter.route("https://$host/watch/42") is
