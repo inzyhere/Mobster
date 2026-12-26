@@ -78,11 +78,11 @@ class CreatorMultipartService:
                     if not saved or saved[0] != payload["blockMd5"]:
                         raise MultipartConflict("upload source changed")
             return self.status(owner,upload_id)
-        provider, subject, credentials = self.store.read_authorization(owner, connection_id)
-        evidence = self._verified(owner, connection_id, provider, subject)
         from .upload_policy import processing_limit
         if size > processing_limit():
             raise MultipartUnavailable("media exceeds configured upload limit")
+        provider, subject, credentials = self.store.read_authorization(owner, connection_id)
+        evidence = self._verified(owner, connection_id, provider, subject)
         bucket, bucket_id = credentials.get("bucket_name"), credentials.get("bucket_id")
         transfer = self._transfer(owner,connection_id,provider,subject,bucket,bucket_id)
         if provider == "terabox":

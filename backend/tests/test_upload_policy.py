@@ -10,7 +10,10 @@ class UploadPolicyTests(unittest.TestCase):
 
     def test_default_and_invalid_configuration(self):
         with patch.dict("os.environ", {}, clear=True):
-            self.assertEqual(processing_limit(), 5*1024**3)
+            self.assertEqual(processing_limit(), 1024**3)
+        for configured, expected in ((100, 100), (1024**3, 1024**3), (5*1024**3, 1024**3)):
+            with patch.dict("os.environ", {"MOBSTER_IMMEDIATE_PROCESSING_LIMIT_BYTES": str(configured)}):
+                self.assertEqual(processing_limit(), expected)
         for value in ("0", "-1", "bad", str(6*1024**3)):
             with patch.dict("os.environ", {"MOBSTER_IMMEDIATE_PROCESSING_LIMIT_BYTES": value}):
                 self.assertEqual(processing_limit(), 0)

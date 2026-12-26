@@ -477,7 +477,8 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit,
                         Text("Mobster transfers your media to TeraBox and streams it to viewers.",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Text(if (maxUploadBytes > 0L) "Up to " + Formatter.formatFileSize(context, maxUploadBytes)
+                    Text(if (maxUploadBytes == 1024L * 1024L * 1024L) "Up to 1 GiB per file"
+                        else if (maxUploadBytes > 0L) "Up to " + Formatter.formatFileSize(context, maxUploadBytes) + " per file"
                         else "Uploads temporarily unavailable",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (file != null) {

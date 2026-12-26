@@ -1,9 +1,9 @@
 import unittest
 from datetime import datetime, timezone
-from unittest.mock import MagicMock, Mock
+from unittest.mock import MagicMock, Mock, patch
 
 from mobster.creator_multipart_api import dispatch, matches
-from mobster.creator_multipart_service import CreatorMultipartService
+from mobster.creator_multipart_service import CreatorMultipartService, MultipartUnavailable
 
 
 class CreatorMultipartApiTests(unittest.TestCase):
@@ -23,6 +23,20 @@ class CreatorMultipartApiTests(unittest.TestCase):
     def request(self, method, path, body=None):
         self.api._read_json.return_value = {} if body is None else body
         return dispatch(self.api,{"REQUEST_METHOD":method,"PATH_INFO":path},Mock(),"request")
+
+    def test_new_upload_over_one_gib_never_calls_provider(self):
+        db = MagicMock()
+        db.__enter__.return_value = db
+        db.cursor.return_value.__enter__.return_value.fetchone.return_value = None
+        store, verifier, resolver = Mock(), Mock(), Mock()
+        service = CreatorMultipartService(lambda: db, store, verifier, resolver=resolver)
+        with patch.dict("os.environ", {"MOBSTER_IMMEDIATE_PROCESSING_LIMIT_BYTES": str(5*1024**3)}):
+            with self.assertRaisesRegex(MultipartUnavailable, "upload limit"):
+                service.create(self.OWNER, {"uploadId": self.UPLOAD, "connectionId": self.CONNECTION,
+                    "sizeBytes": 1024**3+1, "mimeType": "video/mp4"})
+        store.read_authorization.assert_not_called()
+        verifier.assert_not_called()
+        resolver.assert_not_called()
 
     def test_disabled_routes_never_issue_grants(self):
         for method, path in (("POST",self.ROOT),("GET",self.ROOT+"/"+self.UPLOAD),

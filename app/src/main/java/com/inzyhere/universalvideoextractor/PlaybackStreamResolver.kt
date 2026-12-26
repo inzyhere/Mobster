@@ -242,10 +242,12 @@ internal object PlaybackStreamResolver {
                     return@withContext result.toString()
                 }
                 is MobsterPlaybackRouter.Route.ResolveProvider -> {
-                    if (audioOnly && route.providerId == "youtube") {
+                    if (route.providerId == "youtube") {
+                        // Playback routes render the visible official embed instead.
+                        // Prewarming and audio-only paths must not resolve YouTube media URLs.
                         return@withContext JSONObject().put("ok", false)
-                            .put("error_code", "video_only")
-                            .put("error", "Open this video in the video player.").toString()
+                            .put("error_code", if (audioOnly) "video_only" else "official_player_required")
+                            .put("error", "Open this video in the official YouTube player.").toString()
                     }
                     Log.d("MobsterPlaybackMetrics", "source_route=provider adapter=${route.providerId}")
                 }

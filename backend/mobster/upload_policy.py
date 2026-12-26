@@ -9,8 +9,10 @@ import os
 
 from .storage_lifecycle import quota_limits
 
-DEFAULT_PROCESSING_LIMIT = 5 * 1024**3
-MAX_PROCESSING_LIMIT = 5 * 1024**3
+MAX_UPLOAD_FILE_BYTES = 1024**3
+DEFAULT_PROCESSING_LIMIT = MAX_UPLOAD_FILE_BYTES
+# Retain valid legacy configuration but clamp it to the product ceiling.
+MAX_CONFIGURED_PROCESSING_LIMIT = 5 * 1024**3
 
 
 def processing_limit():
@@ -21,7 +23,7 @@ def processing_limit():
         limit = int(raw)
     except (TypeError, ValueError):
         return 0
-    return limit if 1 <= limit <= MAX_PROCESSING_LIMIT else 0
+    return min(limit, MAX_UPLOAD_FILE_BYTES) if 1 <= limit <= MAX_CONFIGURED_PROCESSING_LIMIT else 0
 
 
 def platform_remaining(cur, owner):

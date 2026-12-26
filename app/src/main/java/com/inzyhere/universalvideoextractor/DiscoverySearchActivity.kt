@@ -1877,10 +1877,11 @@ private fun ShortsSearchGridCard(
     var discussionOpen by remember(item.url) { mutableStateOf(false) }
     Box(Modifier.fillMaxWidth().aspectRatio(.58f).clip(RoundedCornerShape(8.dp))
         .background(MaterialTheme.colorScheme.surfaceVariant).clickable(onClick = onPlay)) {
-        if (item.thumbnail.isNotBlank()) AsyncImage(model = item.thumbnail, contentDescription = item.title,
-            modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        else Icon(Icons.Outlined.PlayArrow, item.title, Modifier.align(Alignment.Center).size(32.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        MobsterVideoPoster(item.url, item.thumbnail, contentDescription = item.title,
+            modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop) {
+            Icon(Icons.Outlined.PlayArrow, item.title, Modifier.size(32.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         Box(Modifier.align(Alignment.TopEnd)) {
             IconButton(onClick = { actionsOpen = true }) {
                 Icon(Icons.Outlined.MoreVert, "Short actions", tint = Color.White,
@@ -1940,9 +1941,10 @@ private fun SearchResultCard(
             Box(Modifier.size(width = 106.dp, height = 60.dp)
                 .clip(RoundedCornerShape(9.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
                 .clickable(onClick = onPlay)) {
-                if (item.thumbnail.isNotBlank()) AsyncImage(model = item.thumbnail,
-                    contentDescription = item.title, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                else Icon(Icons.Outlined.PlayArrow, null, Modifier.align(Alignment.Center).size(28.dp))
+                MobsterVideoPoster(item.url, item.thumbnail, contentDescription = item.title,
+                    modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop) {
+                    Icon(Icons.Outlined.PlayArrow, null, Modifier.size(28.dp))
+                }
                 if (item.isLive) Surface(Modifier.align(Alignment.BottomStart).padding(4.dp),
                     shape = RoundedCornerShape(4.dp), color = MaterialTheme.colorScheme.primary) {
                     Text("LIVE", Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
@@ -1994,10 +1996,9 @@ private fun SearchResultCard(
                         onDownload = { onDownload?.invoke() })
                 } else {
                 Box(Modifier.matchParentSize().clickable(onClick = onPlay)) {
-                if (item.thumbnail.isNotBlank()) {
-                    AsyncImage(model = item.thumbnail, contentDescription = item.title, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                } else {
-                    Icon(Icons.Outlined.PlayArrow, null, Modifier.align(Alignment.Center).size(52.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                MobsterVideoPoster(item.url, item.thumbnail, contentDescription = item.title,
+                    modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop) {
+                    Icon(Icons.Outlined.PlayArrow, null, Modifier.size(52.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                  if (item.duration > 0) Surface(Modifier.align(Alignment.BottomEnd).padding(8.dp), color = Color.Black.copy(alpha = 0.78f), shape = RoundedCornerShape(5.dp)) {
                     Text(formatSearchDuration(item.duration), Modifier.padding(horizontal = 6.dp, vertical = 3.dp), color = Color.White, style = MaterialTheme.typography.labelSmall)

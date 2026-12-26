@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import Mock, MagicMock, patch
 from types import SimpleNamespace
 
-from mobster.creator_upload_policy import creator_upload_options
+from mobster.creator_upload_policy import creator_upload_options, connection_limit
 from mobster.creator_catalogue_delivery import CreatorCatalogueDelivery
 from mobster.creator_owner_uploads import merge_owner_uploads
 from mobster.http_api import create_feed_app
@@ -10,6 +10,17 @@ from mobster.http_api import create_feed_app
 
 class CreatorUploadUiPolicyTests(unittest.TestCase):
     OWNER = "00000000-0000-0000-0000-000000000001"
+
+    def test_advertised_byos_limit_is_one_gib(self):
+        db = MagicMock()
+        db.__enter__.return_value = db
+        db.cursor.return_value.__enter__.return_value.fetchone.return_value = (0,)
+        cap = 1024**3
+        evidence = SimpleNamespace(available_bytes=5*cap, provider_file_limit=5*cap,
+            processing_limit=5*cap, platform_limit=5*cap, delivery_verified=True,
+            spending_control_verified=True)
+        with patch.dict("os.environ", {"MOBSTER_IMMEDIATE_PROCESSING_LIMIT_BYTES": str(5*cap)}):
+            self.assertEqual(connection_limit(lambda:db, evidence, "backblaze_b2", "subject"), cap)
 
     def test_factory_accepts_optional_publication_service(self):
         publisher = Mock()

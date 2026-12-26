@@ -85,7 +85,7 @@ class NeonObjectStorage:
         declared_mime_type, expires_at,
     ):
         # A single presigned PUT is supported up to Neon Object Storage's
-        # documented 5 GiB single-object limit. Mobster currently caps at 5 GiB.
+        # documented 5 GiB single-object limit. Product uploads have a lower cap.
         if expected_size_bytes > 5 * 1024**3:
             raise ValueError("upload exceeds Neon single-PUT object limit")
         return {
