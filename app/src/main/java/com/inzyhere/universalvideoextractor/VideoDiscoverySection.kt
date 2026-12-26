@@ -1787,8 +1787,7 @@ fun VideoDiscoverySection(
                             // the same playback service, so the Home card must release
                             // its inline ownership before the Activity starts.
                             if (activePlayer != null) {
-                                context.startService(Intent(context, MobsterPlaybackService::class.java)
-                                    .setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK))
+                                MobsterPlaybackService.stopForSurfaceChange()
                                 activePlayer = null
                             }
                             launchMobsterAudioOrActivity(context, Intent(context, MobsterAudioPlayerActivity::class.java).apply {
@@ -1806,7 +1805,7 @@ fun VideoDiscoverySection(
                         } else if (video.isShort && !video.isLive) {
                             // Reuse the dedicated Shorts feed under the same account and
                             // provider permissions, with a bounded local selection window.
-                            leaveVideoSurface()
+                            activePlayer = null
                             val eligible = playbackRows.filter { it.isShort && !it.isLive && !it.isMusic &&
                                 (it.url.startsWith("https://") || it.url.startsWith("http://")) }
                             val ordered = (eligible + video).distinctBy { it.url }
@@ -1824,10 +1823,7 @@ fun VideoDiscoverySection(
                                         .put("creator_avatar", item.creatorAvatar).put("like_count", item.likeCount))
                                 }
                             }
-                            context.startActivity(Intent(context, ShortsSearchPlayerActivity::class.java).apply {
-                                putExtra(ShortsSearchPlayerActivity.EXTRA_ITEMS, session.toString())
-                                putExtra(ShortsSearchPlayerActivity.EXTRA_INITIAL_INDEX, selected - windowStart)
-                            })
+                            launchShortsSession(context, session, selected - windowStart)
                         } else {
                             // A deliberate tap opens the watch page, rather than starting a
                             // second inline preview. Service selection owns source replacement.

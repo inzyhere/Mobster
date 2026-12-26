@@ -85,6 +85,18 @@ object FeedEngagement {
         mobsterAccountPreferences(context, PREFS, "native_" + it)
     } ?: mobsterAccountPreferences(context, PREFS)
 
+    /** Reuse existing owner-scoped playback evidence; no new history data store. */
+    internal fun lastObservedPlaybackWasShort(url: String): Boolean {
+        val owner = MobsterSession.accountId.value
+        val rows = if (owner != null) MobsterNativeEngagement.snapshotRows(owner)
+        else currentEventRows().let { events -> (0 until events.length()).mapNotNull(events::optJSONObject) }
+        val observations = rows.map { row ->
+            ShortsEntrypointPolicy.Observation(row.optString("url"), row.optString("type"),
+                row.optString("surface"), row.optLong("at"), row.optString("media_type"))
+        }
+        return ShortsEntrypointPolicy.observedShort(url, observations)
+    }
+
     fun record(
         context: Context,
         type: String,

@@ -451,7 +451,8 @@ fun MeScreen(
                                 shape = RoundedCornerShape(MobsterCorners.card),
                                 color = MaterialTheme.colorScheme.background,
                                 onClick = {
-                                    launchMobsterAudioOrActivity(context, Intent(VideoRequest.ACTION).apply {
+                                    if (!launchHistoryShortIfKnown(context, entry))
+                                        launchMobsterAudioOrActivity(context, Intent(VideoRequest.ACTION).apply {
                                         putExtra(VideoRequest.EXTRA_PLAYER_URL, entry.url)
                                         putExtra(VideoRequest.EXTRA_PLAYER_TITLE, entry.title)
                                         putExtra(VideoRequest.EXTRA_PLAYER_THUMBNAIL, entry.thumbnail)

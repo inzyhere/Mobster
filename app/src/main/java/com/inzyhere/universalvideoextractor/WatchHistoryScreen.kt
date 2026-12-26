@@ -146,7 +146,8 @@ fun WatchHistoryScreen(modifier: Modifier = Modifier, onBack: (() -> Unit)? = nu
                     items(dayEntries, key = { it.url }) { entry ->
                         HistoryRow(entry,
                             onPlay = {
-                                launchMobsterAudioOrActivity(context, Intent(VideoRequest.ACTION).apply {
+                                if (!launchHistoryShortIfKnown(context, entry))
+                                    launchMobsterAudioOrActivity(context, Intent(VideoRequest.ACTION).apply {
                                     putExtra(VideoRequest.EXTRA_PLAYER_URL, entry.url)
                                     putExtra(VideoRequest.EXTRA_PLAYER_TITLE, entry.title)
                                     putExtra(VideoRequest.EXTRA_PLAYER_THUMBNAIL, entry.thumbnail)

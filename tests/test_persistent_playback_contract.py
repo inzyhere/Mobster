@@ -59,6 +59,22 @@ class PersistentPlaybackContract(unittest.TestCase):
         self.assertIn("clipSnapshot(MobsterFeedDiskStore.MAX_ROWS)", screen)
         self.assertIn("remember(nativeFeedOwner, legacyFeedOwner, feedSessionGeneration)", main)
 
+    def test_short_entrypoints_use_one_bounded_launch_and_owner_scope(self):
+        routes = (ROOT / "ShortsSearchPlayerActivity.kt").read_text()
+        home = (ROOT / "VideoDiscoverySection.kt").read_text()
+        search = (ROOT / "DiscoverySearchActivity.kt").read_text()
+        native = (ROOT / "MobsterHomeAsset.kt").read_text()
+        history = (ROOT / "WatchHistoryScreen.kt").read_text()
+        library = (ROOT / "MobsterNativeLibraryScreen.kt").read_text()
+        self.assertIn("launchShortsSession(context, session, selected - windowStart)", home)
+        self.assertIn("launchShortsSession(context, session, startIndex)", search)
+        self.assertIn('post.row.optBoolean("isShort")', native)
+        self.assertIn("launchHistoryShortIfKnown(context, entry)", history)
+        self.assertIn("launchHistoryShortIfKnown(context, entry)", library)
+        self.assertIn("EXTRA_EXPECTED_GENERATION", routes)
+        self.assertIn("MobsterPlaybackService.yieldMusicToShorts()", routes)
+        self.assertIn("FeedEngagement.lastObservedPlaybackWasShort(entry.url)", routes)
+
     def test_shorts_resume_uses_stable_identity_not_stream_url(self):
         source = (ROOT / "ShortsPlaybackCoordinator.kt").read_text()
         self.assertIn("owner.matchesCurrent()", source)

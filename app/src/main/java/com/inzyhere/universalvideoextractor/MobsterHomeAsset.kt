@@ -258,6 +258,12 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
     fun play() {
         if (MobsterSession.accountId.value != owner) return
         val audio = post.kind == "audio"
+        // Native cards carry an authoritative server-side short flag.
+        if (post.kind == "video" && !post.carousel && post.row.optBoolean("isShort")) {
+            launchSingleShort(context, post.reference, post.title, post.creator, "Mobster",
+                duration = post.duration, channelId = post.creatorId)
+            return
+        }
         val intent = if (audio) Intent(context, MobsterAudioPlayerActivity::class.java) else Intent(VideoRequest.ACTION)
         launchMobsterAudioOrActivity(context, intent
             .putExtra(VideoRequest.EXTRA_PLAYER_URL, post.reference)

@@ -85,6 +85,12 @@ not active; that is distinct from keeping three hardware decoding pipelines aliv
    memory snapshots, never in disk feed snapshots. All restricted content still
    uses the existing foreground lease. Remaining: review entrypoints across
    history, downloads, profile posts and notifications and test on devices.
+   One explicit Shorts launch now serves Home, Search, server-classified native
+   short cards and history with canonical short URLs or actual owner-scoped
+   Shorts watch evidence. User-requested "open full video" stays distinct.
+   Unknown legacy/cross-device history without classification, and downloaded
+   videos without an authoritative short label, retain their established video
+   (or native post) path rather than guessing from length alone.
 4. Verify watch/mini/fullscreen gestures, predictive Back, swipe conflicts,
    navigation and lifecycle with the existing native surfaces. Maintain
    independent music queue, artwork and controls; preserve exact colors and

@@ -80,7 +80,9 @@ internal fun MobsterNativeLibraryScreen(
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
             items(entries, key = { it.url }) { entry ->
                 HistoryRow(entry, onPlay = {
-                    if (MobsterSession.accountId.value == owner && MobsterCommunityMedia.isReference(entry.url)
+                    if (MobsterSession.accountId.value == owner && launchHistoryShortIfKnown(context, entry)) {
+                        // A known Short uses the same shared native session as Discover.
+                    } else if (MobsterSession.accountId.value == owner && MobsterCommunityMedia.isReference(entry.url)
                         && "/community/media/" in entry.url) {
                         context.startActivity(Intent(context, SharedPostActivity::class.java)
                             .setData(android.net.Uri.parse("mobster://post/" + entry.url.substringAfterLast('/')))
