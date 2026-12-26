@@ -1421,7 +1421,7 @@ class PostgresFeedRepository:
             condition = "AND l.feedback_type = %s AND l.is_active"
             params = [account_id, "save" if kind == "saved" else "like"]
         # Identifiers above are fixed internal constants, never request strings.
-        query = f"""SELECT c.content_id, c.title, a.username, {when}, c.creator_account_id
+        query = f"""SELECT c.content_id, c.title, a.username, {when}, c.creator_account_id, c.has_thumbnail
             FROM {source} JOIN content_item c ON c.content_id = l.content_id
             JOIN fluxhub_account a ON a.account_id = c.creator_account_id
             WHERE l.account_id = %s {condition}
@@ -1447,7 +1447,8 @@ class PostgresFeedRepository:
                     DO UPDATE SET last_served_at = now(), served_count = feed_session_item.served_count + 1""",
                     (session_id, row[0]))
         return {"items": [{"contentId": str(row[0]), "title": row[1], "creatorName": row[2],
-                           "creatorId": str(row[4]), "mediaType": "audio", "sourceType": "catalogue_asset"}
+                           "creatorId": str(row[4]), "mediaType": "audio", "sourceType": "catalogue_asset",
+                           "hasThumbnail": bool(row[5])}
                           for row in page],
                 "nextCursor": self._encode_cursor(scope, page[-1][3], page[-1][0], None, account_id)
                               if len(rows) > limit else None,
@@ -1556,8 +1557,9 @@ class PostgresFeedRepository:
         # A stable creation key, not a mutable heartbeat or rank, controls paging.
         # Recheck eligibility on every page. No exposure registration or playback
         # grants: this surface currently advertises rooms, not media assets.
+        from .native_live_control import room_eligibility
         with self.connection.cursor() as cur:
-            cur.execute("""SELECT r.room_id, c.content_id, c.creator_account_id, a.username,
+            cur.execute(f"""SELECT r.room_id, c.content_id, c.creator_account_id, a.username,
                             c.title, r.scheduled_start, r.scheduled_end,
                             CASE WHEN r.room_state = 'broadcasting' THEN 'live' ELSE 'upcoming' END,
                             r.created_at, c.language, c.content_quality_score,
@@ -1567,11 +1569,7 @@ class PostgresFeedRepository:
                        FROM native_live_room r
                        JOIN content_item c ON c.content_id = r.content_id
                        JOIN fluxhub_account a ON a.account_id = c.creator_account_id
-                       WHERE c.source_type = 'catalogue_asset' AND c.media_type = 'video'
-                         AND c.visibility = 'public' AND c.publication_state = 'published'
-                         AND c.rights_state = 'cleared' AND c.moderation_state = 'approved'
-                         AND c.safety_state = 'clean' AND c.availability_state = 'available'
-                         AND c.deleted_at IS NULL AND a.account_status = 'active'
+                       WHERE {room_eligibility(viewer=owner, viewer_scoped=True)}
                          AND r.scheduled_end > now()
                          AND (
                            (r.room_state = 'scheduled' AND r.scheduled_start > now()

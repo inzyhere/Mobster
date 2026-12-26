@@ -18,7 +18,7 @@ internal object MobsterUploadPoster {
         Base64.encodeToString(it, Base64.NO_WRAP)
     }
 
-    suspend fun fromUri(context: Context, uri: Uri): ByteArray = withContext(Dispatchers.IO) {
+    suspend fun fromUri(context: Context, uri: Uri, square: Boolean = false): ByteArray = withContext(Dispatchers.IO) {
         require(uri.scheme == "content")
         val source = ImageDecoder.createSource(context.contentResolver, uri)
         val decoded = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
@@ -31,12 +31,12 @@ internal object MobsterUploadPoster {
         try {
             val w = decoded.width
             val h = decoded.height
-            val cropWidth = minOf(w, (h * 16 / 9).coerceAtLeast(1))
-            val cropHeight = minOf(h, (w * 9 / 16).coerceAtLeast(1))
+            val cropWidth = if (square) minOf(w,h) else minOf(w, (h * 16 / 9).coerceAtLeast(1))
+            val cropHeight = if (square) minOf(w,h) else minOf(h, (w * 9 / 16).coerceAtLeast(1))
             val crop = Bitmap.createBitmap(decoded, (w - cropWidth) / 2, (h - cropHeight) / 2, cropWidth, cropHeight)
             try {
                 for (width in listOf(640, 480, 320)) {
-                    val scaled = Bitmap.createScaledBitmap(crop, width, width * 9 / 16, true)
+                    val scaled = Bitmap.createScaledBitmap(crop, width, if (square) width else width * 9 / 16, true)
                     try {
                         for (quality in listOf(85, 70, 55, 40)) {
                             val out = ByteArrayOutputStream()
@@ -47,7 +47,7 @@ internal object MobsterUploadPoster {
                 }
             } finally { if (crop !== decoded) crop.recycle() }
         } finally { decoded.recycle() }
-        error("Thumbnail exceeds size limit.")
+        error("Artwork exceeds size limit.")
     }
 }
 

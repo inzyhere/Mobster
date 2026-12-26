@@ -280,6 +280,45 @@ class FeedHttpApiTests(unittest.TestCase):
         raw = b"".join(self.app(environ, start_response))
         return captured, json.loads(raw.decode())
 
+    def test_audio_cover_finalize_http_normalizes_square_art(self):
+        import base64
+        from PIL import Image
+        from unittest.mock import Mock, patch
+        self.app.upload_storage = Mock()
+        raw = io.BytesIO()
+        Image.new("RGB",(320,320),"blue").save(raw,format="JPEG")
+        cover = base64.b64encode(raw.getvalue()).decode()
+        path = "/uploads/22222222-2222-4222-8222-222222222222/finalize"
+        headers = {"Authorization":"Bearer valid","Idempotency-Key":"cover-upload-0001"}
+        with patch("backend.mobster.direct_publication.direct_storage_ready",return_value=True), \
+                patch("backend.mobster.http_api.PostgresUploadCoordinator.finalize",
+                      return_value={"state":"verified","publicationState":"published"}) as finalize:
+            response, _ = self.request(path,"POST",headers=headers,payload={
+                "sha256":"a"*64,"publishImmediately":True,"attested":True,"customThumbnail":cover})
+            self.assertEqual(response["status"],"200 OK")
+            with Image.open(io.BytesIO(finalize.call_args.kwargs["custom_thumbnail"])) as art:
+                self.assertEqual(art.size,(320,320))
+                self.assertFalse(art.getexif())
+            self.assertTrue(finalize.call_args.kwargs["attestation"])
+
+    def test_music_library_returns_authorized_cover_only(self):
+        from contextlib import nullcontext
+        from unittest.mock import Mock, patch
+        media = Mock()
+        media.music_download_eligible_ids.return_value = set()
+        self.app.media_delivery = media
+        asset = "22222222-2222-4222-8222-222222222222"
+        cover = "https://api.example/v1/media/custom-thumbnail/"+asset
+        media.resolve_feed_page_urls.return_value = {0:{"thumbnail":cover}}
+        result = {"items":[{"contentId":asset,"mediaType":"audio","sourceType":"catalogue_asset","hasThumbnail":True}]}
+        with patch.object(FakeRepository,"get_music_library",return_value=result,create=True), \
+                patch.object(FakeConnection,"transaction",return_value=nullcontext(),create=True):
+            response, body = self.request("/music/library/recent",headers={"Authorization":"Bearer valid"})
+        self.assertEqual(response["status"],"200 OK")
+        self.assertEqual(body["items"][0]["thumbnailUrl"],cover)
+        self.assertIsNone(body["items"][0]["mediaUrl"])
+        self.assertEqual(media.resolve_feed_page_urls.call_args.args[1][0][3],("thumbnail",))
+
     def test_comment_gif_search_routes_authenticate_and_validate_query(self):
         from unittest.mock import patch
         path = "/community/comment-gifs/search"

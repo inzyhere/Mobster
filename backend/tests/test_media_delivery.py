@@ -274,6 +274,22 @@ class MediaDeliveryTests(unittest.TestCase):
         self.assertIn("publication_state='published'", cur.execute.call_args.args[0])
         connection.transaction.assert_not_called()
 
+    @patch.dict("os.environ", {"MOBSTER_CUSTOM_THUMBNAIL_ORIGIN": "https://api.example"}, clear=True)
+    def test_audio_cover_page_uses_public_gate_without_video_fallback(self):
+        connection = MagicMock()
+        cur = connection.cursor.return_value.__enter__.return_value
+        row = (*self.row[:3], "audio/mpeg", "audio")
+        cur.fetchall.return_value = [(0, *row, None, None, True), (1, *row, None, None, False)]
+        item = dict(self.catalogue_item, mediaType="audio")
+        result = self.adapter.resolve_feed_page_urls(connection,
+            [(i, ASSET, item, ("thumbnail",)) for i in range(2)], expires_in_seconds=300)
+        self.assertEqual(result[0]["thumbnail"], "https://api.example/v1/media/custom-thumbnail/" + ASSET)
+        self.assertIsNone(result[1]["thumbnail"])
+        self.assertNotIn("media",result[0])
+        cur.execute.assert_called_once()
+        self.assertIn("verified.media_type IN ('video','audio')",cur.execute.call_args.args[0])
+        self.assertIn("verified.media_type='video') poster",cur.execute.call_args.args[0])
+
     def test_page_media_only_does_not_join_poster_table(self):
         connection = MagicMock()
         cur = connection.cursor.return_value.__enter__.return_value

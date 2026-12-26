@@ -3,6 +3,11 @@ package com.inzyhere.universalvideoextractor
 import android.net.Uri
 import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import android.widget.Toast
+import coil.compose.AsyncImage
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -44,7 +49,13 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit, cre
     var draft by remember(owner) { mutableStateOf("") }
     var submission by remember(owner) { mutableStateOf<Pair<String, String>?>(null) }
     var attachments by remember(owner) { mutableStateOf<List<JSONObject>>(emptyList()) }
-    val attachment = attachments.firstOrNull()
+    var localAttachments by remember(owner) { mutableStateOf<List<MobsterNativeUpload.Selection>>(emptyList()) }
+    var attested by remember(owner) { mutableStateOf(false) }
+    var selectingLocal by remember(owner) { mutableStateOf(false) }
+    val mediaKinds = attachments.map { it.optString("mediaType") } +
+        localAttachments.map { it.mime.substringBefore('/') }
+    val mayAddMedia = mediaKinds.size < 10 && (mediaKinds.isEmpty() || mediaKinds.all { it == "image" })
+    val publicationRevision by MobsterHomePublication.revision.collectAsState()
     var showAttachments by remember(owner) { mutableStateOf(false) }
     var composing by remember(owner, startComposing) { mutableStateOf(startComposing && creatorId == null) }
     var posting by remember(owner) { mutableStateOf(false) }
@@ -69,7 +80,7 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit, cre
             (if (result.isNull("nextCursor")) null else result.getString("nextCursor"))
     }
 
-    LaunchedEffect(owner, own, revision, composing) {
+    LaunchedEffect(owner, own, revision, composing, publicationRevision) {
         if (composing) { loading = false; return@LaunchedEffect }
         loading = true
         error = ""
@@ -107,13 +118,52 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit, cre
         }
     }
 
+    val localPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isEmpty() || !mayAddMedia || MobsterSession.accountId.value != owner) return@rememberLauncherForActivityResult
+        selectingLocal = true
+        scope.launch {
+            try {
+                val policy = MobsterSession.authenticated("GET", "/me/uploads/policy", expectedId = owner)
+                val limit = policy.optLong("maxUploadBytes")
+                require(policy.optBoolean("uploadAvailable") && limit > 0) {
+                    "Platform storage unavailable. Choose existing media from My uploads."
+                }
+                val chosen = mutableListOf<MobsterNativeUpload.Selection>()
+                val selectedKinds = mediaKinds.toMutableList()
+                var rejected = 0
+                for (uri in uris.distinct()) {
+                    if (localAttachments.any { it.uri == uri }) continue
+                    val file = try { MobsterNativeUpload.inspect(context, uri, limit) }
+                        catch (cancelled: CancellationException) { throw cancelled }
+                        catch (_: Exception) { rejected++; continue }
+                    val kind = file.mime.substringBefore('/')
+                    if (!MobsterBackgroundPost.validateMediaKinds(selectedKinds + kind)) { rejected++; continue }
+                    chosen += file
+                    selectedKinds += kind
+                }
+                if (MobsterSession.accountId.value == owner) {
+                    localAttachments = localAttachments + chosen
+                    if (chosen.isNotEmpty()) attested = false
+                    message = if (rejected > 0) "$rejected files not added. Choose up to ten images or one video/audio file." else ""
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { message = "Could not add files. Check available storage or choose existing media." }
+            finally { selectingLocal = false }
+        }
+    }
+
     fun publish() {
-        if (creatorId != null || posting || (draft.isBlank() && attachment == null) || MobsterSession.accountId.value != owner) return
-        val payload = JSONObject().put("postType", attachment?.getString("mediaType") ?: "text")
-            .put("body", draft.trim()).put("visibility", "public")
-        if (attachments.size > 1) payload.put("attachmentContentIds",
-            org.json.JSONArray(attachments.map { it.getString("contentId") }))
-        else attachment?.let { payload.put("attachmentContentId", it.getString("contentId")) }
+        if (creatorId != null || posting || selectingLocal ||
+            (draft.isBlank() && mediaKinds.isEmpty()) ||
+            (localAttachments.isNotEmpty() && !attested) ||
+            !MobsterBackgroundPost.validateMediaKinds(mediaKinds) ||
+            MobsterSession.accountId.value != owner) return
+        val payload = JSONObject().put("body", draft.trim())
+            .put("attested", attested)
+            .put("existingAttachments", org.json.JSONArray(attachments.map {
+                JSONObject().put("contentId", it.getString("contentId")).put("mediaType", it.getString("mediaType"))
+            }))
+            .put("localAttachments", org.json.JSONArray(localAttachments.map(MobsterBackgroundPost::localPayload)))
         val serialized = payload.toString()
         val pending = submission?.takeIf { it.first == serialized } ?: (serialized to UUID.randomUUID().toString())
         submission = pending
@@ -121,22 +171,22 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit, cre
         message = ""
         scope.launch {
             try {
-                val response = MobsterSession.authenticated("POST", "/social/posts",
-                    JSONObject(pending.first), expectedId = owner, idempotencyKey = pending.second)
+                MobsterBackgroundUploads.enqueue(context, owner, listOf(
+                    MobsterBackgroundUploads.Item(owner, pending.second, "New post", "post", JSONObject(pending.first))))
                 if (MobsterSession.accountId.value == owner) {
                     draft = ""
                     attachments = emptyList()
+                    localAttachments = emptyList()
+                    attested = false
                     composing = false
                     submission = null
-                    MobsterHomePublication.published()
                     own = true
-                    revision++
-                    message = if (response.optString("moderationState") == "approved" &&
-                        response.optString("publicationState") == "published") "Post published."
-                    else "Post saved. Publication is not yet confirmed."
+                    message = "Post queued. Track progress in My uploads."
+                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                    if (startComposing) onBack()
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { message = "Submission could not be confirmed. Retry the same text." }
+            catch (_: Exception) { message = "Could not queue your post. Your draft is retained; retry." }
             finally { posting = false }
         }
     }
@@ -160,18 +210,19 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit, cre
             if (startComposing) onBack()
         }
         fun closeEditor() {
-            if (posting) return
-            if (draft.isNotBlank() || attachments.isNotEmpty()) discard = true else exitEditor()
+            if (posting || selectingLocal) return
+            if (draft.isNotBlank() || mediaKinds.isNotEmpty()) discard = true else exitEditor()
         }
         BackHandler { closeEditor() }
         Column(Modifier.fillMaxSize().imePadding(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
                 MobsterV3SocialHeader("New post", onBack = { closeEditor() }, close = true, trailing = {
-                    TextButton(enabled = !posting && (draft.isNotBlank() || attachment != null),
+                    TextButton(enabled = !posting && !selectingLocal && (draft.isNotBlank() || mediaKinds.isNotEmpty()) &&
+                        (localAttachments.isEmpty() || attested),
                         onClick = { publish() }) { Text("Post", fontWeight = FontWeight.SemiBold) }
                 })
             }
-            if (posting) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (posting || selectingLocal) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (message.isNotBlank()) Text(message, Modifier.padding(horizontal = 16.dp),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())
@@ -191,7 +242,7 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit, cre
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     decorationBox = { inner ->
                         Box {
-                            if (draft.isEmpty()) Text(if (attachment == null) "Write a public post…" else "Add a caption (optional)",
+                            if (draft.isEmpty()) Text(if (mediaKinds.isEmpty()) "Write a public post…" else "Add a caption (optional)",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
                             inner()
                         }
@@ -222,15 +273,50 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit, cre
                         SelectedPreview(asset, Modifier.size(width = 256.dp, height = 160.dp))
                     }
                 }
-                MobsterListRow(Icons.Outlined.Image, if (attachment == null) "Add media" else "Add image",
-                    onClick = if (!posting && attachments.size < 10 &&
-                        (attachment == null || attachment.optString("mediaType") == "image")) ({ showAttachments = true }) else null)
+                if (localAttachments.isNotEmpty()) {
+                    LazyRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(localAttachments, key = { it.key }) { file ->
+                            Box(Modifier.size(160.dp, 116.dp)) {
+                                if (file.mime.startsWith("image/")) AsyncImage(model = file.uri,
+                                    contentDescription = file.name, contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize())
+                                else Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surfaceVariant) {
+                                    Box(Modifier.padding(12.dp), contentAlignment = Alignment.Center) {
+                                        Text(file.name, maxLines = 3)
+                                    }
+                                }
+                                Surface(Modifier.align(Alignment.TopEnd), shape = androidx.compose.foundation.shape.CircleShape,
+                                    color = MaterialTheme.colorScheme.surface) {
+                                    IconButton(enabled = !posting, onClick = {
+                                        localAttachments = localAttachments.filterNot { it.key == file.key }
+                                        attested = false
+                                    }) { Icon(Icons.Outlined.Close, "Remove file") }
+                                }
+                            }
+                        }
+                    }
+                    Text("New files will be published to your public uploads and attached to this post. If posting fails or is cancelled after upload, published files may remain in My uploads.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = attested, onCheckedChange = { attested = it }, enabled = !posting)
+                        Text("I own these files or have permission to publish them publicly.",
+                            style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                MobsterListRow(Icons.Outlined.Image, "Choose from My uploads",
+                    onClick = if (!posting && !selectingLocal && mayAddMedia) ({ showAttachments = true }) else null)
+                MobsterListRow(Icons.Outlined.Image, "Add from device",
+                    onClick = if (!posting && !selectingLocal && mayAddMedia) ({
+                        localPicker.launch(if (mediaKinds.isEmpty())
+                            arrayOf("image/*", "video/*", "audio/*", "application/octet-stream", "application/ogg")
+                            else arrayOf("image/*"))
+                    }) else null)
             }
         }
         if (showAttachments) MobsterNativeAssetPicker(owner, onDismiss = { showAttachments = false },
             onSelect = { selected ->
-                if (attachments.isNotEmpty() && selected.optString("mediaType") != "image")
-                    message = "Only images can be grouped."
+                if (!MobsterBackgroundPost.validateMediaKinds(mediaKinds + selected.optString("mediaType")))
+                    message = "Choose up to ten images or one video/audio file."
                 else attachments = (attachments + selected).distinctBy { it.getString("contentId") }
                 showAttachments = false
             })
@@ -240,6 +326,8 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit, cre
                 discard = false
                 draft = ""
                 attachments = emptyList()
+                localAttachments = emptyList()
+                attested = false
                 submission = null
                 exitEditor()
             }) { Text("Discard") } },

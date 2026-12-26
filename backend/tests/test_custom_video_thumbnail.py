@@ -26,6 +26,21 @@ class CustomThumbnailTests(unittest.TestCase):
             self.assertEqual(loaded.format, "JPEG")
             self.assertFalse(loaded.getexif())
 
+    def test_audio_cover_normalization_and_type_gate(self):
+        with self.assertRaises(ValueError):
+            poster.normalize(image(640,640))
+        square=poster.normalize(image(640,640), allow_square=True)
+        wide=poster.normalize(image())
+        with Image.open(io.BytesIO(square)) as loaded:
+            self.assertEqual(loaded.size,(640,640))
+            self.assertFalse(loaded.getexif())
+        poster.validate_shape(square,"audio/mpeg")
+        poster.validate_shape(wide,"video/mp4")
+        for art, mime in ((square,"video/mp4"),(wide,"audio/mpeg"),(square,"image/jpeg")):
+            with self.assertRaises(ValueError):
+                poster.validate_shape(art,mime)
+        self.assertIn("c.media_type IN ('video','audio')",poster.GATE)
+
     def test_reject_invalid_untrusted_and_oversized(self):
         for value in ("https://external.example/file", "x"*50000, image(641,360),
                       image(640,480), image(fmt="PNG"), True):

@@ -37,21 +37,23 @@ internal object MobsterNativeUpload {
     }
 
     suspend fun upload(context: Context, owner: String, selection: Selection, title: String = selection.name, customPoster: ByteArray? = null,
+                       shouldContinue: () -> Boolean = { true },
+                       expectedSha256: String? = null,
                        onProgress: (Float) -> Unit): JSONObject = withContext(Dispatchers.IO) {
-        fun checkOwner() { check(MobsterSession.accountId.value == owner) { "Account changed." } }
+        fun checkOwner() { check(MobsterSession.accountId.value == owner && shouldContinue()) { "Upload no longer active." } }
         checkOwner()
         require(title.isNotBlank() && title.length <= 255 && title.none { it.code < 32 })
-        require(customPoster == null || selection.mime.startsWith("video/"))
+        require(customPoster == null || selection.mime.startsWith("video/") || selection.mime.startsWith("audio/"))
         val requestKey = UUID.nameUUIDFromBytes((selection.key + ":" + title + ":" +
             MobsterUploadPoster.encoded(customPoster).orEmpty()).toByteArray(Charsets.UTF_8)).toString()
         val created = MobsterSession.authenticated("POST", "/uploads",
             JSONObject().put("displayName", title).put("declaredMimeType", selection.mime)
                 .put("sizeBytes", selection.bytes).put("visibility", "public")
                 .put("publishImmediately", true),
-            expectedId = owner, idempotencyKey = requestKey)
+            expectedId = owner, idempotencyKey = requestKey, requestGuard = shouldContinue)
         if (created.optString("state") == "verified") {
             val id = created.getString("contentId")
-            return@withContext MobsterSession.authenticated("GET", "/catalogue/assets/$id", expectedId = owner)
+            return@withContext MobsterSession.authenticated("GET", "/catalogue/assets/$id", expectedId = owner, requestGuard = shouldContinue)
                 .put("uploadId", created.getString("uploadId")).put("state", "verified")
         }
         check(created.optString("state") in setOf("created", "uploading"))
@@ -113,11 +115,12 @@ internal object MobsterNativeUpload {
         currentCoroutineContext().ensureActive()
         checkOwner()
         val sha = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+        check(expectedSha256 == null || expectedSha256 == sha) { "Original media changed; publication stopped." }
         MobsterSession.authenticated("POST", "/uploads/$uploadId/finalize",
             JSONObject().put("sha256", sha).put("publishImmediately", true).put("attested", true)
                 .withVideoMetadata(context, selection.uri, selection.mime)
                 .withCustomPoster(customPoster),
-            expectedId = owner, idempotencyKey = requestKey + "-finalize")
+            expectedId = owner, idempotencyKey = requestKey + "-finalize", requestGuard = shouldContinue)
             .also {
                 check(it.optString("state") in setOf("verified", "rejected"))
                 if (!it.has("uploadId")) it.put("uploadId", uploadId)

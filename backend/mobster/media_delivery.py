@@ -104,9 +104,11 @@ class NeonMediaDeliveryAdapter:
     ) -> str | dict | list | None:
         if purpose not in {"media", "download", "thumbnail", "renditions", "hls"}:
             return None
-        if purpose in {"thumbnail", "renditions", "hls"} and (
+        if purpose in {"renditions", "hls"} and (
             not isinstance(feed_item, dict) or feed_item.get("mediaType") != "video"
         ):
+            return None
+        if purpose == "thumbnail" and (not isinstance(feed_item, dict) or feed_item.get("mediaType") not in {"video", "audio"}):
             return None
         if purpose in {"renditions", "hls"} and account_id is None:
             return None
@@ -134,7 +136,7 @@ class NeonMediaDeliveryAdapter:
         if any(purpose not in {"media", "thumbnail"} for purpose in requested):
             raise ValueError("invalid inline feed purpose")
         requested = tuple(purpose for purpose in requested
-                          if purpose != "thumbnail" or feed_item.get("mediaType") == "video")
+                          if purpose != "thumbnail" or feed_item.get("mediaType") in {"video", "audio"})
         if not requested:
             return {}
         verified = self._verified_asset(connection, content_id, feed_item, account_id)
@@ -175,7 +177,7 @@ class NeonMediaDeliveryAdapter:
                 requested = tuple(dict.fromkeys(purposes))
                 if any(p not in {"media", "thumbnail"} for p in requested):
                     raise ValueError("invalid inline feed purpose")
-                requested = tuple(p for p in requested if p != "thumbnail" or item["mediaType"] == "video")
+                requested = tuple(p for p in requested if p != "thumbnail" or item["mediaType"] in {"video", "audio"})
                 if not requested:
                     continue
                 contexts.append((index, asset, post, item["sourceType"]))
@@ -198,7 +200,7 @@ class NeonMediaDeliveryAdapter:
                 poster_bindings = iter(("r.asset", "verified.verified_sha256"))
                 poster_lookup = re.sub(r"%s", lambda _: next(poster_bindings), POSTER_LOOKUP)
                 projection = (", poster.thumbnail_sha256, poster.object_version, "
-                              "CASE WHEN verified.media_type='video' THEN EXISTS(SELECT 1"
+                              "CASE WHEN verified.media_type IN ('video','audio') THEN EXISTS(SELECT 1"
                               + CUSTOM_POSTER_GATE.replace("%s", "r.asset", 1) + ") ELSE FALSE END")
                 join = (" LEFT JOIN LATERAL (" + poster_lookup +
                         " AND r.idx=ANY(%s::int[]) AND verified.media_type='video') poster ON true")
@@ -311,13 +313,15 @@ class NeonMediaDeliveryAdapter:
                 return resolve_renditions(connection,self.storage,asset_id,verified_hash,
                     stored_version,feed_item.get("renditionQuality"))
             if purpose == "thumbnail":
-                if asset_media_type != "video":
+                if asset_media_type not in {"video", "audio"}:
                     return None
                 from .custom_video_thumbnail import url as custom_url, authorized_url
                 custom = (custom_url(connection, asset_id) if custom_present is None
                           else authorized_url(asset_id) if custom_present else None)
                 if custom:
                     return custom
+                if asset_media_type != "video":
+                    return None
                 if poster_row is _POSTER_NOT_LOADED:
                     from .video_thumbnail import resolve_poster
                     url = resolve_poster(connection, self.storage, asset_id, verified_hash, expires_in_seconds)

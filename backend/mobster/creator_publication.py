@@ -32,9 +32,9 @@ class CreatorPublicationService:
             duration, short = video_metadata(payload.get("videoMetadata"))
         except ValueError as exc:
             raise CloudConsentError("invalid video metadata") from exc
-        from .custom_video_thumbnail import normalize, store
+        from .custom_video_thumbnail import normalize, store, validate_shape
         try:
-            custom_thumbnail = normalize(payload.get("customThumbnail"))
+            custom_thumbnail = normalize(payload.get("customThumbnail"), allow_square=True)
         except ValueError as exc:
             raise CloudConsentError("invalid custom thumbnail") from exc
         title = title.strip()
@@ -65,8 +65,13 @@ class CreatorPublicationService:
                     JOIN mobster_creator_multipart_intent i USING(upload_id)
                     WHERE s.upload_id=%s AND s.owner_account_id=%s""",(upload_id,owner))
                 version, mime = cur.fetchone()
-                if custom_thumbnail is not None and not mime.startswith("video/"):
-                    raise CloudConsentError("custom thumbnail requires a video")
+                if custom_thumbnail is not None:
+                    if not mime.startswith(("video/", "audio/")):
+                        raise CloudConsentError("custom artwork requires audio or video")
+                    try:
+                        validate_shape(custom_thumbnail, mime)
+                    except ValueError as exc:
+                        raise CloudConsentError("custom artwork shape does not match media type") from exc
                 if not version:
                     raise MultipartConflict("exact version unavailable")
             self.multipart._verified(owner,target.connection_id,target.provider,subject)

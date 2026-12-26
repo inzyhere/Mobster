@@ -51,25 +51,39 @@ internal object MobsterCreatorUploadRecovery {
     }
 
     suspend fun prepare(context: Context, owner: String, connectionId: String, uri: Uri,
-                        bytes: Long, mime: String, title: String, attested: Boolean, terabox: Boolean = false, customPoster: ByteArray? = null): Entry = withContext(Dispatchers.IO) {
+                        bytes: Long, mime: String, title: String, attested: Boolean, terabox: Boolean = false, customPoster: ByteArray? = null, stableUploadId: String? = null, shouldContinue: () -> Boolean = { true }): Entry = withContext(Dispatchers.IO) {
         lock.withLock {
             requireOwner(owner)
             require(uri.scheme == "content" && bytes > 0 && attested && title.isNotBlank() && title.length <= 255)
-            require(customPoster == null || mime.startsWith("video/"))
+            require(customPoster == null || mime.startsWith("video/") || mime.startsWith("audio/"))
+            check(shouldContinue())
             val poster = MobsterUploadPoster.encoded(customPoster)
+            val stable = stableUploadId?.let(::canonical)
+            if (stable != null) {
+                prefs(context,owner).getString(stable,null)?.let { raw ->
+                    val prior = decode(owner,stable,raw)
+                    require(prior.connectionId == canonical(connectionId) && prior.uri == uri &&
+                        prior.bytes == bytes && prior.mime == mime && prior.title == title.trim() &&
+                        prior.attested && prior.terabox == terabox && prior.customPoster == poster) {
+                        "Original upload source changed."
+                    }
+                    return@withLock prior
+                }
+            }
             val resolver = context.contentResolver
             // Fail before contacting the backend if durable permission is unavailable.
-            resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (resolver.persistedUriPermissions.none { it.uri == uri && it.isReadPermission })
+                resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             check(resolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission })
-            val hash = MobsterCreatorMultipartUpload.fingerprint(context, owner, uri, bytes)
+            val hash = MobsterCreatorMultipartUpload.fingerprint(context, owner, uri, bytes, shouldContinue)
                 .joinToString("") { "%02x".format(it.toInt() and 255) }
             requireOwner(owner)
             val existing = prefs(context, owner).all.mapNotNull { (id, value) ->
                 runCatching { decode(owner, id, value as String) }.getOrNull()
-            }.firstOrNull { it.connectionId == canonical(connectionId) && it.uri == uri &&
+            }.firstOrNull { stable == null && it.connectionId == canonical(connectionId) && it.uri == uri &&
                 it.bytes == bytes && it.mime == mime && it.sha256 == hash && it.title == title.trim() && it.attested && it.customPoster == poster }
             if (existing != null) return@withLock existing
-            val entry = Entry(owner, UUID.randomUUID().toString(), canonical(connectionId), uri, bytes, mime, hash, title.trim(), true, terabox = terabox, customPoster = poster)
+            val entry = Entry(owner, stable ?: UUID.randomUUID().toString(), canonical(connectionId), uri, bytes, mime, hash, title.trim(), true, terabox = terabox, customPoster = poster)
             check(prefs(context, owner).edit().putString(entry.uploadId, encode(entry)).commit()) {
                 "Could not save upload recovery."
             }
@@ -99,9 +113,11 @@ internal object MobsterCreatorUploadRecovery {
 
     /** Resume and publish as a single serialized operation using the saved consent. */
     suspend fun resumeAndPublish(context: Context, owner: String, uploadId: String,
-                                 onProgress: (Float) -> Unit): JSONObject = withContext(Dispatchers.IO) {
+                                 shouldContinue: () -> Boolean = { true },
+                                 onProgress: (Float) -> Unit, retainRecovery: Boolean = false): JSONObject = withContext(Dispatchers.IO) {
         lock.withLock {
             requireOwner(owner)
+            check(shouldContinue())
             val id = canonical(uploadId)
             val record = prefs(context, owner).getString(id, null) ?: error("Upload recovery unavailable.")
             val entry = decode(owner, id, record)
@@ -109,7 +125,7 @@ internal object MobsterCreatorUploadRecovery {
             check(prefs(context, owner).edit().putString(id, encode(entry.copy(paused = false))).commit())
             // Replay completed server sessions without requiring the original URI.
             val known = try {
-                MobsterSession.authenticated("GET", "/me/storage/uploads/$id", expectedId = owner)
+                MobsterSession.authenticated("GET", "/me/storage/uploads/$id", expectedId = owner, requestGuard = shouldContinue)
             } catch (failure: AccountError) {
                 if (failure.status != 400 && failure.status != 404) throw failure
                 null
@@ -119,20 +135,28 @@ internal object MobsterCreatorUploadRecovery {
                     "Original media permission unavailable."
                 }
                 val transferred = MobsterCreatorMultipartUpload.transfer(context, owner, entry.uri, entry.bytes, entry.mime,
-                    entry.connectionId, entry.uploadId, entry.digest(), entry.terabox, onProgress)
+                    entry.connectionId, entry.uploadId, entry.digest(), entry.terabox, shouldContinue, onProgress)
                 check(transferred.optString("state") == "completed")
             }
             requireOwner(owner)
+            check(shouldContinue())
             val result = MobsterSession.authenticated("POST", "/me/storage/uploads/$id/publish",
                 JSONObject().put("title", entry.title).put("sha256", entry.sha256).put("attested", true)
                     .withVideoMetadata(context, entry.uri, entry.mime)
                     .apply { entry.customPoster?.let { put("customThumbnail", it) } },
-                expectedId = owner)
-            if (result.optString("state") == "rejected" || result.optString("publicationState") == "published") {
+                expectedId = owner, requestGuard = shouldContinue)
+            if (!retainRecovery && (result.optString("state") == "rejected" || result.optString("publicationState") == "published")) {
                 requireOwner(owner)
                 check(prefs(context, owner).edit().remove(id).commit())
             }
             result
+        }
+    }
+
+    suspend fun discardCompleted(context: Context, owner: String, uploadId: String) = withContext(Dispatchers.IO) {
+        lock.withLock {
+            requireOwner(owner)
+            check(prefs(context,owner).edit().remove(canonical(uploadId)).commit())
         }
     }
 

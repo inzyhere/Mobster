@@ -119,7 +119,7 @@ def resolve_asset(connection, account_id, asset_id, delivery, *, include_thumbna
     if include_caption and kind == "video":
         from .video_caption import optional_caption
         result["caption"] = optional_caption(connection, asset, owner)
-    if include_thumbnail and kind == "video":
+    if include_thumbnail and kind in {"video", "audio"}:
         from .video_thumbnail import optional_thumbnail_url
         result["thumbnailUrl"] = optional_thumbnail_url(connection, delivery, asset,
             {"sourceType":"catalogue_asset","contentId":asset,"mediaType":kind},owner)

@@ -11,7 +11,7 @@ class Connection:
     def __init__(self, active=True):
         self.active=active
         self.calls=[]
-        self.rows=iter([[(ROOM,CONTENT,NOW,NOW+timedelta(hours=1),"scheduled",None,None,0,None,None,"Room")],
+        self.rows=iter([[(ROOM,CONTENT,NOW,NOW+timedelta(hours=1),"scheduled",None,None,0,None,None,"Room","catalogue_asset")],
                         [(CONTENT,"Video")]*101])
     def cursor(self): return self
     def __enter__(self): return self
