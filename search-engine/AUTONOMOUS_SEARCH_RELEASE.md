@@ -1,4 +1,27 @@
-# Autonomous video search release gate
+# Autonomous video search releases
+
+## Beta release checklist
+
+The [December 26 owner decision](../docs/MOBSTER_GLOBAL_SEARCH_ROADMAP.md#release-policy)
+supersedes the sequential release instructions below. Release a stable
+beta alongside improvements. Keep the original benchmark scores.
+
+1. Compare the reviewed candidate with the live revision. Check for
+   conflicting edits, changed migrations, new query recipients and costs.
+   Record the current deploy and rollback revision before switching.
+2. Test affected contracts, privacy, withdrawals and failures. Stop the
+   affected release for concrete security, privacy, data-loss or critical
+   functional risks. Keep existing approvals for sensitive operations.
+3. Deploy the approved component. Verify the running revision, health,
+   readiness, a known public video identity and a normal query. Check
+   refresh, pagination and account isolation when affected.
+4. Monitor failures and latency. If critical checks regress, restore the
+   recorded working version, verify it again and document the incident.
+   A schema change requires its own recovery plan.
+5. Record measurements separately for first response, 25 seconds, delayed
+   reads, warm reuse and relevance. Publish material limitations and keep
+   working on them in parallel. The 25-second coverage test measures
+   quality and never certifies production readiness by itself.
 
 [PR 161](https://github.com/inzyhere/UniversalVideoExtractor/pull/161) reuses the existing search gateway, PostgreSQL index and
 demand worker. It sends a bounded, submitted search phrase (not account
@@ -28,6 +51,11 @@ Longer discovery remains asynchronous within the backend. Progressive Android
 refresh behavior and real response latency still require end-to-end testing.
 
 ## Current release check, 2026-12-26
+
+The [production beta deployment](../docs/MOBSTER_GLOBAL_SEARCH_ROADMAP.md#beta-deployment-on-december-26)
+at `71acd172` supersedes the earlier deployment inventory below.
+
+### Earlier checks on December 26
 
 The [consolidated source](https://github.com/inzyhere/Mobster/pull/192)
 includes the search repair. The later API deployment at 163206c8

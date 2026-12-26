@@ -2,7 +2,11 @@
 
 This directory is an isolated, standalone search-engine project for Mobster.
 
-**Status: local Rust crawler/index/API prototype with continuous CLI worker, publisher-metadata extraction and rebuild support. The Android Web tab now has a native Mobster Directory client scaffold, but no reachable HTTPS search endpoint is configured. Not production-ready.**
+The [video search API beta](../docs/MOBSTER_GLOBAL_SEARCH_ROADMAP.md#beta-deployment-on-december-26)
+uses the Mobster gateway and verified public index. This Rust node has
+its own deployment lifecycle. Follow the [parallel release policy](../docs/MOBSTER_GLOBAL_SEARCH_ROADMAP.md#release-policy)
+and [beta checklist](AUTONOMOUS_SEARCH_RELEASE.md#beta-release-checklist).
+Continue measuring coverage and latency after each stable release.
 
 ## Non-negotiable constraints
 

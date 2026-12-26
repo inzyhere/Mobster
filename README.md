@@ -31,7 +31,14 @@ The following capabilities are implemented or under active development in the An
 - **Share links into Mobster:** open supported media from Android's share menu or use optional, permission-based link detection.
 - **Make it yours:** guest access, account and profile features, personal recommendations and community interactions are part of the evolving experience.
 
-Independent web video search, passkeys, the redesigned music experience, GIF comments and creator-owned storage are being refined and validated. Web and iOS clients are planned, not available releases.
+**Video search is in beta.** Coverage is limited. A new search may take
+time to find videos or return no matches. The [release and improvement
+plan](docs/MOBSTER_GLOBAL_SEARCH_ROADMAP.md#release-policy) tracks
+discovery, relevance and speed alongside stable releases.
+
+The [guest web client](https://mobster.online/) is available. Passkeys,
+the music experience, GIF comments and creator-owned storage continue
+to be tested. The iOS client is planned.
 
 ## Download
 
