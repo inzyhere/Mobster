@@ -273,16 +273,19 @@ internal fun ShortsFeedScreen(
             speculationAllowed = true
         }
     }
-    fun clipSnapshot(limit:Int):FeedSnapshotSelection<ShortFeedVideo> =
+    val snapshotOwner = remember(navigationCache, playbackGeneration) { MobsterFeedOwner.capture() }
+    fun clipSnapshot(limit:Int, includeNative:Boolean = false):FeedSnapshotSelection<ShortFeedVideo> =
         selectFeedSnapshot(videos,pager.settledPage,limit) { row ->
-            row.takeIf { it.isClip && MobsterFeedRestore.publicPage(it.url) }?.copy(
+            val native = includeNative && snapshotOwner.native != null && snapshotOwner.matchesCurrent() &&
+                playbackGeneration == MobsterSession.sessionGeneration.value && MobsterCommunityMedia.isReference(row.url)
+            row.takeIf { it.isClip && (MobsterFeedRestore.publicPage(it.url) || native) }?.copy(
                 thumbnail=MobsterFeedRestore.publicArtwork(row.thumbnail),
                 creatorAvatar="",sourceUrl="",channelUrl="",licenseUrl="")
         }
     DisposableEffect(navigationCache,initialVideos) {
         onDispose {
             if(!loading && videos.isNotEmpty()) {
-                val saved=clipSnapshot(MobsterFeedRestore.MAX_ROWS)
+                val saved=clipSnapshot(MobsterFeedRestore.MAX_ROWS, includeNative = true)
                 if(saved.rows.isNotEmpty()) navigationCache?.write("shorts",
                     ShortsNavigationSnapshot(saved.rows,page,hasMore,saved.anchor?.let(::shortsDedupKey)))
             }
@@ -310,6 +313,7 @@ internal fun ShortsFeedScreen(
         // Stop Home video only; preserve active music.
         if (screenResumed) {
             shortsForegroundOwnership.enter(route)
+            playbackCoordinator.enter()
             if (!VideoPresentation.active) MobsterPlaybackService.stopForSurfaceChange()
         }
         val observer = LifecycleEventObserver { _, event ->
@@ -318,11 +322,12 @@ internal fun ShortsFeedScreen(
                     if (!screenResumed && !VideoPresentation.active) MobsterPlaybackService.stopForSurfaceChange()
                     screenResumed = true
                     shortsForegroundOwnership.enter(route)
+                    playbackCoordinator.enter()
                 }
                 Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
                     screenResumed = false
+                    playbackCoordinator.leave()
                     shortsForegroundOwnership.leave(route)
-                    playbackCoordinator.pause()
                 }
                 else -> Unit
             }
@@ -330,6 +335,7 @@ internal fun ShortsFeedScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            playbackCoordinator.leave()
             shortsForegroundOwnership.leave(route)
         }
     }
@@ -1001,15 +1007,24 @@ private fun ShortVideoPage(
     var manuallyPaused by remember(video.url) { mutableStateOf(false) }
     var moreExpanded by remember(video.url) { mutableStateOf(false) }
     var qualityOpen by remember(video.url) { mutableStateOf(false) }
-    LaunchedEffect(isActive, playbackCoordinator.activeMediaId) {
-        if (!isActive || playbackCoordinator.activeMediaId != video.url) qualityOpen = false
+    var subtitleDialog by remember(video.url) { mutableStateOf<android.app.Dialog?>(null) }
+    LaunchedEffect(isActive, playbackCoordinator.activeMediaId, playbackCoordinator.routeEpoch) {
+        if (!isActive || playbackCoordinator.activeMediaId != video.url) {
+            qualityOpen = false
+            subtitleDialog?.dismiss()
+            subtitleDialog = null
+        }
+    }
+    DisposableEffect(video.url, playbackCoordinator) {
+        onDispose { subtitleDialog?.dismiss() }
     }
     if (qualityOpen && isActive && playbackCoordinator.activeMediaId == video.url) {
+        val qualityEpoch = playbackCoordinator.routeEpoch
         MobsterNativeQualitySheet(video.url, onDismiss = { qualityOpen = false },
             selectedQuality = playbackCoordinator.activeQuality) { raw ->
-            if (isActive && playbackCoordinator.activeMediaId == video.url) {
+            if (isActive && playbackCoordinator.activeMediaId == video.url && playbackCoordinator.ownsEpoch(qualityEpoch)) {
                 val switched = runCatching {
-                    playbackCoordinator.switchNativeQuality(video.url,index,raw)
+                    playbackCoordinator.switchNativeQuality(video.url,index,raw,epoch=qualityEpoch)
                 }.getOrDefault(false)
                 if (!switched) Toast.makeText(context, "Couldn't switch quality.", Toast.LENGTH_SHORT).show()
             }
@@ -1425,9 +1440,16 @@ private fun ShortVideoPage(
                         leadingIcon = { Icon(Icons.Outlined.ClosedCaption, null) },
                         onClick = {
                             moreExpanded = false
-                            showShortsSubtitleSelectionDialog(context, playbackCoordinator.player)
-                            subtitlesEnabled = androidx.media3.common.C.TRACK_TYPE_TEXT !in
-                                playbackCoordinator.player.trackSelectionParameters.disabledTrackTypes
+                            val player = playbackCoordinator.player
+                            val epoch = playbackCoordinator.routeEpoch
+                            if (isActive && ownsShort(player) && playbackCoordinator.ownsEpoch(epoch)) {
+                                subtitleDialog?.dismiss()
+                                subtitleDialog = showShortsSubtitleSelectionDialog(context, player) {
+                                    playbackCoordinator.ownsEpoch(epoch) && ownsShort(player)
+                                }
+                                subtitlesEnabled = androidx.media3.common.C.TRACK_TYPE_TEXT !in
+                                    player.trackSelectionParameters.disabledTrackTypes
+                            }
                         }
                     )
                     DropdownMenuItem(
@@ -1520,7 +1542,8 @@ private fun ShortVideoPage(
 }
 
 @OptIn(UnstableApi::class)
-private fun showShortsSubtitleSelectionDialog(context: Context, player: Player) {
+private fun showShortsSubtitleSelectionDialog(context: Context, player: Player,
+                                               canControl: () -> Boolean): android.app.Dialog? {
     val available = runCatching {
         player.currentTracks.groups.any { group ->
             group.type == androidx.media3.common.C.TRACK_TYPE_TEXT &&
@@ -1532,15 +1555,21 @@ private fun showShortsSubtitleSelectionDialog(context: Context, player: Player) 
     }
     if (!available) {
         Toast.makeText(context, "No subtitles available for this video.", Toast.LENGTH_SHORT).show()
-        return
+        return null
     }
-    runCatching {
+    return runCatching {
+        val guarded = object : androidx.media3.common.ForwardingPlayer(player) {
+            override fun setTrackSelectionParameters(parameters: androidx.media3.common.TrackSelectionParameters) {
+                if (canControl()) super.setTrackSelectionParameters(parameters)
+            }
+        }
         androidx.media3.ui.TrackSelectionDialogBuilder(
-            context, "Subtitles", player, androidx.media3.common.C.TRACK_TYPE_TEXT
-        ).build().show()
-    }.onFailure {
+            context, "Subtitles", guarded, androidx.media3.common.C.TRACK_TYPE_TEXT
+        ).build().also { it.show() }
+    }.getOrElse {
         android.util.Log.e("MobsterShorts", "Could not open subtitle selector type=${it.javaClass.simpleName}")
         Toast.makeText(context, "Subtitle controls are temporarily unavailable.", Toast.LENGTH_SHORT).show()
+        null
     }
 }
 
@@ -1650,6 +1679,7 @@ private fun ShortInlinePlayer(
     var recoveringNative by remember(pageUrl) { mutableStateOf(false) }
     val recoveryScope = rememberCoroutineScope()
     val activeNow by rememberUpdatedState(isActive)
+    val routeEpoch = coordinator.routeEpoch
     val currentNativeSession by MobsterSession.sessionGeneration.collectAsState()
     LaunchedEffect(currentNativeSession) {
         if (MediaPlaybackCache.isAccountScoped(pageUrl) && prepared && !coordinator.hasSource(pageUrl)) {
@@ -1666,9 +1696,9 @@ private fun ShortInlinePlayer(
         }.toString()
     }
 
-    LaunchedEffect(pageUrl, index, shouldPrepare, prepared, resolverRefreshToken, manualRetryGeneration,
+    LaunchedEffect(pageUrl, index, shouldPrepare, prepared, resolverRefreshToken, manualRetryGeneration, routeEpoch,
         if (MediaPlaybackCache.isAccountScoped(pageUrl)) currentNativeSession else null) {
-        if (!shouldPrepare || failure.isNotBlank()) return@LaunchedEffect
+        if (!shouldPrepare || failure.isNotBlank() || !coordinator.ownsEpoch(routeEpoch)) return@LaunchedEffect
         if (prepared) {
             // A warm source can be evicted while its composable survives.
             if (!coordinator.hasSource(pageUrl)) prepared = false
@@ -1822,7 +1852,8 @@ private fun ShortInlinePlayer(
                     (SystemClock.elapsedRealtime() - resolverStartedAtMs)
             )
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            coordinator.register(mediaItem, mediaSource, index, standbyFactory, nativeGeneration)
+            if (!coordinator.register(mediaItem, mediaSource, index, standbyFactory, nativeGeneration, routeEpoch))
+                return@LaunchedEffect
             prepared = true
             buffering = true
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -1840,7 +1871,8 @@ private fun ShortInlinePlayer(
         }
     }
 
-    LaunchedEffect(prepared, isActive, shouldPlay, muted, pageUrl, index, failure) {
+    LaunchedEffect(prepared, isActive, shouldPlay, muted, pageUrl, index, failure, routeEpoch) {
+        if (!coordinator.ownsEpoch(routeEpoch)) return@LaunchedEffect
         if (isActive && (!prepared || failure.isNotBlank())) {
             coordinator.awaitingSource(index)
         }
@@ -1852,7 +1884,7 @@ private fun ShortInlinePlayer(
                     buffering = true
                     return@LaunchedEffect
                 }
-                val sourceChanged = coordinator.activate(pageUrl, index, true, muted)
+                val sourceChanged = coordinator.activate(pageUrl, index, true, muted, routeEpoch)
                 if (sourceChanged) {
                     firstFrameRendered = false
                     buffering = true
@@ -1868,18 +1900,19 @@ private fun ShortInlinePlayer(
     val evidenceOwner=MobsterFeedOwner.capture()
     val evidence=remember(pageUrl,evidenceOwner) { WatchEvidenceMeter() }
     fun reportWatch(player:Player,force:Boolean=false) {
-        if(!evidenceOwner.matchesCurrent()) return
+        if(!evidenceOwner.matchesCurrent() || !coordinator.ownsEpoch(routeEpoch) ||
+            coordinator.activeMediaId != pageUrl) return
         evidence.takeReport(force)?.let { seconds ->
             FeedEngagement.record(context,"watch_duration",pageUrl,video.title,video.uploader,video.platform,
                 value=seconds,duration=(player.duration/1000L).takeIf { it>0 } ?: video.duration.toLong(),
                 surface="shorts",thumbnail=thumbnail)
         }
     }
-    LaunchedEffect(shouldPlay,pageUrl,evidenceOwner) {
+    LaunchedEffect(shouldPlay,pageUrl,evidenceOwner,routeEpoch) {
         evidence.discontinuity()
         if(!shouldPlay) return@LaunchedEffect
         try {
-            while(true) {
+            while(coordinator.ownsEpoch(routeEpoch)) {
                 val player=coordinator.player
                 val playing=player.isPlaying && player.currentMediaItem?.mediaId==pageUrl && evidenceOwner.matchesCurrent()
                 val now = SystemClock.elapsedRealtime()
@@ -1899,7 +1932,8 @@ private fun ShortInlinePlayer(
             }
         } finally {
             val player=coordinator.player
-            if(player.currentMediaItem?.mediaId==pageUrl) reportWatch(player,true)
+            if(coordinator.ownsEpoch(routeEpoch) && player.currentMediaItem?.mediaId==pageUrl)
+                reportWatch(player,true)
             nativeRecovery.interrupt()
             evidence.discontinuity()
         }
@@ -1907,8 +1941,8 @@ private fun ShortInlinePlayer(
 
     val activeNativePlayer = coordinator.player
     val ownsNativePlayer = coordinator.activeMediaId == pageUrl
-    DisposableEffect(activeNativePlayer, pageUrl, evidenceOwner, isActive, ownsNativePlayer) {
-        if (!isActive || !ownsNativePlayer) {
+    DisposableEffect(activeNativePlayer, pageUrl, evidenceOwner, isActive, ownsNativePlayer, routeEpoch) {
+        if (!isActive || !ownsNativePlayer || !coordinator.ownsEpoch(routeEpoch)) {
             onDispose { }
         } else {
             val player = activeNativePlayer
@@ -1921,13 +1955,13 @@ private fun ShortInlinePlayer(
                     evidence.discontinuity()
                 }
                 override fun onIsPlayingChanged(isPlaying:Boolean) {
-                    if(player.currentMediaItem?.mediaId==pageUrl && !isPlaying) {
+                    if(coordinator.ownsEpoch(routeEpoch) && player.currentMediaItem?.mediaId==pageUrl && !isPlaying) {
                         reportWatch(player,true)
                         evidence.discontinuity()
                     }
                 }
                 override fun onPlaybackStateChanged(playbackState: Int) {
-                    if (player.currentMediaItem?.mediaId != pageUrl) return
+                    if (!coordinator.ownsEpoch(routeEpoch) || player.currentMediaItem?.mediaId != pageUrl) return
                     buffering = playbackState == Player.STATE_BUFFERING
                     if (playbackState == Player.STATE_BUFFERING && bufferingStartedAt == 0L) {
                         bufferingStartedAt = SystemClock.elapsedRealtime()
@@ -1949,7 +1983,7 @@ private fun ShortInlinePlayer(
                 }
 
                 override fun onRenderedFirstFrame() {
-                    if (player.currentMediaItem?.mediaId != pageUrl) return
+                    if (!coordinator.ownsEpoch(routeEpoch) || player.currentMediaItem?.mediaId != pageUrl) return
                     firstFrameRendered = true
                     buffering = false
                     if (prepareStartedAt > 0L) {
@@ -1961,7 +1995,7 @@ private fun ShortInlinePlayer(
                 }
 
                 override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                    if (player.currentMediaItem?.mediaId != pageUrl) return
+                    if (!coordinator.ownsEpoch(routeEpoch) || player.currentMediaItem?.mediaId != pageUrl) return
                     MobsterFeedMetrics.record(MobsterFeedMetrics.Surface.SHORTS, MobsterFeedMetrics.Metric.PLAYBACK_ERROR, 1)
                     android.util.Log.e("MobsterShorts", "Shorts playback failed host=${runCatching { Uri.parse(pageUrl).host }.getOrNull() ?: "unknown"} error=${error.javaClass.simpleName}")
                     buffering = false
@@ -1977,7 +2011,7 @@ private fun ShortInlinePlayer(
                         val failedItem = player.currentMediaItem
                         val retryGeneration = manualRetryGeneration
                         val sessionGeneration = MobsterSession.sessionGeneration.value
-                        fun stillFailedSource() = activeNow && coordinator.activeMediaId == pageUrl &&
+                        fun stillFailedSource() = activeNow && coordinator.ownsEpoch(routeEpoch) && coordinator.activeMediaId == pageUrl &&
                             coordinator.player === player && player.currentMediaItem == failedItem &&
                             player.playerError === error && manualRetryGeneration == retryGeneration &&
                             MobsterSession.sessionGeneration.value == sessionGeneration &&
@@ -1992,7 +2026,7 @@ private fun ShortInlinePlayer(
                                     val raw = MobsterCommunityMedia.resolvePlayback(pageUrl,tier)
                                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
                                     if (!stillFailedSource()) return@launch
-                                    switched = coordinator.switchNativeQuality(pageUrl,index,raw,recovery=true)
+                                    switched = coordinator.switchNativeQuality(pageUrl,index,raw,recovery=true,epoch=routeEpoch)
                                 }
                                 if (!switched && stillFailedSource()) {
                                     failure = "This video couldn't be played after recovery attempts."
@@ -2066,14 +2100,16 @@ private fun ShortInlinePlayer(
                 modifier = Modifier.fillMaxSize(),
                 factory = { ctx ->
                     SwipeThroughPlayerView(ctx).apply {
-                        player = activeNativePlayer
                         useController = false
                         resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
                         setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
                     }
                 },
-                update = { view -> view.player = activeNativePlayer },
-                onRelease = { view -> view.player = null }
+                update = { view ->
+                    val owned = coordinator.ownsEpoch(routeEpoch) && coordinator.activeMediaId == pageUrl
+                    MobsterVideoSurface.attach(view, activeNativePlayer.takeIf { owned }, MobsterVideoSurface.Role.INLINE)
+                },
+                onRelease = MobsterVideoSurface::detach
             )
             if (!firstFrameRendered) {
                 MobsterVideoPoster(pageUrl, thumbnail, contentDescription = null,

@@ -390,11 +390,14 @@ private fun ExtractorScreen(
         legacyAuth.addAuthStateListener(listener)
         onDispose { legacyAuth.removeAuthStateListener(listener) }
     }
-    val feedNavigation = remember(nativeFeedOwner, legacyFeedOwner) {
+    val feedSessionGeneration by MobsterSession.sessionGeneration.collectAsState()
+    val feedNavigation = remember(nativeFeedOwner, legacyFeedOwner, feedSessionGeneration) {
         val native = nativeFeedOwner
         val legacy = legacyFeedOwner
+        val generation = feedSessionGeneration
         MobsterFeedNavigationCache(disk = MobsterFeedDiskStore(context, native, legacy) {
-            MobsterSession.accountId.value == native && legacyAuth.currentUser?.uid == legacy
+            MobsterSession.accountId.value == native && legacyAuth.currentUser?.uid == legacy &&
+                MobsterSession.sessionGeneration.value == generation
         })
     }
     var activeTab by rememberSaveable {
