@@ -67,6 +67,12 @@ not active; that is distinct from keeping three hardware decoding pipelines aliv
    checkpoint during native or restricted video handoff. Closing the video
    restores the paused logical music session without restoring any signed
    source. Its source is resolved afresh only on explicit music playback.
+   Long-form video retains an independent in-process, account-scoped stable
+   queue on a domain switch; explicit reopening of the same video/catalogue or
+   exact offline playlist occurrence may recover that queue only when it did
+   not supply a new queue. Explicit video close clears it. Live or unknown signed
+   transport identities are excluded. The existing local progress store
+   preserves playhead independently; no video autoplay or hidden playback.
    Further slice: a process-local foreground Shorts route lease and synchronous
    native audio-revocation guard prevent stale screen callbacks and service
    starts from leaving two active native Shorts decoders. The route-leased

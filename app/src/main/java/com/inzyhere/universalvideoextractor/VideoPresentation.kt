@@ -88,17 +88,26 @@ internal object VideoPresentation {
         val uri = Uri.parse(url)
         if (!MobsterCommunityMedia.isReference(url) && uri.scheme !in setOf("content", "file") &&
             (uri.scheme !in setOf("http", "https") || uri.host.isNullOrBlank())) return
-        if (!request.getBooleanExtra(VideoRequest.EXTRA_ATTACH_ACTIVE_VIDEO, false)) {
-            val contentContext = CatalogContentContext.fromJsonString(
-                request.getStringExtra(VideoRequest.EXTRA_PLAYER_CONTENT_CONTEXT).orEmpty()
-            )
-            MobsterPlaybackService.selectExplicitVideo(url, contentContext)
+        val resolvedRequest = Intent(request)
+        val contentContext = CatalogContentContext.fromJsonString(
+            request.getStringExtra(VideoRequest.EXTRA_PLAYER_CONTENT_CONTEXT).orEmpty()
+        )
+        if (!request.hasExtra(VideoRequest.EXTRA_PLAYER_QUEUE_JSON)) {
+            val retained = MobsterVideoHandoff.nativeFor(url)
+            if (retained != null && retained.item.contentContext == contentContext &&
+                VideoHandoffRetentionPolicy.sameOccurrence(retained.offlinePlaylistId, retained.offlinePlaylistPosition,
+                    request.getStringExtra(VideoRequest.EXTRA_OFFLINE_PLAYLIST_ID),
+                    request.getIntExtra(VideoRequest.EXTRA_OFFLINE_PLAYLIST_POSITION, -1).takeIf { it >= 0 })) {
+                resolvedRequest.putExtra(VideoRequest.EXTRA_PLAYER_QUEUE_JSON, encodePlayerQueue(retained.queue))
+            }
         }
+        if (!request.getBooleanExtra(VideoRequest.EXTRA_ATTACH_ACTIVE_VIDEO, false))
+            MobsterPlaybackService.selectExplicitVideo(url, contentContext)
         val previous = current
         if (previous != null && previous.host.get() === activity &&
             previous.container.get()?.parent != null && previous.owner.matchesCurrent()) {
             // Retain the host and its captured portrait/inset policy during queue changes.
-            previous.requestState.value = Intent(request)
+            previous.requestState.value = resolvedRequest
             return
         }
         close()
@@ -106,7 +115,7 @@ internal object VideoPresentation {
         val layout = MobsterWatchHostLayout(activity)
         layout.addView(view, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        val session = Session(activity, view, layout, MobsterFeedOwner.capture(), request)
+        val session = Session(activity, view, layout, MobsterFeedOwner.capture(), resolvedRequest)
         current = session
         active = true
         view.setContent {

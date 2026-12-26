@@ -23,6 +23,17 @@ class PersistentPlaybackContract(unittest.TestCase):
         resume = service.split("internal fun resumeAudio()", 1)[1].split("internal fun toggleAudioPlayback()", 1)[0]
         self.assertIn("musicYieldedToShorts.value = false", resume)
 
+    def test_long_video_domain_transition_retains_only_stable_queue_metadata(self):
+        handoff = (ROOT / "MobsterVideoHandoff.kt").read_text()
+        service = (ROOT / "MobsterPlaybackService.kt").read_text()
+        presentation = (ROOT / "VideoPresentation.kt").read_text()
+        self.assertIn("retainNativeForDomainSwitch()", handoff)
+        self.assertIn("current.sessionGeneration != MobsterSession.sessionGeneration.value", handoff)
+        self.assertIn("queue = current.queue.mapNotNull(::safeItem)", handoff)
+        self.assertIn("preserveVideoHandoff = true", service)
+        self.assertIn("!request.hasExtra(VideoRequest.EXTRA_PLAYER_QUEUE_JSON)", presentation)
+        self.assertIn("VideoHandoffRetentionPolicy.sameOccurrence", presentation)
+
     def test_video_handoff_suspends_managed_music_checkpoint(self):
         service = (ROOT / "MobsterPlaybackService.kt").read_text()
         suspension = service.split("private fun suspendMusicQueueForVideo()", 1)[1].split("private suspend fun resolveRecoveredNative", 1)[0]
