@@ -122,13 +122,42 @@ class NeonObjectStorage:
         if prefix.startswith(b"fLaC"):
             return "audio/flac"
         if prefix.startswith(b"OggS"):
+            # First Ogg identification packet; unknown/video Ogg remains non-audio.
+            if len(prefix) > 28:
+                start = 27 + prefix[26]
+                if prefix[start:].startswith((b"OpusHead", b"\x01vorbis", b"\x7fFLAC", b"Speex   ")):
+                    return "audio/ogg"
             return "application/ogg"
+        if len(prefix) >= 12 and prefix[:4] in (b"RIFF", b"RF64") and prefix[8:12] == b"WAVE":
+            return "audio/wav"
+        if len(prefix) >= 12 and prefix[:4] == b"RIFF" and prefix[8:12] == b"AVI ":
+            return "video/x-msvideo"
+        if prefix.startswith(b"#!AMR-WB\n"):
+            return "audio/amr-wb"
+        if prefix.startswith(b"#!AMR\n"):
+            return "audio/amr"
+        if len(prefix) >= 7 and prefix[0] == 0xff and prefix[1] & 0xf6 == 0xf0:
+            return "audio/aac"
+        if prefix.startswith(b"FLV\x01") and len(prefix) >= 9 and prefix[4] & 1:
+            return "video/x-flv"
+        if prefix.startswith(b"\x00\x00\x01\xba"):
+            return "video/mpeg"
+        if len(prefix) > 376 and all(prefix[i] == 0x47 for i in (0, 188, 376)):
+            return "video/mp2t"
+        if len(prefix) > 388 and all(prefix[i] == 0x47 for i in (4, 196, 388)):
+            return "video/mp2t"
         if prefix.startswith(b"\x1aE\xdf\xa3"):
-            return "video/webm"
+            return "video/x-matroska" if b"matroska" in prefix[:256] else "video/webm"
         if len(prefix) >= 12 and prefix[4:8] == b"ftyp":
             brand = prefix[8:12]
             if brand in (b"M4A ", b"M4B ", b"F4A "):
                 return "audio/mp4"
+            if brand == b"qt  ":
+                return "video/quicktime"
+            if brand.startswith(b"3g2"):
+                return "video/3gpp2"
+            if brand.startswith(b"3gp"):
+                return "video/3gpp"
             return "video/mp4"
         if prefix.startswith(b"\x00\x00\x00\x18ftyp"):
             return "video/mp4"

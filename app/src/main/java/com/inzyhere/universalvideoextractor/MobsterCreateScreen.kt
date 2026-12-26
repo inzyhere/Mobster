@@ -17,9 +17,9 @@ import androidx.compose.ui.unit.dp
 
 /** A creation action, not a feed destination or a new upload backend. */
 internal enum class MobsterCreateMode(val label: String, val mimeTypes: List<String> = emptyList()) {
-    VIDEO("Upload video / Shorts", listOf("video/mp4", "video/webm")),
+    VIDEO("Upload video / Shorts", listOf("video/*", "audio/*")),
     PHOTO("Upload photo", listOf("image/jpeg", "image/png", "image/gif", "image/webp")),
-    AUDIO("Upload audio", listOf("audio/mpeg", "audio/mp3")),
+    AUDIO("Upload audio", listOf("video/*", "audio/*")),
     POST("Create post"),
     LIVE("Go live")
 }

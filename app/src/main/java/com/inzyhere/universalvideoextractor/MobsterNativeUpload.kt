@@ -16,20 +16,22 @@ import javax.net.ssl.HttpsURLConnection
 internal object MobsterNativeUpload {
     data class Selection(val uri: Uri, val name: String, val mime: String, val bytes: Long,
                          val key: String = UUID.randomUUID().toString())
-    private val supported = setOf("image/jpeg", "image/png", "image/gif", "image/webp",
-        "video/mp4", "video/webm", "audio/mpeg", "audio/mp3")
 
     suspend fun inspect(context: Context, uri: Uri, maxBytes: Long): Selection = withContext(Dispatchers.IO) {
         require(uri.scheme == "content")
         val resolver = context.contentResolver
-        val mime = resolver.getType(uri)?.lowercase().orEmpty()
-        require(mime in supported) { "Choose a JPEG, PNG, GIF, WebP, MP4, WebM or MP3 file." }
+        val declared = resolver.getType(uri)
         resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
             ?.use { row ->
                 require(row.moveToFirst() && !row.isNull(1)) { "File size is unavailable." }
                 val size = row.getLong(1)
-                require(size in 1..maxBytes) { "File exceeds the available upload limit." }
                 val name = row.getString(0).orEmpty().filter { it.code >= 32 }.trim().take(255)
+                require(size in 1..maxBytes) {
+                    name.ifBlank { "File" } + " exceeds the available upload limit of " +
+                        android.text.format.Formatter.formatFileSize(context, maxBytes) + "."
+                }
+                val mime = MobsterUploadFormats.resolve(declared, name)
+                    ?: throw IllegalArgumentException("Unsupported media format: " + name.ifBlank { "file" })
                 Selection(uri, name.ifBlank { "Media" }, mime, size)
             } ?: error("Could not read selected file.")
     }

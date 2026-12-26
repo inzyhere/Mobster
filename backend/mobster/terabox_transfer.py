@@ -15,9 +15,7 @@ from .neon_object_storage import NeonObjectStorage
 from .terabox import PART, request, require, text, trusted_url
 
 BLOCK = 1024**2
-EXTENSIONS = {"video/mp4": "mp4", "video/webm": "webm", "audio/mpeg": "mp3",
-              "audio/mp3": "mp3", "image/png": "png", "image/jpeg": "jpg",
-              "image/webp": "webp", "image/gif": "gif"}
+from .public_media_policy import EXTENSIONS
 
 
 def relay_part(service, owner, upload_id, environ):

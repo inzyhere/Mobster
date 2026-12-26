@@ -11,6 +11,7 @@ from pathlib import Path
 
 from .comment_image import normalize_comment_image
 from .storage_lifecycle import quota_limits, reserve_capacity
+from .public_media_policy import VIDEO
 
 MAX_POSTER_BYTES = 256 * 1024
 DEFAULT_SOURCE_LIMIT = 128 * 1024**2
@@ -19,7 +20,7 @@ WORKER_LOCK = "mobster:video-poster-worker:v1"
 
 # Source eligibility must agree with the generation and cleanup paths.
 SOURCE_GATE = """c.source_type='catalogue_asset' AND c.media_type='video'
-              AND c.mime_type IN ('video/mp4','video/webm')
+              AND c.mime_type IN ({})
               AND c.visibility='public' AND c.publication_state='published'
               AND c.rights_state='cleared' AND c.moderation_state='approved'
               AND c.safety_state IN ('clean','unscanned') AND c.availability_state='available'
@@ -27,7 +28,7 @@ SOURCE_GATE = """c.source_type='catalogue_asset' AND c.media_type='video'
               AND u.creator_account_id=c.creator_account_id AND u.state='verified'
               AND u.storage_provider='neon_object_storage'
               AND u.storage_object_key='private/fluxhub/immutable/' || c.content_id::text || '/' || u.verified_sha256
-              AND u.object_version IS NOT NULL"""
+              AND u.object_version IS NOT NULL""".format(','.join("'" + mime + "'" for mime in sorted(VIDEO)))
 
 
 def _worker_lock(cur):

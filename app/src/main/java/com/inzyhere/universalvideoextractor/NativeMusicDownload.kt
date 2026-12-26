@@ -28,12 +28,9 @@ internal object NativeMusicDownload {
     class Temporary : IOException("Audio transfer temporarily unavailable")
     private const val MAX_BYTES = 5L * 1024 * 1024 * 1024
     private val enqueueLock = Mutex()
-    private val extensions = mapOf("audio/mpeg" to "mp3", "audio/mp3" to "mp3",
-        "audio/flac" to "flac", "audio/ogg" to "ogg", "application/ogg" to "ogg", "audio/mp4" to "m4a")
-
-    private val assetExtensions = extensions + mapOf("video/mp4" to "mp4", "video/webm" to "webm",
-        "image/jpeg" to "jpg", "image/png" to "png", "image/gif" to "gif", "image/webp" to "webp",
-        "image/bmp" to "bmp")
+    private val extensions = MobsterUploadFormats.extensions.filterKeys { it.startsWith("audio/") } +
+        mapOf("application/ogg" to "ogg")
+    private val assetExtensions = MobsterUploadFormats.extensions + extensions + mapOf("image/bmp" to "bmp")
     private fun assetId(key: String): String? = key.takeIf(MobsterCommunityMedia::isReference)
         ?.substringAfterLast('/')
     private suspend fun ownerGrant(key: String, owner: String): org.json.JSONObject {
