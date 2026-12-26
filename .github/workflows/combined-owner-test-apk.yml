@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   build:
-    if: ${{ github.event.repository.id == 1462986075 && startsWith(github.event.head_commit.message, '[combined-apk-once-20261226]') }}
+    if: ${{ github.event.repository.id == 1462986075 && startsWith(github.event.head_commit.message, '[combined-apk-once-20261226-2326]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -84,7 +84,10 @@ jobs:
             --tests '*MobsterMusicCheckpointTest' --tests '*MusicSourceDiscoveryTest' \
             --tests '*MobsterMediaSurfacePolicyTest' --tests '*MobsterFeedNavigationCacheTest' \
             --tests '*NativePostTest' --tests '*MobsterPlayerMotionTest' \
-            --tests '*MobsterOfflinePlaylistIndexTest' --tests '*MobsterSignupSmsTest' --tests '*MobsterMuxerFlagsTest' --tests '*MobsterMusicSearchLookaheadTest'
+            --tests '*MobsterOfflinePlaylistIndexTest' --tests '*MobsterSignupSmsTest' --tests '*MobsterMuxerFlagsTest' --tests '*MobsterMusicSearchLookaheadTest' \
+            --tests '*VideoSessionTest' --tests '*ShortsNativeOwnershipTest' --tests '*ShortsResumeGateTest' \
+            --tests '*SharedShortsLeasePoolTest' --tests '*ShortsEntrypointPolicyTest' \
+            --tests '*LocalPlaybackProgressStoreTest' --tests '*VideoHandoffRetentionPolicyTest'
           python - <<'PY'
           import glob, os, xml.etree.ElementTree as ET
           suites = [ET.parse(p).getroot() for p in glob.glob('app/build/test-results/testDebugUnitTest/TEST-*.xml')]
