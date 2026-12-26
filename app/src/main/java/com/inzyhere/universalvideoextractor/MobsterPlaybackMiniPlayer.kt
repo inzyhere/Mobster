@@ -320,8 +320,9 @@ internal fun MobsterPlaybackMiniPlayer(
                     }) {
                         Text(localMetadata?.title?.takeIf { it.isNotBlank() } ?: session.track.title.ifBlank { "Now playing" },
                             maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-                        val artist = localMetadata?.artist?.takeIf { it.isNotBlank() }
-                            ?: session.track.artist.ifBlank { session.track.uploader }
+                        val artist = if (session.error == NativePlaybackAccess.MESSAGE) "Native playback unavailable"
+                            else localMetadata?.artist?.takeIf { it.isNotBlank() }
+                                ?: session.track.artist.ifBlank { session.track.uploader }
                         if (artist.isNotBlank()) Text(artist, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.bodySmall, color = glassForeground)
                     }
@@ -333,7 +334,7 @@ internal fun MobsterPlaybackMiniPlayer(
                         colors = skipColors) {
                         Icon(Icons.Outlined.SkipPrevious, "Previous track", Modifier.size(20.dp))
                     }
-                    FilledIconButton(onClick = { toggle() }, enabled = !session.loading,
+                    FilledIconButton(onClick = { toggle() }, enabled = !session.loading && session.error != NativePlaybackAccess.MESSAGE,
                         modifier = Modifier.size(46.dp),
                         colors = IconButtonDefaults.filledIconButtonColors(
                             containerColor = if (light) MobsterPalette.Black else MobsterPalette.White,

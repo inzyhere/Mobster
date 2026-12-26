@@ -27,6 +27,9 @@ class PersistentPlaybackContract(unittest.TestCase):
         self.assertIn('put("retryable", false)', resolver[start:start+500])
         music = (ROOT / "MobsterAudioStream.kt").read_text()
         self.assertIn("NativePlaybackAccess.ERROR_CODE -> NativePlaybackAccess.MESSAGE", music)
+        self.assertIn("NativePlaybackAccess.requiresAuthorizedStream(next.url)", (ROOT / "MobsterPlaybackService.kt").read_text())
+        self.assertIn("onRetry = if (error == NativePlaybackAccess.MESSAGE) null", (ROOT / "MobsterAudioPlayerActivity.kt").read_text())
+        self.assertIn("session.error != NativePlaybackAccess.MESSAGE", (ROOT / "MobsterPlaybackMiniPlayer.kt").read_text())
 
     def test_profile_audio_borrows_restricted_lease(self):
         body = (ROOT / "MeScreen.kt").read_text().split("fun MobsterPostAudioPlayer(", 1)[1]

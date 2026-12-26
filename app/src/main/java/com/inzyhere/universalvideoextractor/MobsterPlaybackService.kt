@@ -322,7 +322,7 @@ class MobsterPlaybackService : MediaSessionService() {
         val next = session.queue.firstOrNull() ?: run { clearAudioWarmup(); return }
         val nativeNext = MobsterMusicFeedApi.contentId(next.url) != null
         if (!nativeNext && (localAudioUri(next) != null ||
-                MobsterPlaybackRouter.youtubeVideoId(next.url) != null)) { clearAudioWarmup(); return }
+                NativePlaybackAccess.requiresAuthorizedStream(next.url))) { clearAudioWarmup(); return }
         val pending = warmAudio
         if (pending != null && SystemClock.elapsedRealtime() - pending.issuedAt > MobsterAudioWarmupPolicy.MAX_AGE_MS) {
             clearAudioWarmup()
