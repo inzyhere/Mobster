@@ -213,6 +213,9 @@ class FeedHttpApi:
         request_id = str(uuid.uuid4())
         method = environ.get("REQUEST_METHOD", "GET").upper()
         path = environ.get("PATH_INFO", "")
+        from .custom_video_thumbnail import PREFIX as custom_thumbnail_prefix, serve as serve_custom_thumbnail
+        if path.startswith(custom_thumbnail_prefix):
+            return serve_custom_thumbnail(self, environ, start_response)
         from .hls_delivery import PREFIX as hls_prefix, serve as serve_hls
         if path.startswith(hls_prefix):
             return serve_hls(self, environ, start_response)
@@ -1777,7 +1780,7 @@ class FeedHttpApi:
                     return self._response(start_response, status, result)
                 payload = self._read_json(environ)
                 immediate = None
-                if set(payload) - {"videoMetadata"} == {"sha256", "publishImmediately", "attested"}:
+                if set(payload) - {"videoMetadata", "customThumbnail"} == {"sha256", "publishImmediately", "attested"}:
                     if payload["publishImmediately"] is not True or payload["attested"] is not True:
                         raise ValueError("public publication requires explicit attestation")
                     from .direct_publication import direct_storage_ready
@@ -1789,6 +1792,9 @@ class FeedHttpApi:
                 if "videoMetadata" in payload:
                     from .direct_publication import video_metadata
                     extra["video_hints"] = video_metadata(payload["videoMetadata"])
+                if "customThumbnail" in payload:
+                    from .custom_video_thumbnail import normalize
+                    extra["custom_thumbnail"] = normalize(payload["customThumbnail"])
                 result = upload_coordinator.finalize(
                     account_id,
                     upload_finalize_match.group(1),

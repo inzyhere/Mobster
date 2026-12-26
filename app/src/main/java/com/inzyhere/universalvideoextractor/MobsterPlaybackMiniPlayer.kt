@@ -21,7 +21,6 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import coil.request.ImageRequest
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -245,8 +244,8 @@ internal fun MobsterPlaybackMiniPlayer(
         val colors = MaterialTheme.colorScheme
         val light = colors.background.luminance() > .5f
         val glassForeground = if (light) MobsterPalette.LightGlassForeground else MobsterPalette.DarkGlassForeground
-        // The shared scene supplies backdrop pixels; the controls remain opaque.
-        val miniBackground = Color.Transparent
+        // Restore the compact capsule only: a tinted translucent backing and opaque controls.
+        val miniBackground = MobsterPalette.glassFill(light)
         val motion = rememberMobsterPlayerMotion(local)
         val expanded = motion.progress >= .99f
         DisposableEffect(expanded) {
@@ -256,15 +255,16 @@ internal fun MobsterPlaybackMiniPlayer(
         androidx.activity.compose.BackHandler(enabled = motion.progress > .05f) { motion.settle(false) }
         BoxWithConstraints(modifier.fillMaxWidth()) {
             val compactHeight = minOf(MobsterMusicMiniPlayerHeight, maxHeight)
-            // Previous/next remain available through track swipe and accessibility actions.
-            // The compact strip reserves space for the actual title instead of extra buttons.
+            // Keep a useful title width on unusually narrow displays; track swipes and
+            // accessibility actions still work there.
+            val showSkipButtons = maxWidth >= 280.dp
             val fullHeight = maxHeight
             val travel = with(density) { (fullHeight - compactHeight).toPx() }.coerceAtLeast(1f)
             val p = motion.progress
             val height = compactHeight + (fullHeight - compactHeight) * p
-            val compactShape = RoundedCornerShape(24.dp * (1f - p))
+            val compactShape = RoundedCornerShape(32.dp * (1f - p))
             val blur = Modifier.mobsterBackdrop(light)
-            Surface(Modifier.fillMaxWidth().padding(horizontal = 12.dp * (1f - p))
+            Surface(Modifier.fillMaxWidth().padding(horizontal = 8.dp * (1f - p))
                 .height(height).graphicsLayer { translationY = motion.downwardOverdrag }
                 .clip(compactShape).then(if (p < .52f) blur else Modifier),
                 shape = compactShape,
@@ -289,7 +289,7 @@ internal fun MobsterPlaybackMiniPlayer(
             Column(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
                 Row(Modifier.fillMaxWidth().height(56.dp).clickable { motion.settle(true) }.padding(horizontal = 6.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Box(Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(44.dp).clip(CircleShape), contentAlignment = Alignment.Center) {
                         if (miniArtwork != null) AsyncImage(miniArtwork, null, Modifier.fillMaxSize(),
                             contentScale = ContentScale.Crop)
                         else Icon(Icons.Outlined.MusicNote, null)
@@ -303,7 +303,8 @@ internal fun MobsterPlaybackMiniPlayer(
                             CustomAccessibilityAction("Next track") {
                                 if (canNext) local.nextAudio()
                                 canNext
-                            }
+                            },
+                            CustomAccessibilityAction("Close player") { close(); true }
                         )
                     }.pointerInput(session.timeline.current.id) {
                         var delta = 0f
@@ -323,19 +324,33 @@ internal fun MobsterPlaybackMiniPlayer(
                         if (artist.isNotBlank()) Text(artist, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.bodySmall, color = glassForeground)
                     }
-                    IconButton(onClick = { toggle() }, enabled = !session.loading,
-                        modifier = Modifier.size(48.dp)) {
+                    val skipColors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = colors.background, contentColor = glassForeground)
+                    if (showSkipButtons) FilledIconButton(
+                        onClick = { local.previousAudio() }, modifier = Modifier.size(40.dp),
+                        enabled = session.history.isNotEmpty() || local.currentPlaybackKey == session.playbackKey,
+                        colors = skipColors) {
+                        Icon(Icons.Outlined.SkipPrevious, "Previous track", Modifier.size(20.dp))
+                    }
+                    FilledIconButton(onClick = { toggle() }, enabled = !session.loading,
+                        modifier = Modifier.size(46.dp),
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = if (light) MobsterPalette.Black else MobsterPalette.White,
+                            contentColor = if (light) MobsterPalette.White else MobsterPalette.Black)) {
                         if (session.loading) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp,
                             color = LocalContentColor.current)
                         else Icon(if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
                             if (isPlaying) "Pause" else "Play", Modifier.size(24.dp))
                     }
-                    IconButton(onClick = { close() }, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Outlined.Close, "Close player", Modifier.size(20.dp))
+                    if (showSkipButtons) FilledIconButton(
+                        onClick = { local.nextAudio() }, modifier = Modifier.size(40.dp),
+                        enabled = canNext, colors = skipColors) {
+                        Icon(Icons.Outlined.SkipNext, "Next track", Modifier.size(20.dp))
                     }
                 }
                 LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth()
-                    .padding(horizontal = 20.dp).height(2.dp))
+                    .padding(horizontal = 20.dp).height(2.dp),
+                    color = MobsterPalette.BrandRed, trackColor = colors.background.copy(alpha = .84f))
             }
 
                     }

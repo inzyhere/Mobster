@@ -234,7 +234,7 @@ class PostgresUploadCoordinator:
         }
 
     def finalize(self, creator_account_id, upload_id, *, idempotency_key, sha256,
-                 immediate=None, attestation=None, repository=None, video_hints=None):
+                 immediate=None, attestation=None, repository=None, video_hints=None, custom_thumbnail=None):
         creator_id = _canonical_uuid(creator_account_id, "creator account ID")
         upload_id = _canonical_uuid(upload_id, "upload ID")
         if not isinstance(idempotency_key, str) or not 16 <= len(idempotency_key) <= 128:
@@ -258,6 +258,8 @@ class PostgresUploadCoordinator:
                 raise UploadNotFound("upload session was not found")
             (display_name, declared_mime, expected_size, visibility, storage_upload_id,
              object_key, row_provider, state, prior_key, content_id, expires_at, failure_code) = row
+            if custom_thumbnail is not None and (immediate is None or not declared_mime.startswith("video/")):
+                raise ValueError("custom thumbnail requires a public video")
             if state in {"verified", "rejected"}:
                 if prior_key != idempotency_key:
                     raise UploadIdempotencyConflict("upload was already finalized with another key")
@@ -357,6 +359,10 @@ class PostgresUploadCoordinator:
                     return reject("unsupported_public_media")
                 if attestation is not True or repository is None:
                     return reject("rights_attestation_required")
+                # Check the separate metadata capacity before writing the immutable video.
+                if custom_thumbnail is not None:
+                    from .custom_video_thumbnail import reserve_capacity
+                    reserve_capacity(cur, creator_id, custom_thumbnail)
                 try:
                     immutable, version = promote_direct(
                         self.storage, object_key, content_id, actual_hash.lower(),
@@ -373,6 +379,9 @@ class PostgresUploadCoordinator:
                 if video_hints and media_type == "video":
                     cur.execute("UPDATE content_item SET duration_ms=%s,is_short=%s WHERE content_id=%s",
                                 (*video_hints, content_id))
+                if custom_thumbnail is not None:
+                    from .custom_video_thumbnail import store
+                    store(cur, content_id, creator_id, custom_thumbnail)
                 cur.execute("""UPDATE fluxhub_upload_session SET state='verified',
                     expected_sha256=%s, verified_sha256=%s, detected_mime_type=%s,
                     actual_size_bytes=%s, object_version=%s, storage_object_key=%s,

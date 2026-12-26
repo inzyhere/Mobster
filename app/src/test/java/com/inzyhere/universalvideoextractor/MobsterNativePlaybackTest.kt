@@ -32,6 +32,23 @@ class MobsterNativePlaybackTest {
         assertEquals(MobsterPlaybackRouter.Route.Invalid, MobsterPlaybackRouter.route("https://user@youtube.com/watch?v=$id"))
     }
 
+    @Test fun publicPosterCandidatesKeepProviderArtworkAndUseCanonicalFallback() {
+        val page = "https://youtu.be/abcdefghijk"
+        val canonical = "https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg"
+        val provided = "https://cdn.example.org/poster.jpg"
+        assertEquals(listOf(provided, canonical),
+            MobsterPlaybackRouter.publicPosterCandidates(page, provided))
+        assertEquals(listOf(canonical),
+            MobsterPlaybackRouter.publicPosterCandidates(page, canonical))
+        assertEquals(listOf(canonical),
+            MobsterPlaybackRouter.publicPosterCandidates(page, "http://cdn.example.org/poster.jpg"))
+        assertEquals(listOf(provided),
+            MobsterPlaybackRouter.publicPosterCandidates("https://example.org/video", "//cdn.example.org/poster.jpg"))
+        assertEquals(emptyList<String>(),
+            MobsterPlaybackRouter.publicPosterCandidates("https://youtube.com.example/watch?v=abcdefghijk",
+                "https://user:secret@cdn.example.org/poster.jpg"))
+    }
+
     @Test fun extensionlessPlaylistBuildsAnHlsSourceUsingStableTrackIdentity() {
         val key = "https://soundcloud.com/artist/track"
         val url = "https://cdn.example.org/playlist/signed?expires=123"

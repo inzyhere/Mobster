@@ -110,6 +110,7 @@ def process_one(connection, storage, *, source_limit=DEFAULT_SOURCE_LIMIT):
             JOIN fluxhub_account a ON a.account_id=c.creator_account_id
             LEFT JOIN mobster_video_thumbnail t ON t.content_id=c.content_id
             WHERE """ + SOURCE_GATE + """
+              AND NOT EXISTS (SELECT 1 FROM mobster_custom_video_thumbnail custom WHERE custom.content_id=c.content_id)
               AND u.actual_size_bytes BETWEEN 1 AND %s
               AND (t.content_id IS NULL OR (t.source_sha256=u.verified_sha256 AND t.state='pending'
                     AND t.owner_id=c.creator_account_id AND t.reserved_bytes>0
@@ -263,7 +264,7 @@ def cleanup_one(connection, storage):
         # Exact deterministic derivative key; no mutable or user-provided paths.
         if reserved:
             storage.delete_object(poster_key(cid,digest))
-        cur.execute("UPDATE content_item SET has_thumbnail=FALSE WHERE content_id=%s",(cid,))
+        cur.execute("UPDATE content_item SET has_thumbnail=EXISTS (SELECT 1 FROM mobster_custom_video_thumbnail custom WHERE custom.content_id=content_item.content_id) WHERE content_id=%s",(cid,))
         if eligible:
             cur.execute("""UPDATE mobster_video_thumbnail SET reserved_bytes=0,
                 thumbnail_sha256=NULL,object_version=NULL,stale_since=NULL WHERE content_id=%s""",(cid,))

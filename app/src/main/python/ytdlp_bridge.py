@@ -817,6 +817,17 @@ def analyze(url, qjs_path=None, source_package=None, source_kind=None, headers_j
         # resolution. The selector keeps the best valid rendition internally,
         # preferring higher bitrate/size and a compatible output container.
         formats = dedupe_download_formats(formats)
+        if not formats:
+            return json.dumps({
+                "ok": False,
+                "error": "This source did not expose a downloadable audio or video format. Use an authorized media file or the original provider.",
+                "access_state": "unknown",
+                "diagnostics": "No eligible downloadable formats were returned; no download was started.",
+                "host": urlsplit(url).hostname or "unknown host",
+                "yt_dlp_version": yt_dlp.version.__version__,
+                "platform_profile": platform_profile,
+                "source_locator": source_locator,
+            })
         formats.sort(key=lambda f: (f["height"], f["filesize"]), reverse=True)
         # Prefer a native progressive file (audio + video in one download)
         # whenever the source offers one. Only require a separate-stream merge

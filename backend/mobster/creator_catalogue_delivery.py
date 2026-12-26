@@ -47,7 +47,7 @@ class CreatorCatalogueDelivery:
                     return None
                 return self.existing.resolve_published_asset(connection,content_id,purpose=purpose,
                     expires_in_seconds=expires_in_seconds,feed_item=feed_item,account_id=account_id)
-            if purpose!="media" or not isinstance(feed_item,dict):
+            if purpose not in {"media","thumbnail"} or not isinstance(feed_item,dict):
                 return None
             source = feed_item.get("sourceType")
             if source == "catalogue_asset":
@@ -112,6 +112,12 @@ class CreatorCatalogueDelivery:
             target,subject,state,_,bucket_id = load_multipart_target(connection,owner,upload)
             if state!="completed":
                 return None
+            if purpose == "thumbnail":
+                if row[4] != "video":
+                    return None
+                # Issue a custom poster only after the same public catalogue and viewer checks.
+                from .custom_video_thumbnail import url
+                return url(connection, asset)
             if target.provider == "terabox":
                 from .terabox_delivery import grant
                 cloud = self.multipart.terabox

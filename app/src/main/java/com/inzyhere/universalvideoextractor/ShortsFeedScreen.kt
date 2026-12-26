@@ -14,8 +14,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -45,7 +44,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import android.webkit.WebSettings
@@ -74,7 +72,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -1020,9 +1017,7 @@ private fun ShortVideoPage(
             if (listenerAttached) runCatching { player.removeListener(listener) }
         }
     }
-    var showLikeBurst by remember(video.url) { mutableStateOf(false) }
-    val tapScope = rememberCoroutineScope()
-    var pendingSingleTap by remember(video.url) { mutableStateOf<Job?>(null) }
+    var speedBoost by remember(video.url) { mutableStateOf(false) }
     fun syncYouTubeRating(rating: String) {
         // Mobster account reactions are private to Mobster; a provider rating
         // remains a separate legacy integration.
@@ -1047,82 +1042,38 @@ private fun ShortVideoPage(
                 }
         }
     }
-    val likeBurstScale by animateFloatAsState(
-        targetValue = if (showLikeBurst) 1.18f else .55f,
-        label = "short-like-burst-scale"
-    )
-    val likeBurstAlpha by animateFloatAsState(
-        targetValue = if (showLikeBurst) 1f else 0f,
-        label = "short-like-burst-alpha"
-    )
-    LaunchedEffect(showLikeBurst) {
-        if (showLikeBurst) {
-            delay(720)
-            showLikeBurst = false
-        }
-    }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         Box(
-            Modifier.fillMaxSize().pointerInput(video.url, liked) {
-                var lastTapTime = 0L
-                var lastTapX = 0f
-                var lastTapY = 0f
-                awaitEachGesture {
-                    val down = awaitFirstDown(
-                        requireUnconsumed = false,
-                        pass = PointerEventPass.Initial
-                    )
-                    val downX = down.position.x
-                    val downY = down.position.y
-                    var moved = false
-                    var tapped = false
-                    while (!moved && !tapped) {
-                        val event = awaitPointerEvent(PointerEventPass.Final)
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        val dx = change.position.x - downX
-                        val dy = change.position.y - downY
-                        if (change.isConsumed || kotlin.math.sqrt(dx * dx + dy * dy) > viewConfiguration.touchSlop) {
-                            moved = true
-                        } else if (!change.pressed) {
-                            tapped = true
-                            val now = change.uptimeMillis
-                            val distanceX = downX - lastTapX
-                            val distanceY = downY - lastTapY
-                            val closeToPrevious = kotlin.math.sqrt(
-                                distanceX * distanceX + distanceY * distanceY
-                            ) < viewConfiguration.touchSlop * 2f
-                            if (lastTapTime > 0L && now - lastTapTime in 1L..300L && closeToPrevious) {
-                                pendingSingleTap?.cancel()
-                                pendingSingleTap = null
-                                if (nativeLibraryOwner != null) {
-                                    MobsterNativeLibrary.requestReaction(context, nativeLibraryOwner!!, "liked",
-                                        WatchHistoryEntry(video.url, video.title, video.thumbnail, video.uploader, video.platform), true)
-                                } else if (!liked) {
-                                    liked = true
-                                    disliked = false
-                                    onLike()
-                                    syncYouTubeRating("like")
+            Modifier.fillMaxSize().pointerInput(video.url, isActive) {
+                val edge = 48.dp.toPx()
+                fun ownsShort() = isActive && playbackCoordinator.activeMediaId == video.url
+                detectTapGestures(
+                    onTap = { if (ownsShort()) manuallyPaused = !manuallyPaused },
+                    onLongPress = { /* Holding an edge is handled during the press. */ },
+                    onPress = { point ->
+                        if (point.x <= edge || point.x >= size.width - edge) {
+                            kotlinx.coroutines.coroutineScope {
+                                val player = playbackCoordinator.player
+                                val temporaryRate = MobsterTemporaryVideoRate(
+                                    read = { player.playbackParameters.speed },
+                                    write = { player.setPlaybackSpeed(it) }
+                                )
+                                val boost = launch {
+                                    delay(viewConfiguration.longPressTimeoutMillis)
+                                    if (ownsShort() && player.isPlaying) {
+                                        temporaryRate.start()
+                                        speedBoost = true
+                                    }
                                 }
-                                showLikeBurst = false
-                                showLikeBurst = true
-                                lastTapTime = 0L
-                            } else {
-                                pendingSingleTap?.cancel()
-                                lastTapTime = now
-                                lastTapX = downX
-                                lastTapY = downY
-                                // Wait for the double-tap window; otherwise treat this
-                                // as a normal screen-wide play/pause tap.
-                                pendingSingleTap = tapScope.launch {
-                                    delay(300)
-                                    manuallyPaused = !manuallyPaused
-                                    lastTapTime = 0L
-                                    pendingSingleTap = null
+                                try { tryAwaitRelease() } finally {
+                                    boost.cancel()
+                                    runCatching { temporaryRate.finish() }
+                                    speedBoost = false
                                 }
                             }
-                        }
+                        } else tryAwaitRelease()
                     }
-                }
+                )
             }
         ) {
             ShortInlinePlayer(
@@ -1136,18 +1087,13 @@ private fun ShortVideoPage(
                 muted = muted
             )
         }
-        if (showLikeBurst || likeBurstAlpha > 0f) {
-            Icon(
-                imageVector = Icons.Filled.Favorite,
-                contentDescription = "Liked",
-                tint = MobsterPalette.BrandRed.copy(alpha = likeBurstAlpha),
-                modifier = Modifier.align(Alignment.Center).size(112.dp).graphicsLayer {
-                    scaleX = likeBurstScale
-                    scaleY = likeBurstScale
-                    alpha = likeBurstAlpha
-                }
-            )
-        }
+        if (speedBoost) Text(
+            "2× speed",
+            color = Color.White,
+            modifier = Modifier.align(Alignment.Center)
+                .background(Color.Black.copy(alpha = .65f), RoundedCornerShape(20.dp))
+                .padding(horizontal = 14.dp, vertical = 8.dp)
+        )
         AnimatedVisibility(
             visible = manuallyPaused && isActive && playbackCoordinator.activeMediaId == video.url,
             enter = fadeIn(),

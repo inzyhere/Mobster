@@ -34,15 +34,19 @@ internal object MobsterNativeUpload {
             } ?: error("Could not read selected file.")
     }
 
-    suspend fun upload(context: Context, owner: String, selection: Selection,
+    suspend fun upload(context: Context, owner: String, selection: Selection, title: String = selection.name, customPoster: ByteArray? = null,
                        onProgress: (Float) -> Unit): JSONObject = withContext(Dispatchers.IO) {
         fun checkOwner() { check(MobsterSession.accountId.value == owner) { "Account changed." } }
         checkOwner()
+        require(title.isNotBlank() && title.length <= 255 && title.none { it.code < 32 })
+        require(customPoster == null || selection.mime.startsWith("video/"))
+        val requestKey = UUID.nameUUIDFromBytes((selection.key + ":" + title + ":" +
+            MobsterUploadPoster.encoded(customPoster).orEmpty()).toByteArray(Charsets.UTF_8)).toString()
         val created = MobsterSession.authenticated("POST", "/uploads",
-            JSONObject().put("displayName", selection.name).put("declaredMimeType", selection.mime)
+            JSONObject().put("displayName", title).put("declaredMimeType", selection.mime)
                 .put("sizeBytes", selection.bytes).put("visibility", "public")
                 .put("publishImmediately", true),
-            expectedId = owner, idempotencyKey = selection.key)
+            expectedId = owner, idempotencyKey = requestKey)
         if (created.optString("state") == "verified") {
             val id = created.getString("contentId")
             return@withContext MobsterSession.authenticated("GET", "/catalogue/assets/$id", expectedId = owner)
@@ -109,8 +113,9 @@ internal object MobsterNativeUpload {
         val sha = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
         MobsterSession.authenticated("POST", "/uploads/$uploadId/finalize",
             JSONObject().put("sha256", sha).put("publishImmediately", true).put("attested", true)
-                .withVideoMetadata(context, selection.uri, selection.mime),
-            expectedId = owner, idempotencyKey = selection.key + "-finalize")
+                .withVideoMetadata(context, selection.uri, selection.mime)
+                .withCustomPoster(customPoster),
+            expectedId = owner, idempotencyKey = requestKey + "-finalize")
             .also {
                 check(it.optString("state") in setOf("verified", "rejected"))
                 if (!it.has("uploadId")) it.put("uploadId", uploadId)

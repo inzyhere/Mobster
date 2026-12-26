@@ -88,6 +88,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -308,6 +310,12 @@ class DiscoverySearchActivity : ComponentActivity() {
         val initialTab = intent.getStringExtra(EXTRA_INITIAL_TAB).orEmpty()
         setContent {
             MobsterAppTheme {
+                val background = MaterialTheme.colorScheme.background.toArgb()
+                SideEffect {
+                    window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(background))
+                    window.navigationBarColor = background
+                    window.statusBarColor = background
+                }
                 DiscoverySearchScreen(
                     initialQuery = initialQuery,
                     initialTab = initialTab,
@@ -556,11 +564,18 @@ private fun DiscoverySearchScreen(
         if (!attach) FeedEngagement.record(context, "watch_start", item.url, item.title, item.uploader, item.platform, query)
         if (!attach) clearVideoPreview()
         else activePreviewUrl = null
-        if (selectedTab == "Shorts") {
-            val shortResults = results.filter {
+        if (!item.isLive && (selectedTab == "Shorts" ||
+                (selectedTab != "Music" && isShortSearchResult(item)))) {
+            val eligible = searchRows().filter {
                 !it.isLive && isShortSearchResult(it) &&
                     (selectedProvider == "All providers" || it.platform.equals(selectedProvider, ignoreCase = true))
             }
+            // Keep the selected result even if it came from a directory or an earlier
+            // page. Limit the local Intent payload instead of risking binder overflow.
+            val ordered = (eligible + item).distinctBy { it.url }
+            val selectedIndex = ordered.indexOfFirst { it.url == item.url }.coerceAtLeast(0)
+            val windowStart = (selectedIndex - 10).coerceAtLeast(0)
+            val shortResults = ordered.drop(windowStart).take(32)
             val session = JSONArray().apply {
                 shortResults.forEach { result ->
                     put(JSONObject().put("url", result.url).put("title", result.title)
@@ -808,7 +823,8 @@ private fun DiscoverySearchScreen(
         val clean = term.trim()
         if (clean.isBlank() || (append && loading)) return
         if (!append && attempt == 0) {
-            clearVideoPreview()
+            if (activePreviewUrl != null && !VideoPresentation.active) clearVideoPreview()
+            else activePreviewUrl = null
             directoryJob?.cancel()
             directoryBusy = false
             directoryResults = emptyList()
@@ -1233,7 +1249,11 @@ private fun DiscoverySearchScreen(
         else { searchFocus.requestFocus(); keyboard?.show() }
     }
 
-    BackHandler { clearVideoPreview(); onBack() }
+    BackHandler {
+        activePreviewUrl = null
+        if (!VideoPresentation.releaseForNavigation()) MobsterPlaybackService.stopForSurfaceChange()
+        onBack()
+    }
 
     var musicMiniVisible by remember { mutableStateOf(false) }
     val musicTailClearance = if (musicMiniVisible && hasSearched) MobsterMusicMiniPlayerHeight else 0.dp
@@ -1514,7 +1534,7 @@ private fun DiscoverySearchScreen(
                         SearchResultCard(
                             item = item,
                             active = activePreviewUrl == item.url && !VideoPresentation.active,
-                            onPlay = { previewVideo(item) },
+                            onPlay = { openMedia(item) },
                             onExpand = { openMedia(item, attach = true, fullscreen = true) },
                             onClose = { clearVideoPreview() },
                             onDownload = null
@@ -1749,7 +1769,7 @@ private fun DiscoverySearchScreen(
                         else SearchResultCard(
                             item = item,
                             active = activePreviewUrl == item.url && !VideoPresentation.active,
-                            onPlay = { if (item.isLive) openMedia(item) else previewVideo(item) },
+                            onPlay = { openMedia(item) },
                             onExpand = { openMedia(item, attach = true, fullscreen = true) },
                             onClose = { clearVideoPreview() },
                             onDownload = if (item.sourcePageOnly) null else ({ downloadMedia(item) })

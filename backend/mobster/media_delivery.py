@@ -313,6 +313,10 @@ class NeonMediaDeliveryAdapter:
             if purpose == "thumbnail":
                 if asset_media_type != "video":
                     return None
+                from .custom_video_thumbnail import url as custom_url
+                custom = custom_url(connection, asset_id)
+                if custom:
+                    return custom
                 if poster_row is _POSTER_NOT_LOADED:
                     from .video_thumbnail import resolve_poster
                     url = resolve_poster(connection, self.storage, asset_id, verified_hash, expires_in_seconds)

@@ -72,6 +72,28 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit,
     val publishPrefs = remember(owner) { context.getSharedPreferences("mobster_auto_publish_" + owner, android.content.Context.MODE_PRIVATE) }
     var autoPublishIds by remember(owner) { mutableStateOf(publishPrefs.getStringSet("asset_ids", emptySet()).orEmpty().toSet()) }
     var newUploadAttested by remember(owner, selected?.key) { mutableStateOf(false) }
+    var uploadTitle by remember(owner, selected?.key) {
+        mutableStateOf(selected?.name?.substringBeforeLast(".")?.take(255)?.ifBlank { "Media" }.orEmpty())
+    }
+    var customPoster by remember(owner, selected?.key) { mutableStateOf<ByteArray?>(null) }
+    var posterLoading by remember(owner, selected?.key) { mutableStateOf(false) }
+    val validTitle = uploadTitle.trim().let { it.isNotEmpty() && it.length <= 255 && it.none { c -> c.code < 32 } }
+    val posterPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val key = selected?.key
+        if (uri != null && key != null) scope.launch {
+            posterLoading = true
+            try {
+                val jpeg = MobsterUploadPoster.fromUri(context, uri)
+                if (MobsterSession.accountId.value == owner && selected?.key == key) {
+                    customPoster = jpeg
+                    newUploadAttested = false
+                    message = ""
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { message = "Could not prepare this thumbnail. Choose a different photo." }
+            finally { posterLoading = false }
+        }
+    }
     fun setAutoPublish(ids: Set<String>) {
         autoPublishIds = ids
         publishPrefs.edit().putStringSet("asset_ids", ids).apply()
@@ -228,7 +250,7 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit,
     }
 
     fun uploadSelected(file: MobsterNativeUpload.Selection) {
-        if (busy || !newUploadAttested || file.bytes > maxUploadBytes || selected?.key != file.key ||
+        if (busy || posterLoading || !newUploadAttested || !validTitle || file.bytes > maxUploadBytes || selected?.key != file.key ||
             MobsterSession.accountId.value != owner) return
         runOperation {
             uploading = true
@@ -237,14 +259,14 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit,
             val connection = selectedConnection
             if (connection != null) {
                 val entry = MobsterCreatorUploadRecovery.prepare(context, owner, connection,
-                    file.uri, file.bytes, file.mime, file.name, newUploadAttested,
+                    file.uri, file.bytes, file.mime, uploadTitle.trim(), newUploadAttested, customPoster = customPoster,
                     terabox = creatorChoices.any { it.optString("connectionId") == connection &&
                         it.optString("provider") == "terabox" })
                 recoveryEntries = MobsterCreatorUploadRecovery.pending(context, owner)
                 runCreator(entry)
                 return@runOperation
             }
-            val result = MobsterNativeUpload.upload(context, owner, file) { progress = it }
+            val result = MobsterNativeUpload.upload(context, owner, file, uploadTitle.trim(), customPoster) { progress = it }
             selected = null
             load()
             message = when {
@@ -275,8 +297,8 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit,
     var storageMenu by remember(owner) { mutableStateOf(false) }
     val activeOwner by MobsterSession.accountId.collectAsState()
     val file = selected.takeIf { activeOwner == owner }
-    val canChoose = !busy && activeOwner == owner && maxUploadBytes > 0L
-    val canUpload = !busy && activeOwner == owner && file != null && newUploadAttested && file.bytes <= maxUploadBytes
+    val canChoose = !busy && !posterLoading && activeOwner == owner && maxUploadBytes > 0L
+    val canUpload = !busy && !posterLoading && activeOwner == owner && file != null && newUploadAttested && validTitle && file.bytes <= maxUploadBytes
 
     Column(Modifier.fillMaxSize()) {
         CreationHeader(if (createMode != null) {
@@ -291,12 +313,27 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit,
             contentPadding = PaddingValues(bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
-                if (file != null) SelectedCreationMedia(file)
+                if (file != null) SelectedCreationMedia(file, customPoster)
                 Column(Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (file != null) {
                         CreationCreatorIdentity(owner)
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = .35f))
+                        OutlinedTextField(
+                            value = uploadTitle,
+                            onValueChange = { if (it.length <= 255 && it.none { c -> c.code < 32 }) uploadTitle = it },
+                            label = { Text("Title") }, singleLine = true, enabled = !busy,
+                            isError = !validTitle, modifier = Modifier.fillMaxWidth()
+                        )
+                        if (file.mime.startsWith("video/")) {
+                            MobsterListRow(Icons.Outlined.Image, if (customPoster == null) "Choose thumbnail" else "Change thumbnail",
+                                horizontalPadding = 0.dp, subtitle = "Photo cropped to 16:9",
+                                onClick = if (!busy && !posterLoading) ({ posterPicker.launch(arrayOf("image/jpeg", "image/png", "image/webp")) }) else null)
+                            if (posterLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                            if (customPoster != null) TextButton(enabled = !busy && !posterLoading, onClick = { customPoster = null; newUploadAttested = false }) {
+                                Text("Use automatic thumbnail")
+                            }
+                        }
                         Text("Selected file", color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.labelMedium)
                         Text(file.name, style = MaterialTheme.typography.bodyLarge,
@@ -369,7 +406,8 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit,
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             Checkbox(checked = newUploadAttested, enabled = !busy, onCheckedChange = null)
-                            Text("I own this media or have permission to publish it publicly.",
+                            Text(if (customPoster != null) "I own this media and thumbnail or have permission to publish them publicly."
+                                else "I own this media or have permission to publish it publicly.",
                                 style = MaterialTheme.typography.bodyMedium)
                         }
                     }
@@ -537,7 +575,7 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit,
 }
 
 @Composable
-private fun SelectedCreationMedia(file: MobsterNativeUpload.Selection) {
+private fun SelectedCreationMedia(file: MobsterNativeUpload.Selection, customPoster: ByteArray? = null) {
     val context = LocalContext.current
     val isVideo = file.mime.startsWith("video/")
     val isImage = file.mime.startsWith("image/")
@@ -552,7 +590,9 @@ private fun SelectedCreationMedia(file: MobsterNativeUpload.Selection) {
             finally { runCatching { reader.release() } }
         }
     }
-    val previewFrame = frame
+    val previewFrame = remember(customPoster) {
+        customPoster?.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }
+    } ?: frame
     Box(Modifier.fillMaxWidth().aspectRatio(if (isImage || isVideo) 16f / 9f else 2f)
         .clip(RoundedCornerShape(0.dp))
         .background(MaterialTheme.colorScheme.surfaceVariant),
@@ -562,7 +602,7 @@ private fun SelectedCreationMedia(file: MobsterNativeUpload.Selection) {
                 .diskCachePolicy(CachePolicy.DISABLED).memoryCachePolicy(CachePolicy.DISABLED).build(),
                 contentDescription = "Selected photo", contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize())
-            previewFrame != null -> Image(previewFrame.asImageBitmap(), "Selected video preview",
+            previewFrame != null -> Image(previewFrame.asImageBitmap(), if (customPoster != null) "Custom thumbnail preview" else "Selected video preview",
                 contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             isVideo -> Icon(Icons.Outlined.PlayCircleOutline, "Video preview unavailable",
                 modifier = Modifier.size(48.dp))

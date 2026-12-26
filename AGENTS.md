@@ -92,5 +92,6 @@ See `docs/MOBSTER_HASSLE_FREE_PRODUCT_RULE.md` for the binding product direction
 
 ## Playback and platform
 
-- Provide one Mobster player experience. Share player controls and use provider-specific playback engines where needed.
+- Keep one authoritative playback/session ownership layer, while respecting separate interaction surfaces for video/Shorts and music. Provider-specific playback engines are allowed only through authorized access.
+- Owner revision (2026-12-26): all previous video/Shorts navigation, mini-player interaction and gesture decisions are superseded. Use the researched official YouTube Android interaction baseline recorded in [the current player contract](docs/MOBSTER_PLAYER_MOTION.md). Preserve Mobster's brand and authorized access; never copy proprietary assets or infer that a source denial can be bypassed. Music behavior, full player, queue and navigation are independent; restore only the earlier compact music mini-player visual controls.
 - Preserve working playback and downloads. Integrate UDM capabilities into Mobster while keeping a single ecosystem and avoiding duplicate user accounts.

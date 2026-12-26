@@ -3044,8 +3044,11 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
                 denied = any(term in error_text for term in (
                     "http error 401", "http error 403", "http error 429",
                     "unauthorized", "forbidden", "too many requests",
-                    "confirm you're not a bot", "verify you're human",
-                    "captcha", "proof of origin", "po token", "widevine",
+                    "confirm you're not a bot", "confirm you’re not a bot",
+                    "confirm you are not a bot", "verify you're human", "verify you are human",
+                    "automated queries", "unusual traffic", "not a robot", "sign in to",
+                    "login required", "authentication required", "private video",
+                    "captcha", "proof of origin", "po token", "potoken", "widevine",
                     "playready", "fairplay", "drm"
                 ))
                 recoverable = any(term in error_text for term in (
@@ -3197,7 +3200,8 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
         if manifests:
             return manifest_result()
         if (standalone(info)
-                and info.get("vcodec") != "none" and info.get("acodec") != "none"
+                and info.get("vcodec") not in (None, "", "none")
+                and info.get("acodec") not in (None, "", "none")
                 and (not force_avc or str(info.get("vcodec") or "").lower().startswith("avc1"))
                 and (not height_limit or (info.get("height") and int(info.get("height") or 0) <= height_limit))):
             return json.dumps({"ok": True, "url": info["url"], "video_url": "", "audio_url": "",
@@ -3238,6 +3242,12 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
         # Classify failures before selecting any fallback. Authentication and
         # provider access denials are terminal: another extractor must not be
         # used as a way to get around the same restriction.
+        verification_required = any(term in lowered for term in (
+            "confirm you're not a bot", "confirm you’re not a bot",
+            "confirm you are not a bot", "verify you're human", "verify you are human",
+            "automated queries", "unusual traffic", "captcha", "not a robot",
+            "proof of origin", "po token", "potoken"
+        ))
         auth_required = any(term in lowered for term in (
             "account authentication is required", "only works when logged-in",
             "only works when logged in", "login required", "log in to",
@@ -3245,7 +3255,7 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
             "password-protected", "private video", "private or deleted",
             "members-only", "members only"
         ))
-        access_denied = auth_required or any(term in lowered for term in (
+        access_denied = verification_required or auth_required or any(term in lowered for term in (
             "http error 401", "http error 403", "http error 429", "unauthorized",
             "forbidden", "too many requests", "confirm you're not a bot",
             "verify you're human", "captcha", "proof of origin", "po token",
@@ -3256,7 +3266,10 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
             if piped_result:
                 return json.dumps(piped_result)
 
-        if "vimeo.com" in host and any(term in lowered for term in (
+        if verification_required:
+            detail = "The provider requires an access verification step that Mobster cannot bypass."
+            error_code = "provider_verification_required"
+        elif "vimeo.com" in host and any(term in lowered for term in (
             "http error 401", "http error 403", "unauthorized", "forbidden"
         )):
             detail = (
@@ -3282,10 +3295,6 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
         elif any(term in lowered for term in ("http error 429", "too many requests")):
             detail = "The provider is rate-limiting requests. Try again after its cooldown."
             error_code = "rate_limited"
-        elif any(term in lowered for term in ("confirm you're not a bot", "verify you're human",
-                                               "captcha", "proof of origin", "po token")):
-            detail = "The provider requires an access verification step that Mobster cannot bypass."
-            error_code = "provider_verification_required"
         elif any(term in lowered for term in ("widevine", "playready", "fairplay", "drm")):
             detail = "This media is DRM-protected and is not supported by Mobster's public-media player."
             error_code = "drm_protected"

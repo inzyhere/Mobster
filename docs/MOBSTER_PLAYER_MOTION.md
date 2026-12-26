@@ -1,19 +1,25 @@
-# Native video presentation
+# Native mobile video and Shorts interaction contract
 
-Regular video uses the player and media session in MobsterPlaybackService. VideoPresentation adds a Compose view to the requesting activity. The internal watch request never goes through Android intent resolution. Music retains its own layout and queue. Shorts pauses its coordinator while the watch view is active.
+This supersedes earlier regular-video and Shorts interaction decisions wherever they conflict. It does not change Music playback, queue, mini-player, or routing.
 
-## Source and view lifetimes
+## Reference behavior and Mobster adaptation
 
-PlaybackStreamResolver checks direct media, account-scoped grants and the public adapter registry. VideoSource constructs a single or merged Media3 source with the correct headers per track. Provider availability depends on public access, supported codecs and the extractor. A failed extraction offers retry. The browser is for browsing and link discovery.
+- [YouTube Miniplayer](https://support.google.com/youtube/answer/9162927?co=GENIE.Platform%3DAndroid&hl=en): tap Back or swipe down to minimize while browsing; tap the compact video to return; play/pause and close controls; Shorts are excluded. Current YouTube also documents draggable/resizable and hidden edge states. Mobster keeps the same video surface in a floating, bounded mini-player. Drag the video to move it, tap to reopen, double-tap to choose a larger or smaller size, and use overlaid play/pause or close. Edge hide and continuous mini-player pinch resizing are not implemented by this change.
+- [Fullscreen](https://support.google.com/youtube/answer/72689?co=GENIE.Platform%3DAndroid&hl=en): explicit fullscreen affordance, landscape viewing, pinch to fill, explicit exit. Back leaves fullscreen before minimizing. Mobster uses sensor landscape (both horizontal orientations) and restores the captured host orientation and window bars/insets on exit. Fullscreen pinch chooses fit/fill rather than continuous magnification. Automatic sensor-driven rotation and portrait fullscreen gesture parity are not asserted.
+- [Speed and seeking](https://support.google.com/youtube/answer/7509567?co=GENIE.Platform%3DAndroid&hl=en): tap the video to reveal settings, double-tap a side to seek by ten seconds, hold while playing for temporary 2×, release/cancel to restore the previous speed. Retain existing scrubber and playback speed sheet.
+- [Quality](https://support.google.com/youtube/answer/91449?co=GENIE.Platform%3DAndroid&hl=en) and [timeline navigation](https://support.google.com/youtube/answer/12825599?co=GENIE.Platform%3DAndroid&hl=en): offer available stream quality, retain seek preview/commit and available caption tracks. Mobster does not invent timeline preview thumbnails, chapters, or unsupported resolutions.
+- [Shorts](https://support.google.com/youtube/answer/12319243?co=GENIE.Platform%3DAndroid&hl=en) and [TeamYouTube Shorts player updates](https://support.google.com/youtube/thread/445002770?hl=en): dedicated vertical feed, tap immediately to pause/resume, hold an edge for temporary 2× if active, use explicit reaction buttons. Removed the delayed double-tap-to-like gesture. The edge-hold behavior is documented as a rollout; account/device differences are possible. Keep existing feed and engagement actions independent from regular video and Music.
 
-NativeWatchScreen keeps its player view mounted across compact, expanded and fullscreen states. Inline cards and navigation mini players may replace the view. Before reusing the session, the binder checks the page, catalog identity, playback state and errors. Reattachment must preserve pause, track selection and playback rate.
+## Navigation ownership
 
-ForegroundMedia binds the same engine for protected live rooms and moderation. These sources have foreground-only access and do not publish a session or a restore descriptor.
+Explicit long-form thumbnails in Home and Search now enter the watch page; eligible Shorts enter the existing dedicated feed with a bounded local item window. Ordinary tabs keep the active video host intact. Shorts, Music, and creator surfaces retain separate ownership and stop regular video when appropriate. An in-app Activity handoff retains video only when the original host owner and session-generation-checked handoff match; the destination still checks the live service identity before attachment. Search query changes leave the watch session alone. Device navigation and Activity lifecycle continuity require actual verification.
 
-## Interaction checks
+## Engineering constraints
 
-MobsterPlayerMotion applies drag deltas immediately. Velocity and distance determine the release anchor. A downward swipe from compact can dismiss the session. A new drag cancels the settling spring.
+MobsterPlaybackService remains the owner of regular video. NativeWatchScreen keeps one PlayerView mounted while moving between watch, compact and fullscreen. ShortsPlaybackCoordinator owns the active Short. No provider permissions, extraction, account ownership, source guards, Music playback, or protected live playback policy changes. Temporary speed operations are restored on release or cancellation.
 
-On a device, verify view attachment and frame continuity while paused, buffering, seeking and playing. Repeat with captions and a quality limit. Check landscape entry and exit, returning from search, closing the mini player, account changes, Music takeover and Shorts audio focus. Robolectric tests cover the binder and gesture decisions but cannot verify hardware rendering or audio output.
+## Verification to perform on Android
 
-[Media3 sessions](https://developer.android.com/media/media3/session/background-playback) · [Compose gestures](https://developer.android.com/develop/ui/compose/touch-input/pointer-input/drag-composables)
+Home/search video tap → watch, controls reveal, pause/resume, left/right double-tap, long hold with a non-default speed and release, cancel hold by moving or navigating, quality/captions, scrub/release, enter/exit fullscreen and restore orientation, pinch fit/fill, Back again → mini-player, browse → drag to move, double-tap to resize, tap to expand, close. For Shorts: tap, vertical swipe both directions, edge hold/release/cancel, check page ownership after swipe, explicit like, comments and share, and no regular-player miniplayer. Repeat with buffering and seekable/non-seekable media. Confirm Music queue and mini-player are unchanged.
+
+Source inspection and documentation alone are not device execution evidence. Do not mark these scenarios passed absent a corresponding Android run.
