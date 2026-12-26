@@ -132,12 +132,12 @@
         </service>
         <receiver android:name=".DownloadActionReceiver" android:exported="false" />
         <receiver android:name=".MobsterTorrentActionReceiver" android:exported="false" />
-        <activity android:name=".SearchActivity" android:configChanges="orientation|screenSize|keyboardHidden" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity android:name=".DiscoverySearchActivity" android:screenOrientation="portrait" android:configChanges="orientation|screenSize|keyboardHidden" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity android:name=".StremioCatalogueActivity" android:configChanges="orientation|screenSize|keyboardHidden" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity android:name=".ShortsSearchPlayerActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".SearchActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".DiscoverySearchActivity" android:screenOrientation="portrait" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".StremioCatalogueActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".ShortsSearchPlayerActivity" android:exported="false" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden" />
         <activity android:name=".MobsterAudioPlayerActivity" android:exported="false" android:screenOrientation="portrait" />
-        <activity android:name=".BrowserActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".BrowserActivity" android:exported="false" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden" />
         <activity android:name=".ExtensionCaptureActivity" android:exported="true" android:noHistory="true">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -146,7 +146,7 @@
                 <data android:scheme="mobster" android:host="capture" />
             </intent-filter>
         </activity>
-        <activity android:name=".SharedPostActivity" android:exported="true">
+        <activity android:name=".SharedPostActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -154,11 +154,11 @@
                 <data android:scheme="mobster" android:host="post"/>
             </intent-filter>
         </activity>
-        <activity android:name=".MobsterPublicProfileActivity" android:exported="false" android:launchMode="singleTop" />
+        <activity android:name=".MobsterPublicProfileActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden" android:exported="false" android:launchMode="singleTop" />
         <activity android:name=".MobsterAuthenticationActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity
             android:name=".MainActivity" android:launchMode="singleTop" android:screenOrientation="portrait"
-            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

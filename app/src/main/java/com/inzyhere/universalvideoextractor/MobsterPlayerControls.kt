@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -13,6 +14,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -20,6 +24,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Forward10
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.FullscreenExit
 import androidx.compose.material.icons.outlined.ClosedCaption
@@ -46,11 +52,13 @@ import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -180,32 +188,37 @@ internal fun MobsterPlayerChrome(
     modifier: Modifier = Modifier,
     isLive: Boolean = false,
     seekEnabled: Boolean = true,
-    onScrubbingChanged: (Boolean) -> Unit = {}
+    onScrubbingChanged: (Boolean) -> Unit = {},
+    onBackOrMinimize: (() -> Unit)? = null,
+    onNext: (() -> Unit)? = null
 ) {
     Box(modifier) {
-        if (isFullscreen && controlsVisible && mediaTitle.isNotBlank()) {
-            Surface(
-                modifier = Modifier.align(Alignment.TopStart).padding(start = 12.dp, end = 112.dp, top = 12.dp),
-                color = Color.Black.copy(alpha = .68f),
-                contentColor = Color.White,
-                shape = RoundedCornerShape(8.dp)
-            ) {
-                Text(
-                    mediaTitle,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+        if (controlsVisible) {
+            Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(76.dp)
+                .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .62f), Color.Transparent))))
+            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(96.dp)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .68f)))))
+            if (onBackOrMinimize != null || (isFullscreen && mediaTitle.isNotBlank())) {
+                Row(Modifier.align(Alignment.TopStart).then(if (isFullscreen) Modifier else Modifier.statusBarsPadding()).padding(end = 106.dp, top = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    if (onBackOrMinimize != null) IconButton(onClick = onBackOrMinimize) {
+                        Icon(Icons.Outlined.KeyboardArrowDown,
+                            if (isFullscreen) "Exit fullscreen" else "Minimize player",
+                            tint = Color.White)
+                    }
+                    if (isFullscreen && mediaTitle.isNotBlank()) Text(mediaTitle,
+                        color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
+                }
             }
         }
 
         val seekFeedback = playbackFeedback == "seek_forward" ||
-            playbackFeedback == "seek_backward" || gestureFeedback.startsWith("10s")
+            playbackFeedback == "seek_backward" || gestureFeedback.endsWith("⏩⏩") || gestureFeedback.endsWith("⏪⏪")
         AnimatedVisibility(
             visible = controlsVisible && seekFeedback,
-            modifier = Modifier.align(Alignment.Center),
+            modifier = Modifier.align(if (gestureFeedback.contains("⏩") || playbackFeedback == "seek_forward")
+                Alignment.CenterEnd else Alignment.CenterStart).padding(horizontal = 16.dp),
             enter = fadeIn() + scaleIn(initialScale = .65f),
             exit = fadeOut() + scaleOut(targetScale = .8f)
         ) {
@@ -223,7 +236,7 @@ internal fun MobsterPlayerChrome(
                     modifier = Modifier.size(34.dp)
                 )
                 Text(
-                    "10s",
+                    gestureFeedback.substringBefore(' ').takeIf { it.endsWith("s") } ?: "10s",
                     color = Color.White,
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Medium
@@ -245,7 +258,7 @@ internal fun MobsterPlayerChrome(
                     modifier = Modifier.size(30.dp)
                 )
             }
-        } else if (controlsVisible && gestureFeedback.isNotBlank() && !gestureFeedback.startsWith("10s")) {
+        } else if (controlsVisible && gestureFeedback.isNotBlank() && !seekFeedback) {
             Text(
                 gestureFeedback,
                 Modifier.align(Alignment.Center)
@@ -256,17 +269,21 @@ internal fun MobsterPlayerChrome(
         }
 
         if (controlsVisible && !seekFeedback && !simpleFeedback && gestureFeedback.isBlank()) {
-            MobsterPlayerCenterButton(
-                isPlaying = isPlaying,
-                onClick = onPlayPause,
-                modifier = Modifier.align(Alignment.Center)
-            )
+            Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (onNext != null) Spacer(Modifier.size(44.dp))
+                MobsterPlayerCenterButton(isPlaying = isPlaying, onClick = onPlayPause)
+                if (onNext != null) IconButton(onClick = onNext,
+                    modifier = Modifier.size(44.dp).background(Color.Black.copy(alpha = .42f), CircleShape)) {
+                    Icon(Icons.Outlined.SkipNext, "Next video", tint = Color.White)
+                }
+            }
         }
 
         if (controlsVisible && showFullscreenButton) {
             IconButton(
                 onClick = onToggleFullscreen,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 50.dp)
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 4.dp, bottom = 32.dp)
             ) {
                 Icon(
                     if (isFullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
@@ -287,7 +304,7 @@ internal fun MobsterPlayerChrome(
                 isLive = isLive,
                 onScrubbingChanged = onScrubbingChanged,
                 modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
             )
         }
     }
@@ -331,85 +348,67 @@ internal fun MobsterSlimSeekBar(
     val latestSeek by rememberUpdatedState(onSeek)
     val latestScrubbing by rememberUpdatedState(onScrubbingChanged)
     var preview by remember(durationMs, seekEnabled) { mutableStateOf<Long?>(null) }
+    var showRemaining by remember { mutableStateOf(true) }
     val shownPosition = preview ?: positionMs
-    val progress = if (durationMs > 0L) {
-        (shownPosition.toDouble() / durationMs.toDouble()).toFloat().coerceIn(0f, 1f)
-    } else 0f
+    val progress = if (durationMs > 0L) (shownPosition.toDouble() / durationMs).toFloat().coerceIn(0f, 1f) else 0f
     val canSeek = seekEnabled && durationMs > 0L
     val accessibility = if (canSeek) Modifier.semantics {
         progressBarRangeInfo = ProgressBarRangeInfo(progress, 0f..1f)
-        setProgress { fraction ->
-            latestSeek(mobsterSeekFraction(fraction, durationMs))
-            true
-        }
+        setProgress { fraction -> latestSeek(mobsterSeekFraction(fraction, durationMs)); true }
     } else Modifier
-    Column(
-        modifier = modifier.then(accessibility).pointerInput(durationMs, canSeek, deferUntilRelease) {
-            if (canSeek) {
-                awaitEachGesture {
+    Column(modifier) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 3.dp),
+            horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text(formatPlayerTime(shownPosition), color = Color.White, style = MaterialTheme.typography.labelMedium)
+            if (!isLive && durationMs > 0) Text(
+                if (showRemaining) "-${formatPlayerTime((durationMs - shownPosition).coerceAtLeast(0L))}" else formatPlayerTime(durationMs),
+                modifier = Modifier.clickable(role = Role.Button) { showRemaining = !showRemaining }.padding(horizontal = 4.dp, vertical = 4.dp),
+                color = Color.White, style = MaterialTheme.typography.labelMedium)
+            else Text(if (isLive) "LIVE" else "—", color = Color.White, style = MaterialTheme.typography.labelSmall)
+        }
+        Box(Modifier.fillMaxWidth().height(if (deferUntilRelease) 36.dp else 24.dp)
+            .then(accessibility).pointerInput(durationMs, canSeek, deferUntilRelease) {
+                if (canSeek) awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
-                    if (size.width <= 0) return@awaitEachGesture
-                    fun update(x: Float) {
-                        val target = mobsterSeekFraction(x / size.width, durationMs)
-                        if (deferUntilRelease) preview = target else latestSeek(target)
-                    }
+                    val width = size.width.toFloat()
+                    if (width <= 0f) return@awaitEachGesture
+                    var target = mobsterSeekFraction(down.position.x / width, durationMs)
+                    var previousX = down.position.x
+                    var completed = false
+                    fun show(value: Long) { if (deferUntilRelease) preview = value else latestSeek(value) }
                     try {
                         if (deferUntilRelease) latestScrubbing(true)
-                        update(down.position.x)
+                        show(target)
                         down.consume()
                         while (true) {
-                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
-                                ?: break
+                            val event = awaitPointerEvent()
+                            if (event.changes.count { it.pressed } > 1) break
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
                             if (change.isConsumed) break
-                            if (!change.pressed) {
-                                if (deferUntilRelease) {
-                                    update(change.position.x)
-                                    preview?.let { latestSeek(it) }
-                                }
-                                change.consume()
-                                break
-                            }
-                            update(change.position.x)
+                            // Lifting above the track makes horizontal movement finer.
+                            // No invented frame thumbnails: actual time is previewed until release.
+                            val liftDp = (down.position.y - change.position.y) / density
+                            target = if (deferUntilRelease) mobsterFineSeek(target, change.position.x - previousX,
+                                width, durationMs, liftDp)
+                            else mobsterSeekFraction(change.position.x / width, durationMs)
+                            previousX = change.position.x
+                            show(target)
                             change.consume()
+                            if (!change.pressed) { completed = true; break }
                         }
+                        if (completed && deferUntilRelease) latestSeek(target)
                     } finally {
                         preview = null
                         if (deferUntilRelease) latestScrubbing(false)
                     }
                 }
-            }
-        }
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 3.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                formatPlayerTime(shownPosition),
-                color = Color.White,
-                style = MaterialTheme.typography.labelSmall
-            )
-            Text(
-                if (isLive) "LIVE" else if (durationMs > 0L) "-${formatPlayerTime((durationMs - shownPosition).coerceAtLeast(0L))}" else "—",
-                color = Color.White,
-                style = MaterialTheme.typography.labelSmall
-            )
-        }
-        Box(Modifier.fillMaxWidth().height(if (deferUntilRelease) 32.dp else 18.dp)) {
-            Box(
-                Modifier.align(Alignment.CenterStart).fillMaxWidth()
-                    .height(2.dp).background(Color.White.copy(alpha = .32f))
-            )
-            Box(
-                Modifier.align(Alignment.CenterStart).fillMaxWidth(progress)
-                    .height(2.5.dp).background(if (deferUntilRelease) MobsterPalette.BrandRed else Color.White)
-            )
-            Box(Modifier.align(Alignment.CenterStart).fillMaxWidth(progress).height(10.dp)) {
-                Box(
-                    Modifier.align(Alignment.CenterEnd).size(5.dp)
-                        .background(if (deferUntilRelease) MobsterPalette.BrandRed else Color.White, CircleShape)
-                )
+            }) {
+            Box(Modifier.align(Alignment.CenterStart).fillMaxWidth().height(3.dp).background(Color.White.copy(alpha = .32f)))
+            Box(Modifier.align(Alignment.CenterStart).fillMaxWidth(progress).height(3.dp)
+                .background(if (deferUntilRelease) MobsterPalette.BrandRed else Color.White))
+            Box(Modifier.align(Alignment.CenterStart).fillMaxWidth(progress).height(12.dp)) {
+                Box(Modifier.align(Alignment.CenterEnd).size(if (preview != null) 12.dp else 8.dp)
+                    .background(if (deferUntilRelease) MobsterPalette.BrandRed else Color.White, CircleShape))
             }
         }
     }
@@ -422,17 +421,4 @@ private fun formatPlayerTime(milliseconds: Long): String {
     val seconds = totalSeconds % 60L
     return if (hours > 0L) "%d:%02d:%02d".format(hours, minutes, seconds)
     else "%d:%02d".format(minutes, seconds)
-}
-
-/** Clamp seek math without treating an unknown Media3 duration as a real endpoint. */
-internal fun mobsterSeekTarget(positionMs: Long, durationMs: Long, deltaMs: Long): Long {
-    val start = positionMs.coerceAtLeast(0L)
-    val target = if (deltaMs > 0L && start > Long.MAX_VALUE - deltaMs) Long.MAX_VALUE
-        else (start + deltaMs).coerceAtLeast(0L)
-    return if (durationMs > 0L) target.coerceAtMost(durationMs) else target
-}
-
-internal fun mobsterSeekFraction(fraction: Float, durationMs: Long): Long {
-    if (!fraction.isFinite() || durationMs <= 0L) return 0L
-    return (fraction.coerceIn(0f, 1f).toDouble() * durationMs).toLong().coerceIn(0L, durationMs)
 }

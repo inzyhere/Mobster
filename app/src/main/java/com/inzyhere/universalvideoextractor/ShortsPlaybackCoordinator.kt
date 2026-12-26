@@ -417,6 +417,7 @@ internal class ShortsPlaybackCoordinator(context: Context) {
                 primary.prepare()
                 Log.d("MobsterPlaybackMetrics", "surface=shorts source_handoff_preloaded=${preloaded != null} index=$index")
             }
+            player.setPlaybackSpeed(1f)
             val defaultSubtitle = entry.mediaItem.localConfiguration?.subtitleConfigurations
                 ?.firstOrNull { it.selectionFlags and C.SELECTION_FLAG_DEFAULT != 0 }
             val textSelection = player.trackSelectionParameters.buildUpon()

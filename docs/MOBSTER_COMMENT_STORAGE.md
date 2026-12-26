@@ -26,3 +26,15 @@ credentials or silently fall back to paid or platform storage when a creator
 has explicitly selected their own storage. Existing provider activation gates
 remain unchanged; no TeraBox or Backblaze live capability is implied by this
 change. No provider is connected or enabled automatically.
+
+## Comment-to-comment replies (26 December 2026)
+
+The native comment sheet exposes Reply on each approved visible root or reply,
+opens its existing thread, focuses the composer and identifies the selected author.
+Root replies persist the existing parentId. Reply-to-reply keeps the existing
+one-level thread, adds a readable author mention, and sends replyToId for server
+validation against the same approved, nonblocked post/thread. Text, GIF and local
+gallery attachment replies retain existing ownership and moderation. Pending
+comments are not made public. Existing root-author reply notification remains;
+a notification specifically to a selected child author would require durable
+target identity and a moderation-aware migration, so it is not claimed here.

@@ -132,6 +132,29 @@ def _check_parent(cur, post, owner, parent):
         raise ValueError("parent unavailable")
 
 
+def _check_reply_target(cur, post, owner, parent, target):
+    """Validate an addressed reply without adding another nesting level.
+
+    The root parent stays the persisted thread identity; the addressed user's
+    mention is part of the body. Neither a blocked/removed child nor a child
+    in another thread/post is a valid target.
+    """
+    if target is None:
+        return
+    if parent is None or target == parent:
+        raise ValueError("reply target unavailable")
+    cur.execute("""SELECT c.comment_id FROM mobster_post_comment c
+        JOIN fluxhub_account a ON a.account_id=c.author_id
+        WHERE c.comment_id=%s AND c.post_id=%s AND c.parent_id=%s
+          AND c.state='approved' AND a.account_status='active'
+          AND NOT EXISTS (SELECT 1 FROM account_block b
+            WHERE (b.blocker_account_id=%s AND b.blocked_account_id=c.author_id)
+               OR (b.blocked_account_id=%s AND b.blocker_account_id=c.author_id))
+        FOR SHARE OF c,a""", (target, post, parent, owner, owner))
+    if not cur.fetchone():
+        raise ValueError("reply target unavailable")
+
+
 def _annotate_likes(cur, owner, items):
     for item in items:
         item.update(liked=False, likeCount=0)
@@ -284,7 +307,7 @@ def change_comment(connection, account_id, payload):
                            external_gif_provider=NULL, external_gif_key=NULL, external_gif_delivery=NULL
                            WHERE author_id = %s AND comment_id = %s""", (owner, identifier))
         return {"accepted": True}
-    if action != "create" or set(payload) - {"parentId", "attachmentId", "gif"} != {"action","postId","commentId","body"}:
+    if action != "create" or set(payload) - {"parentId", "attachmentId", "gif", "replyToId"} != {"action","postId","commentId","body"}:
         raise ValueError("invalid comment action")
     post, identifier = _id(payload["postId"]), _id(payload["commentId"])
     body = payload["body"]
@@ -306,6 +329,9 @@ def change_comment(connection, account_id, payload):
     if not body and not attachment and not gif_key:
         raise ValueError("comment requires text or an attachment")
     parent = _id(payload["parentId"]) if "parentId" in payload else None
+    target = _id(payload["replyToId"]) if "replyToId" in payload else None
+    if target is not None and parent is None:
+        raise ValueError("reply target requires a parent")
     with connection.cursor() as cur:
         _lock_submission(cur, identifier)
         _eligible(cur, owner, post)
@@ -316,6 +342,7 @@ def change_comment(connection, account_id, payload):
             _check_attachment(cur, owner, attachment)
         if parent:
             _check_parent(cur, post, owner, parent)
+        _check_reply_target(cur, post, owner, parent, target)
         if gif_key:
             # Idempotent retries must not use a new provider request or attach a different GIF.
             cur.execute("""SELECT state FROM mobster_post_comment

@@ -6,7 +6,7 @@ import json
 from urllib.parse import urlsplit
 
 from .comment_image import MAX_BYTES, FORMATS, normalize_comment_image
-from .comment_service import _eligible, _check_parent, _moderator, _lock_submission
+from .comment_service import _eligible, _check_parent, _check_reply_target, _moderator, _lock_submission
 from .notification_service import _id
 from .storage_lifecycle import quota_limits, reserve_capacity
 from .upload_service import UploadStorageUnavailable, UploadTooLarge
@@ -16,11 +16,14 @@ MAX_REQUEST_BYTES = ((MAX_BYTES + 2) // 3) * 4 + 16384
 
 def _decode(payload):
     required = {"postId", "commentId", "body", "mimeType", "data"}
-    if not isinstance(payload, dict) or not required <= set(payload) or set(payload) - required - {"parentId"}:
+    if not isinstance(payload, dict) or not required <= set(payload) or set(payload) - required - {"parentId", "replyToId"}:
         raise ValueError("invalid comment image request")
     owner_post = _id(payload["postId"])
     identifier = _id(payload["commentId"])
     parent = _id(payload["parentId"]) if "parentId" in payload else None
+    target = _id(payload["replyToId"]) if "replyToId" in payload else None
+    if target is not None and (parent is None or target == parent):
+        raise ValueError("reply target unavailable")
     body, mime, encoded = payload["body"], payload["mimeType"], payload["data"]
     if (not isinstance(body, str) or len(body.strip()) > 2000 or "\0" in body
             or not isinstance(mime, str) or mime not in FORMATS
@@ -32,8 +35,10 @@ def _decode(payload):
         raise ValueError("invalid image encoding") from exc
     if not 0 < len(raw) <= MAX_BYTES:
         raise ValueError("invalid image size")
-    request = json.dumps([owner_post, identifier, parent, body.strip(), mime,
-                          hashlib.sha256(raw).hexdigest()], separators=(",", ":"))
+    parts = [owner_post, identifier, parent, body.strip(), mime, hashlib.sha256(raw).hexdigest()]
+    if target is not None:
+        parts.append(target)
+    request = json.dumps(parts, separators=(",", ":"))
     return owner_post, identifier, parent, body.strip(), mime, raw, hashlib.sha256(request.encode()).hexdigest()
 
 
@@ -44,6 +49,7 @@ def _lock(cur, identifier):
 def submit_gallery_comment(connection, account_id, payload, storage):
     owner = _id(account_id)
     post, identifier, parent, body, mime, raw, request_hash = _decode(payload)
+    target = _id(payload["replyToId"]) if "replyToId" in payload else None
     if not callable(getattr(storage, "put_comment_image", None)):
         raise UploadStorageUnavailable("comment storage unavailable")
     # Authorize before expensive decoding and reserve a stable private object key.
@@ -51,6 +57,7 @@ def submit_gallery_comment(connection, account_id, payload, storage):
         _eligible(cur, owner, post)
         if parent:
             _check_parent(cur, post, owner, parent)
+        _check_reply_target(cur, post, owner, parent, target)
     # End read transaction before acquiring the shared submission lock.
     connection.commit()
     normalized = normalize_comment_image(raw, mime)
@@ -61,6 +68,7 @@ def submit_gallery_comment(connection, account_id, payload, storage):
         _eligible(cur, owner, post)
         if parent:
             _check_parent(cur, post, owner, parent)
+        _check_reply_target(cur, post, owner, parent, target)
         cur.execute("""SELECT author_id::text, request_sha256, normalized_sha256, storage_key
                        FROM mobster_comment_media WHERE media_id=%s FOR UPDATE""", (identifier,))
         reservation = cur.fetchone()
@@ -91,6 +99,7 @@ def submit_gallery_comment(connection, account_id, payload, storage):
         _eligible(cur, owner, post)
         if parent:
             _check_parent(cur, post, owner, parent)
+        _check_reply_target(cur, post, owner, parent, target)
         cur.execute("""SELECT state, gallery_attachment_id::text FROM mobster_post_comment
                        WHERE comment_id=%s AND author_id=%s""", (identifier,owner))
         existing = cur.fetchone()

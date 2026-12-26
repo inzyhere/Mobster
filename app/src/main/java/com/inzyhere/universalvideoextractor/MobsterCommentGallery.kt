@@ -56,10 +56,10 @@ internal object MobsterCommentGallery {
         }
 
     suspend fun send(owner: String, post: String, commentId: String, parent: String?,
-                     caption: String, selected: Selection): JSONObject = withContext(Dispatchers.IO) {
+                     caption: String, selected: Selection, replyToId: String? = null): JSONObject = withContext(Dispatchers.IO) {
         check(MobsterSession.accountId.value == owner)
         val payload = JSONObject().put("postId", post).put("commentId", commentId)
-            .put("body", caption).put("parentId", parent).put("mimeType", selected.mime)
+            .put("body", caption).put("parentId", parent).put("replyToId", replyToId).put("mimeType", selected.mime)
             .put("data", Base64.encodeToString(selected.bytes, Base64.NO_WRAP))
         MobsterSession.authenticated("POST", "/community/comment-media", payload, expectedId = owner)
     }

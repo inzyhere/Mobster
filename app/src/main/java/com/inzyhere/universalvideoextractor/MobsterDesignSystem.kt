@@ -417,19 +417,20 @@ internal fun MobsterFeedAction(
 }
 
 
-/** Watch screen media actions have a single outline icon and aligned label. */
+/** Compact horizontal media actions; functional grouping without stacking icons above labels. */
 @Composable
 internal fun MobsterWatchAction(icon: ImageVector, label: String, selected: Boolean = false, onClick: () -> Unit) {
-    Column(Modifier.defaultMinSize(minWidth = 60.dp, minHeight = 56.dp)
-        .clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = onClick)
-        .padding(horizontal = 5.dp, vertical = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)) {
-        Icon(icon, label, Modifier.size(22.dp),
-            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground)
-        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Row(Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(28.dp))
+        .background(MaterialTheme.colorScheme.surfaceVariant)
+        .clickable(role = Role.Button, onClick = onClick)
+        .padding(horizontal = 14.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        val tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+        Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = tint)
+        Text(label, style = MaterialTheme.typography.labelLarge, color = tint, maxLines = 1)
     }
 }
-
 
 /** Visual selection marker for exclusive native sheet choices. */
 @Composable
