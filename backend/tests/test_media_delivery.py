@@ -224,8 +224,8 @@ class MediaDeliveryTests(unittest.TestCase):
         row = (*self.row[:3], "video/mp4", "video")
         poster_hash = "b" * 64
         poster_version = "poster-version"
-        cur.fetchall.return_value = [(0, *row, poster_hash, poster_version),
-                                      (1, *row, None, None)]
+        cur.fetchall.return_value = [(0, *row, poster_hash, poster_version, False),
+                                      (1, *row, None, None, False)]
         item = dict(self.catalogue_item, mediaType="video")
         self.storage.get_object_version = MagicMock(side_effect=[VERSION, poster_version, VERSION])
         result = self.adapter.resolve_feed_page_urls(connection,
@@ -246,7 +246,7 @@ class MediaDeliveryTests(unittest.TestCase):
         connection = MagicMock()
         cur = connection.cursor.return_value.__enter__.return_value
         cur.fetchall.return_value = [(0, *self.row[:3], "video/mp4", "video",
-                                      "b" * 64, "old-poster-version")]
+                                      "b" * 64, "old-poster-version", False)]
         item = dict(self.catalogue_item, mediaType="video")
         self.storage.get_object_version = MagicMock(side_effect=[VERSION, "changed"])
         result = self.adapter.resolve_feed_page_urls(connection,
@@ -255,6 +255,24 @@ class MediaDeliveryTests(unittest.TestCase):
         self.assertIsNone(result[0]["thumbnail"])
         self.assertEqual(len(self.storage.urls), 1)
         cur.execute.assert_called_once()
+
+    @patch.dict("os.environ", {"MOBSTER_CUSTOM_THUMBNAIL_ORIGIN": "https://api.example"}, clear=True)
+    def test_page_custom_thumbnail_uses_joined_gate_without_per_item_query(self):
+        connection = MagicMock()
+        cur = connection.cursor.return_value.__enter__.return_value
+        row = (*self.row[:3], "video/mp4", "video")
+        cur.fetchall.return_value = [(0, *row, None, None, True), (1, *row, None, None, False)]
+        item = dict(self.catalogue_item, mediaType="video")
+        result = self.adapter.resolve_feed_page_urls(connection,
+            [(i, ASSET, item, ("media", "thumbnail")) for i in range(2)], expires_in_seconds=300)
+        self.assertEqual(result[0]["thumbnail"], "https://api.example/v1/media/custom-thumbnail/" + ASSET)
+        self.assertIsNone(result[1]["thumbnail"])
+        self.assertIsNotNone(result[0]["media"])
+        self.assertIsNotNone(result[1]["media"])
+        cur.execute.assert_called_once()
+        self.assertIn("mobster_custom_video_thumbnail", cur.execute.call_args.args[0])
+        self.assertIn("publication_state='published'", cur.execute.call_args.args[0])
+        connection.transaction.assert_not_called()
 
     def test_page_media_only_does_not_join_poster_table(self):
         connection = MagicMock()

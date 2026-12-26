@@ -87,6 +87,16 @@ def origin():
     return value
 
 
+def authorized_url(asset):
+    """Format a URL only for a caller that already evaluated GATE."""
+    base = origin()
+    try:
+        asset = str(uuid.UUID(str(asset)))
+    except (TypeError, ValueError, AttributeError):
+        return None
+    return base + "/v1" + PREFIX + asset if base else None
+
+
 def url(connection, asset):
     base = origin()
     if not base:
@@ -97,7 +107,7 @@ def url(connection, asset):
         with connection.transaction():
             with connection.cursor() as cur:
                 cur.execute("SELECT 1" + GATE, (asset,))
-                return base + "/v1" + PREFIX + asset if cur.fetchone() else None
+                return authorized_url(asset) if cur.fetchone() else None
     except Exception:
         return None
 

@@ -198,9 +198,12 @@ class NeonMediaDeliveryAdapter:
             projection, join, params = "", "", (*args, account_id)
             if poster_positions:
                 from .video_thumbnail import POSTER_LOOKUP
+                from .custom_video_thumbnail import GATE as CUSTOM_POSTER_GATE
                 poster_bindings = iter(("r.asset", "verified.verified_sha256"))
                 poster_lookup = re.sub(r"%s", lambda _: next(poster_bindings), POSTER_LOOKUP)
-                projection = ", poster.thumbnail_sha256, poster.object_version"
+                projection = (", poster.thumbnail_sha256, poster.object_version, "
+                              "CASE WHEN verified.media_type='video' THEN EXISTS(SELECT 1"
+                              + CUSTOM_POSTER_GATE.replace("%s", "r.asset", 1) + ") ELSE FALSE END")
                 join = (" LEFT JOIN LATERAL (" + poster_lookup +
                         " AND r.idx=ANY(%s::int[]) AND verified.media_type='video') poster ON true")
                 params += (poster_positions,)
@@ -213,13 +216,14 @@ class NeonMediaDeliveryAdapter:
                 authorized = cur.fetchall()
             for index, *row in authorized:
                 asset, item, purposes = entries[index]
-                poster_row = row[5:] if poster_positions else None
+                poster_row = row[5:7] if poster_positions else None
+                custom_present = len(row) > 7 and row[7] is True
                 verified = self._verify_asset_row(asset, item, row[:5])
                 if verified is not None:
                     output[index] = {
                         purpose: self._issue_verified_url(connection, verified, purpose,
                                                          expires_in_seconds, item, account_id,
-                                                         poster_row=poster_row)
+                                                         poster_row=poster_row, custom_present=custom_present)
                         for purpose in purposes
                     }
         return output
@@ -294,7 +298,7 @@ class NeonMediaDeliveryAdapter:
         return asset_id, object_key, stored_version, verified_hash, mime_type, asset_media_type
 
     def _issue_verified_url(self, connection, verified, purpose, expires_in_seconds,
-                            feed_item, account_id, *, poster_row=_POSTER_NOT_LOADED):
+                            feed_item, account_id, *, poster_row=_POSTER_NOT_LOADED, custom_present=None):
         asset_id, object_key, stored_version, verified_hash, mime_type, asset_media_type = verified
         download = purpose == "download"
         try:
@@ -313,8 +317,9 @@ class NeonMediaDeliveryAdapter:
             if purpose == "thumbnail":
                 if asset_media_type != "video":
                     return None
-                from .custom_video_thumbnail import url as custom_url
-                custom = custom_url(connection, asset_id)
+                from .custom_video_thumbnail import url as custom_url, authorized_url
+                custom = (custom_url(connection, asset_id) if custom_present is None
+                          else authorized_url(asset_id) if custom_present else None)
                 if custom:
                     return custom
                 if poster_row is _POSTER_NOT_LOADED:
