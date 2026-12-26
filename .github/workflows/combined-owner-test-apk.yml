@@ -172,3 +172,74 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
+
+  sign-existing:
+    if: ${{ github.event.repository.id == 1462986075 && startsWith(github.event.head_commit.message, '[owner-sign-existing-51894349399]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Download the already verified unsigned APK
+        uses: actions/download-artifact@v4
+        with:
+          name: Mobster-combined-owner-unsigned
+          run-id: 51894349399
+          github-token: ${{ github.token }}
+          repository: inzyhere/Mobster
+          path: verified-input
+      - name: Verify exact input before accessing signing key
+        run: |
+          set -euo pipefail
+          cd verified-input
+          test "$(cat SOURCE_COMMIT.txt)" = f4af5bc18506c77b65fcef17ce98534eb925ab6c
+          printf '%s  %s\n' '1a5541b4932e0bd89426c703c48a243239761b3a8a3c0e64a89c8000b9acd0ac' 'Mobster-combined-owner-unsigned.apk' | sha256sum -c -
+          unzip -tq Mobster-combined-owner-unsigned.apk
+      - name: Sign existing APK with owner key and verify exact certificate
+        env:
+          MOBSTER_SIGNING_KEY_BASE64: ${{ secrets.MOBSTER_SIGNING_KEY_BASE64 }}
+          MOBSTER_SIGNING_KEY_PASSWORD: ${{ secrets.MOBSTER_SIGNING_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$MOBSTER_SIGNING_KEY_BASE64" && test -n "$MOBSTER_SIGNING_KEY_PASSWORD"
+          key="$(mktemp "$RUNNER_TEMP/mobster-owner.XXXXXX.p12")"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$MOBSTER_SIGNING_KEY_BASE64" | base64 --decode > "$key"
+          unset MOBSTER_SIGNING_KEY_BASE64
+          test -s "$key"
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          signer="$(find "$sdk" -path '*/build-tools/*/apksigner' -type f | sort -V | tail -n 1)"
+          align="$(find "$sdk" -path '*/build-tools/*/zipalign' -type f | sort -V | tail -n 1)"
+          aapt2="$(find "$sdk" -path '*/build-tools/*/aapt2' -type f | sort -V | tail -n 1)"
+          test -x "$signer" && test -x "$align" && test -x "$aapt2"
+          mkdir -p signed-dist
+          input=verified-input/Mobster-combined-owner-unsigned.apk
+          out=signed-dist/Mobster-owner-signed.apk
+          "$align" -c -P 16 4 "$input"
+          "$signer" sign --ks "$key" --ks-type PKCS12 --ks-key-alias mobster --ks-pass env:MOBSTER_SIGNING_KEY_PASSWORD --key-pass env:MOBSTER_SIGNING_KEY_PASSWORD --v4-signing-enabled false --out "$out" "$input"
+          unset MOBSTER_SIGNING_KEY_PASSWORD
+          "$signer" verify --verbose --print-certs "$out" > "$RUNNER_TEMP/owner-signature.txt"
+          grep -qi 'Signer #1 certificate SHA-256 digest: 44edc9ce858a7700a52f06dc7ec17cc8395fb733a37fc85f8637efab9a981eb2' "$RUNNER_TEMP/owner-signature.txt"
+          test "$(grep -ci 'certificate SHA-256 digest:' "$RUNNER_TEMP/owner-signature.txt")" = 1
+          "$align" -c -P 16 4 "$out"
+          unzip -tq "$out"
+          "$aapt2" dump badging "$out" > "$RUNNER_TEMP/signed-badging.txt"
+          grep -q "^package: name='online.mobster'" "$RUNNER_TEMP/signed-badging.txt"
+          grep -q "^native-code: 'arm64-v8a'" "$RUNNER_TEMP/signed-badging.txt"
+          (cd signed-dist && sha256sum Mobster-owner-signed.apk > SHA256SUMS.txt)
+          cp verified-input/SOURCE_COMMIT.txt signed-dist/
+          echo 'Existing APK successfully signed and verified with registered owner certificate.'
+      - name: Upload verified owner-signed APK only
+        uses: actions/upload-artifact@v4
+        with:
+          name: Mobster-combined-owner-signed
+          path: signed-dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
