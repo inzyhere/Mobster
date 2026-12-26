@@ -128,3 +128,24 @@ standalone video notices. My uploads and dedicated media imports must stay indep
    Before release, test actual gallery ordering and grants, rotation, TalkBack,
    playback and audio focus, large-file transfers, loss of connectivity and
    process recovery on Android, then confirm live storage and worker behavior.
+
+## Free deployment: bounded staging maintenance
+
+The existing free WSGI API can now perform the exact lifecycle cleanup on real
+successful authenticated upload/account demand; enable
+`MOBSTER_ENABLE_STAGING_CLEANUP=true` on the API. The same bounded maintenance
+function is reused by the dedicated worker. Expired unpublished post drafts
+(7 days) and unfinalized upload staging (24-hour post-expiry grace) use the
+existing row locks and provider deletion confirmation. Only up to two items
+per lane are attempted per API process wake, at most hourly after success,
+or after a five-minute backoff on later genuine demand after failure. No
+healthcheck trigger, always-on service, or external keepalive is required.
+A sleeping API does not process jobs until relevant traffic returns.
+Published content is not swept and quota remains reserved if deletion cannot
+be confirmed. Operational logs contain only counts and phase names.
+The independent antivirus and metadata jobs still require the trusted scanner
+and extractor; the relay does not consume their retry budgets, skip security
+checks or mark them complete. Render Free is 512 MB RAM and provides no free
+background-worker compute plan; ClamAV recommends at least 3 GiB with current
+signatures. See https://render.com/docs/compute-plans and
+https://docs.clamav.net/manual/Installing/Docker.html.

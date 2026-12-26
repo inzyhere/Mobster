@@ -163,3 +163,35 @@ def cleanup_post_drafts(connection, storage, limit=10):
             cur.execute("UPDATE fluxhub_upload_session SET staging_cleaned_at=now() WHERE upload_id=%s", (upload,))
             cleaned += 1
     return cleaned
+
+
+def run_staging_maintenance(connection, storage, *, limit=10):
+    """One bounded pass shared with the dedicated worker; no scanner dependency.
+
+    Expiration is committed first because the deletion ledger must survive a
+    restart. The existing deletion helpers lock candidates and confirm
+    storage operations before releasing quota.
+    """
+    if type(limit) is not int or not 1 <= limit <= 50:
+        raise ValueError("cleanup limit must be 1 to 50")
+    result = {"expired": None, "post_cleaned": None, "cleaned": None, "skipped": None,
+              "errors": []}
+    # One unavailable provider object must not starve the other lifecycle lane.
+    try:
+        expired = expire_post_drafts(connection, limit=limit)
+        connection.commit()
+        result["expired"] = expired
+    except Exception:
+        connection.rollback()
+        result["errors"].append("expire_post_drafts")
+    try:
+        result["post_cleaned"] = cleanup_post_drafts(connection, storage, limit=limit)
+    except Exception:
+        connection.rollback()
+        result["errors"].append("cleanup_post_drafts")
+    try:
+        result.update(cleanup_abandoned(connection, storage, limit=limit))
+    except Exception:
+        connection.rollback()
+        result["errors"].append("cleanup_abandoned")
+    return result

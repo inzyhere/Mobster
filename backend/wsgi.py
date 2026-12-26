@@ -281,3 +281,7 @@ app = PrefixAndHealthMiddleware(DatabaseRateLimitMiddleware(search_api, connect_
 # WSGI does not start the ASGI notification fan-out drainer.
 from mobster.notification_relay import NotificationRelay
 app = NotificationRelay(connect_database).wrap(app)
+
+# Free, demand-driven upload staging maintenance. Heavy scanning remains separate.
+from mobster.upload_maintenance_relay import UploadMaintenanceRelay
+app = UploadMaintenanceRelay(connect_database, upload_storage).wrap(app)
