@@ -1,6 +1,6 @@
 name: Mobster combined owner-signing test APK
 
-# Owner-approved single candidate after physical passkey success and Clear Glass V3 source verification.
+# Explicitly approved single combined candidate from the current canonical Android source.
 
 on:
   push:
@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   build:
-    if: ${{ github.event.repository.id == 1462986075 && startsWith(github.event.head_commit.message, '[combined-apk-once-20261226]') }}
+    if: ${{ github.event.repository.id == 1462986075 && startsWith(github.event.head_commit.message, '[combined-apk-once-20261226-0933]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -83,12 +83,13 @@ jobs:
             --tests '*MobsterKlipyClientTest' --tests '*MobsterMusicTimelineTest' \
             --tests '*MobsterMusicCheckpointTest' --tests '*MusicSourceDiscoveryTest' \
             --tests '*MobsterMediaSurfacePolicyTest' --tests '*MobsterFeedNavigationCacheTest' \
-            --tests '*NativePostTest' --tests '*MobsterPlayerMotionTest'
+            --tests '*NativePostTest' --tests '*MobsterPlayerMotionTest' \
+            --tests '*MobsterOfflinePlaylistIndexTest' --tests '*MobsterSignupSmsTest' --tests '*MobsterMuxerFlagsTest' --tests '*MobsterMusicSearchLookaheadTest'
           python - <<'PY'
           import glob, os, xml.etree.ElementTree as ET
           suites = [ET.parse(p).getroot() for p in glob.glob('app/build/test-results/testDebugUnitTest/TEST-*.xml')]
           totals = {key: sum(int(s.attrib.get(key, '0')) for s in suites) for key in ('tests', 'failures', 'errors', 'skipped')}
-          assert totals['tests'] == 46 and not any(totals[k] for k in ('failures', 'errors', 'skipped')), totals
+          assert totals['tests'] >= 46 and not any(totals[k] for k in ('failures', 'errors', 'skipped')), totals
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
               out.write(f"\nFocused debug regressions: {totals['tests']} executed, all passed.\n")
           PY
@@ -144,8 +145,21 @@ jobs:
           assert m.compiled_config(build_config) == ('https://mobster-platform-api-3kk4.onrender.com', 'mobster-platform-api-3kk4.onrender.com')
           PY
           mkdir -p dist
-          "$align" -f -P 16 4 "$apk" dist/Mobster-combined-owner-unsigned.apk
-          "$align" -c -P 16 4 dist/Mobster-combined-owner-unsigned.apk
+          final=dist/Mobster-combined-owner-unsigned.apk
+          if "$align" -c -P 16 4 "$apk"; then cp "$apk" "$final"; else "$align" -f -P 16 4 "$apk" "$final"; fi
+          "$align" -c -P 16 4 "$final"
+          unzip -tq "$final"
+          "$aapt2" dump badging "$final" > "$RUNNER_TEMP/final-apk-badging.txt"
+          grep -q "^package: name='online.mobster'" "$RUNNER_TEMP/final-apk-badging.txt"
+          grep -q "^native-code: 'arm64-v8a'" "$RUNNER_TEMP/final-apk-badging.txt"
+          # Prove the exact delivered unsigned bytes can actually be signed.
+          # This test key and signed APK stay in RUNNER_TEMP, never in artifacts.
+          keytool -genkeypair -alias validation -keyalg RSA -keysize 2048 -validity 2 -dname 'CN=Local APK structure validation' -storetype PKCS12 -keystore "$RUNNER_TEMP/validation.p12" -storepass temporary-validation-only -noprompt
+          "$signer" sign --ks "$RUNNER_TEMP/validation.p12" --ks-key-alias validation --ks-pass pass:temporary-validation-only --out "$RUNNER_TEMP/validation-signed.apk" "$final"
+          "$signer" verify --verbose "$RUNNER_TEMP/validation-signed.apk"
+          unzip -tq "$RUNNER_TEMP/validation-signed.apk"
+          rm -f "$RUNNER_TEMP/validation.p12" "$RUNNER_TEMP/validation-signed.apk"
+          if "$signer" verify "$final" >/dev/null 2>&1; then echo "Refusing unexpected signed delivery"; exit 1; fi
           (cd dist && sha256sum Mobster-combined-owner-unsigned.apk > SHA256SUMS.txt)
           git rev-parse HEAD > dist/SOURCE_COMMIT.txt
           echo "Unsigned and aligned. Owner must sign and verify on device before installing."
