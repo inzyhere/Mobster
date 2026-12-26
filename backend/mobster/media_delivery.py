@@ -88,12 +88,8 @@ _POSTER_NOT_LOADED = object()
 
 class NeonMediaDeliveryAdapter:
     _MEDIA_TYPES = {"image", "video", "audio"}
-    _SAFE_MIME_TYPES = {
-        "image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp",
-        "video/mp4", "video/webm",
-        "audio/mpeg", "audio/mp3", "audio/flac", "audio/ogg", "audio/mp4",
-        "application/ogg",
-    }
+    from .public_media_policy import MEDIA as _PUBLIC_MEDIA
+    _SAFE_MIME_TYPES = _PUBLIC_MEDIA | {"image/bmp", "application/ogg"}
 
     def __init__(self, storage):
         if storage is None or not callable(getattr(storage, "create_media_url", None)):
@@ -329,10 +325,8 @@ class NeonMediaDeliveryAdapter:
                     from .video_thumbnail import resolve_poster_row
                     url = resolve_poster_row(self.storage, asset_id, verified_hash, expires_in_seconds, poster_row)
             elif download:
-                extension = {
-                    "audio/mpeg": "mp3", "audio/mp3": "mp3", "audio/flac": "flac",
-                    "audio/ogg": "ogg", "application/ogg": "ogg", "audio/mp4": "m4a",
-                }[mime_type]
+                from .public_media_policy import EXTENSIONS
+                extension = "ogg" if mime_type == "application/ogg" else EXTENSIONS[mime_type]
                 file_name = asset_id + "." + extension
                 url, lifetime = self.storage.create_download_url(
                     object_key, file_name, mime_type, expires_in=min(expires_in_seconds, 300)
@@ -386,7 +380,7 @@ class NeonMediaDeliveryAdapter:
                   AND c.rights_state='cleared' AND c.moderation_state='approved'
                   AND c.safety_state='clean' AND c.availability_state='available'
                   AND c.deleted_at IS NULL AND u.state='verified'
-                  AND c.mime_type IN ('audio/mpeg','audio/mp3','audio/flac','audio/ogg','application/ogg','audio/mp4')
+                  AND c.mime_type IN ('audio/mpeg','audio/mp3','audio/flac','audio/ogg','application/ogg','audio/mp4','audio/aac','audio/wav','audio/amr','audio/amr-wb')
                   AND u.verified_sha256 IS NOT NULL AND u.object_version IS NOT NULL
                   AND u.storage_object_key='private/fluxhub/immutable/' || c.content_id::text || '/' || u.verified_sha256
                   AND NOT EXISTS (SELECT 1 FROM account_block b

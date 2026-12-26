@@ -45,7 +45,7 @@ internal fun MobsterNativeAssetPicker(
                             it.optString("mimeType").lowercase() in setOf("image/jpeg","image/png","image/webp") &&
                             it.optLong("sizeBytes") in 1L..524288L)) &&
                         (it.optString("mediaType") != "audio" ||
-                            it.optString("mimeType").lowercase() in setOf("audio/mpeg", "audio/mp3"))
+                            it.optString("mimeType").lowercase() in MobsterUploadFormats.extensions)
                 }
             }
         } catch (cancelled: CancellationException) { throw cancelled }
@@ -57,7 +57,7 @@ internal fun MobsterNativeAssetPicker(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(if (avatarOnly) "Choose an approved profile image (up to 512 KiB)."
                     else if (commentMimeTypes != null) "Choose a published image or GIF from your uploads (up to 5 MiB)."
-                    else "Choose from your latest 100 uploads. Only published images, videos and MP3 audio can be attached.")
+                    else "Choose from your latest 100 uploads. Only published images, videos and audio can be attached.")
                 if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (error) {
                     Text("Could not load your uploads.", color = MaterialTheme.colorScheme.error)

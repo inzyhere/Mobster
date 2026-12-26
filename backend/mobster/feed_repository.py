@@ -460,10 +460,9 @@ class PostgresFeedRepository:
                 expected = "audio" if post_type == "audio" else post_type
                 if asset[0] != expected:
                     raise ValueError("attachment media type does not match post type")
-                if post_type == "audio" and (asset[1] or "").lower() not in {
-                    "audio/mpeg", "audio/mp3"
-                }:
-                    raise ValueError("social audio posts currently accept MP3 assets only")
+                from .public_media_policy import AUDIO
+                if post_type == "audio" and (asset[1] or "").lower() not in AUDIO:
+                    raise ValueError("unsupported social audio format")
                 mime_type, duration_ms = asset[1], int(asset[2] or 0)
                 post_safety = asset[3]
             else:

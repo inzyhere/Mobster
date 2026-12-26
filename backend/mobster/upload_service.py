@@ -357,6 +357,8 @@ class PostgresUploadCoordinator:
                 if (visibility != "public" or actual_size > min(self.max_size_bytes, processing_limit()) or
                         detected_mime.lower() not in MEDIA or media_type not in {"image","video","audio"}):
                     return reject("unsupported_public_media")
+                if detected_mime.lower() != ("audio/mpeg" if declared_mime == "audio/mp3" else declared_mime):
+                    return reject("declared_media_mismatch")
                 if attestation is not True or repository is None:
                     return reject("rights_attestation_required")
                 # Check the separate metadata capacity before writing the immutable video.
