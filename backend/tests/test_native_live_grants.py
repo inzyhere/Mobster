@@ -50,6 +50,26 @@ class LiveGrantTests(unittest.TestCase):
         for sql, args in conn.calls:
             self.assertEqual(sql.count("%s"),len(args))
 
+    def test_wss_policy_requires_explicit_camera_and_transport_opt_in(self):
+        with patch.dict("os.environ", {
+            "MOBSTER_NATIVE_CAMERA_PUBLISHER_ENABLED": "true",
+            "MOBSTER_NATIVE_CAMERA_ROOM_ID": ROOM,
+            "MOBSTER_NATIVE_CAMERA_WSS_ENABLED": "false",
+        }):
+            self.assertEqual(LiveGrantService(Connection([(ROOM,), (NOW,)])).issue(
+                OWNER, ROOM, "publish", native_camera=True)["publisherPolicy"], "native_rtmps_pilot")
+            with patch.dict("os.environ", {"MOBSTER_NATIVE_CAMERA_WSS_ENABLED": "true"}):
+                self.assertEqual(LiveGrantService(Connection([(ROOM,), (NOW,)])).issue(
+                    OWNER, ROOM, "publish", native_camera=True)["publisherPolicy"], "native_wss_pilot")
+                self.assertEqual(LiveGrantService(Connection([(ROOM,), (NOW,)])).issue(
+                    OWNER, ROOM, "publish")["publisherPolicy"], "unavailable")
+                with self.assertRaises(LiveNotFound):
+                    LiveGrantService(Connection([])).issue(OWNER, ROOM, "view", native_camera=True)
+            with patch.dict("os.environ", {"MOBSTER_NATIVE_CAMERA_PUBLISHER_ENABLED": "false",
+                                          "MOBSTER_NATIVE_CAMERA_WSS_ENABLED": "true"}):
+                with self.assertRaises(LiveNotFound):
+                    LiveGrantService(Connection([])).issue(OWNER, ROOM, "publish", native_camera=True)
+
     def test_noneligible_room_never_issues(self):
         conn = Connection([None])
         with self.assertRaises(LiveNotFound):

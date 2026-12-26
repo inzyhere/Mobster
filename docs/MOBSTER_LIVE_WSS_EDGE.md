@@ -30,9 +30,15 @@ shared workspace allowances. Never upgrade a plan or accept overages
 implicitly. A process-local byte ceiling is not a workspace billing cap.
 
 The deployed container is assembled from the pinned MediaMTX image and a
-minimal Python ASGI server. The native app's current encoder uses raw RTMPS;
-it must take the WSS route through an audited native bridge (or switch to
-WebRTC) in a later controlled Android build. No false feature flag activation.
+minimal Python ASGI server. The optional camera adapter supports the WSS route via a bound, one-client
+device loopback relay. Enable only in an isolated debug camera build with the
+reviewed encoder artifact, MOBSTER_NATIVE_CAMERA_WSS_ENABLED=true on the
+control API, MOBSTER_LIVE_WSS_ORIGIN=wss://mobster-live-media.onrender.com and
+MOBSTER_LIVE_HLS_ORIGIN=https://mobster-live-media.onrender.com. The app checks
+guarded-pilot readiness before issuing a grant. The direct RTMPS route remains
+available by selecting its origin instead. Production release gating remains
+unchanged; full Android compile, encoder verification and real-device camera
+testing are mandatory before activating real-user streaming.
 
 ## Rehearsal
 
