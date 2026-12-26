@@ -39,6 +39,26 @@ class PersistentPlaybackContract(unittest.TestCase):
         audio = (ROOT / "MobsterAudioPlayerActivity.kt").read_text()
         self.assertIn("if (!attach) VideoPresentation.close()", audio)
 
+    def test_shorts_uses_one_account_scoped_native_engine_with_route_epoch(self):
+        host = (ROOT / "ShortsSharedPlayback.kt").read_text()
+        screen = (ROOT / "ShortsFeedScreen.kt").read_text()
+        pool = (ROOT / "SharedShortsLeasePool.kt").read_text()
+        self.assertIn("create = { ShortsPlaybackEngine(app) }", host)
+        self.assertIn("reset = { it.resetForRoute() }", host)
+        self.assertIn("dispose = { it.release() }", host)
+        self.assertIn("if (!ownsEpoch(epoch)) return false", host)
+        self.assertIn("active === lease && engine === lease.engine", pool)
+        self.assertIn("coordinator.ownsEpoch(routeEpoch)", screen)
+        self.assertIn("MobsterVideoSurface.attach(view, activeNativePlayer.takeIf { owned }", screen)
+
+    def test_native_short_metadata_is_cached_only_in_account_memory(self):
+        screen = (ROOT / "ShortsFeedScreen.kt").read_text()
+        main = (ROOT / "MainActivity.kt").read_text()
+        self.assertIn("snapshotOwner.matchesCurrent()", screen)
+        self.assertIn("clipSnapshot(MobsterFeedRestore.MAX_ROWS, includeNative = true)", screen)
+        self.assertIn("clipSnapshot(MobsterFeedDiskStore.MAX_ROWS)", screen)
+        self.assertIn("remember(nativeFeedOwner, legacyFeedOwner, feedSessionGeneration)", main)
+
     def test_shorts_resume_uses_stable_identity_not_stream_url(self):
         source = (ROOT / "ShortsPlaybackCoordinator.kt").read_text()
         self.assertIn("owner.matchesCurrent()", source)

@@ -40,7 +40,7 @@ not active; that is distinct from keeping three hardware decoding pipelines aliv
 | --- | --- | --- |
 | Video/music engine | MobsterPlaybackService, VideoPresentation, MobsterVideoSurface | Single service and native surface handoff already implemented; active video/music share decoder. New explicit video cancels the music queue rather than suspending it. Separate logical session state and keep existing native controller ownership. |
 | Queue/resume | MusicTimeline, MobsterMusicCheckpoint, LocalPlaybackProgressStore | Encrypted account-scoped music queue and local progress already exist. Reuse them; no parallel Room store unless there is a demonstrated migration requirement. |
-| Shorts | ShortsFeedScreen, ShortsPlaybackCoordinator | Coordinator lifetime tied to composition; optional standby decoder is bounded speculative work, not independent playback. Restore verified position on recreation; make screen lease lifecycle explicit before retaining a single coordinator across tabs. |
+| Shorts | ShortsFeedScreen, ShortsPlaybackCoordinator/Engine, SharedShortsLeasePool | Process-native engine reused across Home/Search routes and short navigation/configuration gaps; foreground leases and route epochs fence callbacks. Route exit immediately clears sources and checkpoints playhead, then an idle-only resource budget releases unused engine. Optional standby remains bounded speculative work. |
 | Legacy post audio | MobsterPostAudioPlayer | Formerly allocated an ExoPlayer per card. Route through existing restricted foreground service lease instead; do not expose legacy signed URLs to a durable queue. |
 | Restricted media | ForegroundMedia, MobsterPostMedia, MobsterVideoSurface | Already borrows service player and checks ownership; binding failures must release/reset presentation. |
 | Arbitration | musicSessionActive, VideoPresentation.active, Android audio focus | The explicit Shorts Play action formerly destroyed the managed music queue. This patch suspends it, retains the queue/playhead, and re-blocks Shorts when music is explicitly resumed. Full cross-domain ownership still requires a central lease. |
@@ -69,14 +69,22 @@ not active; that is distinct from keeping three hardware decoding pipelines aliv
    source. Its source is resolved afresh only on explicit music playback.
    Further slice: a process-local foreground Shorts route lease and synchronous
    native audio-revocation guard prevent stale screen callbacks and service
-   starts from leaving two active native Shorts decoders. This does not retain
-   the actual decoder across navigation; resume checkpoints remain the durable
-   logical session mechanism. Physical device and full lifecycle tests are pending.
-3. Preserve a single Shorts session owner across route/rotation (no retained
-   stale Compose callback or private grant). Reuse the bounded preloader and
-   release idle decoding resources safely. Normalize all entry points including
-   history, downloads, profile posts and notifications; restricted content uses
-   the same foreground lease, not a private background player.
+   starts from leaving two active native Shorts decoders. The route-leased
+   engine in phase 3 reuses the player while its idle resource budget allows;
+   resume checkpoints remain the durable logical session mechanism. Physical
+   device and full lifecycle tests are pending.
+3. Single application-owned native Shorts engine: a route-scoped lease reuses
+   the same primary engine/preloader between foreground Home and Search routes
+   or short navigation/configuration gaps. Account generation changes dispose the
+   old engine before creating a replacement; stale route completions, quality
+   callbacks, and surface updates must present the current lease epoch.
+   Leaving a route immediately checkpoints its eligible playhead and drops all
+   registered media sources. A 20-second idle-only resource retention budget
+   disposes an engine with no live clients; it never delays a UI update or keeps
+   a media grant. Native feed identities may be retained only in account-bound
+   memory snapshots, never in disk feed snapshots. All restricted content still
+   uses the existing foreground lease. Remaining: review entrypoints across
+   history, downloads, profile posts and notifications and test on devices.
 4. Verify watch/mini/fullscreen gestures, predictive Back, swipe conflicts,
    navigation and lifecycle with the existing native surfaces. Maintain
    independent music queue, artwork and controls; preserve exact colors and

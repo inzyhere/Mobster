@@ -38,7 +38,7 @@ import kotlinx.coroutines.launch
  * All public methods must be called on the player's application looper.
  */
 @OptIn(UnstableApi::class)
-internal class ShortsPlaybackCoordinator(context: Context, private val route: Any) {
+internal class ShortsPlaybackEngine(context: Context) {
 
     private data class RegisteredSource(
         val mediaItem: MediaItem,
@@ -78,7 +78,7 @@ internal class ShortsPlaybackCoordinator(context: Context, private val route: An
     private val appContext = context.applicationContext
     private val resumeOwner = runCatching { MobsterFeedOwner.capture() }.getOrNull()
     private val resumeGeneration = MobsterSession.sessionGeneration.value
-    private val resumeGate = ShortsResumeGate()
+    private var resumeGate = ShortsResumeGate()
     private var lastCheckpoint: Triple<String, Long, Boolean>? = null
 
     private fun progressKey(mediaId: String): String? {
@@ -412,7 +412,7 @@ internal class ShortsPlaybackCoordinator(context: Context, private val route: An
             !MediaPlaybackCache.isAccountScoped(mediaId) ||
                 it.sessionGeneration == MobsterSession.sessionGeneration.value
         }
-        if (playWhenReady && (!shortsForegroundOwnership.owns(route) || !MobsterPlaybackService.permitsNativeShorts())) {
+        if (playWhenReady && !MobsterPlaybackService.permitsNativeShorts()) {
             pause()
             return false
         }
@@ -565,6 +565,14 @@ internal class ShortsPlaybackCoordinator(context: Context, private val route: An
         lastStandbyAttempt = null
         preloadPolicy.currentIndex = C.INDEX_UNSET
         preloadManager.invalidate()
+    }
+
+    /** Reuse the decoder/preload manager, but discard route-specific transports.
+     * A subsequent logical route can restore only its first stable playhead. */
+    fun resetForRoute() {
+        resetFeed()
+        resumeGate = ShortsResumeGate()
+        lastCheckpoint = null
     }
 
     private fun trimToWindow(centerIndex: Int) {
