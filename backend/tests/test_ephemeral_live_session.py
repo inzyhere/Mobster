@@ -9,9 +9,10 @@ from unittest.mock import patch
 
 from backend.mobster.native_live_control import (
     LiveRoomControl, LiveNotFound, cleanup_ephemeral, ephemeral_camera_room,
-    ephemeral_viewers, room_eligibility,
+    ephemeral_viewers, room_eligibility, ephemeral_viewer_allowed,
 )
 from backend.mobster.live_publisher_guard import guarded_config, PublisherGuard, GuardedObserver
+from backend.mobster.native_live_grants import LiveGrantService
 
 ROOM="11111111-1111-4111-8111-111111111111"
 OWNER="22222222-2222-4222-8222-222222222222"
@@ -96,6 +97,59 @@ class EphemeralLiveTests(unittest.TestCase):
             self.assertIn("live_session",room_eligibility(viewer=VIEWER,viewer_scoped=True))
             self.assertNotIn("live_session",room_eligibility(viewer=None,viewer_scoped=True))
             self.assertNotIn("live_session",room_eligibility(viewer=CONTENT,viewer_scoped=True))
+
+    def test_public_viewers_one_owner_no_legacy_catalogue(self):
+        flags=dict(FLAGS, MOBSTER_NATIVE_LIVE_OWNER_PILOT_ONLY="true",
+            MOBSTER_NATIVE_LIVE_PILOT_PUBLIC_VIEWERS="true",
+            MOBSTER_NATIVE_EPHEMERAL_VIEWER_IDS="", MOBSTER_NATIVE_CAMERA_WSS_ENABLED="true")
+        with patch.dict(os.environ,flags,clear=True):
+            self.assertFalse(ephemeral_viewer_allowed(None))
+            self.assertTrue(ephemeral_viewer_allowed(CONTENT))
+            self.assertEqual(room_eligibility(viewer=None, viewer_scoped=True),"FALSE")
+            condition=room_eligibility(viewer=CONTENT,viewer_scoped=True)
+            self.assertIn("live_session",condition)
+            self.assertNotIn("catalogue_asset",condition)
+            db=Connection()
+            with self.assertRaises(LiveNotFound):
+                LiveRoomControl(db).schedule(OWNER,{"roomId":ROOM,"contentId":CONTENT,
+                    "scheduledStart":NOW.isoformat(),"scheduledEnd":(NOW+timedelta(minutes=5)).isoformat()})
+            with self.assertRaises(LiveNotFound):
+                LiveRoomControl(db).schedule(VIEWER,PAYLOAD)
+            with self.assertRaises(LiveNotFound):
+                LiveGrantService(db).issue(VIEWER,ROOM,"publish",native_camera=True)
+            with self.assertRaises(LiveNotFound):
+                LiveGrantService(db).issue(OWNER,ROOM,"publish")
+            self.assertFalse(db.calls)
+            self.assertFalse(LiveRoomControl(db).dashboard(VIEWER)["cameraCreationAvailable"])
+            self.assertFalse(db.calls)
+            room=LiveRoomControl(Connection([(OWNER,NOW),None])).schedule(OWNER,PAYLOAD)
+            self.assertTrue(room["ephemeral"])
+            pub=LiveGrantService(Connection([(ROOM,),(NOW+timedelta(minutes=5),)])).issue(
+                OWNER,ROOM,"publish",native_camera=True)
+            self.assertEqual(pub["publisherPolicy"],"native_wss_pilot")
+            viewdb=Connection([(ROOM,), (NOW+timedelta(minutes=2),)])
+            view=LiveGrantService(viewdb).issue(CONTENT,ROOM,"view")
+            self.assertEqual(view["playbackPolicy"],"protected_hls")
+            self.assertIn("account_block",viewdb.calls[0][0])
+            checkdb=Connection([(CONTENT,NOW+timedelta(minutes=2))])
+            self.assertTrue(LiveGrantService(checkdb).check(ROOM,"view",view["grant"])["allowed"])
+            self.assertIn("account_block",checkdb.calls[0][0])
+            self.assertNotIn("g.account_id IN (",checkdb.calls[0][0])
+            with self.assertRaises(PermissionError):
+                LiveGrantService(Connection()).check(VIEWER,"publish",pub["grant"])
+
+    def test_owner_pilot_closed_audience_and_disabled_slot_fail_closed(self):
+        flags=dict(FLAGS,MOBSTER_NATIVE_LIVE_OWNER_PILOT_ONLY="true")
+        with patch.dict(os.environ,flags,clear=True):
+            self.assertEqual(room_eligibility(viewer=CONTENT,viewer_scoped=True),"FALSE")
+            self.assertNotIn("catalogue_asset",room_eligibility())
+            db=Connection()
+            with self.assertRaises(LiveNotFound):
+                LiveGrantService(db).issue(CONTENT,ROOM,"view")
+            self.assertFalse(db.calls)
+        flags["MOBSTER_NATIVE_CAMERA_ROOM_ID"]=CONTENT
+        with patch.dict(os.environ,flags,clear=True):
+            self.assertEqual(room_eligibility(),"FALSE")
 
     def test_finish_and_timeout_cleanup(self):
         row=(ROOM,CONTENT,NOW,NOW+timedelta(minutes=10),"broadcasting",NOW,NOW,1,"start",NOW)

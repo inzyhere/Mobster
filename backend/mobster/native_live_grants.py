@@ -9,7 +9,8 @@ import os
 import re
 import secrets
 
-from .native_live_control import room_eligibility, ephemeral_camera_room, ephemeral_viewers, identifier, LiveNotFound, LiveConflict
+from .native_live_control import (room_eligibility, ephemeral_camera_room, ephemeral_viewers,
+    ephemeral_viewer_allowed, owner_pilot_only, public_pilot_viewers, identifier, LiveNotFound, LiveConflict)
 
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 _TTL = {"publish": 600, "view": 120}
@@ -65,6 +66,12 @@ class LiveGrantService:
 
     def issue(self, owner, room_id, role, *, native_camera=False):
         owner, room_id, role = identifier(owner), identifier(room_id), purpose(role)
+        if owner_pilot_only():
+            slot = ephemeral_camera_room()
+            if (slot is None or room_id != slot[0] or
+                (role == "publish" and (owner != slot[1] or not native_camera)) or
+                (role == "view" and not ephemeral_viewer_allowed(owner))):
+                raise LiveNotFound("camera pilot grant unavailable")
         if native_camera and (role != "publish" or os.environ.get("MOBSTER_NATIVE_CAMERA_PUBLISHER_ENABLED") != "true"
                 or os.environ.get("MOBSTER_NATIVE_CAMERA_ROOM_ID") != room_id):
             raise LiveNotFound("native camera publisher unavailable")
@@ -104,6 +111,10 @@ class LiveGrantService:
         """Extend the exact current viewer lease without invalidating in-flight HLS requests."""
         owner, room_id = identifier(owner), identifier(room_id)
         hashed = digest(token)
+        if owner_pilot_only():
+            slot = ephemeral_camera_room()
+            if slot is None or room_id != slot[0] or not ephemeral_viewer_allowed(owner):
+                raise LiveNotFound("camera pilot viewer unavailable")
         if not viewer_access_enabled(room_id):
             raise LiveNotFound("live playback unavailable")
         with self.connection.cursor() as cur:
@@ -156,8 +167,10 @@ class LiveGrantService:
         # Never authorize using a cached result or only a cryptographic token:
         # recheck account, room lifecycle, rights, moderation and blocks.
         slot = ephemeral_camera_room()
+        if owner_pilot_only() and (slot is None or room_id != slot[0]):
+            raise PermissionError("camera pilot room unavailable")
         ephemeral_view_sql = "TRUE"
-        if role == "view" and slot and room_id == slot[0]:
+        if role == "view" and slot and room_id == slot[0] and not public_pilot_viewers():
             viewers = sorted(ephemeral_viewers())
             ephemeral_view_sql = ("(c.source_type<>'live_session' OR g.account_id IN (" +
                 ",".join(f"'{v}'::uuid" for v in viewers)+"))" if viewers else "c.source_type<>'live_session'")

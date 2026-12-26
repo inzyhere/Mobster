@@ -28,6 +28,31 @@ def enabled():
     return os.environ.get("MOBSTER_NATIVE_LIVE_CONTROL_ENABLED", "").lower() == "true"
 
 
+def owner_pilot_only():
+    """Disable legacy/public catalogue creation and restrict media to the test slot."""
+    return os.environ.get("MOBSTER_NATIVE_LIVE_OWNER_PILOT_ONLY") == "true"
+
+
+def public_pilot_viewers():
+    """An explicit public signed-in audience for the one authorized creator."""
+    return (owner_pilot_only() and
+            os.environ.get("MOBSTER_NATIVE_LIVE_PILOT_PUBLIC_VIEWERS") == "true")
+
+
+def ephemeral_viewer_policy_ready():
+    return public_pilot_viewers() or bool(ephemeral_viewers())
+
+
+def ephemeral_viewer_allowed(viewer):
+    if viewer is None:
+        return False
+    try:
+        identifier(viewer)
+    except (ValueError, TypeError):
+        return False
+    return public_pilot_viewers() or viewer in ephemeral_viewers()
+
+
 def ephemeral_camera_room(owner=None):
     """Single authorized, nonproduction rehearsal slot; never infer host readiness."""
     flags = ("MOBSTER_NATIVE_EPHEMERAL_LIVE_ENABLED", "MOBSTER_NATIVE_LIVE_ENABLED",
@@ -70,16 +95,17 @@ def room_eligibility(*, viewer=None, viewer_scoped=False):
     Values interpolated here are canonical UUIDs from validated operator config, never requests.
     """
     slot = ephemeral_camera_room()
-    if slot is None or (viewer_scoped and viewer not in ephemeral_viewers()):
-        return _ELIGIBLE
+    if slot is None or (viewer_scoped and not ephemeral_viewer_allowed(viewer)):
+        return "FALSE" if owner_pilot_only() else _ELIGIBLE
     room, owner = slot
-    return f"""(({_ELIGIBLE}) OR (
+    private = f"""(
       r.room_id = '{room}'::uuid AND c.creator_account_id = '{owner}'::uuid
       AND c.source_type='live_session' AND c.media_type='video'
       AND c.visibility='private' AND c.publication_state='draft'
       AND c.rights_state='pending' AND c.moderation_state='pending'
       AND c.safety_state='pending' AND c.availability_state='unavailable'
-      AND c.deleted_at IS NULL AND a.account_status='active'))"""
+      AND c.deleted_at IS NULL AND a.account_status='active')"""
+    return private if owner_pilot_only() else f"(({_ELIGIBLE}) OR {private})"
 
 
 def authorized_ingest(header):
@@ -145,26 +171,34 @@ class LiveRoomControl:
     def dashboard(self, owner):
         """Bounded owner-only management view, including rooms no longer public."""
         owner = identifier(owner)
+        slot = ephemeral_camera_room(owner)
+        pilot = owner_pilot_only()
+        if pilot and slot is None:
+            return {"rooms": [], "eligibleVideos": [], "roomsTruncated": False,
+                    "videosTruncated": False, "cameraCreationAvailable": False}
         with self.connection.cursor() as cur:
             cur.execute("SELECT account_id FROM fluxhub_account WHERE account_id=%s AND account_status='active'", (owner,))
             if not cur.fetchone():
                 raise PermissionError("active account required")
+            room_filter = "AND r.room_id=%s AND c.source_type='live_session'" if pilot else ""
+            room_params = (owner, slot[0]) if pilot else (owner,)
             cur.execute(f"""SELECT {_COLUMNS}, c.title, c.source_type
                 FROM native_live_room r JOIN content_item c ON c.content_id=r.content_id
-                WHERE c.creator_account_id=%s
+                WHERE c.creator_account_id=%s {room_filter}
                 ORDER BY (r.room_state IN ('scheduled','broadcasting') AND r.scheduled_end>now()) DESC,
-                         r.created_at DESC, r.room_id DESC LIMIT 101""", (owner,))
+                         r.created_at DESC, r.room_id DESC LIMIT 101""", room_params)
             rooms = cur.fetchall()
-            cur.execute(f"""SELECT c.content_id,c.title FROM content_item c
-                JOIN fluxhub_account a ON a.account_id=c.creator_account_id
-                WHERE c.creator_account_id=%s AND {_ELIGIBLE}
-                  AND NOT EXISTS (SELECT 1 FROM native_live_room r WHERE r.content_id=c.content_id
-                      AND r.room_state IN ('scheduled','broadcasting') AND r.scheduled_end>now())
-                ORDER BY c.published_at DESC,c.content_id DESC LIMIT 101""", (owner,))
-            assets = cur.fetchall()
-            slot = ephemeral_camera_room(owner)
+            assets = []
+            if not pilot:
+                cur.execute(f"""SELECT c.content_id,c.title FROM content_item c
+                    JOIN fluxhub_account a ON a.account_id=c.creator_account_id
+                    WHERE c.creator_account_id=%s AND {_ELIGIBLE}
+                      AND NOT EXISTS (SELECT 1 FROM native_live_room r WHERE r.content_id=c.content_id
+                          AND r.room_state IN ('scheduled','broadcasting') AND r.scheduled_end>now())
+                    ORDER BY c.published_at DESC,c.content_id DESC LIMIT 101""", (owner,))
+                assets = cur.fetchall()
             camera_creation_available = False
-            if slot is not None and ephemeral_viewers():
+            if slot is not None and ephemeral_viewer_policy_ready():
                 # A room ID is single-use; a new authorized room can be provisioned
                 # even when this creator has old terminal session tombstones.
                 cur.execute("SELECT 1 FROM native_live_room WHERE room_id=%s", (slot[0],))
@@ -184,7 +218,7 @@ class LiveRoomControl:
             raise ValueError("invalid live title")
         title = title.strip()
         slot = ephemeral_camera_room(owner)
-        if slot is None or not ephemeral_viewers():
+        if slot is None or not ephemeral_viewer_policy_ready():
             raise LiveNotFound("camera publishing unavailable")
         room_id, owner = slot
         with self.connection.cursor() as cur:
@@ -217,6 +251,8 @@ class LiveRoomControl:
     def schedule(self, owner, payload):
         if isinstance(payload, dict) and payload.get("mode") == "ephemeral_camera":
             return self.create_ephemeral(owner, payload)
+        if owner_pilot_only():
+            raise LiveNotFound("catalogue live scheduling unavailable during camera pilot")
         exact_keys(payload, ("roomId", "contentId", "scheduledStart", "scheduledEnd"))
         room_id, content_id = identifier(payload["roomId"]), identifier(payload["contentId"])
         start, end = instant(payload["scheduledStart"]), instant(payload["scheduledEnd"])
@@ -261,6 +297,10 @@ class LiveRoomControl:
 
     def owner_action(self, owner, room_id, action):
         room_id = identifier(room_id)
+        if owner_pilot_only():
+            slot = ephemeral_camera_room(owner)
+            if slot is None or room_id != slot[0]:
+                raise LiveNotFound("room not found")
         if action not in {"cancel", "end", "finish"}:
             raise ValueError("unsupported owner action")
         with self.connection.cursor() as cur:
