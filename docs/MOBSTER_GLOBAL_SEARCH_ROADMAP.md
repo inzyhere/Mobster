@@ -67,9 +67,11 @@ freshness without measured evidence.
 
 **Stage 1 remains open.** [PR 161](https://github.com/inzyhere/Mobster/pull/161)
 landed in the [source consolidation](https://github.com/inzyhere/Mobster/pull/192)
-at dc81ba0f. The production API still runs the older search gateway.
-See the [December 26 verification](#december-26-independent-discovery) for
-the latest results, deployment inventory and remaining work.
+at dc81ba0f. [PR 193](https://github.com/inzyhere/Mobster/pull/193)
+added publisher, matching and scheduling repairs. The later API
+deployment includes these changes. The two empty-index samples still
+missed the deadline on seven of eleven submissions. See the
+[latest results and deployment check](#combined-source-verification-on-december-26).
 
 ## Previous checkpoint, December 21, 2026
 
@@ -4066,7 +4068,7 @@ The initial local live attempt returned 0/1. One input returned HTTP
 was promoted from that response. The old history assertion then
 interrupted the report. Keep that attempt separate from hosted tests.
 
-Read-only checks on December 26 found 89 accepted production migrations
+The first read-only checks on December 26 found 89 accepted production migrations
 and 95 in rehearsal, with no ledger mismatches. Production had 247
 documents from eight domains, no rows in the deployed general view,
 no enabled watch origins and no queued jobs. Rehearsal had 884 documents
@@ -4188,3 +4190,121 @@ input. Verify the Hindi interview alongside unrelated unseen queries.
 Keep the single deferred read, 90-second publisher reservation,
 independent evidence and existing 25-second deadline. Production
 activation and all later sign-offs remain open.
+
+#### Combined source verification on December 26
+
+[PR 193](https://github.com/inzyhere/Mobster/pull/193) landed at
+2e8597cc. The tested and merged trees matched. Both Render services
+retained their previous deployments.
+
+With FreeSerp alone, the Hindi actor interview and a new question
+about filming in natural window light returned 0/2 locally. The web
+lookups took 9.858 and 10.079 seconds, beyond the eight-second limit.
+A separate diagnostic allowed up to 12 seconds in that test process.
+It queued eight candidates per request but all 16 publisher attempts
+failed DNS resolution. Both trials passed the 18-request WSGI check.
+The longer wait did not improve coverage and was discarded.
+
+[Run 45](https://github.com/inzyhere/Mobster/actions/runs/51882209481)
+at 66a9472a kept the merged application, workloads, call budgets and
+deadlines. Only the isolated test tooling changed. After workers stop,
+`--trace-yield` on web-only runs counts distinct input URLs also
+seen as jobs, public documents or delivered results. Separate counts
+cover URLs absent from the inputs. The groups use exact URLs across
+one run, so neither causal attribution nor unique video counts can
+be inferred from a match. This diagnostic emits only counts.
+
+The consolidated run passed 1,165 backend, 174 crawler tool, 254 Rust
+and nine JVM tests, plus 16 application requests and two controlled
+worker waves totaling 6,144 observations. No APK or device run.
+
+| Sample | First response | Within 25 s | Successful delayed reads | Warm lexical | Warm combined |
+| --- | --- | --- | --- | --- | --- |
+| [Four topics](https://github.com/inzyhere/Mobster/actions/runs/51882209481/job/160403963399) | 1/4 | 1/4 | 3/3 | 3/4 | 4/4 |
+| [Seven topics](https://github.com/inzyhere/Mobster/actions/runs/51882209481/job/160403963757) | 0/7 | 3/7 | 4/4 | 5/7 | 7/7 |
+
+| Sample and URL group | URLs | Jobs | Public at end | Delivered within 25 s | Delivered on delayed read |
+| --- | --- | --- | --- | --- | --- |
+| Four, metadata only | 26 | 18 | 5 | 1 | 3 |
+| Four, direct watch paths | 15 | 13 | 0 | 0 | 0 |
+| Four, other page paths | 41 | 32 | 0 | 0 | 0 |
+| Four, landing pages | 14 | 7 | 0 | 0 | 0 |
+| Four, outside inputs | 37 | 37 | 0 | 0 | 0 |
+| Seven, metadata only | 44 | 29 | 7 | 1 | 4 |
+| Seven, direct watch paths | 35 | 30 | 3 | 2 | 1 |
+| Seven, other page paths | 59 | 46 | 0 | 0 | 0 |
+| Seven, landing pages | 26 | 11 | 0 | 0 | 0 |
+| Seven, outside inputs | 244 | 244 | 22 | 0 | 0 |
+
+Lighting reached the first response at 2.547 s. The first Firecrawl
+lookup took 314 ms, down from 3,011 ms in run 44, so the timing change
+cannot be attributed to the code. The rainbow, salsa and speech results
+took 38.132, 48.177 and 58.181 s. All five public documents were from
+YouTube. Of 134 HTML attempts on 48 hosts, 87 were inconclusive, 18
+withdrew, two reached landing pages and 27 failed. All 22 action
+exclusions remained. There was no observed recovery through the new
+action check on this sample. The 22 application requests passed.
+
+| Seven topics | Earliest response with a result | First title evidence |
+| --- | --- | --- |
+| Independent animated short films | 5.081 s | Animated short, independence unconfirmed |
+| How do glaciers shape valleys | 33.217 s delayed | Glacier erosion and valley formation |
+| Jazz guitar fingerstyle lesson | 43.211 s delayed | Fingerstyle jazz lesson |
+| शाहरुख खान इंटरव्यू | 7.043 s | Dailymotion interview with the requested guest |
+| Python tutorial in Hindi | 78.210 s delayed | Hindi tutorial |
+| Cricket highlights | 88.207 s delayed | Match footage title ahead of the news bulletin |
+| ABBA The Winner Takes It All | 5.027 s | Gan Jing World cover by another performer |
+
+All 14 lookups completed. The input that timed out on the interview in
+run 44 responded in 384 ms and included Dailymotion. The interview also
+matched English and Urdu probes on warm replay. For ABBA, the artist
+and title match ranked first only on the later replay. A cover counts
+as a response but cannot establish satisfaction of that request.
+
+Of 303 HTML attempts on 79 hosts, 170 were inconclusive, 76 withdrew,
+five reached landing pages, 27 failed and 25 produced observations.
+All 14 successful same-page action checks came from Gan Jing World.
+The public view held 14 videos from that host, ten from Febspot, seven
+from YouTube and one from Dailymotion. At shutdown 31 of 32 had current
+embeddings. All 28 application requests passed. The warm combined reads
+took 14–16 ms on this small sample. Both web checks failed the 25-second
+requirement. No structural faults were recorded.
+
+#### Later production and integration check on December 26
+
+The API was subsequently deployed at 163206c8, which includes PR 193.
+The directory remained on 78aeb620. The newer API uses the public view.
+Both production and rehearsal matched all 99 migration checksums.
+Production had 250 documents on nine domains and 214 public records on
+seven domains. One domain supplied 156 of them. There were nine enabled
+watch origins and 53 watch jobs. Rehearsal had 624 public records on
+20 domains. This supersedes the earlier deployment inventory.
+
+Guest GET requests to the configured Android API used `kind=refresh`
+to read existing results without submitting demand. “Interview with
+Kim Cameron” returned its one expected record. The Hindi actor interview,
+Python tutorial in Hindi and cricket highlights returned zero. Each
+completed request returned HTTP 200 and matched the guest response
+format. The actor request needed a second connection after an eight-second
+timeout. These checks measure existing coverage only.
+
+Render listed the search gateway variable but did not list
+`MOBSTER_FREE_URL_DISCOVERY` on the API service. With its default value
+the two web inputs used for isolated verification are absent. No
+production settings were changed. Check effective grants, cost and
+query disclosure before any change to production discovery.
+
+Compared the 113 files changed between 2e8597cc and 108bbdf7 with the
+pending tooling and documentation changes. The sets are disjoint.
+Reviewed search routing, saved state, Shorts handoff and the WSGI
+contract. On the combined checkout, 1,189 backend tests, 174 search
+tool tests, 16 application requests and 6,144 controlled worker
+observations passed. The live samples above ran before these independent
+Android and backend updates. No device or APK verification was performed
+as part of this search check.
+
+**Stage 1 remains open.** The next measurement should distinguish
+ready publisher slots from content that never qualifies. Track which
+newly discovered URLs help a subsequent unseen query. Check the one
+missing embedding after a normal refresh. Preserve the 25-second limit,
+publisher reservations, access restrictions and independent evidence.
