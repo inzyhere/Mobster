@@ -1,11 +1,13 @@
-import {safeUrl, historyRows, addHistory, searchRows, durationLabel, feedIdentity} from './core.js';
+import {safeUrl, historyRows, addHistory, searchRows, durationLabel, feedIdentity} from '../core.js';
+import {createAccountUI} from './account-ui.js';
 const el = id => document.getElementById(id);
-const state = {view: '', query: '', lastSearch: '', cursor: null, page: 0, session: '', seen: new Set(), generation: 0, controller: null, busy: false, discovery: null, playerGeneration: 0};
+const state = {view: '', query: '', lastSearch: '', cursor: null, page: 0, session: '', seen: new Set(), generation: 0, controller: null, busy: false, discovery: null, playerGeneration: 0, musicQueue: [], activeQueue: [], queueIndex: -1};
 const views = {
   home: ['DISCOVER', 'Home', 'Videos and posts from Mobster.'],
   shorts: ['DISCOVER', 'Shorts', 'Short videos from the public catalogue.'],
   music: ['LISTEN', 'Music', 'Music from the Mobster catalogue.'],
-  history: ['YOUR ACTIVITY', 'Recent searches', 'Stored on this browser only.'],
+  history: ['YOUR ACTIVITY', 'Library', 'Recent searches and saved media.'],
+  account: ['YOUR ACCOUNT', 'Me', 'Manage your Mobster account.'],
   search: ['DISCOVER', 'Search', 'Relevant video results from Mobster’s search engine.']
 };
 const storage = {
@@ -47,10 +49,14 @@ async function api(operation, params = {}, {session = '', signal} = {}) {
   url.searchParams.set('operation', operation);
   for (const [key,value] of Object.entries(params)) if (value != null && value !== '') url.searchParams.set(key, String(value));
   const headers = {Accept:'application/json'};
+  if(accountUI.account.id)headers['X-Mobster-Account']=accountUI.account.id;
   if (session) headers['X-Feed-Session'] = session;
-  const response = await fetch(url, {headers, signal, cache:'no-store', credentials:'omit', referrerPolicy:'no-referrer'});
+  const response = await fetch(url, {headers, signal, cache:'no-store', credentials:'same-origin', referrerPolicy:'no-referrer'});
   const json = await response.json().catch(() => null);
-  if (!response.ok || !json || Array.isArray(json)) throw Error(json?.code || 'api_unavailable');
+  if (!response.ok || !json || Array.isArray(json)) {
+    if(accountUI.account.id&&['session_expired','account_changed','sign_in_required'].includes(json?.code)){accountUI.setIdentity(null);closePlayer();switchView('account');}
+    throw Error(json?.code || 'api_unavailable');
+  }
   return json;
 }
 function thumbnail(url, icon, duration = '') {
@@ -81,17 +87,17 @@ function feedCard(item, view, session) {
   const url = safeUrl(item.mediaUrl,{media:true});
   if (item.mediaType === 'text') {
     row.classList.add('text-card'); row.append(detail(title,meta));
-    row.append(make('div','post-body',item.body || '')); return row;
+    row.append(make('div','post-body',item.body || '')); accountUI.communityControls(row,item);return row;
   }
   if (isMusic) {
     row.append(thumbnail(item.thumbnailUrl,'music')); const button = make('button','card-action');
     button.type='button'; button.append(detail(title,meta)); button.setAttribute('aria-label','Play '+title);
-    button.addEventListener('click',()=>play(item,session)); row.append(button,svg('play'));return row;
+    button.addEventListener('click',()=>{state.activeQueue=state.musicQueue.slice();state.queueIndex=state.activeQueue.findIndex(x=>x.item.contentId===item.contentId);return play(item,session,true);}); row.append(button,svg('play'));accountUI.musicControls(row,item,session);return row;
   }
   const thumb=thumbnail(item.thumbnailUrl,'video',durationLabel(item.durationMs));
   if (item.mediaType === 'image') {
     row.append(thumb,detail(title,meta));
-    if(item.body)row.append(make('div','post-body',item.body)); return row;
+    if(item.body)row.append(make('div','post-body',item.body)); accountUI.communityControls(row,item);return row;
   }
   if (url && (item.mediaType === 'video' || item.mediaType === 'audio') && item.playbackPolicy !== 'unavailable') {
     const button=make('button','card-action'); button.type='button'; button.setAttribute('aria-label','Play '+title);
@@ -100,17 +106,21 @@ function feedCard(item, view, session) {
     row.append(thumb,detail(title,[meta,'Playback unavailable'].filter(Boolean).join(' · ')));
   }
   if(item.body)row.append(make('p','post-body',item.body));
-  return row;
+  accountUI.communityControls(row,item);accountUI.nativeSave(row,item);return row;
 }
-function closePlayer() {
+function closePlayer(preserveQueue=false) {
   state.playerGeneration++;
   const old=el('media-slot').querySelector('video,audio');
   if(old){old.pause();old.removeAttribute('src');old.load();}
-  el('media-slot').replaceChildren();el('player').hidden=true;el('player-status').textContent='';
+  el('media-slot').replaceChildren();el('player').hidden=true;el('player-status').textContent='';el('queue-controls').hidden=true;
+  if(!preserveQueue){state.activeQueue=[];state.queueIndex=-1;}
 }
-el('close-player').addEventListener('click',closePlayer);
-async function play(item,session) {
-  closePlayer(); const generation=state.playerGeneration;
+el('close-player').addEventListener('click',()=>closePlayer());
+function playQueue(delta){const next=state.queueIndex+delta;if(next<0||next>=state.activeQueue.length)return;state.queueIndex=next;const entry=state.activeQueue[next];void play(entry.item,entry.session,true);}
+el('previous-track').addEventListener('click',()=>playQueue(-1));
+el('next-track').addEventListener('click',()=>playQueue(1));
+async function play(item,session,preserveQueue=false) {
+  closePlayer(preserveQueue); const generation=state.playerGeneration;
   el('player-title').textContent=item.title || 'Now playing';el('player-meta').textContent=item.creatorName || '';
   el('player').hidden=false;el('player-status').textContent='Preparing playback…';
   try {
@@ -124,30 +134,18 @@ async function play(item,session) {
     const media=make(item.mediaType==='audio'?'audio':'video');media.controls=true;media.preload='none';
     media.setAttribute('playsinline','');media.src=url;
     media.addEventListener('error',()=>{if(generation===state.playerGeneration)el('player-status').textContent='Playback unavailable. Try again from the item.'});
+    media.addEventListener('playing',()=>{if(generation===state.playerGeneration)void accountUI.recordPlayback(item);},{once:true});
     el('media-slot').append(media);el('player-status').textContent='';
+    if(preserveQueue&&item.mediaType==='audio'&&state.activeQueue.length){el('queue-controls').hidden=false;el('previous-track').disabled=state.queueIndex<=0;el('next-track').disabled=state.queueIndex>=state.activeQueue.length-1;media.addEventListener('ended',()=>{if(generation===state.playerGeneration)playQueue(1);},{once:true});}
     // A click initiates this only; browser may require another deliberate Play tap.
     try{await media.play();}catch{if(generation===state.playerGeneration)el('player-status').textContent='Press play to start.';}
   }catch{if(generation===state.playerGeneration)el('player-status').textContent='Playback unavailable. Try again from the item.';}
 }
-function renderHistory(){
-  const rows=historyRows(storage.get('mobster.searchHistory',[]));
-  storage.set('mobster.searchHistory',rows);
-  el('content').replaceChildren();
-  if(!rows.length)message('No recent searches','Search for a video to get started.',true);
-  else message('');
-  el('refresh').textContent='Clear';el('refresh').hidden=!rows.length;el('refresh').disabled=false;
-  for(const row of rows){
-    const article=make('div','history-row'); article.append(svg('history'));
-    const launch=make('button','',row.query); launch.type='button';launch.addEventListener('click',()=>submitSearch(row.query));
-    const remove=make('button','icon-button'); remove.type='button';remove.setAttribute('aria-label','Remove '+row.query);remove.append(svg('close'));
-    remove.addEventListener('click',()=>{storage.set('mobster.searchHistory',rows.filter(x=>x.query!==row.query));renderHistory()});
-    article.append(launch,remove);el('content').append(article);
-  }
-}
 function renderHeading(){
   const [eye,title,subtitle]=views[state.view];
   el('eyebrow').textContent=eye;el('heading').textContent=state.view==='search'?'Search results':title;
-  el('subtitle').textContent=state.view==='search'?state.query:subtitle;
+  el('subtitle').textContent=state.view==='search'||(state.view==='music'&&state.query)?state.query:subtitle;
+  el('query').placeholder=state.view==='music'?'Search music':'Search videos';el('query').setAttribute('aria-label',el('query').placeholder);
   for(const link of document.querySelectorAll('[data-view]')){
     if(link.dataset.view===state.view)link.setAttribute('aria-current','page');else link.removeAttribute('aria-current');
   }
@@ -161,10 +159,10 @@ function switchView(view,query=''){
   state.controller?.abort();state.generation++;state.view=view;state.query=query;
   state.cursor=null;state.page=0;state.session='';state.seen=new Set();state.discovery=null;state.busy=false;
   el('content').replaceChildren();el('content').setAttribute('aria-busy','false');renderHeading();message('');
-  if(view==='history')renderHistory();else void load();
+  if(view==='history')void accountUI.renderLibrary();else if(view==='account')void accountUI.renderAccount();else void load();
 }
 async function load({append=false,refresh=false}={}){
-  if(state.busy||state.view==='history')return;
+  if(state.busy||['account','history'].includes(state.view))return;
   const generation=state.generation;const view=state.view;const query=state.query;
   state.controller=new AbortController();state.busy=true;
   const signal=state.controller.signal;el('content').setAttribute('aria-busy','true');el('more').disabled=true;el('refresh').disabled=true;
@@ -176,19 +174,20 @@ async function load({append=false,refresh=false}={}){
       rows=searchRows(data);cursor=typeof data.next_cursor==='string'?data.next_cursor:null;
       hasMore=data.has_more===true;discovery=typeof data.discovery==='string'?data.discovery:null;
     }else{
-      data=await api('feed',{surface:view,cursor:append?state.cursor:null},{session:append?state.session:'',signal});
+      data=await api('feed',{surface:view,q:view==='music'?query:null,cursor:append?state.cursor:null},{session:append?state.session:'',signal});
       if(!Array.isArray(data.items)||typeof data.feedSessionToken!=='string')throw Error('invalid_response');
       rows=data.items;cursor=typeof data.nextCursor==='string'?data.nextCursor:null;hasMore=Boolean(cursor);
     }
     if(signal.aborted||generation!==state.generation)return;
-    if(!append){el('content').replaceChildren();state.seen.clear();state.page=0;}else state.page++;
+    if(!append){el('content').replaceChildren();state.seen.clear();state.page=0;if(view==='music')state.musicQueue=[];}else state.page++;
     state.cursor=cursor;state.discovery=discovery;if(view!=='search')state.session=data.feedSessionToken;
     for(const row of rows){
       const id=view==='search'?safeUrl(row.url):feedIdentity(row);
       if(!id||state.seen.has(id))continue;
+      if(view==='music'&&row.mediaType==='audio')state.musicQueue.push({item:row,session:state.session});
       const card=view==='search'?openExternal(row):feedCard(row,view,state.session);
       if(!card)continue;
-      state.seen.add(id);if(view==='search'){const article=make('article','media-card');article.append(card);el('content').append(article);}else el('content').append(card);
+      state.seen.add(id);if(view==='search'){const article=make('article','media-card');article.append(card);accountUI.externalControls(article,row);el('content').append(article);}else el('content').append(card);
     }
     el('more').hidden=!hasMore || (view==='search'&&state.page>=100);
     if(!state.seen.size){
@@ -206,24 +205,26 @@ async function load({append=false,refresh=false}={}){
     }
   }
 }
-function submitSearch(raw){
+function submitSearch(raw,record=true){
   const q=raw.trim();if(!q)return;
-  storage.set('mobster.searchHistory',addHistory(storage.get('mobster.searchHistory',[]),q));
+  if(record&&!accountUI.account.id)storage.set('mobster.searchHistory',addHistory(storage.get('mobster.searchHistory',[]),q));
   el('query').value=q;state.lastSearch=q;
   if(location.hash!=='#search')window.history.pushState(null,'','#search');
-  switchView('search',q);
+  switchView('search',q);if(record&&accountUI.account.id)void accountUI.recordSearch(q);
 }
 function navigate(){
   const requested=location.hash.slice(1)||'home';
   if(requested==='search'&&state.lastSearch){switchView('search',state.lastSearch);return;}
   switchView(requested==='search'?'home':requested);
 }
-el('search-form').addEventListener('submit',e=>{e.preventDefault();submitSearch(el('query').value);});
+el('search-form').addEventListener('submit',e=>{e.preventDefault();if(state.view==='music'){const q=el('query').value.trim();if(q.length>=2)switchView('music',q);return;}submitSearch(el('query').value);});
 window.addEventListener('hashchange',navigate);
 el('refresh').addEventListener('click',()=>{
-  if(state.view==='history'){storage.set('mobster.searchHistory',[]);renderHistory();return;}
+  if(['history','account'].includes(state.view))return;
   if(state.view==='search'){void load({refresh: ['discovering','partial'].includes(state.discovery)});return;}
   void load();
 });
 el('more').addEventListener('click',()=>void load({append:true}));
+const accountUI=createAccountUI({state,el,make,svg,message,storage,submitSearch,switchView,closePlayer,play,thumbnail,nativeFeedCard:feedCard});
+await accountUI.bootstrap();
 navigate();
