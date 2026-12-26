@@ -236,9 +236,23 @@ def enqueue_indexed(db):
     return enqueue(db, urls, 1, metadata_evidence=True)
 
 
+def pending_metadata_fallback():
+    """SQL shared by the worker and refresh, scoped to the joined demand.
+
+    A landing page can be the only way to discover a watch link. Its
+    priority-one job may outlive the poll window but must still fit the
+    current demand. No background jobs, failed attempts or HTML revisits.
+    """
+    return f"""(j.priority=1 AND j.outcome IS NULL AND j.lease_id IS NULL
+        AND NOT ({html_origin_predicate('s.origin')})
+        AND s.watch_after>now()
+        AND greatest(j.due,s.watch_after,s.lease_until)<d.expires_at)"""
+
+
 def validation_delay(db, maximum, *, public_metadata=False):
     """Wake at the first eligible demand job, never move a lease or cooldown."""
     gate = '' if public_metadata else ' AND '+html_origin_predicate('s.origin')
+    fallback = ' OR '+pending_metadata_fallback() if public_metadata else ''
     # The job survives the short demand TTL. If the dispatcher goes idle
     # after that TTL, still wake for a leading metadata job when its real
     # host reservation ends. No release of a lease or extension of demand.
@@ -258,7 +272,7 @@ def validation_delay(db, maximum, *, public_metadata=False):
             JOIN mobster_video_demand d USING(fingerprint)
             JOIN mobster_video_watch_job j USING(watch_url)
             JOIN mobster_video_crawl_source s USING(origin)
-            WHERE v.deadline>now() AND d.expires_at>now()
+            WHERE (v.deadline>now(){fallback}) AND d.expires_at>now()
               AND s.enabled AND s.watch_allowed {gate}
             {deferred}) AS pending""")
         seconds = cur.fetchone()[0]
@@ -278,13 +292,12 @@ def claim(db, *, public_metadata=False):
               AND (s.lease_until IS NULL OR s.lease_until<=now())
               AND j.due<=statement_timestamp() AND (j.lease_until IS NULL OR j.lease_until<=now())
             ORDER BY j.due - j.priority*interval '30 minutes'
-              -- A direct metadata nomination can wait longer than its
-              -- validation window for a publisher slot. During the existing
-              -- demand lifetime, keep it between fresh direct jobs and
-              -- later child links. Aging still prevents starvation.
+              -- A publisher slot can open after the poll window. Preserve
+              -- the existing direct-over-child priority while active links
+              -- wait. Background work still ages and demand still expires.
               - CASE WHEN j.priority>0 THEN coalesce((
                     SELECT max(CASE WHEN v.deadline>now() THEN interval '1 hour'
-                        WHEN j.priority=2 AND j.outcome IS NULL
+                        WHEN j.outcome IS NULL
                             AND NOT ({html_origin_predicate('s.origin')})
                         THEN interval '45 minutes' END)
                     FROM mobster_video_validation v

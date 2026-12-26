@@ -27,7 +27,29 @@ discovery then rereads committed eligible records; cache hits do not wait.
 Longer discovery remains asynchronous within the backend. Progressive Android
 refresh behavior and real response latency still require end-to-end testing.
 
-## Current release check, 2026-12-21
+## Current release check, 2026-12-26
+
+The [consolidated source](https://github.com/inzyhere/Mobster/pull/192)
+includes the search repair. Production still runs the 089 gateway.
+See the [current evidence](../docs/MOBSTER_GLOBAL_SEARCH_ROADMAP.md#december-26-independent-discovery).
+The combined checkout expects 097, including two migrations outside
+search. Independent discovery, relevance, provider settings, privacy
+disclosure, device verification and the coordinated release remain open.
+
+Use `[web only] [both samples]` on the existing isolated recipe for
+the four holdout and seven breadth submissions in sequential jobs.
+Each starts with an empty disposable database. Keep each first response,
+the original 25-second window and any later read separate. A successful
+regression job cannot establish that cold queries have useful results.
+
+[Run 44](https://github.com/inzyhere/Mobster/actions/runs/51879017876)
+failed both cold checks at 0299fcfe. Only one of four and one of seven
+submissions returned a video within 25 seconds. All eight delayed
+reads returned results. The Hindi actor interview remained unanswered.
+The later same-page action and candidate-ordering fixes passed local
+tests. Measure their live yield together before making a release decision.
+
+## Earlier release check, 2026-12-21
 
 The verification workflow in this repair uses disposable runners on the
 public repository. Only a change to its recipe on the repair branch can

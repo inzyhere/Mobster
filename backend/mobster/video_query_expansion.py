@@ -90,12 +90,14 @@ _TOOLS = (('light','lamp'), ('lights','lamps'), ('microphone','mic'),
           ('microphones','mics'), ('camera','cam'), ('cameras','cams'))
 _TOOL_FORMS = {word:group for group in _TOOLS for word in group}
 _PRODUCTION_ACTIONS = frozenset({'film','shoot','record','light','photograph'})
+_TOOL_CONNECTORS = ('with', 'using')
+_LIGHTING_ACTIONS = ('light', 'lighting')
 _COUNTS = frozenset('one two three four five six seven eight nine ten'.split())
 
 
 def counted_tool(words):
     if (5 <= len(words) <= 24 and words[0] in _PRODUCTION_ACTIONS
-            and words[-3] in {'with','using'} and words[-2] in _COUNTS):
+            and words[-3] in _TOOL_CONNECTORS and words[-2] in _COUNTS):
         return _TOOL_FORMS.get(words[-1], ())
     return ()
 
@@ -113,7 +115,8 @@ def tool_evidence(terms, tools, fields):
                         words[i-1] not in _TOOL_FORMS and words[i-1] not in _COUNTS)
             if (adjacent or modified) and word in tools:
                 counted = True
-            elif word == terms[0] or (terms[0] in tools and word in _PRODUCTION_ACTIONS):
+            elif (word == terms[0] or (terms[0] in tools and word in _PRODUCTION_ACTIONS)
+                  or (terms[0] == 'light' and word in _LIGHTING_ACTIONS)):
                 action = True
     return counted and action
 
@@ -127,8 +130,15 @@ def concept_groups(words):
     groups = []
     for i, word in enumerate(words):
         aliases = verbs if word in verbs else _ALIASES.get(word, ())
-        if tools and i == len(words)-1:
-            aliases = tools
+        if tools:
+            # Only the connector of a counted tool is interchangeable.
+            # Keep "interview with <name>" and other subjects literal.
+            if i == len(words)-1:
+                aliases = tools
+            elif i == len(words)-3:
+                aliases = _TOOL_CONNECTORS
+            elif i == 0 and word == 'light':
+                aliases = _LIGHTING_ACTIONS
         groups.append(tuple(dict.fromkeys((word, *aliases))))
     return tuple(groups)
 

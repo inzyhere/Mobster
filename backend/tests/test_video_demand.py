@@ -130,6 +130,39 @@ class WatchTests(unittest.TestCase):
                      for n in range(10,22))
         self.assertEqual(parse(html+page()).links,tuple(ORIGIN+f'/watch/{n}' for n in range(10,18)))
 
+    def test_repeated_external_navigation_keeps_room_for_new_publishers(self):
+        from backend.mobster.video_watch import DiscoveryLanding
+        from backend.mobster.video_frontier import landing_shortlist
+        directory = ORIGIN+'/articles/lesson'
+        repeated = [f'https://menu.example.org/watch/{i}' for i in range(8)]
+        primary = 'https://science.example.org/watch/lesson'
+        second = 'https://nature.example.org/video/sea'
+        html = ''.join(f'<a href="{url}">More</a>' for url in repeated)
+        html += ('<a rel="nofollow" href="https://denied.example.org/watch/1">Ocean currents</a>'
+                 '<a href="https://invalid.example.org/watch/1?token=private">Ocean currents</a>'
+                 f'<a href="{primary}">Ocean <b>currents</b></a>'
+                 f'<a href="{second}">Reefs</a>'
+                 '<a href="https://www.menu.example.org/watch/99">More</a>')
+
+        def read(body):
+            return observe(directory, ORIGIN, public_metadata=True, sleep=lambda _: None,
+                           fetcher=lambda u,*a,**kw: b'User-agent: *' if u.endswith('robots.txt')
+                           else body.encode())
+
+        with self.assertRaises(DiscoveryLanding) as raised:
+            read(html)
+        links = raised.exception.links
+        self.assertEqual(list(links), [*repeated[:6], primary, second])
+        self.assertEqual(landing_shortlist(links, {'ocean','currents'}, set(), 6)[0], primary)
+        self.assertIsNone(read(html+'<meta name="robots" content="nofollow">')[0])
+
+    def test_distinct_external_publishers_keep_their_only_anchor(self):
+        urls = [f'https://host{i}.example.org/watch/movie' for i in range(10)]
+        parser = WatchPage(URL)
+        parser.feed(''.join(f'<a href="{url}">More</a>' for url in urls))
+        parser.close()
+        self.assertEqual(list(parser.external_links),urls[:8])
+
     def test_evidence_and_conservative_uncertainty(self):
         self.assertEqual(parse(page()).links, (ORIGIN+'/watch/next',))
         for change in ({'isFamilyFriendly': False}, {'contentRating': 'PG'}, {'contentRating': None}):
@@ -190,6 +223,55 @@ class WatchTests(unittest.TestCase):
         for restrictions in ({'isAccessibleForFree':False},{'hasPart':[]},{'regionsAllowed':['US']},
                              {'requiresSubscription':True},{'url':URL+'2'}):
             self.assertIsNone(read(meta+player,**restrictions))
+
+    def test_same_page_actions_are_never_fetched_or_granted_reuse(self):
+        watch = {'@type':'https://schema.org/WatchAction', 'target':URL}
+        seek = {'@type':'SeekToAction', 'target':URL+'?t={seek_to_second_number}',
+                'startOffset-input':'required name=seek_to_second_number'}
+        for action in (watch, [seek]):
+            html = page(potentialAction=action, license='https://creativecommons.org/licenses/by/4.0/')
+            self.assertIsNone(parse(html))
+            calls = []
+            def fetch(url, *args, **kwargs):
+                calls.append(url)
+                return b'User-agent: *' if url.endswith('robots.txt') else html.encode()
+            result, _ = observe(URL, ORIGIN, fetcher=fetch, sleep=lambda _:None, public_metadata=True)
+            self.assertEqual(calls, [ORIGIN+'/robots.txt', URL])
+            self.assertEqual((result.title, result.metadata_endpoint), ('Ocean currents', URL))
+            self.assertIsNone(result.open_license)
+            self.assertIsNone(result.rating)
+            self.assertNotIn('seek_to_second_number', repr(result))
+
+    def test_action_is_never_evidence_or_permission(self):
+        def read(action, extra='', **changes):
+            parser = WatchPage(URL)
+            parser.feed(page(potentialAction=action, **changes)+extra)
+            parser.close()
+            return parser.observation(public_metadata=True)
+        watch = {'@type':'WatchAction', 'target':URL}
+        seek = {'@type':'SeekToAction', 'target':URL+'?start={seek_to_second_number}',
+                'startOffset-input':'required name=seek_to_second_number'}
+        for action in (None, {}, [], [watch, seek], [[watch]], {'@type':'WatchAction'},
+                       dict(watch, target=URL+'2'), dict(watch, target={'urlTemplate':URL}),
+                       dict(watch, target='https://other.example.org/watch/1'),
+                       dict(watch, actionAccessibilityRequirement={'requiresSubscription':True}),
+                       dict(watch, **{'@type':['WatchAction','BuyAction']}),
+                       dict(watch, **{'@type':'SubscribeAction'}), dict(seek, target=URL),
+                       dict(seek, target=URL+'?t={seek_to_second_number}&token=secret'),
+                       dict(seek, target=URL+'/watch?t={seek_to_second_number}'),
+                       dict(seek, **{'startOffset-input':'optional'})):
+            with self.subTest(action=action):
+                self.assertIsNone(read(action))
+        for change in ({'embedUrl':None}, {'embedUrl':URL}, {'thumbnailUrl':None},
+                       {'isAccessibleForFree':False}, {'requiresSubscription':True},
+                       {'hasPart':[]}, {'regionsAllowed':['US']}, {'offers':{}},
+                       {'actionAccessibilityRequirement':{}}, {'conditionsOfAccess':'Members only'}):
+            with self.subTest(change=change):
+                self.assertIsNone(read(watch, **change))
+        for extra in ('<meta name="robots" content="noindex">', page(),
+                      '<link rel="canonical" href="/other">',
+                      '<script type="application/ld+json">{"@type":"WebPage","offers":{}}</script>'):
+            self.assertIsNone(read(seek, extra))
 
     def test_structured_failure_logs_only_fixed_categories_and_host(self):
         marker='never-include-in-log'
@@ -1510,6 +1592,23 @@ class DurableTests(unittest.TestCase):
                                     classification='blocked')], source='test')
             self.assertFalse(persist_public_watch(db, record))
 
+    def test_seek_template_never_reaches_the_frontier_or_general_index(self):
+        html = page(potentialAction={'@type':'SeekToAction', 'target':URL+'?t={seek_to_second_number}',
+                                     'startOffset-input':'required name=seek_to_second_number'})
+        def observer(*args, **kwargs):
+            return observe(*args, **kwargs, sleep=lambda _:None,
+                           fetcher=lambda u,*a,**kw:b'User-agent: *' if u.endswith('robots.txt')
+                           else html.encode())
+        with self.connect() as db:
+            enqueue(db, [URL], 2)
+        self.assertTrue(run_one(self.connect, observer, public_metadata=True))
+        with self.connect() as db:
+            self.assertEqual(db.execute('SELECT watch_url FROM mobster_public_video_search_document')
+                             .fetchall(), [(URL,)])
+            self.assertEqual(coverage(db)['general'], 0)
+            self.assertEqual(db.execute("SELECT count(*) FROM mobster_video_watch_job "
+                                        "WHERE watch_url LIKE '%seek_to_second_number%'").fetchone(), (0,))
+
     def test_web_discovery_nominates_new_public_origins(self):
         url = 'https://new.example.org/watch/1'
         hit = row('Ocean currents', url, provider='candidate')
@@ -2236,6 +2335,25 @@ class DurableTests(unittest.TestCase):
             self.assertEqual(self.search(query.replace('two','three'),kind='refresh')['results'],[])
             dispatch.assert_not_called()
 
+    def test_counted_equipment_connectors_reach_pending_and_verified_search(self):
+        from backend.mobster.video_watch import Observation
+        query = 'how to light an interview with one lamp'
+        title = 'How to Film an Interview using only ONE Light'
+        wrong = ORIGIN+'/watch/other'
+        self.service.public_index = True
+        with self.connect() as db:
+            enqueue(db,[URL,wrong],0,hint_titles={URL:title,wrong:'Interview using two lights'})
+            ticket = self.service.consider(db,query,[])[1]
+        self.assertEqual(self.service.prioritize(*ticket),1)
+        with patch.object(self.service,'dispatch') as dispatch:
+            self.assertEqual(self.search(query,kind='refresh')['results'],[])
+            observation = Observation(title,ORIGIN+'/thumb.jpg',180,None,(),None)
+            self.assertTrue(run_one(self.connect,lambda *_:(observation,2)))
+            self.assertEqual([r['url'] for r in self.search(query,kind='refresh')['results']],[URL])
+            for alternate in ('two lamps','one camera','one microphone'):
+                self.assertEqual(self.search(query.replace('one lamp',alternate),kind='refresh')['results'],[])
+            dispatch.assert_not_called()
+
     def test_multilingual_hints_use_the_same_concepts_before_and_after_verification(self):
         from backend.mobster.video_watch import Observation
         second = ORIGIN+'/watch/2'
@@ -2652,6 +2770,54 @@ class DurableTests(unittest.TestCase):
             self.assertIsNone(claim(db,public_metadata=True))
             self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_watch_job').fetchone(),(4,))
 
+    def test_child_only_metadata_slot_survives_short_poll_window_for_active_demand(self):
+        from backend.mobster.video_frontier import enqueue_metadata_only, validation_delay
+        host = 'https://www.youtube.com'
+        older, child = [host+'/watch?v='+c*11 for c in 'az']
+        self.service.public_index = True
+        with self.connect() as db:
+            enqueue_metadata_only(db,[older],1)
+            db.execute("UPDATE mobster_video_watch_job SET due=now()-interval '3 minutes'")
+            key = self.service.consider(db,'ocean currents',[])[1][0]
+            enqueue_metadata_only(db,[child],1,key)
+            db.execute("UPDATE mobster_video_validation SET deadline=now()-interval '3 seconds'")
+            db.execute("""UPDATE mobster_video_crawl_source SET watch_after=now()+interval '18 seconds'
+                          WHERE origin=%s""",(host,))
+            self.assertIsNone(claim(db,public_metadata=True))
+            self.assertEqual(validation_delay(db,60),60)
+            self.assertEqual(validation_delay(db,60,public_metadata=True),18)
+        with patch.object(self.service,'dispatch') as dispatch:
+            response = self.search(kind='refresh')
+            self.assertEqual(response['results'],[])
+            self.assertEqual(response['recheck_after_seconds'],25)
+            self.assertIsNone(self.search('city lights',kind='refresh')['recheck_after_seconds'])
+            dispatch.assert_not_called()
+        with self.connect() as db:
+            self.assertEqual(db.execute("""SELECT j.priority, v.deadline<now()
+                FROM mobster_video_validation v JOIN mobster_video_watch_job j USING(watch_url)
+                WHERE v.fingerprint=%s""",(key,)).fetchall(),[(1,True)])
+            db.execute("UPDATE mobster_video_crawl_source SET watch_after=now()")
+            self.assertEqual(claim(db,public_metadata=True)[0],child)
+            self.assertIsNone(claim(db,public_metadata=True))
+
+    def test_child_recheck_ignores_html_failures_and_slots_outside_demand(self):
+        from backend.mobster.video_frontier import enqueue_metadata_only, validation_delay
+        child = 'https://www.youtube.com/watch?v=abcdefghijk'
+        self.service.public_index = True
+        with self.connect() as db:
+            key = self.service.consider(db,'ocean currents',[])[1][0]
+            enqueue(db,[URL],1,key)
+            enqueue_metadata_only(db,[child],1,key)
+            db.execute("UPDATE mobster_video_validation SET deadline=now()-interval '3 seconds'")
+            db.execute("UPDATE mobster_video_crawl_source SET watch_after=now()+interval '18 seconds'")
+            db.execute("UPDATE mobster_video_watch_job SET outcome='retry' WHERE watch_url=%s",(child,))
+            self.assertIsNone(self.service.progress(db,'ocean currents')[1])
+            self.assertEqual(validation_delay(db,60,public_metadata=True),60)
+            db.execute("UPDATE mobster_video_watch_job SET outcome=NULL")
+            db.execute("UPDATE mobster_video_demand SET expires_at=now()+interval '5 seconds'")
+            self.assertIsNone(self.service.progress(db,'ocean currents')[1])
+            self.assertEqual(validation_delay(db,60,public_metadata=True),60)
+
     def test_deferred_leader_keeps_its_turn_when_a_landing_page_finishes_later(self):
         from backend.mobster.video_frontier import enqueue_metadata_only
         host='https://www.youtube.com'
@@ -2757,6 +2923,37 @@ class DurableTests(unittest.TestCase):
         self.assertEqual(publisher_failure(ValueError('publisher response too large')),'body_limit')
         self.assertEqual(publisher_failure(ValueError('unsupported HTTP encoding')),'encoding')
         self.assertEqual(publisher_failure(ValueError('private https://example.org/?token=1')),'invalid')
+
+    def test_tied_watch_leads_reach_the_eight_new_origin_budget(self):
+        from backend.mobster.video_discovery_providers import _web_shortlist
+        from backend.mobster.video_demand import discovery_candidates
+        query = 'ocean currents'
+        pages = [{'url':f'https://p{i}.example.org/programs/1', 'title':query} for i in range(8)]
+        videos = [{'url':f'https://v{i}.example.org/watch/1', 'title':query} for i in range(4)]
+        hits = _web_shortlist(pages + videos, query)
+        self.assertEqual(hits[-1]['url'], videos[-1]['url'])
+        self.assertEqual(discovery_candidates(query, hits), rank(query, hits))
+        self.service.public_index = True
+        self.service.sources = (Provider('web', lambda _:hits, 10, web_hints=True),)
+        with self.connect() as db:
+            ticket = self.service.consider(db, query, [])[1]
+        self.assertEqual(self.service.discover(*ticket), 'partial')
+        with self.connect() as db:
+            jobs = {r[0] for r in db.execute('SELECT watch_url FROM mobster_video_watch_job')}
+            self.assertEqual(jobs, {r['url'] for r in videos + pages[:4]})
+            self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_search_document')
+                             .fetchone(), (0,))
+        self.assertEqual(hits[-1]['url'], videos[-1]['url'])
+
+    def test_opaque_stronger_title_still_wins_over_watch_paths(self):
+        from backend.mobster.video_discovery_providers import _hints
+        from backend.mobster.video_demand import discovery_candidates
+        items = [{'url':ORIGIN+'/programs/topic', 'title':'Ocean currents'},
+                 {'url':'https://films.example.org/watch/1', 'title':'Ocean currents explained'}]
+        hits = list(_hints(items, 'url', public_web_pages=True))
+        result = discovery_candidates('ocean currents', hits, expand=True)
+        self.assertEqual([r['url'] for r in result], [r['url'] for r in items])
+        self.assertGreater(result[0]['relevance_tier'], result[1]['relevance_tier'])
 
     def test_mixed_web_batch_preserves_ranking_across_transports(self):
         metadata='https://www.youtube.com/watch?v=zzzzzzzzzzz'
