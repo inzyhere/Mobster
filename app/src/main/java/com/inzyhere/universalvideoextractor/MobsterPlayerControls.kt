@@ -91,7 +91,7 @@ internal fun MobsterPlayerTopActions(
                     Icons.Outlined.ClosedCaption,
                     contentDescription = if (captionsEnabled) "Turn captions off" else "Turn captions on",
                     tint = if (captionsEnabled) MaterialTheme.colorScheme.primary else Color.White,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(24.dp)
                 )
             }
             if (showPlayerMenu) {
@@ -271,10 +271,10 @@ internal fun MobsterPlayerChrome(
         if (controlsVisible && !seekFeedback && !simpleFeedback && gestureFeedback.isBlank()) {
             Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (onNext != null) Spacer(Modifier.size(44.dp))
+                if (onNext != null) Spacer(Modifier.size(48.dp))
                 MobsterPlayerCenterButton(isPlaying = isPlaying, onClick = onPlayPause)
                 if (onNext != null) IconButton(onClick = onNext,
-                    modifier = Modifier.size(44.dp).background(Color.Black.copy(alpha = .42f), CircleShape)) {
+                    modifier = Modifier.size(48.dp).background(Color.Black.copy(alpha = .42f), CircleShape)) {
                     Icon(Icons.Outlined.SkipNext, "Next video", tint = Color.White)
                 }
             }
@@ -283,13 +283,13 @@ internal fun MobsterPlayerChrome(
         if (controlsVisible && showFullscreenButton) {
             IconButton(
                 onClick = onToggleFullscreen,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 4.dp, bottom = 32.dp)
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 4.dp, bottom = 48.dp)
             ) {
                 Icon(
                     if (isFullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
                     contentDescription = if (isFullscreen) "Exit fullscreen" else "Enter fullscreen",
                     tint = Color.White,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(24.dp)
                 )
             }
         }
@@ -366,7 +366,7 @@ internal fun MobsterSlimSeekBar(
                 color = Color.White, style = MaterialTheme.typography.labelMedium)
             else Text(if (isLive) "LIVE" else "—", color = Color.White, style = MaterialTheme.typography.labelSmall)
         }
-        Box(Modifier.fillMaxWidth().height(if (deferUntilRelease) 36.dp else 24.dp)
+        Box(Modifier.fillMaxWidth().height(48.dp)
             .then(accessibility).pointerInput(durationMs, canSeek, deferUntilRelease) {
                 if (canSeek) awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)

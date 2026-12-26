@@ -1,19 +1,8 @@
 package com.inzyhere.universalvideoextractor
 
-import android.net.Uri
-import android.webkit.WebResourceRequest
-import android.webkit.WebView
-import android.webkit.WebViewClient
-import androidx.compose.foundation.layout.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import java.net.URI
 
-/** Provider-owned player URLs only. Never render HTML from search results or an extractor. */
+/** Canonical social URL identity only; never create a playback renderer from this value. */
 internal fun socialEmbed(page: String): String? {
     val url = runCatching { URI(page) }.getOrNull() ?: return null
     if (url.scheme != "https" || url.rawUserInfo != null || url.port !in setOf(-1,443)) return null
@@ -38,33 +27,5 @@ internal fun socialEmbed(page: String): String? {
             "https://platform.twitter.com/embed/Tweet.html?id=$id&dnt=true"
         }
         else -> null
-    }
-}
-
-@Composable
-internal fun SocialEmbedAction(page: String) {
-    val embed = remember(page) { socialEmbed(page) } ?: return
-    var open by remember(page) { mutableStateOf(false) }
-    TextButton(onClick = { open = true }) { Text("Play embed") }
-    if (open) Dialog(onDismissRequest = { open = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface {
-            Column(Modifier.fillMaxWidth().fillMaxHeight(.85f)) {
-                TextButton(onClick = { open = false }) { Text("Close · ${Uri.parse(embed).host}") }
-                AndroidView(factory = { context ->
-                    WebView(context).apply {
-                        settings.allowContentAccess = false
-                        settings.allowFileAccess = false
-                        settings.mediaPlaybackRequiresUserGesture = true
-                        settings.javaScriptEnabled = true
-                        settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                        webViewClient = object : WebViewClient() {
-                            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                                request.isForMainFrame && request.url.toString() != embed
-                        }
-                        loadUrl(embed)
-                    }
-                }, modifier = Modifier.fillMaxWidth().weight(1f), onRelease = { it.stopLoading(); it.destroy() })
-            }
-        }
     }
 }

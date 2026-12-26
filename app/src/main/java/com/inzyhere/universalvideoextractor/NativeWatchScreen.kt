@@ -360,8 +360,7 @@ private fun PlayerScreen(
     onPlaybackStarted: () -> Unit,
 ) {
     val context = LocalContext.current
-    val youtubeId = officialYouTubeId(url, contentContext)
-    var youtubeOpened by remember(url) { mutableStateOf(false) }
+    val nativeUnavailable = NativePlaybackAccess.requiresAuthorizedStream(url)
     var showDownloadOptions by remember(url) { mutableStateOf(false) }
     var fullscreen by remember(url, startFullscreen, startCompact) { mutableStateOf(startFullscreen) }
     var ended by remember(url, contentContext) { mutableStateOf(false) }
@@ -432,7 +431,7 @@ private fun PlayerScreen(
     val ownedNativeDownload = MobsterCommunityMedia.isReference(url) &&
         nativeLibraryOwner != null && nativeLibraryOwner == channelId
     fun requestVideoDownload() {
-        if (youtubeId != null) return // Official playback does not grant a downloadable stream.
+        if (nativeUnavailable) return // No authorized native media grant.
         if (!MobsterCommunityMedia.isReference(url)) {
             showDownloadOptions = true
         } else if (ownedNativeDownload) {
@@ -653,8 +652,8 @@ private fun PlayerScreen(
 
     val activity = audioHostActivity(context)
     var playing by remember(url) { mutableStateOf(false) }
-    LaunchedEffect(youtubeId) {
-        if (youtubeId != null) MobsterPlaybackService.stopForExplicitVideo()
+    LaunchedEffect(url, nativeUnavailable) {
+        if (nativeUnavailable) MobsterPlaybackService.stopForExplicitVideo()
     }
     fun changeFullscreen(enabled: Boolean) {
         fullscreen = enabled
@@ -712,9 +711,7 @@ private fun PlayerScreen(
         val moveVertical = with(LocalDensity.current) {
             (maxHeight - bottomMargin - topMargin - smallHeight).toPx().coerceAtLeast(0f)
         }
-        val expandedVideoHeight = if (fullscreen) maxHeight else
-            if (youtubeId != null) geometry.expandedVideoHeight.coerceAtLeast(200f).dp.coerceAtMost(maxHeight)
-            else geometry.expandedVideoHeight.dp
+        val expandedVideoHeight = if (fullscreen) maxHeight else geometry.expandedVideoHeight.dp
         val videoHeight = smallVideoHeight + (expandedVideoHeight - smallVideoHeight) * expansion
         val travel = with(LocalDensity.current) { (maxHeight - smallHeight).toPx().coerceAtLeast(1f) }
         val margin = (1f - expansion)
@@ -726,7 +723,7 @@ private fun PlayerScreen(
                 IntOffset((-(1f - miniHorizontal) * moveHorizontal * margin).roundToInt(),
                     (-(1f - miniVertical) * moveVertical * margin).roundToInt())
             }
-            .then(if (youtubeId == null || expansion < .99f) Modifier.clip(miniShape) else Modifier)
+            .clip(miniShape)
             .onGloballyPositioned { VideoPresentation.updateInteractiveBounds(context, it.boundsInWindow()) }
             .background(if (fullscreen) Color.Black else lerp(Color.Black,
                 MaterialTheme.colorScheme.background, expansion))) {
@@ -734,23 +731,12 @@ private fun PlayerScreen(
             Row(Modifier.fillMaxWidth().height(smallHeight + (expandedVideoHeight - smallHeight) * expansion), verticalAlignment = Alignment.CenterVertically) {
             Box(
                 modifier = Modifier.width(compactWidth + (watchWidth - compactWidth) * expansion)
-                    .height(videoHeight).then(if (youtubeId == null || expansion < .99f)
-                        Modifier.clip(RoundedCornerShape(7.dp * margin)).clipToBounds() else Modifier)
+                    .height(videoHeight).clip(RoundedCornerShape(7.dp * margin)).clipToBounds()
                     .background(Color.Black)
 
             ) {
                 androidx.compose.runtime.key(url, contentContext) {
-                if (youtubeId != null) {
-                    if (expansion >= .99f && !motion.dragging) {
-                        MobsterOfficialYouTubePlayer(youtubeId, modifier = Modifier.fillMaxSize(),
-                            active = true, fullscreenEnabled = true, initialPositionMs = if (youtubeOpened) 0L else startPositionMs,
-                            onPlaybackStarted = { youtubeOpened = true; onPlaybackStarted() },
-                            onPlayingChanged = { playing = it },
-                            onEnded = { ended = true; advanceQueue() })
-                    } else {
-                        MobsterVideoPoster(url, thumbnail, title, Modifier.fillMaxSize())
-                    }
-                } else ResolvedMediaPlayer(
+                ResolvedMediaPlayer(
                     pageUrl = url,
                     mediaTitle = title,
                     thumbnailUrl = thumbnail,
@@ -789,7 +775,7 @@ private fun PlayerScreen(
                 )
                 }
 
-                if (youtubeId == null && ended && !endSuggestionDismissed && expansion > .9f && !nextNavigationStarted) {
+                if (!nativeUnavailable && ended && !endSuggestionDismissed && expansion > .9f && !nextNavigationStarted) {
                     recommendationItems.firstOrNull()?.let { next ->
                         Surface(Modifier.fillMaxSize(), color = Color.Black.copy(alpha = .94f),
                             contentColor = Color.White) {
@@ -827,7 +813,7 @@ private fun PlayerScreen(
                 }
                 // Pulse is mounted only for an eligible currently-live session opened in Mobster.
                 // Ordinary VOD and third-party playback never receive this layer.
-                if (youtubeId == null && expansion > .9f && !motion.dragging && !liveStreamId.isNullOrBlank() &&
+                if (!nativeUnavailable && expansion > .9f && !motion.dragging && !liveStreamId.isNullOrBlank() &&
                     !liveProvider.isNullOrBlank() &&
                     !liveProviderStreamId.isNullOrBlank()
                 ) {
@@ -869,7 +855,7 @@ private fun PlayerScreen(
                                     miniVertical = mobsterMiniAnchor(miniVertical, amount.y, moveVertical)
                                 },
                                 onDragEnd = {
-                                    if (youtubeId == null) {
+                                    if (!nativeUnavailable) {
                                         val side = mobsterMiniHideSide(miniHorizontal, delta.x / density, tracker.calculateVelocity().x / density)
                                         if (side != 0) {
                                             miniHorizontal = if (side < 0) 0f else 1f
@@ -886,7 +872,7 @@ private fun PlayerScreen(
                             detectTapGestures(onTap = { motion.settle(true) },
                                 onDoubleTap = { miniLarge = !miniLarge })
                         })
-                    if (youtubeId == null) IconButton(onClick = { MobsterPlaybackService.toggleVideo(url) },
+                    if (!nativeUnavailable) IconButton(onClick = { MobsterPlaybackService.toggleVideo(url) },
                         modifier = Modifier.align(Alignment.TopStart).size(miniControlSize)
                             .background(Color.Black.copy(alpha = .5f), CircleShape)) {
                         Icon(if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
@@ -1037,7 +1023,7 @@ private fun PlayerScreen(
                                 selected = disliked, onClick = toggleDislike)
                         }
                         MobsterWatchAction(Icons.Outlined.Share, "Share", onClick = shareVideo)
-                        if (youtubeId == null && (!MobsterCommunityMedia.isReference(url) || ownedNativeDownload))
+                        if (!nativeUnavailable && (!MobsterCommunityMedia.isReference(url) || ownedNativeDownload))
                             MobsterWatchAction(Icons.Outlined.Download, "Download", onClick = { requestVideoDownload() })
                         MobsterWatchAction(Icons.Outlined.BookmarkBorder, if (saved) "Saved" else "Save", saved, toggleSave)
                         WatchFeedback(url, title, uploader, platform, recommendationSurface, channelId,
@@ -1212,11 +1198,29 @@ internal fun ResolvedMediaPlayer(
     // issue controls or report duplicate watch evidence while it is active.
     fun surfaceMayControl() = mayControlWatchSurface(isWatchSurface, VideoPresentation.active)
     val inlineSuppressed = !surfaceMayControl()
-    officialYouTubeId(pageUrl, contentContext)?.let { videoId ->
-        MobsterOfficialYouTubePlayer(videoId, modifier, active = !inlineSuppressed, autoplay = false,
-            muted = autoplayMuted, initialPositionMs = initialPositionMs,
-            onPlaybackStarted = onPlaybackStarted, onPlayingChanged = onPlayingChanged,
-            onEnded = { onEnded?.invoke() }, onProgress = { p, d -> onProgress?.invoke(p, d) })
+    if (NativePlaybackAccess.requiresAuthorizedStream(pageUrl)) {
+        val unavailableGestureModifier = if (presentationMotion != null) Modifier.mobsterWatchSurfaceGestures(
+            presentationMotion, isFullscreen, watchTravelPx,
+            canControl = { surfaceMayControl() },
+            onEnterFullscreen = onToggleFullscreen,
+            onExitFullscreen = onToggleFullscreen,
+            onMinimize = { onMinimizeWatch?.invoke() },
+            onZoom = {}
+        ) else Modifier
+        Box(modifier.fillMaxSize()) {
+            NativePlaybackUnavailable(pageUrl, thumbnailUrl, mediaTitle,
+                Modifier.fillMaxSize().then(unavailableGestureModifier), showReason = !inlineSuppressed)
+            if (!inlineSuppressed && (presentationMotion?.progress ?: 1f) > .85f) {
+                if (onMinimizeWatch != null) IconButton(onClick = onMinimizeWatch,
+                    modifier = Modifier.align(Alignment.TopStart)
+                        .then(if (isFullscreen) Modifier else Modifier.statusBarsPadding())) {
+                    Icon(Icons.Outlined.KeyboardArrowDown, if (isFullscreen) "Exit fullscreen" else "Minimize player", tint = Color.White)
+                } else if (onClosePlayer != null) IconButton(onClick = onClosePlayer,
+                    modifier = Modifier.align(Alignment.TopStart)) {
+                    Icon(Icons.Outlined.Close, "Close video", tint = Color.White)
+                }
+            }
+        }
         return
     }
     val localProgressKey = remember(pageUrl, contentContext, offlineProgressKey) {
@@ -1572,7 +1576,8 @@ internal fun ResolvedMediaPlayer(
                 }
             }
             if (onMinimizeWatch != null && (presentationMotion?.progress ?: 1f) > .85f) {
-                IconButton(onClick = onMinimizeWatch, modifier = Modifier.align(Alignment.TopStart)) {
+                IconButton(onClick = onMinimizeWatch, modifier = Modifier.align(Alignment.TopStart)
+                    .then(if (isFullscreen) Modifier else Modifier.statusBarsPadding())) {
                     Icon(Icons.Outlined.KeyboardArrowDown, if (isFullscreen) "Exit fullscreen" else "Minimize player", tint = Color.White)
                 }
             } else if (onClosePlayer != null) IconButton(onClick = onClosePlayer,

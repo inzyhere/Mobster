@@ -47,6 +47,7 @@ internal object MobsterAudioStream {
     }
 
     fun failureMessage(code: String): String = when (code) {
+        NativePlaybackAccess.ERROR_CODE -> NativePlaybackAccess.MESSAGE
         "video_only" -> "Open this track in the video player."
         "access_denied", "authentication_required", "provider_verification_required", "drm_protected" ->
             "The provider doesn’t allow public playback of this track."
