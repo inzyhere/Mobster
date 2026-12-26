@@ -17,11 +17,17 @@ function mobster_gateway_request(array $args, string $session): array {
         if (strlen($session) > 4096 || !preg_match('/^[A-Za-z0-9._~+\/=\-]+$/D', $session)) throw new InvalidArgumentException();
         $headers[] = 'X-Feed-Session: ' . $session;
     }
+    if ($operation === 'topics') { $allowed([]); return ['/v1/topics', [], []]; }
     if ($operation === 'feed') {
-        $allowed(['surface', 'cursor', 'q']);
+        $allowed(['surface', 'cursor', 'q', 'topicId']);
         $surface = $get('surface', 'home');
-        if (!in_array($surface, ['home', 'shorts', 'music'], true)) throw new InvalidArgumentException();
+        if (!in_array($surface, ['home', 'shorts', 'music', 'topic'], true)) throw new InvalidArgumentException();
         $q = ['surface' => $surface, 'limit' => '18'];
+        if ($surface === 'topic') {
+            $id = $get('topicId');
+            if (!preg_match('/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iD', $id)) throw new InvalidArgumentException();
+            $q['topicId'] = $id;
+        } elseif ($get('topicId') !== '') throw new InvalidArgumentException();
         if ($get('cursor') !== '') {
             if ($session === '') throw new InvalidArgumentException();
             $q['cursor'] = $get('cursor');

@@ -29,7 +29,7 @@ export function createAccountUI({state,el,make,svg,message,storage,submitSearch,
     return data;
   }
   function setIdentity(id){
-    account.id=typeof id==='string'?id:null;
+    account.id=typeof id==='string'?id:null;document.body.classList.toggle('is-guest',!account.id);
     account.generation++;
     el('identity-label').textContent=account.id?'Signed in':'Guest browsing';
   }
@@ -47,11 +47,13 @@ export function createAccountUI({state,el,make,svg,message,storage,submitSearch,
     const l=make('label','',label);const input=make(type==='textarea'?'textarea':'input');
     if(type!=='textarea')input.type=type;input.maxLength=max;l.append(input);return [l,input];
   }
-  function actionRow(label,fn){const b=button(label,fn,'account-link');b.append(svg('arrow'));return b;}
+  function actionRow(label,fn,icon){const b=button(label,fn,'account-link');if(icon)b.prepend(svg(icon));b.append(svg('arrow'));return b;}
   function section(title){const s=make('section');s.append(make('h2','section-title',title));return s;}
   function formMsg(form){const n=make('p','form-note');n.setAttribute('role','status');form.append(n);return n;}
   function page(){el('content').replaceChildren();el('content').className='account-page';return el('content');}
   function loginForm(parent){
+    document.body.dataset.authStep='choices';
+    const intro=make('div','auth-intro');intro.append(make('h2','','Mobster'),make('h3','','Your account'),make('p','muted','Sign in or create an account to continue.'));const choices=make('div','auth-choices');parent.append(intro,choices);
     const f=make('form','form-stack'),[u,username]=field('Username','text',64),[p,password]=field('Password','password',256);
     username.required=true;username.autocomplete='username';password.required=true;password.autocomplete='current-password';
     const submit=make('button','primary','Sign in');submit.type='submit';f.append(u,p,submit);
@@ -62,18 +64,18 @@ export function createAccountUI({state,el,make,svg,message,storage,submitSearch,
       catch(err){password.value='';status.textContent=errorText(err);}finally{submit.disabled=false;}
     });
     const note=make('p','form-note','Existing password sign-in is available. Passkey-only web sign-in requires browser and server related-origin support. Your Android account is unchanged.');
-    parent.append(make('h2','section-title','Sign in to your Mobster account'),f,note);
+    f.hidden=true;note.hidden=true;const passwordChoice=actionRow('Use my password',()=>{intro.replaceChildren(make('h2','','Mobster'),make('h3','','Sign in with password'));choices.hidden=true;f.hidden=false;note.hidden=false;backChoice.hidden=false;document.body.dataset.authStep='password';username.focus();},'person');choices.append(actionRow('Create account',()=>{const {root}=dialog('Create account','page');root.append(make('h2','section-title','Verify your mobile number'),make('p','muted','New account creation is awaiting SMS verification service. Existing accounts can sign in.'));},'add_box'),passwordChoice);const backChoice=button('Back to sign-in options',()=>{parent.replaceChildren();loginForm(parent);},'quiet');backChoice.hidden=true;parent.append(f,note,backChoice);
     const generation=state.generation;
     void (async()=>{
       try{
         if(!await passkeySupported())return;
         const capability=await request('passkey-status',{accountRequired:false});
         if(!capability.available||state.generation!==generation||account.id)return;
-        const passkey=button('Sign in with passkey',async()=>{
+        const passkey=button('Use a passkey',async()=>{
           try{const r=await signInWithPasskey(request);setIdentity(r.accountId);closePlayer();switchView('account');}
           catch(e){status.textContent=e.name==='NotAllowedError'?'Passkey sign-in cancelled or unavailable. Try again.':errorText(e);}
         },'primary');
-        parent.insertBefore(passkey,f);note.textContent='Use your existing Mobster passkey or password. New account creation requires verified mobile signup.';
+        passkey.className='account-link';passkey.prepend(svg('passkey'));passkey.append(svg('arrow'));choices.prepend(passkey);note.textContent='Use your existing Mobster passkey or password. New account creation requires verified mobile signup.';
       }catch{}
     })();
   }
@@ -88,14 +90,14 @@ export function createAccountUI({state,el,make,svg,message,storage,submitSearch,
   function editProfile(profile,parent){
     const f=make('form','form-stack'),[dl,display]=field('Display name','text',80),[bl,bio]=field('Bio','textarea',500);
     display.value=profile.displayName||'';bio.value=profile.bio||'';const save=make('button','primary','Save profile');save.type='submit';f.append(dl,bl,save);
-    const status=formMsg(f);f.addEventListener('submit',async e=>{e.preventDefault();if(save.disabled)return;save.disabled=true;try{await request('profile',{method:'PATCH',body:{displayName:display.value,bio:bio.value}});status.textContent='Profile saved.';await renderAccount();}catch(err){status.textContent=errorText(err);}finally{save.disabled=false;}});
+    const status=formMsg(f);f.addEventListener('submit',async e=>{e.preventDefault();if(save.disabled)return;save.disabled=true;try{await request('profile',{method:'PATCH',body:{displayName:display.value,bio:bio.value}});status.textContent='Profile saved.';if(el('detail-dialog').open)el('detail-dialog').close();await renderAccount();}catch(err){status.textContent=errorText(err);}finally{save.disabled=false;}});
     parent.append(f);
   }
   async function renderAccount(){
     const generation=state.generation;const parent=page();
     el('refresh').hidden=true;message('');
     if(!account.id){el('subtitle').textContent='Your account, library and activity.';loginForm(parent);return;}
-    el('subtitle').textContent='Manage your Mobster account.';
+    delete document.body.dataset.authStep;el('subtitle').textContent='Manage your Mobster account.';
     try{
       const profile=await request('profile');if(state.generation!==generation||state.view!=='account')return;
       if(profile.accountId!==account.id)throw Error('account_changed');
@@ -104,13 +106,14 @@ export function createAccountUI({state,el,make,svg,message,storage,submitSearch,
       for(const [label,key]of [['Followers','followerCount'],['Following','followingCount'],['Published','publishedCount']]){
         if(Number.isInteger(profile[key])){const n=make('span','');n.append(make('strong','',profile[key]),document.createTextNode(' '+label));counts.append(n);}
       }parent.append(counts);
-      const edit=section('Profile');editProfile(profile,edit);parent.append(edit);
+      const tools=make('div','account-actions');tools.append(button('Edit profile',()=>{const {root}=dialog('Edit profile','page');root.append(profileHeader(profile));editProfile(profile,root);},'secondary'),button('Library',()=>location.hash='history','secondary'));parent.append(tools);
       const activities=section('Your activity');
-      activities.append(actionRow('Your library',()=>location.hash='history'),actionRow('Music playlists',()=>showPlaylists()),actionRow('My posts',()=>showPosts('mine')),actionRow('Community posts',()=>showPosts('all')),actionRow('Find people',()=>showPeople()),actionRow('Notifications',()=>showNotifications()));parent.append(activities);
+      activities.append(actionRow('Followers',()=>showRelationships('followers',account.id),'person'),actionRow('Following',()=>showRelationships('following',account.id),'person'),actionRow('Blocked accounts',()=>showRelationships('blocked'),'person'),actionRow('Hidden creators',()=>showCollection('hidden-creators','Hidden creators'),'person'),actionRow('Subscriptions',()=>showCollection('subscriptions','Subscriptions'),'person'),actionRow('My uploads',()=>showCollection('uploads','My uploads'),'upload'),actionRow('History & saved videos',()=>location.hash='history','history'),actionRow('Music playlists',()=>showPlaylists(),'playlist_play'),actionRow('Saved music',()=>showMusicLibrary(),'music_note'),actionRow('My posts',()=>showPosts('mine'),'image'),actionRow('Community posts',()=>showPosts('all'),'chat_bubble'),actionRow('Find people',()=>showPeople(),'search'),actionRow('Notifications',()=>showNotifications(),'notifications'),actionRow('Settings',()=>location.hash='settings','settings'),actionRow('Public profile',()=>showPerson(account.id),'person'),actionRow('Account security',()=>showSecurity(),'passkey'));parent.append(activities);
       parent.append(button('Sign out',async()=>{const r=await request('logout',{method:'POST',body:{}});setIdentity(null);closePlayer();switchView('account');if(!r.revoked)message('Signed out of this browser','The server did not confirm revocation.');}));
     }catch(e){if(state.generation===generation)message('Couldn’t load account',errorText(e),true);}
   }
-  function dialog(title){
+  function dialog(title,mode='page'){
+    el('detail-dialog').dataset.mode=mode;
     dialogGeneration++;
     el('dialog-title').textContent=title;el('dialog-content').replaceChildren();el('dialog-status').textContent='';
     if(!el('detail-dialog').open)el('detail-dialog').showModal();
@@ -121,7 +124,7 @@ export function createAccountUI({state,el,make,svg,message,storage,submitSearch,
   el('detail-dialog').addEventListener('close',()=>{dialogGeneration++;el('dialog-content').replaceChildren();});
   function dialogError(e){el('dialog-status').textContent=errorText(e);}
   function libraryRow(row,kind,rerender){
-    const n=make('div','account-row'),url=safeUrl(row.url),title=row.title||'Video';
+    const n=make('div','account-row library-media'),url=safeUrl(row.url),title=row.title||'Video';n.append(thumbnail(row.thumbnail,'video'));
     const ref=url&&new URL(url),match=ref?.pathname.match(/^\/v1\/community\/(media|assets)\/([0-9a-f-]{36})$/i);
     if(match&&ref.protocol==='https:'&&['mobster-platform-api-3kk4.onrender.com','mobster-platform-api.onrender.com'].includes(ref.hostname)&&!ref.search&&!ref.hash){
       n.append(button(title,async()=>{const r=await request('native-media',{method:'POST',params:{kind:match[1],id:match[2]},body:{}});const grant=safeUrl(r.url,{media:true});if(!grant||!['video','audio'].includes(r.mediaType))throw Error('media_unavailable');await play({title,mediaType:r.mediaType,mediaUrl:grant,creatorName:row.uploader,contentId:match[2],postId:match[1]==='media'?match[2]:null});},'account-link'));
@@ -192,8 +195,8 @@ export function createAccountUI({state,el,make,svg,message,storage,submitSearch,
     node.append(actions);
   }
   async function showComments(postId){
-    const {root,generation}=dialog('Comments');
-    const list=make('div','collection-list'),f=make('form','form-stack'),[label,input]=field('Write a comment','textarea',2000),send=make('button','primary','Post comment');send.type='submit';input.required=true;f.append(label,send);root.append(f,list);
+    const {root,generation}=dialog('Comments','sheet');
+    const list=make('div','collection-list'),f=make('form','form-stack'),[label,input]=field('Write a comment','textarea',2000),send=make('button','primary','Post comment');send.type='submit';input.required=true;f.append(label,send);f.className='comment-composer';root.append(list,f);
     let commentId=crypto.randomUUID();
     async function load(cursor){
       const data=await request('comments',{params:{id:postId,cursor}});if(!dialogActive(generation))return;
@@ -223,7 +226,7 @@ export function createAccountUI({state,el,make,svg,message,storage,submitSearch,
   }
   async function showPerson(id){
     const {root,generation}=dialog('Profile');
-    try{const p=await request('public-profile',{params:{id}});if(!dialogActive(generation))return;root.append(profileHeader(p));if(id!==account.id){let following=!!p.following;const b=button(following?'Following':'Follow',async()=>{const r=await request('follow',{method:'POST',body:{targetId:id,following:!following}});following=!!r.following;b.textContent=following?'Following':'Follow';});root.append(b);}}catch(e){dialogError(e);}
+    try{const p=await request('public-profile',{params:{id}});if(!dialogActive(generation))return;root.append(profileHeader(p));const rel=make('div','account-actions');rel.append(button('Followers',()=>showRelationships('followers',id)),button('Following',()=>showRelationships('following',id)));root.append(rel);if(id!==account.id){let following=!!p.following;const b=button(following?'Following':'Follow',async()=>{const r=await request('follow',{method:'POST',body:{targetId:id,following:!following}});following=!!r.following;b.textContent=following?'Following':'Follow';});root.append(b);}}catch(e){dialogError(e);}
   }
   function showPeople(){
     const {root,generation}=dialog('Find people');
@@ -256,5 +259,18 @@ export function createAccountUI({state,el,make,svg,message,storage,submitSearch,
     const {root,generation}=dialog('Add to playlist');
     try{const r=await request('playlists');if(!dialogActive(generation))return;if(!r.items?.length){root.append(make('p','muted','Create a playlist first.'),button('Create playlist',()=>showPlaylists()));return;}for(const p of r.items||[])root.append(actionRow(p.name,async()=>{await request('playlists',{method:'POST',body:{action:'add',playlistId:p.playlistId,contentId:item.contentId},session});el('dialog-status').textContent='Added to '+p.name;}));}catch(e){dialogError(e);}
   }
-  return {account,bootstrap,renderAccount,renderLibrary,recordSearch,externalControls,communityControls,musicControls,nativeSave,recordPlayback,request,setIdentity};
+
+  async function showRelationships(kind,id){const title=kind==='blocked'?'Blocked accounts':kind[0].toUpperCase()+kind.slice(1);const {root,generation}=dialog(title);async function load(cursor){const r=await request('relationships',{params:{kind,id,cursor}});if(!dialogActive(generation))return;if(!cursor)root.replaceChildren();if(!cursor&&!r.items?.length)root.append(make('p','muted','No accounts.'));for(const item of r.items||[]){const row=make('div','account-row');const a=kind==='blocked'?make('span','',item.displayName||item.username):actionRow(item.displayName||item.username,()=>showPerson(item.accountId),'person');row.append(a);if(kind==='blocked')row.append(button('Unblock',async()=>{await request('unblock',{method:'POST',body:{targetId:item.accountId}});await load();}));root.append(row);}if(r.nextCursor){const more=button('More',async()=>{await load(r.nextCursor);more.remove();});root.append(more);}}try{await load();}catch(e){dialogError(e);}}
+  async function showCollection(op,title){const {root,generation}=dialog(title);async function load(after){const r=await request(op,{params:after?{after}:{}});if(!dialogActive(generation))return;if(!after)root.replaceChildren();const rows=op==='hidden-creators'?(r.keys||[]).map(key=>({key})):r.items||[];if(!rows.length&&!after)root.append(make('p','muted','Nothing here yet.'));for(const item of rows){const n=make('div','account-row');n.append(svg(op==='uploads'?'upload':'person'),make('span','',item.fileName||item.name||item.key||'Untitled'));if(op==='uploads')n.append(make('p','muted',item.publicationState||item.uploadState||''));if(op==='hidden-creators')n.append(button('Restore',async()=>{await request(op,{method:'POST',body:{key:item.key}});await load();}));root.append(n);}if(r.nextCursor){const more=button('More',async()=>{await load(r.nextCursor);more.remove();});root.append(more);}}try{await load();}catch(e){dialogError(e);}}
+  function needSignIn(){if(account.id)return false;if(el('detail-dialog').open)el('detail-dialog').close();location.hash='account';return true;}
+  function showCreate(){const {root}=dialog('Create','sheet');for(const [label,icon] of [['Video','smart_display'],['Photo','image'],['Audio','music_note'],['Post','edit'],['Go live','live_tv']])root.append(actionRow(label,()=>{if(needSignIn())return;if(label==='Post'){showPosts('mine');return;}const {root:page}=dialog(label==='Go live'?'Live studio':'Add details','page');page.append(make('h2','section-title',label==='Go live'?'Live studio':'Upload '+label.toLowerCase()),make('p','muted','This upload action is not yet available in the web client. Use the Android app.'));},icon));}
+  function showSecurity(){const {root}=dialog('Account security','page');root.append(make('h2','section-title','Sign-in methods'),actionRow('Passkeys',()=>{const {root:p}=dialog('Passkeys');p.append(make('p','muted','Your existing Android and web passkeys use the same account. Manage or add passkeys in the Android app.'));},'passkey'),actionRow('Password',()=>{const {root:p}=dialog('Password');p.append(make('p','muted','Manage your password in the Android app.'));},'person'));}
+  async function searchPeopleInline(query){const generation=state.generation;try{const r=await request('people',{method:'POST',body:{query}});if(generation!==state.generation)return;const box=el('content');for(const row of r.items||[])box.append(actionRow((row.displayName||row.username)+' · @'+row.username,()=>showPerson(row.accountId),'person'));if(!r.items?.length)message('No accounts found');}catch(e){message(errorText(e));}}
+  async function showMusicLibraryInline(root=el('content'),kind='saved',active=()=>state.view==='music'){
+    try{const data=await request('music-library',{params:{kind}});if(!active())return;root.replaceChildren();const tabs=make('div','tabs');for(const key of ['saved','liked','recent']){const b=button(key[0].toUpperCase()+key.slice(1),()=>showMusicLibraryInline(root,key,active));b.setAttribute('aria-selected',String(key===kind));tabs.append(b);}root.append(tabs);if(!data.items?.length)root.append(make('p','muted','Nothing here yet.'));for(const item of data.items||[])root.append(nativeFeedCard(item,'music',data.feedSessionToken||''));}catch(e){if(active())root.append(make('p','muted',errorText(e)));}
+  }
+  function showMusicLibrary(){const {root,generation}=dialog('Saved music');void showMusicLibraryInline(root,'saved',()=>dialogActive(generation));}
+  async function showPlaylistsInline(){const g=state.generation;try{const r=await request('playlists');if(state.generation!==g||state.view!=='music')return;const root=el('content');root.append(button('Create playlist',()=>showPlaylists(),'secondary'));if(!r.items?.length)root.append(make('p','muted','No playlists yet.'));for(const item of r.items||[])root.append(actionRow(item.name,()=>showTracks(item),'playlist_play'));}catch(e){message(errorText(e));}}
+  function playerOptions(media,item,queue,playQueue,index){const {root}=dialog('Player options','sheet');root.append(actionRow('Playback speed',()=>{const {root:p}=dialog('Playback speed','sheet');for(const speed of [.75,1,1.25,1.5,2])p.append(actionRow(speed+'×',()=>{media.playbackRate=speed;el('detail-dialog').close();},media.playbackRate===speed?'check':'radio_button_unchecked'));},'history'));if(media.tagName==='VIDEO'){root.append(actionRow('Fullscreen',async()=>{el('detail-dialog').close();if(media.requestFullscreen)await media.requestFullscreen();},'smart_display'),actionRow('Subtitle track',()=>{const {root:p}=dialog('Subtitle track','sheet');const tracks=Array.from(media.textTracks);p.append(actionRow('Off',()=>{tracks.forEach(t=>t.mode='disabled');el('detail-dialog').close();},'close'));for(const t of tracks)p.append(actionRow(t.label||t.language||'Subtitle',()=>{tracks.forEach(x=>x.mode=x===t?'showing':'disabled');el('detail-dialog').close();},'check'));if(!tracks.length)p.append(make('p','muted','No subtitle tracks supplied.'));},'chat_bubble'));}if(item.mediaType==='audio'){root.append(actionRow('Playing next',()=>{const {root:p}=dialog('Playing next','sheet');for(let i=0;i<queue.length;i++)p.append(actionRow(queue[i].item.title||'Track',()=>{el('detail-dialog').close();playQueue(i-index);},'music_note'));if(!queue.length)p.append(make('p','muted','No queue available.'));},'playlist_play'));}root.append(actionRow('Track details',()=>{const {root:p}=dialog('Track details','sheet');p.append(make('h2','section-title',item.title||'Media'),make('p','muted',item.creatorName||''));},'music_note'));}
+  return {account,bootstrap,renderAccount,renderLibrary,recordSearch,externalControls,communityControls,musicControls,nativeSave,recordPlayback,request,setIdentity,showNotifications,showCreate,showMusicLibraryInline,showPlaylistsInline,searchPeopleInline,playerOptions};
 }

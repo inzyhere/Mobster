@@ -47,3 +47,7 @@ Account iteration checks: PHP syntax (10 files), 18 gateway/host and 25 auth/rou
 ### Web passkey capability (staged)
 
 Related Origin Requests now have a gated implementation in the canonical source. Read `docs/MOBSTER_NATIVE_AUTH.md`. Version 3 may be hosted while the backend remains unchanged: the passkey button remains absent until the existing RP serves the exact approved related-origin document. The new backend trust setting is separately gated and does not change Android's RP. Source tests exercise standard cryptographic assertions with the original RP and the explicit web origins; they do not establish real-device authentication.
+
+## Reference-based web redesign
+
+The web UI uses the owner's original 82 light/dark screen references and the provided Material Symbols Outlined paths; native device chrome and preview-only imagery are not copied into production. See [screen coverage ledger](DESIGN_REFERENCE_82.md) for the current explicit status of every reference. Native-only device functions and unavailable backend/provider capabilities are not faked. Both hostnames use the same live data and account backend. Passkey relying party, association, and authentication PHP remain unchanged.
