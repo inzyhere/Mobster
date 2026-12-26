@@ -31,8 +31,9 @@ The following capabilities are implemented or under active development in the An
 - **Share links into Mobster:** open supported media from Android's share menu or use optional, permission-based link detection.
 - **Make it yours:** guest access, account and profile features, personal recommendations and community interactions are part of the evolving experience.
 
-**Video search is in beta.** Coverage is limited. A new search may take
-time to find videos or return no matches. The [release and improvement
+**[Try Mobster Video Search](https://search.mobster.online/)** (web beta).
+Guest results open on the publisher's site. Coverage is limited.
+New searches may take time or return no matches. The [release and improvement
 plan](docs/MOBSTER_GLOBAL_SEARCH_ROADMAP.md#release-policy) tracks
 discovery, relevance and speed alongside stable releases.
 

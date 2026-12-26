@@ -1,6 +1,13 @@
 # Mobster — canonical cross-chat handover
 
-## Video search handover, December 26, 2026
+## Video search handover, December 27, 2026
+
+The [web beta](https://search.mobster.online/) is live. Start with the
+[deployment layout and checks](../web/search/README.md) and the
+[current index checkpoint](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#current-checkpoint-december-27-2026).
+Preserve the existing main and mobile websites. The earlier interview
+control is now withdrawn. Use a current verified video for a positive
+identity check and keep the withdrawn record excluded.
 
 Release stable beta increments and improve search in parallel. Follow the
 [owner decision](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#release-policy) and
