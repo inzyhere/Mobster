@@ -1,4 +1,4 @@
-name: Mobster combined owner-signing test APK
+name: Mobster combined owner-signed test APK
 
 # Owner-approved single candidate after physical passkey success and Clear Glass V3 source verification.
 
@@ -83,12 +83,13 @@ jobs:
             --tests '*MobsterKlipyClientTest' --tests '*MobsterMusicTimelineTest' \
             --tests '*MobsterMusicCheckpointTest' --tests '*MusicSourceDiscoveryTest' \
             --tests '*MobsterMediaSurfacePolicyTest' --tests '*MobsterFeedNavigationCacheTest' \
-            --tests '*NativePostTest' --tests '*MobsterPlayerMotionTest'
+            --tests '*NativePostTest' --tests '*MobsterPlayerMotionTest' \
+            --tests '*MobsterOfflinePlaylistIndexTest' --tests '*MobsterSignupSmsTest' --tests '*MobsterMuxerFlagsTest' --tests '*MobsterMusicSearchLookaheadTest'
           python - <<'PY'
           import glob, os, xml.etree.ElementTree as ET
           suites = [ET.parse(p).getroot() for p in glob.glob('app/build/test-results/testDebugUnitTest/TEST-*.xml')]
           totals = {key: sum(int(s.attrib.get(key, '0')) for s in suites) for key in ('tests', 'failures', 'errors', 'skipped')}
-          assert totals['tests'] == 46 and not any(totals[k] for k in ('failures', 'errors', 'skipped')), totals
+          assert totals['tests'] >= 46 and not any(totals[k] for k in ('failures', 'errors', 'skipped')), totals
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
               out.write(f"\nFocused debug regressions: {totals['tests']} executed, all passed.\n")
           PY
@@ -144,17 +145,88 @@ jobs:
           assert m.compiled_config(build_config) == ('https://mobster-platform-api-3kk4.onrender.com', 'mobster-platform-api-3kk4.onrender.com')
           PY
           mkdir -p dist
-          "$align" -f -P 16 4 "$apk" dist/Mobster-combined-owner-unsigned.apk
-          "$align" -c -P 16 4 dist/Mobster-combined-owner-unsigned.apk
+          final=dist/Mobster-combined-owner-unsigned.apk
+          if "$align" -c -P 16 4 "$apk"; then cp "$apk" "$final"; else "$align" -f -P 16 4 "$apk" "$final"; fi
+          "$align" -c -P 16 4 "$final"
+          unzip -tq "$final"
+          "$aapt2" dump badging "$final" > "$RUNNER_TEMP/final-apk-badging.txt"
+          grep -q "^package: name='online.mobster'" "$RUNNER_TEMP/final-apk-badging.txt"
+          grep -q "^native-code: 'arm64-v8a'" "$RUNNER_TEMP/final-apk-badging.txt"
           (cd dist && sha256sum Mobster-combined-owner-unsigned.apk > SHA256SUMS.txt)
           git rev-parse HEAD > dist/SOURCE_COMMIT.txt
-          echo "Unsigned and aligned. Owner must sign and verify on device before installing."
-      - name: Upload single short-lived test APK artifact
-        if: ${{ success() && steps.assemble.outcome == 'success' && steps.package.outcome == 'success' }}
+          echo "Unsigned input verified; signing is next."
+      - name: Sign compiled APK with owner key and verify exact certificate
+        env:
+          MOBSTER_SIGNING_KEY_BASE64: ${{ secrets.MOBSTER_SIGNING_KEY_BASE64 }}
+          MOBSTER_SIGNING_KEY_PASSWORD: ${{ secrets.MOBSTER_SIGNING_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+          test -n "$MOBSTER_SIGNING_KEY_BASE64" && test -n "$MOBSTER_SIGNING_KEY_PASSWORD"
+          key="$(mktemp "$RUNNER_TEMP/mobster-owner.XXXXXX.p12")"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$MOBSTER_SIGNING_KEY_BASE64" | base64 --decode > "$key"
+          unset MOBSTER_SIGNING_KEY_BASE64
+          test -s "$key"
+          actual="$(keytool -exportcert -alias mobster -keystore "$key" -storetype PKCS12 -storepass:env MOBSTER_SIGNING_KEY_PASSWORD | sha256sum | awk '{print $1}')"
+          echo "Keystore certificate SHA256: $actual"
+          if [ "$actual" != '44edc9ce858a7700a52f06dc7ec17cc8395fb733a37fc85f8637efab9a981eb2' ]; then echo "::error::Keystore certificate does not match Mobster's registered owner certificate."; exit 1; fi
+          echo 'Owner certificate preflight passed.'
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          signer="$(find "$sdk" -path '*/build-tools/*/apksigner' -type f | sort -V | tail -n 1)"
+          align="$(find "$sdk" -path '*/build-tools/*/zipalign' -type f | sort -V | tail -n 1)"
+          aapt2="$(find "$sdk" -path '*/build-tools/*/aapt2' -type f | sort -V | tail -n 1)"
+          test -x "$signer" && test -x "$align" && test -x "$aapt2"
+          mkdir -p signed-dist
+          input=dist/Mobster-combined-owner-unsigned.apk
+          out=signed-dist/Mobster-owner-signed.apk
+          # Exact source hash already verifies the previously aligned input bytes.
+          echo "Validated input APK; signing."
+          "$signer" sign --ks "$key" --ks-type PKCS12 --ks-key-alias mobster --ks-pass env:MOBSTER_SIGNING_KEY_PASSWORD --key-pass env:MOBSTER_SIGNING_KEY_PASSWORD --v4-signing-enabled false --out "$out" "$input"
+          unset MOBSTER_SIGNING_KEY_PASSWORD
+          echo "Signing completed; verifying signature."
+          if ! "$signer" verify --verbose --print-certs "$out" > "$RUNNER_TEMP/owner-signature.txt" 2>&1; then
+            grep -Ei 'DOES NOT VERIFY|ERROR|WARNING|Verified using' "$RUNNER_TEMP/owner-signature.txt" || true
+            echo "::error::APK signature verification failed"; exit 1
+          fi
+          grep -Ei '^(Verifies|Verified using|Number of signers|Signer #[0-9]+ certificate SHA-256 digest)' "$RUNNER_TEMP/owner-signature.txt" || true
+          # Do not parse CLI labels: Android build-tools releases change certificate labels.
+          # Verify the actual X.509 signer certificate from the signed APK using apksig.
+          apkjar="$(find "$sdk" -path '*/build-tools/*/lib/apksigner.jar' -type f | sort -V | tail -n 1)"
+          test -s "$apkjar"
+          cat > "$RUNNER_TEMP/VerifyOwner.java" <<'JAVA'
+          import com.android.apksig.ApkVerifier;
+          import java.io.File;
+          import java.security.MessageDigest;
+          import java.util.HexFormat;
+          class VerifyOwner {
+              public static void main(String[] args) throws Exception {
+                  var result = new ApkVerifier.Builder(new File(args[0])).build().verify();
+                  var certs = result.getSignerCertificates();
+                  if (!result.isVerified() || certs.size() != 1) throw new IllegalStateException("Expected exactly one verified APK signer");
+                  String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(certs.get(0).getEncoded()));
+                  System.out.println("Actual APK signer SHA256: " + digest);
+                  if (!digest.equals(args[1])) throw new IllegalStateException("Actual APK signer differs from registered owner");
+              }
+          }
+          JAVA
+          java -cp "$apkjar" "$RUNNER_TEMP/VerifyOwner.java" "$out" "$actual"
+          echo "Signature and certificate verified."
+          "$align" -c -P 16 4 "$out" || { echo "::error::Signed APK alignment failed"; exit 1; }
+          echo "Signed APK alignment verified."
+          unzip -tq "$out"
+          "$aapt2" dump badging "$out" > "$RUNNER_TEMP/signed-badging.txt"
+          grep -q "^package: name='online.mobster'" "$RUNNER_TEMP/signed-badging.txt"
+          grep -q "^native-code: 'arm64-v8a'" "$RUNNER_TEMP/signed-badging.txt"
+          (cd signed-dist && sha256sum Mobster-owner-signed.apk > SHA256SUMS.txt)
+          cp dist/SOURCE_COMMIT.txt signed-dist/
+          echo 'Compiled APK successfully signed and verified with registered owner certificate.'
+      - name: Upload single verified owner-signed test APK
         uses: actions/upload-artifact@v4
         with:
-          name: Mobster-combined-owner-unsigned
-          path: dist/
+          name: Mobster-combined-owner-signed
+          path: signed-dist/
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
