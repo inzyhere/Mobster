@@ -22,3 +22,5 @@ Official references:
 - https://firebase.google.com/docs/cloud-messaging/error-codes
 - https://firebase.google.com/docs/cloud-messaging/android/receive-messages
 - https://firebase.google.com/docs/cloud-messaging/send/v2-api
+
+For managed hosting, set the approved dedicated FCM JSON as the private runtime secret `MOBSTER_FCM_SERVICE_ACCOUNT_JSON` (or use the existing Google ADC secret-file path). The server validates project and OAuth token endpoint, restricts scopes to firebase.messaging, and reports only redacted configuration errors. Never commit or include the JSON in a build artifact. Keep delivery and registration flags disabled until an actual validation-only FCM request succeeds.

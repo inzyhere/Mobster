@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 import re
+import json
+import os
 import uuid
 
 
@@ -43,8 +45,29 @@ class FcmTransport:
     def from_adc(cls, project_id):
         import google.auth
         from google.auth.transport.requests import AuthorizedSession
-        credentials, _ = google.auth.default(
-            scopes=["https://www.googleapis.com/auth/firebase.messaging"])
+        scopes = ["https://www.googleapis.com/auth/firebase.messaging"]
+        raw = os.environ.get("MOBSTER_FCM_SERVICE_ACCOUNT_JSON")
+        if raw is not None:
+            # Some managed hosts expose secret environment variables but not a
+            # secret-file API. Never write the key to disk or accept another
+            # project's credential. The default ADC path remains supported.
+            from google.oauth2 import service_account
+            try:
+                if len(raw) > 16384:
+                    raise ValueError("credential too large")
+                info = json.loads(raw)
+                if (not isinstance(info, dict) or info.get("type") != "service_account"
+                        or info.get("project_id") != project_id
+                        or info.get("token_uri") != "https://oauth2.googleapis.com/token"
+                        or info.get("universe_domain", "googleapis.com") != "googleapis.com"
+                        or not isinstance(info.get("client_email"), str)
+                        or not info["client_email"].endswith("@" + project_id + ".iam.gserviceaccount.com")):
+                    raise ValueError("credential does not match FCM project")
+                credentials = service_account.Credentials.from_service_account_info(info, scopes=scopes)
+            except Exception:
+                raise ValueError("Invalid configured FCM service credential") from None
+        else:
+            credentials, _ = google.auth.default(scopes=scopes)
         return cls(project_id, AuthorizedSession(credentials))
 
     def send(self, token, notification_id, binding_id):
