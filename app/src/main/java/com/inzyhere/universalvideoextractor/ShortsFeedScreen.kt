@@ -849,13 +849,11 @@ internal fun ShortsFeedScreen(
                 }
                 val shouldPrepare = selectedMixed?.isClip != false && screenResumed && routeOwnsPlayback && (index == pager.settledPage ||
                     (speculationAllowed && index >= pager.currentPage && index <= pager.currentPage + playbackTuning.preloadDepth))
-                val providerPage = officialYouTubeId(video.url) != null
                 ShortVideoPage(
                     video = video,
                     index = absoluteIndex,
                     playbackCoordinator = playbackCoordinator,
-                    isActive = active && (!providerPage || !pager.isScrollInProgress),
-                    providerTopClearance = if (onBack != null || musicActive) 64.dp else 0.dp,
+                    isActive = active,
                     shouldPrepare = shouldPrepare && !musicBlocksShorts && !VideoPresentation.active,
                     navTailClearance = navTailClearance,
                     onLike = { FeedEngagement.toggleReaction(context, "like", video.url, video.title, video.uploader, video.platform,
@@ -950,7 +948,6 @@ private fun ShortVideoPage(
     video: ShortFeedVideo, index: Int, playbackCoordinator: ShortsPlaybackCoordinator,
     isActive: Boolean, shouldPrepare: Boolean,
     navTailClearance: androidx.compose.ui.unit.Dp,
-    providerTopClearance: androidx.compose.ui.unit.Dp,
     onLike: () -> Unit, onDislike: () -> Unit,
     onSave: () -> Unit, onNotInterested: () -> Unit, onDownload: () -> Unit, onOpen: () -> Unit
 ) {
@@ -1094,92 +1091,7 @@ private fun ShortVideoPage(
                 }
         }
     }
-    val youtubeId = officialYouTubeId(video.url)
-    if (youtubeId != null) {
-        // Do not send a YouTube page to the Shorts extractor/preload pipeline or
-        // overlay the provider's controls. Only the settled, resumed page plays.
-        LaunchedEffect(isActive, youtubeId) { if (isActive) playbackCoordinator.pause() }
-        var recorded by remember(video.url) { mutableStateOf(false) }
-        Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding()
-            .padding(top = providerTopClearance, bottom = navTailClearance)) {
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                if (isActive) MobsterOfficialYouTubePlayer(youtubeId,
-                    Modifier.fillMaxSize(), active = true, muted = muted,
-                    onPlaybackStarted = {
-                        if (!recorded) {
-                            WatchHistoryStore.record(context, WatchHistoryEntry(url = video.url,
-                                title = video.title, thumbnail = video.thumbnail, uploader = video.uploader,
-                                platform = video.platform))
-                            recorded = true
-                        }
-                    })
-                else MobsterVideoPoster(video.url, video.thumbnail, video.title, Modifier.fillMaxSize())
-            }
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                Text(video.title, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.titleMedium)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(video.uploader + " · YouTube", Modifier.weight(1f), color = Color.White.copy(alpha = .8f),
-                        style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (creatorKey != null) TextButton(enabled = !creatorActionBusy, onClick = {
-                        val owner = nativeLibraryOwner
-                        if (owner == null) Toast.makeText(context, "Sign in to follow creators.", Toast.LENGTH_SHORT).show()
-                        else actionScope.launch {
-                            creatorActionBusy = true
-                            try { MobsterExternalSubscriptions.change(owner, creatorKey, video.uploader, !creatorFollowed) }
-                            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                            catch (_: Exception) { Toast.makeText(context, "Could not update subscription.", Toast.LENGTH_SHORT).show() }
-                            finally { creatorActionBusy = false }
-                        }
-                    }) { Text(if (creatorFollowed) "Following" else "Follow", color = Color.White) }
-                }
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    ShortActionButton(if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                        "Like", liked, MobsterPalette.BrandRed) {
-                        if (nativeLibraryOwner == null) {
-                            liked = !liked
-                            if (liked) disliked = false
-                            syncYouTubeRating(if (liked) "like" else "none")
-                        }
-                        onLike()
-                    }
-                    if (video.likeCount > 0L) Text(formatShortCount(video.likeCount), color = Color.White, style = MaterialTheme.typography.labelSmall)
-                    if (isActive) MobsterDiscussionAction(video.url, tint = Color.White)
-                    ShortActionButton(Icons.Outlined.Share, "Share") {
-                        FeedEngagement.record(context, "share_intent", video.url, video.title, video.uploader, video.platform,
-                            surface = "shorts", duration = video.duration.toLong(), position = index, thumbnail = video.thumbnail)
-                        val send = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"; putExtra(Intent.EXTRA_TEXT, video.url)
-                        }
-                        runCatching { context.startActivity(Intent.createChooser(send, "Share short")) }
-                    }
-                    ShortActionButton(Icons.Outlined.BookmarkBorder, "Save", saved) {
-                        if (nativeLibraryOwner == null) saved = !saved
-                        onSave()
-                    }
-                    Box {
-                        ShortActionButton(Icons.Outlined.MoreVert, "More") { moreExpanded = true }
-                        DropdownMenu(expanded = moreExpanded, onDismissRequest = { moreExpanded = false }) {
-                            DropdownMenuItem(text = { Text(if (disliked) "Remove dislike" else "Dislike") },
-                                onClick = {
-                                    moreExpanded = false
-                                    if (nativeLibraryOwner == null) {
-                                        disliked = !disliked
-                                        if (disliked) liked = false
-                                        syncYouTubeRating(if (disliked) "dislike" else "none")
-                                    }
-                                    onDislike()
-                                })
-                            DropdownMenuItem(text = { Text("Not interested") }, onClick = { moreExpanded = false; onNotInterested() })
-                            DropdownMenuItem(text = { Text("Open full player") }, onClick = { moreExpanded = false; onOpen() })
-                        }
-                    }
-                }
-            }
-        }
-        return
-    }
+    val nativeUnavailable = NativePlaybackAccess.requiresAuthorizedStream(video.url)
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         Box(
             Modifier.fillMaxSize().pointerInput(video.url, isActive) {
@@ -1284,7 +1196,7 @@ private fun ShortVideoPage(
             }
         }
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()
-            .padding(start = MobsterSpacing.md, end = 68.dp, bottom = navTailClearance + (if (pausedHere) 60.dp else MobsterSpacing.xxl)),
+            .padding(start = MobsterSpacing.md, end = 68.dp, bottom = navTailClearance + (if (pausedHere) 84.dp else MobsterSpacing.xxl)),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1393,8 +1305,8 @@ private fun ShortVideoPage(
                     expanded = moreExpanded,
                     onDismissRequest = { moreExpanded = false }
                 ) {
-                    DropdownMenuItem(text = { Text("Clear screen") }, onClick = { moreExpanded = false; clearScreen = true })
-                    DropdownMenuItem(
+                    if (!nativeUnavailable) DropdownMenuItem(text = { Text("Clear screen") }, onClick = { moreExpanded = false; clearScreen = true })
+                    if (!nativeUnavailable) DropdownMenuItem(
                         text = { Text(if (subtitlesEnabled) "Turn subtitles off" else "Turn subtitles on") },
                         leadingIcon = { Icon(Icons.Outlined.ClosedCaption, null) },
                         onClick = {
@@ -1423,7 +1335,7 @@ private fun ShortVideoPage(
                     }
                 }
                         })
-                    DropdownMenuItem(
+                    if (!nativeUnavailable) DropdownMenuItem(
                         text = { Text(if (muted) "Unmute" else "Mute") },
                         leadingIcon = { Icon(if (muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp, null) },
                         onClick = { moreExpanded = false; muted = !muted }
@@ -1435,7 +1347,7 @@ private fun ShortVideoPage(
                             onClick = { moreExpanded = false; qualityOpen = true }
                         )
                     }
-                    DropdownMenuItem(
+                    if (!nativeUnavailable) DropdownMenuItem(
                         text = { Text("Choose subtitle language") },
                         leadingIcon = { Icon(Icons.Outlined.ClosedCaption, null) },
                         onClick = {
@@ -1485,12 +1397,12 @@ private fun ShortVideoPage(
                         leadingIcon = { Icon(Icons.Outlined.Block, null) },
                         onClick = { moreExpanded = false; onNotInterested() }
                     )
-                    DropdownMenuItem(
+                    if (!nativeUnavailable) DropdownMenuItem(
                         text = { Text("Download") },
                         leadingIcon = { Icon(Icons.Outlined.Download, null) },
                         onClick = { moreExpanded = false; onDownload() }
                     )
-                    DropdownMenuItem(
+                    if (!nativeUnavailable) DropdownMenuItem(
                         text = { Text("Open full player") },
                         leadingIcon = { Icon(Icons.Outlined.PlayArrow, null) },
                         onClick = { moreExpanded = false; onOpen() }
@@ -1667,6 +1579,13 @@ private fun ShortInlinePlayer(
     val context = LocalContext.current
     val pageUrl = video.url
     val thumbnail = video.thumbnail
+    if (NativePlaybackAccess.requiresAuthorizedStream(pageUrl)) {
+        LaunchedEffect(isActive, coordinator, coordinator.routeEpoch, pageUrl) {
+            if (isActive) coordinator.pause()
+        }
+        NativePlaybackUnavailable(pageUrl, thumbnail, video.title, modifier, showReason = isActive)
+        return
+    }
     var prepared by remember(pageUrl) { mutableStateOf(false) }
     var failure by remember(pageUrl) { mutableStateOf("") }
     var buffering by remember(pageUrl) { mutableStateOf(true) }
@@ -2087,7 +2006,6 @@ private fun ShortInlinePlayer(
                                 context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(pageUrl)))
                             }
                         }) { Text("Open original") }
-                        if (isActive) SocialEmbedAction(pageUrl)
                     }
                 }
             }

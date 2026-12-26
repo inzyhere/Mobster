@@ -5,6 +5,32 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1] / "app/src/main/java/com/inzyhere/universalvideoextractor"
 
 class PersistentPlaybackContract(unittest.TestCase):
+    def test_native_only_surfaces_have_no_provider_web_player(self):
+        watch = (ROOT / "NativeWatchScreen.kt").read_text()
+        shorts = (ROOT / "ShortsFeedScreen.kt").read_text()
+        for source in (watch, shorts):
+            self.assertNotIn("MobsterOfficialYouTubePlayer", source)
+            self.assertNotIn("SocialEmbedAction", source)
+            self.assertIn("NativePlaybackUnavailable(", source)
+            self.assertIn("NativePlaybackAccess.requiresAuthorizedStream(pageUrl)", source)
+        self.assertFalse((ROOT / "MobsterOfficialYouTubePlayer.kt").exists())
+        self.assertFalse((ROOT / "MobsterYouTubeEmbedContract.kt").exists())
+        self.assertNotIn("WebView(", (ROOT / "SocialPlayback.kt").read_text())
+        self.assertIn("ResolvedMediaPlayer(", watch)
+        self.assertIn("ShortInlinePlayer(", shorts)
+
+    def test_provider_denial_precedes_remote_resolution_and_music_reports_same_reason(self):
+        resolver = (ROOT / "PlaybackStreamResolver.kt").read_text()
+        start = resolver.index("if (NativePlaybackAccess.requiresAuthorizedStream(pageUrl))")
+        self.assertLess(start, resolver.index("MobsterCommunityMedia.resolvePlayback", start))
+        self.assertLess(start, resolver.index("val key = keyFor(", start))
+        self.assertIn('put("retryable", false)', resolver[start:start+500])
+        music = (ROOT / "MobsterAudioStream.kt").read_text()
+        self.assertIn("NativePlaybackAccess.ERROR_CODE -> NativePlaybackAccess.MESSAGE", music)
+        self.assertIn("NativePlaybackAccess.requiresAuthorizedStream(next.url)", (ROOT / "MobsterPlaybackService.kt").read_text())
+        self.assertIn("onRetry = if (error == NativePlaybackAccess.MESSAGE) null", (ROOT / "MobsterAudioPlayerActivity.kt").read_text())
+        self.assertIn("session.error != NativePlaybackAccess.MESSAGE", (ROOT / "MobsterPlaybackMiniPlayer.kt").read_text())
+
     def test_profile_audio_borrows_restricted_lease(self):
         body = (ROOT / "MeScreen.kt").read_text().split("fun MobsterPostAudioPlayer(", 1)[1]
         self.assertIn('ForegroundMedia("legacy-post-audio:', body)

@@ -216,6 +216,12 @@ internal object PlaybackStreamResolver {
         contentContext: CatalogContentContext? = null,
         audioOnly: Boolean = false
     ): String = withContext(Dispatchers.IO) {
+        if (NativePlaybackAccess.requiresAuthorizedStream(pageUrl)) {
+            return@withContext JSONObject().put("ok", false)
+                .put("error_code", NativePlaybackAccess.ERROR_CODE)
+                .put("error", NativePlaybackAccess.MESSAGE)
+                .put("retryable", false).toString()
+        }
         // Native media has a stable account API identity. Never pass it to external
         // extractors or cache a signed grant across accounts.
         if (MobsterCommunityMedia.isReference(pageUrl)) {
@@ -242,13 +248,10 @@ internal object PlaybackStreamResolver {
                     return@withContext result.toString()
                 }
                 is MobsterPlaybackRouter.Route.ResolveProvider -> {
-                    if (route.providerId == "youtube") {
-                        // Playback routes render the visible official embed instead.
-                        // Prewarming and audio-only paths must not resolve YouTube media URLs.
-                        return@withContext JSONObject().put("ok", false)
-                            .put("error_code", if (audioOnly) "video_only" else "official_player_required")
-                            .put("error", "Open this video in the official YouTube player.").toString()
-                    }
+                    // Fail closed even if Android Uri and java.net.URI disagree on a provider URL.
+                    if (route.providerId == "youtube") return@withContext JSONObject().put("ok", false)
+                        .put("error_code", NativePlaybackAccess.ERROR_CODE)
+                        .put("error", NativePlaybackAccess.MESSAGE).put("retryable", false).toString()
                     Log.d("MobsterPlaybackMetrics", "source_route=provider adapter=${route.providerId}")
                 }
             }

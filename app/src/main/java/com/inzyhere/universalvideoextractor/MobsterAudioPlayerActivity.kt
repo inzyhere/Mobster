@@ -239,7 +239,7 @@ internal fun MobsterAudioContent(service: MobsterPlaybackService.LocalBinder, in
             val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, track.url)
             runCatching { context.startActivity(Intent.createChooser(send, "Share track source")) }
         }) else null,
-        onRetry = { service.retryAudio() },
+        onRetry = if (error == NativePlaybackAccess.MESSAGE) null else ({ service.retryAudio() }),
         liked = feedback.liked, disliked = feedback.disliked, saved = feedback.saved,
         onLike = if (current != null && MobsterSavedMusic.canStore(libraryTrack.url)) ({ feedbackAction("like") }) else null,
         onDislike = if (current != null && MobsterSavedMusic.canStore(libraryTrack.url)) ({ feedbackAction("dislike") }) else null,
@@ -250,7 +250,7 @@ internal fun MobsterAudioContent(service: MobsterPlaybackService.LocalBinder, in
                 scope.launch { NativeMusicDownload.enqueueWithFeedback(context, track, account) }
             } }
         } else if (ready && current?.localUri == null &&
-            MobsterPlaybackRouter.youtubeVideoId(track.url) == null &&
+            !NativePlaybackAccess.requiresAuthorizedStream(track.url) &&
             (track.url.startsWith("https://") || track.url.startsWith("http://"))) {
             { downloadTrack = track }
         } else null,
