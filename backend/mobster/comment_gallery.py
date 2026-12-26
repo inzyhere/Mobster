@@ -121,9 +121,9 @@ def submit_gallery_comment(connection, account_id, payload, storage):
         cur.execute("UPDATE mobster_comment_media SET object_version=%s,touched_at=clock_timestamp() WHERE media_id=%s",
                     (version,identifier))
         cur.execute("""INSERT INTO mobster_post_comment
-            (comment_id,post_id,author_id,body,parent_id,gallery_attachment_id)
-            VALUES (%s,%s,%s,%s,%s,%s)""",
-            (identifier,post,owner,body,parent,identifier))
+            (comment_id,post_id,author_id,body,parent_id,reply_to_id,gallery_attachment_id)
+            VALUES (%s,%s,%s,%s,%s,%s,%s)""",
+            (identifier,post,owner,body,parent,target,identifier))
     return {"commentId": identifier, "state": "pending"}
 
 

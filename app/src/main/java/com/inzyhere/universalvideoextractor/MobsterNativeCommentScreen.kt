@@ -45,7 +45,7 @@ import java.util.UUID
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () -> Unit) {
+internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommentId:String?=null, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     var reportComment by remember(owner,post) { mutableStateOf<Pair<String,JSONObject?>?>(null) }
     var rows by remember(owner, post) { mutableStateOf<List<JSONObject>>(emptyList()) }
@@ -174,7 +174,20 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
         }
     }
     LaunchedEffect(owner, post) {
-        try { load() }
+        try {
+            load()
+            if(focusCommentId != null) {
+                val result=MobsterSession.authenticated("GET","/community/comments?postId="+Uri.encode(post)+"&focus="+Uri.encode(focusCommentId),expectedId=owner)
+                val root=result.optJSONObject("root")
+                if(root != null && MobsterSession.accountId.value==owner) {
+                    rows=(listOf(root)+rows).distinctBy { it.getString("commentId") }
+                    result.optJSONObject("reply")?.let { selected ->
+                        load(thread=root)
+                        replies=(listOf(selected)+replies).distinctBy { it.getString("commentId") }
+                    }
+                } else message="This comment is no longer available."
+            }
+        }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { message = "Could not load comments." }
         finally { busy = false }

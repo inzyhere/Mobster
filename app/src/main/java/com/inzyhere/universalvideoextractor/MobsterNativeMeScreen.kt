@@ -36,11 +36,19 @@ internal fun MobsterNativeMeScreen(
     onOpenDownloads: () -> Unit,
     onOpenSettings: () -> Unit,
     navigationTailClearance: Dp = 0.dp,
-    onRootSurfaceChanged: (Boolean) -> Unit = {}
+    onRootSurfaceChanged: (Boolean) -> Unit = {},
+    openUploads: Boolean = false,
+    onUploadsOpened: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var collection by rememberSaveable(accountId) { mutableStateOf<String?>(null) }
+    LaunchedEffect(openUploads,accountId) {
+        if(openUploads && MobsterSession.accountId.value==accountId) {
+            collection="uploads"
+            onUploadsOpened()
+        }
+    }
     var profileMode by rememberSaveable(accountId) { mutableStateOf(true) }
     var editing by remember(accountId) { mutableStateOf(false) }
     var selectedPost by remember(accountId) { mutableStateOf<NativePost?>(null) }

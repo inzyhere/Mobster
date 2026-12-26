@@ -2,7 +2,7 @@
 from __future__ import annotations
 from datetime import datetime
 import json
-from .notification_service import _id, emit_post_comment
+from .notification_service import _id
 from .creator_assets import ASSET_GATE, AVATAR_GATE
 from .feed_repository import ModeratorAccessDenied
 from .comment_gifs import active_provider, direct_klipy_enabled, lookup, reference, valid_ref, validate_delivery
@@ -205,7 +205,7 @@ def _change_like(connection, owner, payload):
     return result
 
 
-def list_comments(connection, account_id, post_id, *, limit=20, cursor=None, parent_id=None):
+def list_comments(connection, account_id, post_id, *, limit=20, cursor=None, parent_id=None, comment_id=None):
     owner, post = _id(account_id), _id(post_id)
     _limit(limit)
     boundary = ""
@@ -229,6 +229,9 @@ def list_comments(connection, account_id, post_id, *, limit=20, cursor=None, par
             params.append(parent_id)
         else:
             boundary += " AND c.parent_id IS NULL"
+        if comment_id is not None:
+            boundary += " AND c.comment_id=%s"
+            params.append(_id(comment_id))
         cur.execute("""SELECT c.comment_id, c.author_id, a.display_name, a.username,
                 c.body, c.state, c.created_at, c.parent_id::text,
                 (SELECT c.content_id FROM mobster_profile_avatar av JOIN content_item c
@@ -264,6 +267,27 @@ def list_comments(connection, account_id, post_id, *, limit=20, cursor=None, par
     return {"items": items,
             "nextCursor": rows[limit-1][6].isoformat() + "|" + str(rows[limit-1][0])
             if len(rows) > limit else None}
+
+
+def focused_comment(connection, account_id, post_id, comment_id):
+    owner, post, identifier = _id(account_id), _id(post_id), _id(comment_id)
+    with connection.cursor() as cur:
+        _eligible(cur, owner, post)
+        cur.execute("""SELECT parent_id FROM mobster_post_comment
+            WHERE post_id=%s AND comment_id=%s AND state='approved'""", (post, identifier))
+        row = cur.fetchone()
+    if row is None:
+        return {"root": None, "reply": None}
+    root_id = str(row[0]) if row[0] else identifier
+    root = list_comments(connection, owner, post, comment_id=root_id, limit=1)["items"]
+    if not root or root[0]["state"] != "approved":
+        return {"root": None, "reply": None}
+    reply = []
+    if row[0]:
+        reply = list_comments(connection, owner, post, parent_id=root_id, comment_id=identifier, limit=1)["items"]
+        if not reply or reply[0]["state"] != "approved":
+            return {"root": None, "reply": None}
+    return {"root": root[0], "reply": reply[0] if reply else None}
 
 
 def recent_comment_gifs(connection, account_id, provider):
@@ -348,9 +372,10 @@ def change_comment(connection, account_id, payload):
             cur.execute("""SELECT state FROM mobster_post_comment
                 WHERE comment_id=%s AND author_id=%s AND post_id=%s AND body=%s
                 AND parent_id IS NOT DISTINCT FROM %s::uuid
+                AND reply_to_id IS NOT DISTINCT FROM %s::uuid
                 AND external_gif_provider=%s AND external_gif_key=%s
                 AND external_gif_delivery IS NOT DISTINCT FROM %s::jsonb""",
-                (identifier, owner, post, body, parent, provider, gif_key, delivery))
+                (identifier, owner, post, body, parent, target, provider, gif_key, delivery))
             existing = cur.fetchone()
             if existing:
                 return {"commentId": identifier, "state": existing[0]}
@@ -362,18 +387,19 @@ def change_comment(connection, account_id, payload):
             elif lookup(provider, gif_key) is None:
                 raise ValueError("GIF is no longer available")
         cur.execute("""INSERT INTO mobster_post_comment (comment_id, post_id, author_id,
-                       body, parent_id, attachment_content_id, external_gif_provider, external_gif_key, external_gif_delivery, state)
-                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,'pending') ON CONFLICT DO NOTHING""",
-                    (identifier, post, owner, body, parent, attachment, provider, gif_key, delivery))
+                       body, parent_id, reply_to_id, attachment_content_id, external_gif_provider, external_gif_key, external_gif_delivery, state)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,'pending') ON CONFLICT DO NOTHING""",
+                    (identifier, post, owner, body, parent, target, attachment, provider, gif_key, delivery))
         cur.execute("""SELECT state FROM mobster_post_comment c
                        WHERE comment_id = %s AND author_id = %s AND post_id = %s AND body = %s
                        AND (c.parent_id::text) IS NOT DISTINCT FROM %s::text
+                       AND c.reply_to_id IS NOT DISTINCT FROM %s::uuid
                        AND c.attachment_content_id IS NOT DISTINCT FROM %s::uuid
                        AND c.gallery_attachment_id IS NULL
                        AND c.external_gif_provider IS NOT DISTINCT FROM %s::text
                        AND c.external_gif_key IS NOT DISTINCT FROM %s::text
                        AND c.external_gif_delivery IS NOT DISTINCT FROM %s::jsonb""",
-                    (identifier, owner, post, body, parent, attachment, provider, gif_key, delivery))
+                    (identifier, owner, post, body, parent, target, attachment, provider, gif_key, delivery))
         row = cur.fetchone()
         if not row:
             raise ValueError("comment submission unavailable")
@@ -466,6 +492,5 @@ def review_comment(connection, account_id, payload, *, storage=None):
                        external_gif_delivery = CASE WHEN %s = 'removed' THEN NULL ELSE external_gif_delivery END
                        WHERE comment_id = %s""",
                     (decision, decision, decision, decision, decision, decision, decision, identifier))
-    if recipient and recipient != author:
-        emit_post_comment(connection, recipient, author, post)
+    # The approval trigger emits the exact authorized reply/comment/mention once.
     return {"commentId": identifier, "state": decision}

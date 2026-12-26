@@ -277,3 +277,7 @@ maintenance = VideoMaintenanceTrigger(discovery.schedule_maintenance,
                                       enabled=search_api.enabled)
 app = PrefixAndHealthMiddleware(DatabaseRateLimitMiddleware(search_api, connect_database, CURSOR_SECRET),
                                 maintenance=maintenance)
+
+# WSGI does not start the ASGI notification fan-out drainer.
+from mobster.notification_relay import NotificationRelay
+app = NotificationRelay(connect_database).wrap(app)

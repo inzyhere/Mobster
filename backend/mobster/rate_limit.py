@@ -128,6 +128,8 @@ class DatabaseRateLimitMiddleware:
             return ("community-media", 60, 60)
         if path in {"/community/comments", "/moderation/comments"}:
             return ("comment-write", 30, 60)
+        if path == "/community/shares":
+            return ("community-share", 10, 60)
         if path == "/community/likes":
             return ("community-like", 60, 60)
         if path == "/community/accounts/search":

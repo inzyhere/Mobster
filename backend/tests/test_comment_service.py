@@ -26,8 +26,8 @@ class CommentTests(unittest.TestCase):
         insert = next(call for call in calls if "INSERT INTO mobster_post_comment" in call.args[0])
         readback = next(call for call in calls if "SELECT state FROM mobster_post_comment" in call.args[0])
         self.assertEqual(collision.args[1], (COMMENT,))
-        self.assertEqual(insert.args[1], (COMMENT, POST, OWNER, "Hello", None, None, None, None, None))
-        self.assertEqual(readback.args[1], (COMMENT, OWNER, POST, "Hello", None, None, None, None, None))
+        self.assertEqual(insert.args[1], (COMMENT, POST, OWNER, "Hello", None, None, None, None, None, None))
+        self.assertEqual(readback.args[1], (COMMENT, OWNER, POST, "Hello", None, None, None, None, None, None))
         self.assertLess(calls.index(collision), calls.index(insert))
 
     def test_reply_to_approved_comment_uses_existing_parent(self):
@@ -82,7 +82,7 @@ class CommentTests(unittest.TestCase):
         self.assertEqual(change_comment(self.conn, OWNER, request)["state"], "pending")
         lookup.assert_not_called()
         insert = next(call for call in self.cur.execute.call_args_list if "INSERT INTO mobster_post_comment" in call.args[0])
-        self.assertEqual(insert.args[1], (COMMENT, POST, OWNER, "", None, None, "klipy", "clap", None))
+        self.assertEqual(insert.args[1], (COMMENT, POST, OWNER, "", None, None, None, "klipy", "clap", None))
         self.cur.reset_mock(side_effect=True)
         self.cur.fetchone.side_effect = [(AUTHOR,), None, ("pending",)]
         self.assertEqual(change_comment(self.conn, OWNER, request)["state"], "pending")
@@ -157,8 +157,7 @@ class CommentTests(unittest.TestCase):
 
     @patch.dict(os.environ, {"MOBSTER_KLIPY_CLIENT_GIF_ENABLED":"1"}, clear=True)
     @patch("backend.mobster.comment_service.lookup")
-    @patch("backend.mobster.comment_service.emit_post_comment")
-    def test_direct_gif_review_requires_exact_independently_inspected_id(self, emit, lookup):
+    def test_direct_gif_review_requires_exact_independently_inspected_id(self, lookup):
         for review in (None, {"provider":"klipy","id":"other"}, {"provider":"gifs_so","id":"clap"}):
             self.cur.reset_mock(side_effect=True)
             self.cur.fetchone.side_effect = [(1,), (POST,AUTHOR,"pending",None,None,None,"klipy","clap"),
@@ -177,7 +176,7 @@ class CommentTests(unittest.TestCase):
             "reviewedGif":{"provider":"klipy","id":"clap"}})
         self.assertEqual(result["state"], "approved")
         lookup.assert_not_called()
-        emit.assert_called_once_with(self.conn, OWNER, AUTHOR, POST)
+        self.assertTrue(any("UPDATE mobster_post_comment SET state" in call.args[0] for call in self.cur.execute.call_args_list))
 
     @patch("backend.mobster.comment_service.lookup", return_value=None)
     def test_removed_provider_gif_cannot_be_approved(self, lookup):
@@ -219,20 +218,18 @@ class CommentTests(unittest.TestCase):
         with self.assertRaises(ModeratorAccessDenied):
             review_comment(self.conn, OWNER, {"commentId":COMMENT,"decision":"approved"})
 
-    @patch("backend.mobster.comment_service.emit_post_comment")
-    def test_approval_notifies_only_after_review(self, emit):
+    def test_approval_notifies_only_after_review(self):
         self.cur.fetchone.side_effect = [(1,), (POST,AUTHOR,"pending",None,None,None,None,None), (OWNER,), (1,)]
         result = review_comment(self.conn, OWNER, {"commentId":COMMENT,"decision":"approved"})
         self.assertEqual(result["state"], "approved")
-        emit.assert_called_once_with(self.conn, OWNER, AUTHOR, POST)
+        self.assertTrue(any("UPDATE mobster_post_comment SET state" in call.args[0] for call in self.cur.execute.call_args_list))
         self.conn.commit.assert_not_called()
 
-    @patch("backend.mobster.comment_service.emit_post_comment")
-    def test_approval_rejects_inactive_author_without_notification(self, emit):
+    def test_approval_rejects_inactive_author_without_notification(self):
         self.cur.fetchone.side_effect = [(1,), (POST,AUTHOR,"pending",None,None,None,None,None), (OWNER,), None]
         with self.assertRaisesRegex(ValueError, "comment author unavailable"):
             review_comment(self.conn, OWNER, {"commentId":COMMENT,"decision":"approved"})
-        emit.assert_not_called()
+        self.assertFalse(any("UPDATE mobster_post_comment SET state" in call.args[0] for call in self.cur.execute.call_args_list))
         self.assertFalse(any("INSERT INTO mobster_comment_review" in call.args[0]
                              for call in self.cur.execute.call_args_list))
 
