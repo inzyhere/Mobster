@@ -1,5 +1,7 @@
 import unittest
-from unittest.mock import MagicMock
+import os
+import json
+from unittest.mock import MagicMock, patch
 from backend.mobster.push_transport import FcmTransport, SendResult
 
 
@@ -64,3 +66,32 @@ class FcmTransportTests(unittest.TestCase):
     def test_invalid_project_rejected(self):
         with self.assertRaises(ValueError):
             FcmTransport("https://example.com", self.session)
+
+    def test_private_json_environment_loads_dedicated_scoped_credential(self):
+        info = {"type":"service_account","project_id":"mobster-test",
+                "token_uri":"https://oauth2.googleapis.com/token",
+                "client_email":"push@mobster-test.iam.gserviceaccount.com","private_key":"test-only"}
+        with patch.dict(os.environ, {"MOBSTER_FCM_SERVICE_ACCOUNT_JSON":json.dumps(info)}), \
+             patch("google.oauth2.service_account.Credentials.from_service_account_info") as load, \
+             patch("google.auth.transport.requests.AuthorizedSession") as session:
+            result = FcmTransport.from_adc("mobster-test")
+            load.assert_called_once_with(info, scopes=["https://www.googleapis.com/auth/firebase.messaging"])
+            session.assert_called_once_with(load.return_value)
+            self.assertIs(result._session,session.return_value)
+
+    def test_bad_config_does_not_expose_credential_or_fall_back(self):
+        with patch.dict(os.environ, {"MOBSTER_FCM_SERVICE_ACCOUNT_JSON":"secret-invalid-json"}), \
+             patch("google.auth.default") as default:
+            with self.assertRaisesRegex(ValueError,"^Invalid configured FCM service credential$"):
+                FcmTransport.from_adc("mobster-test")
+            default.assert_not_called()
+
+    def test_wrong_project_is_rejected_before_loading_key(self):
+        info = {"type":"service_account","project_id":"other-project",
+                "token_uri":"https://oauth2.googleapis.com/token",
+                "client_email":"push@other-project.iam.gserviceaccount.com"}
+        with patch.dict(os.environ, {"MOBSTER_FCM_SERVICE_ACCOUNT_JSON":json.dumps(info)}), \
+             patch("google.oauth2.service_account.Credentials.from_service_account_info") as load:
+            with self.assertRaisesRegex(ValueError,"^Invalid configured FCM service credential$"):
+                FcmTransport.from_adc("mobster-test")
+            load.assert_not_called()
