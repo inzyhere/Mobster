@@ -6,17 +6,24 @@ internal object MobsterYouTubeEmbedContract {
         return "https://" + packageName.lowercase(java.util.Locale.ROOT)
     }
 
-    fun html(videoId: String, origin: String, startMs: Long, autoplay: Boolean, muted: Boolean): String {
+    fun html(videoId: String, origin: String, startMs: Long, autoplay: Boolean, muted: Boolean, fullscreen: Boolean = false): String {
         require(videoId.matches(Regex("[A-Za-z0-9_-]{11}")))
         require(origin.matches(Regex("https://[a-z0-9]+(?:\\.[a-z0-9]+)+")))
         val startSeconds = startMs.coerceIn(0L, 604800000L) / 1000
+        val fs = if (fullscreen) 1 else 0
+        val encodedOrigin = java.net.URLEncoder.encode(origin, "UTF-8")
         // YouTube owns all controls, branding, ads and playability decisions.
         return """
             <!doctype html><html><head>
             <meta name="viewport" content="width=device-width,initial-scale=1">
             <meta name="referrer" content="strict-origin-when-cross-origin">
-            <style>html,body,#player{width:100%;height:100%;margin:0;background:#000;overflow:hidden}</style>
-            </head><body><div id="player"></div>
+            <style>
+            html,body{width:100%;height:100%;margin:0;background:#000;overflow:hidden}
+            iframe#player{position:absolute;inset:0;display:block;width:100%;height:100%;border:0}
+            </style>
+            </head><body><iframe id="player" title="YouTube video player"
+            src="https://www.youtube.com/embed/$videoId?enablejsapi=1&amp;origin=$encodedOrigin&amp;playsinline=1&amp;controls=1&amp;fs=$fs&amp;rel=0&amp;start=$startSeconds"
+            allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowfullscreen></iframe>
             <script>
             var player, timer;
             function send(type, value) {
@@ -31,9 +38,6 @@ internal object MobsterYouTubeEmbedContract {
             }
             function onYouTubeIframeAPIReady() {
               player = new YT.Player('player', {
-                width:'100%',height:'100%',videoId:'$videoId',
-                playerVars:{playsinline:1,controls:1,fs:0,rel:0,enablejsapi:1,
-                  origin:'$origin',start:$startSeconds},
                 events:{
                   onReady:function(){
                     send('ready',1);
@@ -62,6 +66,8 @@ internal object MobsterYouTubeEmbedContract {
         100 -> "This video is unavailable on YouTube."
         101, 150 -> "The video owner does not allow embedded playback."
         153 -> "YouTube could not verify this app's player identity."
+        -2 -> "The video player did not load. Retry or open in YouTube."
+        -3 -> "The video renderer stopped. Retry or open in YouTube."
         else -> "YouTube could not play this video here."
     }
 }

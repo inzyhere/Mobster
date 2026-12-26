@@ -726,7 +726,7 @@ private fun PlayerScreen(
                 IntOffset((-(1f - miniHorizontal) * moveHorizontal * margin).roundToInt(),
                     (-(1f - miniVertical) * moveVertical * margin).roundToInt())
             }
-            .clip(miniShape)
+            .then(if (youtubeId == null || expansion < .99f) Modifier.clip(miniShape) else Modifier)
             .onGloballyPositioned { VideoPresentation.updateInteractiveBounds(context, it.boundsInWindow()) }
             .background(if (fullscreen) Color.Black else lerp(Color.Black,
                 MaterialTheme.colorScheme.background, expansion))) {
@@ -734,7 +734,8 @@ private fun PlayerScreen(
             Row(Modifier.fillMaxWidth().height(smallHeight + (expandedVideoHeight - smallHeight) * expansion), verticalAlignment = Alignment.CenterVertically) {
             Box(
                 modifier = Modifier.width(compactWidth + (watchWidth - compactWidth) * expansion)
-                    .height(videoHeight).clip(RoundedCornerShape(7.dp * margin)).clipToBounds()
+                    .height(videoHeight).then(if (youtubeId == null || expansion < .99f)
+                        Modifier.clip(RoundedCornerShape(7.dp * margin)).clipToBounds() else Modifier)
                     .background(Color.Black)
 
             ) {
@@ -742,7 +743,7 @@ private fun PlayerScreen(
                 if (youtubeId != null) {
                     if (expansion >= .99f && !motion.dragging) {
                         MobsterOfficialYouTubePlayer(youtubeId, modifier = Modifier.fillMaxSize(),
-                            active = true, initialPositionMs = if (youtubeOpened) 0L else startPositionMs,
+                            active = true, fullscreenEnabled = true, initialPositionMs = if (youtubeOpened) 0L else startPositionMs,
                             onPlaybackStarted = { youtubeOpened = true; onPlaybackStarted() },
                             onPlayingChanged = { playing = it },
                             onEnded = { ended = true; advanceQueue() })
@@ -898,15 +899,6 @@ private fun PlayerScreen(
                     }
                 }
             }
-            }
-
-            if (youtubeId != null && !fullscreen && expansion >= .99f) {
-                // Navigation and fullscreen actions sit outside the provider's viewport.
-                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween) {
-                    TextButton(onClick = { minimizeVideo() }) { Text("Minimize") }
-                    TextButton(onClick = { changeFullscreen(true) }) { Text("Fullscreen") }
-                }
             }
 
             if (!fullscreen && expansion > .1f && !isValidPlayerUrl(url)) {

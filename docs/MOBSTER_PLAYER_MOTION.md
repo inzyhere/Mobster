@@ -74,7 +74,7 @@ horizontal action chips, explicit Comments entry, then full-width recommendation
 posters and readable metadata. Removed redundant per-recommendation comment buttons.
 Fullscreen controls are contextual and the navigation arrow hides with them.
 Shorts: native tap/edge-hold/lock, reset on source switch, pause mute action and clear
-screen mode; YouTube iframe has separate non-overlaid action and previous/next rows.
+screen mode; YouTube iframe keeps its non-overlaid social actions. Shorts navigation uses the vertical pager, not fixed Previous/Next text buttons.
 Music navigation, player and gestures are not redesigned.
 
 Reference research (official): https://support.google.com/youtube/answer/72689 ,
@@ -91,3 +91,23 @@ algorithms, exact live-app UX, or physical device parity. Test on the owner devi
 portrait -> fullscreen -> exit restored portrait, Back -> mini, close -> portrait
 Home, repeat and queue switch preserving position, drag vs scrub, pinch, hold/release,
 hidden pause/resume, native Shorts gestures and provider iframe bounds.
+
+
+### Owner-reported black YouTube viewport regression (26 December)
+The installed signed APK showed black Watch and Shorts viewports despite reported
+audio. Both use the same Android WebView / iframe route; native Media3 music and
+video are separate. Source audit confirmed the app generated a percentage-sized
+iframe before the native view had settled, clipped the expanded Watch surface,
+disabled provider fullscreen, provided no WebChromeClient custom-view lifecycle,
+and placed redundant text navigation buttons outside its viewport. The exact
+device-specific compositor/decoder cause is not established by screenshots.
+The provider is now mounted after native layout, as an explicit, absolutely sized
+iframe with standard API parameters, default window hardware composition and
+no expanded Watch clipping. Provider-owned fullscreen uses the actual custom
+view with Back and disposal cleanup. Fixed Minimize/Fullscreen and Previous/Next
+rows are gone; Back minimizes Watch and the vertical pager navigates Shorts.
+Provider load timeout and renderer loss expose an explicit error and retry.
+No new extraction, media fetch, music change or playback policy bypass.
+Verify on a physical Android device both visible frames and controls, provider
+fullscreen entry/exit, Back, and swiping Shorts. JVM/HTML layout tests cannot
+establish physical WebView video rendering.
