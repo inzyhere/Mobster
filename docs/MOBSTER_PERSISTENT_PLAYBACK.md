@@ -1,0 +1,81 @@
+# Unified persistent playback — source-grounded implementation roadmap
+
+## Product contract
+
+Exactly three logical playback experiences, independent of the entry point:
+long-form video, Shorts, and music. All authorized native streams use Media3;
+there must be no decoder per feed card/provider. A source's security/lifecycle
+requirements remain binding: restricted inline media uses an exclusive,
+foreground-only lease of the existing playback engine and never persists
+signed transport credentials. Only music supports ordinary background playback.
+A session can retain identity, queue and resume state while its decoder is
+not active; that is distinct from keeping three hardware decoding pipelines alive.
+
+## Research audit (Gemini blueprint, 26 Dec 2026)
+
+- [Media3 background playback](https://developer.android.com/media/media3/session/background-playback)
+  and [player interface](https://developer.android.com/media/media3/session/player):
+  use a long-lived session, bind controls to its owner, detach/re-attach surfaces
+  rather than reconstructing the decoder. [MediaSessionService guidance](https://developer.android.com/reference/androidx/media3/session/MediaSessionService)
+  explicitly warns that multiple advertised sessions can duplicate the app in
+  system media controls. Do not create three parallel Android services merely
+  because there are three presentation surfaces.
+- [Media3 preload manager](https://developer.android.com/media/media3/exoplayer/preloading-media/preloadmanager)
+  owns prioritized nearby-media preparation. The report conflates Transformer,
+  an editing/export library, with playback cache/preloading. Mobster already
+  uses Media3 1.6.1, a DefaultPreloadManager and bounded cache; validate its
+  behavior before replacing it. Avoid an untested dependency upgrade.
+- [YouTube IFrame API](https://developers.google.com/youtube/iframe_api_reference)
+  and [required minimum functionality](https://developers.google.com/youtube/terms/required-minimum-functionality)
+  permit the official visible player. Do not obscure or replace provider UI,
+  extract raw streams, split protected audio, or play YouTube in the background.
+  The provider renderer is foreground-only inside the common navigation shell.
+  Other native streams must be authorized; public metadata does not grant
+  reuse rights. The report's platform performance targets are goals, not measured
+  Mobster results. Current app UX screenshot and gesture parity is unverified.
+
+## Canonical source baseline
+
+| Concern | Existing code | Confirmed gap and direction |
+| --- | --- | --- |
+| Video/music engine | MobsterPlaybackService, VideoPresentation, MobsterVideoSurface | Single service and native surface handoff already implemented; active video/music share decoder. New explicit video cancels the music queue rather than suspending it. Separate logical session state and keep existing native controller ownership. |
+| Queue/resume | MusicTimeline, MobsterMusicCheckpoint, LocalPlaybackProgressStore | Encrypted account-scoped music queue and local progress already exist. Reuse them; no parallel Room store unless there is a demonstrated migration requirement. |
+| Shorts | ShortsFeedScreen, ShortsPlaybackCoordinator | Coordinator lifetime tied to composition; optional standby decoder is bounded speculative work, not independent playback. Restore verified position on recreation; make screen lease lifecycle explicit before retaining a single coordinator across tabs. |
+| Legacy post audio | MobsterPostAudioPlayer | Formerly allocated an ExoPlayer per card. Route through existing restricted foreground service lease instead; do not expose legacy signed URLs to a durable queue. |
+| Restricted media | ForegroundMedia, MobsterPostMedia, MobsterVideoSurface | Already borrows service player and checks ownership; binding failures must release/reset presentation. |
+| Arbitration | musicSessionActive, VideoPresentation.active, Android audio focus | The explicit Shorts Play action formerly destroyed the managed music queue. This patch suspends it, retains the queue/playhead, and re-blocks Shorts when music is explicitly resumed. Full cross-domain ownership still requires a central lease. |
+| Provider routing | MobsterPlaybackRouter, PlaybackStreamResolver, MobsterOfficialYouTubePlayer | Shared authorized transport resolution already exists. Preserve native Media3 for direct/own/local media and mandated visible embed for YouTube. |
+| Gesture/UI | MOBSTER_PLAYER_MOTION.md and current screen components | Actual visual/gesture/device verification still pending. Retain Mobster UI kit, glass navigation, and separate music experience. |
+
+## Phases, ordered by dependency
+
+1. Remove stray per-card playback ownership and fail closed on lost restricted
+   surface binding. Restore the native Short's playhead at first activation of
+   a recreated session using the existing local progress store, partitioned
+   by account and stable media identity; never persist a signed stream URL.
+   This is checkpoint continuity, not retention of a decoder across a
+   navigation or rotation.
+2. Introduce one authoritative active-domain ownership/state contract in the
+   existing service/coordinator, with explicit start intent, generation
+   invalidation of stale async completions and pause-without-destroy across
+   domains. Retain independent video, Shorts and music logical states and
+   queue; explicit dismissal clears only the selected session. Test both
+   directions of every cross-domain transition and signed-out/account switch.
+   Initial slice: explicit Shorts Play yields the managed music session without
+   dismissing it; pending audio completion receives the paused intent. The
+   remaining long-form/restricted-media queue retention and synchronous owner
+   transfer test matrix are not implemented in this slice.
+3. Preserve a single Shorts session owner across route/rotation (no retained
+   stale Compose callback or private grant). Reuse the bounded preloader and
+   release idle decoding resources safely. Normalize all entry points including
+   history, downloads, profile posts and notifications; restricted content uses
+   the same foreground lease, not a private background player.
+4. Verify watch/mini/fullscreen gestures, predictive Back, swipe conflicts,
+   navigation and lifecycle with the existing native surfaces. Maintain
+   independent music queue, artwork and controls; preserve exact colors and
+   glass navigation. Provider embed geometry and controls remain compliant.
+5. Run native unit, integration and real-device checks: one audible playback
+   owner, no independent card decoder, rotation/fullscreen surface handoff,
+   account changes and expired grants, process recovery, seek/playhead,
+   background music/headset, Shorts pager, low RAM, and actual latency.
+   No claim of verified device parity or APK readiness until evidence exists.

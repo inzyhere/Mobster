@@ -453,6 +453,7 @@ class MobsterPlaybackService : MediaSessionService() {
         audioUiSession.value = null
         if (!destroying && ::player.isInitialized && mediaSession?.player === musicSessionPlayer)
             mediaSession?.setPlayer(player)
+        musicYieldedToShorts.value = false
         if (!preserveCheckpoint) preferences.edit().remove(KEY_MUSIC_QUEUE).apply()
     }
 
@@ -460,6 +461,7 @@ class MobsterPlaybackService : MediaSessionService() {
                           restartAtBeginning: Boolean = false) {
         if (MediaPlaybackCache.isAccountScoped(session.track.url) &&
             session.sessionGeneration != MobsterSession.sessionGeneration.value) return
+        if (session.playRequested) musicYieldedToShorts.value = false
         restrictedOwner.value = null
         recordMusicListening(force = true)
         musicEvidence.discontinuity()
@@ -688,6 +690,7 @@ class MobsterPlaybackService : MediaSessionService() {
         }
         internal fun resumeAudio() {
             val session = audioUiSession.value ?: return
+            musicYieldedToShorts.value = false
             val revised = session.copy(playRequested = true)
             audioUiSession.value = revised
             if (session.loading) return
@@ -1807,6 +1810,23 @@ class MobsterPlaybackService : MediaSessionService() {
 
         private val musicActive = MutableStateFlow(false)
         internal val musicSessionActive: StateFlow<Boolean> = musicActive
+        private val musicYieldedToShorts = MutableStateFlow(false)
+        internal val musicSuspendedForShorts: StateFlow<Boolean> = musicYieldedToShorts
+
+        /** Explicit Shorts play suspends the managed music queue without dismissing it.
+         * Pending audio resolution also observes playRequested=false before starting. */
+        internal fun yieldMusicToShorts() {
+            val service = runningInstance ?: return
+            if (!service::player.isInitialized || service.destroying || !service.ownsMusic()) return
+            if (service.audioUiSession.value == null) {
+                // An unmanaged legacy audio item has no queue to preserve.
+                service.localBinder.stopPlayback()
+                return
+            }
+            service.localBinder.pauseAudio()
+            service.persistPlaybackPosition()
+            musicYieldedToShorts.value = true
+        }
 
         /** Called only by explicit music-row actions; never enqueues from an implicit feed request. */
         internal fun enqueueMusic(track: PlayerQueueItem, playNext: Boolean): QueueInsertResult {

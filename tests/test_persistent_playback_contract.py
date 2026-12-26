@@ -1,0 +1,36 @@
+"""Source integration guards; runtime semantics are covered separately on Android."""
+from pathlib import Path
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1] / "app/src/main/java/com/inzyhere/universalvideoextractor"
+
+class PersistentPlaybackContract(unittest.TestCase):
+    def test_profile_audio_borrows_restricted_lease(self):
+        body = (ROOT / "MeScreen.kt").read_text().split("fun MobsterPostAudioPlayer(", 1)[1]
+        self.assertIn('ForegroundMedia("legacy-post-audio:', body)
+        self.assertNotIn("ExoPlayer.Builder(", body)
+        self.assertIn("FirebaseAuth.getInstance().currentUser?.uid != viewerUid", body)
+
+    def test_shorts_explicit_play_preserves_managed_music_queue(self):
+        screen = (ROOT / "ShortsFeedScreen.kt").read_text()
+        service = (ROOT / "MobsterPlaybackService.kt").read_text()
+        self.assertIn("MobsterPlaybackService.yieldMusicToShorts()", screen)
+        self.assertIn("musicActive && !musicYielded", screen)
+        method = service.split("internal fun yieldMusicToShorts()", 1)[1].split("/** Called only", 1)[0]
+        self.assertIn("service.localBinder.pauseAudio()", method)
+        self.assertIn("service.persistPlaybackPosition()", method)
+        self.assertNotIn("cancelAudioQueue()", method)
+        resume = service.split("internal fun resumeAudio()", 1)[1].split("internal fun toggleAudioPlayback()", 1)[0]
+        self.assertIn("musicYieldedToShorts.value = false", resume)
+
+    def test_shorts_resume_uses_stable_identity_not_stream_url(self):
+        source = (ROOT / "ShortsPlaybackCoordinator.kt").read_text()
+        self.assertIn("owner.matchesCurrent()", source)
+        self.assertIn("resumeGeneration != MobsterSession.sessionGeneration.value", source)
+        self.assertIn("MobsterFeedRestore.publicPage(mediaId)", source)
+        self.assertIn("LocalPlaybackProgressStore.key", source)
+        self.assertIn("player.isCurrentMediaItemLive", source)
+        self.assertIn("!player.isCurrentMediaItemSeekable", source)
+
+if __name__ == "__main__":
+    unittest.main()

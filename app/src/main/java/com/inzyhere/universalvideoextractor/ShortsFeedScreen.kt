@@ -217,7 +217,8 @@ internal fun ShortsFeedScreen(
     val context = LocalContext.current
     val accountToken by YouTubeAccountSession.accessToken.collectAsState()
     val playbackTuning by MobsterInstantPlaybackEngine.observeTuning(context).collectAsState()
-    val playbackCoordinator = remember(context) { ShortsPlaybackCoordinator(context) }
+    val playbackGeneration by MobsterSession.sessionGeneration.collectAsState()
+    val playbackCoordinator = remember(context, playbackGeneration) { ShortsPlaybackCoordinator(context) }
     DisposableEffect(playbackCoordinator) {
         onDispose { playbackCoordinator.release() }
     }
@@ -293,8 +294,10 @@ internal fun ShortsFeedScreen(
         }
     }
     val musicActive by MobsterPlaybackService.musicSessionActive.collectAsState()
-    LaunchedEffect(VideoPresentation.active, musicActive) {
-        if (VideoPresentation.active || musicActive) playbackCoordinator.pause()
+    val musicYielded by MobsterPlaybackService.musicSuspendedForShorts.collectAsState()
+    val musicBlocksShorts = musicActive && !musicYielded
+    LaunchedEffect(VideoPresentation.active, musicBlocksShorts) {
+        if (VideoPresentation.active || musicBlocksShorts) playbackCoordinator.pause()
     }
     val lifecycleOwner = LocalLifecycleOwner.current
     var screenResumed by remember(lifecycleOwner) {
@@ -782,7 +785,7 @@ internal fun ShortsFeedScreen(
             ) { index ->
                 val video = videos.getOrNull(index) ?: return@VerticalPager
                 val absoluteIndex = feedBaseIndex + index
-                val active = index == pager.settledPage && screenResumed && !musicActive && !VideoPresentation.active
+                val active = index == pager.settledPage && screenResumed && !musicBlocksShorts && !VideoPresentation.active
                 if (!video.isClip) {
                     // Mixed image/live pages retain a safe content inset until their own overlay contracts are available.
                     Box(Modifier.fillMaxSize().padding(bottom = navTailClearance)) {
@@ -836,7 +839,7 @@ internal fun ShortsFeedScreen(
                     playbackCoordinator = playbackCoordinator,
                     isActive = active && (!providerPage || !pager.isScrollInProgress),
                     providerTopClearance = if (onBack != null || musicActive) 64.dp else 0.dp,
-                    shouldPrepare = shouldPrepare && !musicActive && !VideoPresentation.active,
+                    shouldPrepare = shouldPrepare && !musicBlocksShorts && !VideoPresentation.active,
                     navTailClearance = navTailClearance,
                     onLike = { FeedEngagement.toggleReaction(context, "like", video.url, video.title, video.uploader, video.platform,
                         surface = "shorts", duration = video.duration.toLong(), thumbnail = video.thumbnail) },
@@ -894,8 +897,8 @@ internal fun ShortsFeedScreen(
             if (onBack != null || videos.isEmpty()) Text(if (initialVideos.isNotEmpty()) "Search Shorts" else "Discover",
                 color = chromeColor, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
             Spacer(Modifier.weight(1f))
-            if (musicActive && videos.isNotEmpty()) {
-                TextButton(onClick = { MobsterPlaybackService.stopForExplicitVideo() }) {
+            if (musicBlocksShorts && videos.isNotEmpty()) {
+                TextButton(onClick = { MobsterPlaybackService.yieldMusicToShorts() }) {
                     Text("Play", color = chromeColor)
                 }
             }

@@ -76,6 +76,36 @@ internal class ShortsPlaybackCoordinator(context: Context) {
     }
 
     private val appContext = context.applicationContext
+    private val resumeOwner = runCatching { MobsterFeedOwner.capture() }.getOrNull()
+    private val resumeGeneration = MobsterSession.sessionGeneration.value
+    private val resumeGate = ShortsResumeGate()
+    private var lastCheckpoint: Triple<String, Long, Boolean>? = null
+
+    private fun progressKey(mediaId: String): String? {
+        val owner = resumeOwner ?: return null
+        if (!owner.matchesCurrent() || resumeGeneration != MobsterSession.sessionGeneration.value) return null
+        // Stable public page or account-bound Mobster identity only. Never save
+        // arbitrary direct/signed media transports, headers or grants.
+        if (!MobsterFeedRestore.publicPage(mediaId) && !MobsterCommunityMedia.isReference(mediaId)) return null
+        if (MobsterCommunityMedia.isReference(mediaId) && owner.native == null) return null
+        val partition = owner.native?.let { "native:$it" } ?: owner.legacy?.let { "legacy:$it" } ?: "guest"
+        return LocalPlaybackProgressStore.key("shorts|$partition|$mediaId", null)
+    }
+
+    private fun checkpointActiveShort() {
+        val mediaId = activeMediaId ?: return
+        if (player.currentMediaItem?.mediaId != mediaId ||
+            player.isCurrentMediaItemLive || !player.isCurrentMediaItemSeekable) return
+        val key = progressKey(mediaId) ?: return
+        val pos = player.currentPosition.coerceAtLeast(0L)
+        val ended = player.playbackState == Player.STATE_ENDED
+        // Do not overwrite a real resume point with an uninitialized decoder.
+        if (!ended && pos == 0L && player.playbackState != Player.STATE_READY) return
+        val marker = Triple(key,pos,ended)
+        if (lastCheckpoint == marker) return
+        LocalPlaybackProgressStore.save(appContext,key,pos,player.duration.coerceAtLeast(0L),ended)
+        lastCheckpoint = marker
+    }
     @Volatile private var tuning = MobsterInstantPlaybackEngine.tuning(appContext)
     val preloadDepth: Int get() = tuning.preloadDepth
     private val tuningScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -393,13 +423,17 @@ internal class ShortsPlaybackCoordinator(context: Context) {
             return false
         }
         if ((playWhenReady || preparePaused) && entry != null && activeMediaId != mediaId) {
+            checkpointActiveShort()
+            val resumePosition = resumeGate.initialPosition(startPositionMs) {
+                progressKey(mediaId)?.let { LocalPlaybackProgressStore.get(appContext,it)?.resumePositionMs() }
+            }
             playbackRequested = false
             player.playWhenReady = false
             player.pause()
             player.stop()
             player.clearMediaItems()
             val spare = standby
-            val promote = startPositionMs == null && player === primary && spare != null && standbyId == mediaId &&
+            val promote = resumePosition == null && player === primary && spare != null && standbyId == mediaId &&
                 spare.playbackState == Player.STATE_READY && poolAllowed()
             if (promote && spare != null) {
                 selectPlayer(spare)
@@ -413,7 +447,7 @@ internal class ShortsPlaybackCoordinator(context: Context) {
                 val preloaded = preloadManager.getMediaSource(entry.mediaItem)
                 primary.playWhenReady = false
                 primary.setMediaSource(preloaded ?: entry.mediaSource)
-                startPositionMs?.let { primary.seekTo(it) }
+                resumePosition?.let { primary.seekTo(it) }
                 primary.prepare()
                 Log.d("MobsterPlaybackMetrics", "surface=shorts source_handoff_preloaded=${preloaded != null} index=$index")
             }
@@ -482,6 +516,7 @@ internal class ShortsPlaybackCoordinator(context: Context) {
 
     fun deactivate(mediaId: String, retainStandby: Boolean = false) {
         if (released || activeMediaId != mediaId) return
+        checkpointActiveShort()
         playbackRequested = false
         player.playWhenReady = false
         player.pause()
@@ -494,6 +529,7 @@ internal class ShortsPlaybackCoordinator(context: Context) {
 
     fun pause() {
         if (released) return
+        checkpointActiveShort()
         playbackRequested = false
         player.playWhenReady = false
         player.pause()
@@ -538,6 +574,7 @@ internal class ShortsPlaybackCoordinator(context: Context) {
 
     fun release() {
         if (released) return
+        checkpointActiveShort()
         released = true
         tuningScope.cancel()
         adaptiveOwner.clear()
