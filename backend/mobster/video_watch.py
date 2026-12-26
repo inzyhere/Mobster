@@ -39,6 +39,28 @@ def schema_types(value):
     return result
 
 
+def same_page_action(value, page):
+    """Recognize a single self-link or time offset. Never resolve an action."""
+    if isinstance(value, list) and len(value) == 1:
+        value = value[0]
+    if not isinstance(value, dict) or not isinstance(value.get('@type'), str):
+        return False
+    kinds = schema_types(value['@type'])
+    target_url = value.get('target')
+    # Require exact keys. This rejects access specifications, entry points,
+    # alternate targets and any other instructions, even on a watch action.
+    if kinds == {'WatchAction'}:
+        return set(value) == {'@type', 'target'} and target_url == page
+    if (kinds != {'SeekToAction'} or set(value) != {'@type', 'target', 'startOffset-input'}
+            or value['startOffset-input'] != 'required name=seek_to_second_number'
+            or not isinstance(target_url, str)):
+        return False
+    prefix = page + ('&' if '?' in page else '?')
+    return (target_url.startswith(prefix)
+            and re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]{0,31}=\{seek_to_second_number\}',
+                             target_url[len(prefix):]) is not None)
+
+
 def video_thumbnail(value, title, url):
     items = value if isinstance(value, list) else [value]
     for item in items[:32]:
@@ -412,7 +434,14 @@ class WatchPage(HTMLParser):
         if 'hasPart' in video:
             return reject('has_part')
         if 'potentialAction' in video:
-            return reject('action')
+            # A publisher may describe seeking on an ordinary public page.
+            # Ignore that instruction only for metadata on this canonical
+            # page. It never supplies primary video, player or access proof.
+            if (not public_metadata or self.canonical != [self.url]
+                    or not same_page_action(video['potentialAction'], self.url)
+                    or any(key in node for node in (video, *self.webpages)
+                           for key in ('offers', 'conditionsOfAccess', 'actionAccessibilityRequirement'))):
+                return reject('action')
         title = video.get('name')
         if not isinstance(title, str) or not title.strip() or len(title) > 300:
             return reject('title')
@@ -460,6 +489,8 @@ class WatchPage(HTMLParser):
             license_url) else None
         description = self.primary_description(video)
         if public_metadata:
+            if 'potentialAction' in video:
+                logging.info('Watch host=%s result=same_page_action', urlsplit(self.url).hostname)
             # It is public metadata, not a reuse license or editorial approval.
             return Observation(title.strip(), thumb, seconds or None, None,
                 tuple(self.links), published, external_links=tuple(self.external_links.items()),

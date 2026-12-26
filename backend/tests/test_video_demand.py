@@ -224,6 +224,55 @@ class WatchTests(unittest.TestCase):
                              {'requiresSubscription':True},{'url':URL+'2'}):
             self.assertIsNone(read(meta+player,**restrictions))
 
+    def test_same_page_actions_are_never_fetched_or_granted_reuse(self):
+        watch = {'@type':'https://schema.org/WatchAction', 'target':URL}
+        seek = {'@type':'SeekToAction', 'target':URL+'?t={seek_to_second_number}',
+                'startOffset-input':'required name=seek_to_second_number'}
+        for action in (watch, [seek]):
+            html = page(potentialAction=action, license='https://creativecommons.org/licenses/by/4.0/')
+            self.assertIsNone(parse(html))
+            calls = []
+            def fetch(url, *args, **kwargs):
+                calls.append(url)
+                return b'User-agent: *' if url.endswith('robots.txt') else html.encode()
+            result, _ = observe(URL, ORIGIN, fetcher=fetch, sleep=lambda _:None, public_metadata=True)
+            self.assertEqual(calls, [ORIGIN+'/robots.txt', URL])
+            self.assertEqual((result.title, result.metadata_endpoint), ('Ocean currents', URL))
+            self.assertIsNone(result.open_license)
+            self.assertIsNone(result.rating)
+            self.assertNotIn('seek_to_second_number', repr(result))
+
+    def test_action_is_never_evidence_or_permission(self):
+        def read(action, extra='', **changes):
+            parser = WatchPage(URL)
+            parser.feed(page(potentialAction=action, **changes)+extra)
+            parser.close()
+            return parser.observation(public_metadata=True)
+        watch = {'@type':'WatchAction', 'target':URL}
+        seek = {'@type':'SeekToAction', 'target':URL+'?start={seek_to_second_number}',
+                'startOffset-input':'required name=seek_to_second_number'}
+        for action in (None, {}, [], [watch, seek], [[watch]], {'@type':'WatchAction'},
+                       dict(watch, target=URL+'2'), dict(watch, target={'urlTemplate':URL}),
+                       dict(watch, target='https://other.example.org/watch/1'),
+                       dict(watch, actionAccessibilityRequirement={'requiresSubscription':True}),
+                       dict(watch, **{'@type':['WatchAction','BuyAction']}),
+                       dict(watch, **{'@type':'SubscribeAction'}), dict(seek, target=URL),
+                       dict(seek, target=URL+'?t={seek_to_second_number}&token=secret'),
+                       dict(seek, target=URL+'/watch?t={seek_to_second_number}'),
+                       dict(seek, **{'startOffset-input':'optional'})):
+            with self.subTest(action=action):
+                self.assertIsNone(read(action))
+        for change in ({'embedUrl':None}, {'embedUrl':URL}, {'thumbnailUrl':None},
+                       {'isAccessibleForFree':False}, {'requiresSubscription':True},
+                       {'hasPart':[]}, {'regionsAllowed':['US']}, {'offers':{}},
+                       {'actionAccessibilityRequirement':{}}, {'conditionsOfAccess':'Members only'}):
+            with self.subTest(change=change):
+                self.assertIsNone(read(watch, **change))
+        for extra in ('<meta name="robots" content="noindex">', page(),
+                      '<link rel="canonical" href="/other">',
+                      '<script type="application/ld+json">{"@type":"WebPage","offers":{}}</script>'):
+            self.assertIsNone(read(seek, extra))
+
     def test_structured_failure_logs_only_fixed_categories_and_host(self):
         marker='never-include-in-log'
         for field,value,reason in (
@@ -1542,6 +1591,23 @@ class DurableTests(unittest.TestCase):
             apply_reviews(db, [dict(canonical_key=record[0], observed_at=stamp.isoformat(),
                                     classification='blocked')], source='test')
             self.assertFalse(persist_public_watch(db, record))
+
+    def test_seek_template_never_reaches_the_frontier_or_general_index(self):
+        html = page(potentialAction={'@type':'SeekToAction', 'target':URL+'?t={seek_to_second_number}',
+                                     'startOffset-input':'required name=seek_to_second_number'})
+        def observer(*args, **kwargs):
+            return observe(*args, **kwargs, sleep=lambda _:None,
+                           fetcher=lambda u,*a,**kw:b'User-agent: *' if u.endswith('robots.txt')
+                           else html.encode())
+        with self.connect() as db:
+            enqueue(db, [URL], 2)
+        self.assertTrue(run_one(self.connect, observer, public_metadata=True))
+        with self.connect() as db:
+            self.assertEqual(db.execute('SELECT watch_url FROM mobster_public_video_search_document')
+                             .fetchall(), [(URL,)])
+            self.assertEqual(coverage(db)['general'], 0)
+            self.assertEqual(db.execute("SELECT count(*) FROM mobster_video_watch_job "
+                                        "WHERE watch_url LIKE '%seek_to_second_number%'").fetchone(), (0,))
 
     def test_web_discovery_nominates_new_public_origins(self):
         url = 'https://new.example.org/watch/1'
