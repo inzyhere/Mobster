@@ -106,7 +106,12 @@ internal fun MobsterAudioContent(service: MobsterPlaybackService.LocalBinder, in
     val owner by MobsterSession.accountId.collectAsState()
     val player = service.player
     val session by service.audioState.collectAsState()
-    LaunchedEffect(service) { if (startSession) service.startAudio(initial, initialQueue, local, attach) }
+    LaunchedEffect(service) {
+        if (startSession) {
+            if (!attach) VideoPresentation.close()
+            service.startAudio(initial, initialQueue, local, attach)
+        }
+    }
     var position by remember { mutableLongStateOf(0L) }
     var duration by remember { mutableLongStateOf(0L) }
     var playing by remember { mutableStateOf(false) }

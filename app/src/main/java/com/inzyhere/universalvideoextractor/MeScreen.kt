@@ -70,7 +70,11 @@ import com.google.firebase.auth.MultiFactorResolver
 import com.google.firebase.auth.FirebaseAuthMultiFactorException
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
-import androidx.media3.exoplayer.ExoPlayer
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
 
 @Composable
 fun MeScreen(
@@ -3070,42 +3074,75 @@ private fun MobsterPostComments(postId: String, initialCount: Long = 0L, viewerU
     }
 }
 
+/** The legacy account-authorized post is a foreground-only source. Borrow
+ * the existing service engine instead of allocating a decoder per profile card.
+ * Its short-lived signed URL must never enter a persisted music queue. */
+@androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
 @Composable
 fun MobsterPostAudioPlayer(postId: String, viewerUid: String?) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var player by remember(postId, viewerUid) { mutableStateOf<ExoPlayer?>(null) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val lifecycle by lifecycleOwner.lifecycle.currentStateAsState()
+    val resumed = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
+    var player by remember(postId, viewerUid) { mutableStateOf<Player?>(null) }
+    var source by remember(postId, viewerUid) { mutableStateOf<String?>(null) }
+    val leaseMediaId = remember(postId, viewerUid) { "legacy-post-audio:" + java.util.UUID.randomUUID() }
     var loading by remember(postId, viewerUid) { mutableStateOf(false) }
     var ready by remember(postId, viewerUid) { mutableStateOf(false) }
     var playing by remember(postId, viewerUid) { mutableStateOf(false) }
     var failed by remember(postId, viewerUid) { mutableStateOf(false) }
+    var request by remember(postId, viewerUid) { mutableStateOf<Job?>(null) }
 
-    DisposableEffect(player) {
-        val active = player
-        if (active == null) {
-            onDispose { }
-        } else {
-            val listener = object : Player.Listener {
-                override fun onPlaybackStateChanged(playbackState: Int) {
-                    ready = playbackState == Player.STATE_READY
-                    loading = playbackState == Player.STATE_BUFFERING
-                    if (playbackState == Player.STATE_ENDED) playing = false
+    fun endPresentation() {
+        source = null
+        player = null
+        loading = false
+        ready = false
+        playing = false
+    }
+
+    DisposableEffect(postId, viewerUid) {
+        onDispose { request?.cancel() }
+    }
+    LaunchedEffect(resumed) {
+        if (!resumed) {
+            request?.cancel()
+            endPresentation()
+        }
+    }
+
+    source?.takeIf { resumed && viewerUid != null }?.let { url ->
+        ForegroundMedia("legacy-post-audio:$viewerUid:$postId", onLost = { endPresentation() }) { borrowed ->
+            DisposableEffect(borrowed, url) {
+                if (FirebaseAuth.getInstance().currentUser?.uid != viewerUid ||
+                    !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                    endPresentation()
+                    onDispose { }
+                } else {
+                    player = borrowed
+                    val listener = object : Player.Listener {
+                        override fun onPlaybackStateChanged(playbackState: Int) {
+                            ready = playbackState == Player.STATE_READY
+                            loading = playbackState == Player.STATE_BUFFERING
+                            if (playbackState == Player.STATE_ENDED) playing = false
+                        }
+                        override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
+                        override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                            failed = true
+                            endPresentation()
+                        }
+                    }
+                    borrowed.addListener(listener)
+                    borrowed.setMediaItem(MediaItem.Builder().setUri(url).setMediaId(leaseMediaId).build())
+                    borrowed.prepare()
+                    borrowed.play()
+                    onDispose {
+                        borrowed.removeListener(listener)
+                        if (player === borrowed) player = null
+                        // ForegroundMedia owns the lease and clears the source.
+                        // A stale profile card must never release the shared decoder.
+                    }
                 }
-                override fun onIsPlayingChanged(isPlaying: Boolean) {
-                    playing = isPlaying
-                }
-                override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                    failed = true
-                    loading = false
-                }
-            }
-            active.addListener(listener)
-            ready = active.playbackState == Player.STATE_READY
-            loading = active.playbackState == Player.STATE_BUFFERING
-            playing = active.isPlaying
-            onDispose {
-                active.removeListener(listener)
-                active.release()
             }
         }
     }
@@ -3116,33 +3153,44 @@ fun MobsterPostAudioPlayer(postId: String, viewerUid: String?) {
             onClick = {
                 val active = player
                 if (active != null) {
-                    if (active.isPlaying) active.pause()
+                    // The previous owner may have been replaced before Compose
+                    // delivers the ownership-loss callback. Do not control its item.
+                    if (active.currentMediaItem?.mediaId != leaseMediaId ||
+                        FirebaseAuth.getInstance().currentUser?.uid != viewerUid) {
+                        endPresentation()
+                    } else if (active.isPlaying) active.pause()
                     else {
                         if (active.playbackState == Player.STATE_ENDED) active.seekTo(0)
                         active.play()
                     }
-                } else if (!loading && !failed) {
-                    scope.launch {
-                        loading = true
+                } else if (!loading && source == null && resumed) {
+                    failed = false
+                    loading = true
+                    request = scope.launch {
                         try {
                             val requestUid = viewerUid ?: throw IllegalStateException("Sign in to listen to this post.")
+                            if (FirebaseAuth.getInstance().currentUser?.uid != requestUid)
+                                throw IllegalStateException("Account changed.")
                             val url = MobsterApi.postAudioUrl(postId, expectedUid = requestUid)
-                            if (FirebaseAuth.getInstance().currentUser?.uid != requestUid) return@launch
-                            val created = ExoPlayer.Builder(context).build()
-                            player = created
-                            created.setMediaItem(MediaItem.fromUri(url))
-                            created.prepare()
-                            created.playWhenReady = true
+                            if (FirebaseAuth.getInstance().currentUser?.uid != requestUid ||
+                                !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                                endPresentation()
+                                return@launch
+                            }
+                            // The signed URL is held only for this visible card.
+                            source = url
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
                         } catch (_: Exception) {
-                            loading = false
                             failed = true
+                            endPresentation()
                         }
                     }
                 }
             },
-            enabled = !failed && (!loading || player != null)
+            enabled = resumed && viewerUid != null && (!loading || player != null)
         ) {
-            Text(if (playing) "Pause audio" else if (loading) "Loading…" else "Play audio")
+            Text(if (playing) "Pause audio" else if (loading) "Loading…" else if (failed) "Retry audio" else "Play audio")
         }
         Text(
             when {

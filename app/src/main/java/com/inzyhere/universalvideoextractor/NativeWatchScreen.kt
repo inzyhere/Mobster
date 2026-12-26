@@ -1262,7 +1262,8 @@ internal fun ResolvedMediaPlayer(
             disposed = true
             val previous = localBinder
             if (foregroundOnly) previous?.let { binder ->
-                if (surfaceMayControl() && binder.ownsVideo(pageUrl, contentContext)) binder.stopPlayback()
+                if (surfaceMayControl() && binder.ownsVideo(pageUrl, contentContext))
+                    binder.stopPlayback(preserveMusic = true, restoreSuspendedMusic = true)
             }
             localBinder = null
             if (bound) runCatching { appContext.unbindService(connection) }

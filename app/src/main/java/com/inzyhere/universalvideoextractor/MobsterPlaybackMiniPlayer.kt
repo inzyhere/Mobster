@@ -89,6 +89,7 @@ internal fun MobsterPlaybackMiniPlayer(
         try {
             context.startService(Intent(context, MobsterPlaybackService::class.java)
                 .setAction(MobsterPlaybackService.ACTION_LOCAL_BIND))
+            if (!start.attach) VideoPresentation.close()
             service.startAudio(start.initial, start.queue, start.local, start.attach)
             // Browsing starts playback in the compact player. Expand only by tapping/swiping it.
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
@@ -200,8 +201,8 @@ internal fun MobsterPlaybackMiniPlayer(
         val player = local.player
         if (player.playbackState == Player.STATE_ENDED) {
             player.seekTo(0L)
-            player.play()
-        } else if (player.playWhenReady) player.pause() else player.play()
+            local.resume()
+        } else if (player.playWhenReady) player.pause() else local.resume()
         isPlaying = player.playWhenReady
     }
 
@@ -209,7 +210,7 @@ internal fun MobsterPlaybackMiniPlayer(
         val local = binder ?: return
         if (local.currentPlaybackKey == mediaUrl || local.audioState.value?.playbackKey == mediaUrl) {
             MobsterVideoHandoff.clearNative()
-            local.stopPlayback()
+            local.stopPlayback(preserveMusic = !audioOnly, restoreSuspendedMusic = !audioOnly)
         }
         visible = false
     }

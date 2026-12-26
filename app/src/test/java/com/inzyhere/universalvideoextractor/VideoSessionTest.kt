@@ -10,9 +10,14 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.SQLiteMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
+// These tests inspect Media3 session ownership/control state, not SQLite internals.
+// Use Robolectric's supported legacy SQLite shadow to avoid the host-native
+// SQLiteConnectionNatives JNI mismatch in headless JVM runs.
+@SQLiteMode(SQLiteMode.Mode.LEGACY)
 @UnstableApi
 class VideoSessionTest {
     @Test fun preloadedTransportRequiresMatchingAudioHeadersAndFreshness() {
@@ -74,6 +79,79 @@ class VideoSessionTest {
             assertSame(lease, returned.restrictedMediaOwner.value)
             returned.endRestrictedMedia(lease)
             assertNull(returned.restrictedMediaOwner.value)
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test fun explicitShortsPlaySuspendsManagedMusicWithoutDiscardingQueueOrPosition() {
+        val controller = Robolectric.buildService(MobsterPlaybackService::class.java).create()
+        try {
+            val binder = controller.get().onBind(Intent(MobsterPlaybackService.ACTION_LOCAL_BIND))
+                as MobsterPlaybackService.LocalBinder
+            val uri = Uri.parse("content://media/external/audio/media/91")
+            val track = PlayerQueueItem(uri.toString(), "Current track")
+            val next = PlayerQueueItem("content://media/external/audio/media/92", "Next track")
+            binder.playLocalMedia(uri, track.title, "local-media:" + uri.toString().hashCode(), audioOnly = true)
+            binder.startAudio(track, listOf(next), uri, attach = true)
+            val player = binder.player
+            player.seekTo(4321L)
+            val timeline = requireNotNull(binder.audioState.value).timeline
+
+            MobsterPlaybackService.yieldMusicToShorts()
+
+            assertTrue(MobsterPlaybackService.musicSessionActive.value)
+            assertTrue(MobsterPlaybackService.musicSuspendedForShorts.value)
+            assertFalse(player.playWhenReady)
+            assertFalse(requireNotNull(binder.audioState.value).playRequested)
+            assertEquals(timeline, binder.audioState.value?.timeline)
+            assertSame(player, binder.player)
+            assertEquals(4321L, player.currentPosition)
+
+            binder.resumeAudio()
+            assertFalse(MobsterPlaybackService.musicSuspendedForShorts.value)
+            assertTrue(requireNotNull(binder.audioState.value).playRequested)
+            assertEquals(timeline, binder.audioState.value?.timeline)
+            assertTrue(player.playWhenReady)
+        } finally {
+            controller.destroy()
+        }
+        assertFalse(MobsterPlaybackService.musicSuspendedForShorts.value)
+    }
+
+    @Test fun longVideoDismissRestoresPausedManagedMusicQueueWithoutItsOldTransport() {
+        val controller = Robolectric.buildService(MobsterPlaybackService::class.java).create()
+        try {
+            val binder = controller.get().onBind(Intent(MobsterPlaybackService.ACTION_LOCAL_BIND))
+                as MobsterPlaybackService.LocalBinder
+            val uri = Uri.parse("content://media/external/audio/media/101")
+            val track = PlayerQueueItem(uri.toString(), "Current track")
+            val next = PlayerQueueItem("content://media/external/audio/media/102", "Next track")
+            binder.playLocalMedia(uri, track.title, "local-media:" + uri.toString().hashCode(), audioOnly = true)
+            binder.startAudio(track, listOf(next), uri, attach = true)
+            val player = binder.player
+            player.seekTo(7654L)
+            val timeline = requireNotNull(binder.audioState.value).timeline
+            val video = Uri.parse("content://media/external/video/media/103")
+
+            MobsterPlaybackService.selectExplicitVideo(video.toString())
+            binder.playLocalMedia(video, "Video", video.toString())
+            assertNull(binder.audioState.value)
+            assertFalse(MobsterPlaybackService.musicSessionActive.value)
+            assertSame(player, binder.player)
+
+            binder.stopPlayback(preserveMusic = true, restoreSuspendedMusic = true)
+            val recovered = requireNotNull(binder.audioState.value)
+            assertEquals(timeline, recovered.timeline)
+            assertEquals(7654L, recovered.recoveryPositionMs)
+            assertFalse(recovered.playRequested)
+            assertFalse(player.playWhenReady)
+            assertEquals(0, player.mediaItemCount)
+            assertTrue(MobsterPlaybackService.musicSessionActive.value)
+
+            binder.stopPlayback()
+            assertNull(binder.audioState.value)
+            assertFalse(MobsterPlaybackService.musicSessionActive.value)
         } finally {
             controller.destroy()
         }

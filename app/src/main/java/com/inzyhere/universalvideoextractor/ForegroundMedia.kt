@@ -14,6 +14,7 @@ import androidx.media3.exoplayer.ExoPlayer
 @UnstableApi
 @Composable
 internal fun ForegroundMedia(key: String, onLost: () -> Unit = {}, content: @Composable (ExoPlayer) -> Unit) {
+    val latestOnLost by rememberUpdatedState(onLost)
     val app = LocalContext.current.applicationContext
     val state by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     if (!state.isAtLeast(Lifecycle.State.RESUMED)) return
@@ -25,8 +26,11 @@ internal fun ForegroundMedia(key: String, onLost: () -> Unit = {}, content: @Com
         val connection = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName, service: IBinder) {
                 if (disposed) return
-                val local = service as? MobsterPlaybackService.LocalBinder ?: return
-                if (!local.beginRestrictedMedia(lease)) return
+                val local = service as? MobsterPlaybackService.LocalBinder
+                if (local == null || !local.beginRestrictedMedia(lease)) {
+                    latestOnLost()
+                    return
+                }
                 connected = local
                 binder = local
             }
@@ -34,10 +38,24 @@ internal fun ForegroundMedia(key: String, onLost: () -> Unit = {}, content: @Com
                 if (disposed) return
                 connected = null
                 binder = null
+                latestOnLost()
+            }
+            override fun onNullBinding(name: ComponentName) {
+                if (!disposed) latestOnLost()
+            }
+            override fun onBindingDied(name: ComponentName) {
+                if (!disposed) {
+                    connected = null
+                    binder = null
+                    latestOnLost()
+                }
             }
         }
-        val bound = app.bindService(Intent(app, MobsterPlaybackService::class.java)
-            .setAction(MobsterPlaybackService.ACTION_LOCAL_BIND), connection, Context.BIND_AUTO_CREATE)
+        val bound = runCatching {
+            app.bindService(Intent(app, MobsterPlaybackService::class.java)
+                .setAction(MobsterPlaybackService.ACTION_LOCAL_BIND), connection, Context.BIND_AUTO_CREATE)
+        }.getOrDefault(false)
+        if (!bound) latestOnLost()
         onDispose {
             disposed = true
             connected?.endRestrictedMedia(lease)
@@ -47,6 +65,6 @@ internal fun ForegroundMedia(key: String, onLost: () -> Unit = {}, content: @Com
     }
     binder?.let { local ->
         val owner by local.restrictedMediaOwner.collectAsState()
-        if (owner === lease) content(local.player) else LaunchedEffect(lease) { onLost() }
+        if (owner === lease) content(local.player) else LaunchedEffect(lease) { latestOnLost() }
     }
 }
