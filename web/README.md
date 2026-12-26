@@ -1,5 +1,7 @@
 # Mobster web application
 
+**Active release: original V1 guest frontend (owner-requested restoration, 26 December 2026).** Both hosts serve the original V1 `assets/shell.html`, `assets/app.js` and `assets/styles.css` from #194. V3 account/passkey server routes and assets remain unchanged but are not the active UI. The V1 interface does not expose account sign-in; it never changes Android accounts or their data. Do not reactivate another version without owner direction. The rest of this document records the retained V3 architecture.
+
 Web implementation: shared discovery and signed-in account web client, not a separate platform. No seed cards or fabricated catalogue. The backend remains the authoritative feed, video search and music playback service.
 
 ## Host layout
