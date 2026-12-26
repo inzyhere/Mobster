@@ -83,7 +83,8 @@ internal object MobsterLiveStudioApi {
         val body=JSONObject()
         if(nativeCamera) body.put("mode","native_camera")
         val result = request(owner,"POST","/live/rooms/${id(room)}/grants/publish/issue",body)
-        if(nativeCamera) require(result.optString("publisherPolicy")=="native_rtmps_pilot")
+        if(nativeCamera) require(result.optString("publisherPolicy") ==
+            if(BuildConfig.MOBSTER_LIVE_WSS_ORIGIN.isNotBlank()) "native_wss_pilot" else "native_rtmps_pilot")
         require(result.getString("roomId") == room && result.getString("purpose") == "publish")
         val token = result.getString("grant")
         val expiry = Instant.parse(result.getString("expiresAt"))

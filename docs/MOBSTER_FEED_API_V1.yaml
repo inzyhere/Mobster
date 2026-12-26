@@ -257,7 +257,7 @@ paths:
                   grant: {type: string, minLength: 43, maxLength: 43}
                   expiresAt: {type: string, format: date-time}
                   playbackPolicy: {type: string, enum: [unavailable, protected_hls]}
-                  publisherPolicy: {type: string, enum: [unavailable, native_rtmps_pilot]}
+                  publisherPolicy: {type: string, enum: [unavailable, native_rtmps_pilot, native_wss_pilot]}
                   revoked: {type: boolean}
                   matched: {type: boolean, description: On exact-credential revoke, whether a matching active row was changed}
         "401": {description: Authentication required}

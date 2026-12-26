@@ -27,6 +27,8 @@ import java.net.URI
 import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -64,6 +66,7 @@ internal fun MobsterCameraPublisher(owner:String,room:MobsterLiveStudioApi.Room,
     var now by remember { mutableStateOf(Instant.now()) }
     var job by remember { mutableStateOf<Job?>(null) }
     var encoder by remember { mutableStateOf<RtmpCamera2?>(null) }
+    var tunnel by remember { mutableStateOf<MobsterLiveRtmpTunnel?>(null) }
     var previewEncoder by remember { mutableStateOf<RtmpCamera2?>(null) }
     var generation by remember { mutableIntStateOf(0) }
     var deadline by remember { mutableLongStateOf(0L) }
@@ -78,6 +81,7 @@ internal fun MobsterCameraPublisher(owner:String,room:MobsterLiveStudioApi.Room,
         val oldPreview=previewEncoder
         encoder=null
         previewEncoder=null
+        tunnel?.close();tunnel=null
         // Stop even if prepare/start failed partway through.
         runCatching { old?.stopStream() }
         runCatching { old?.stopPreview() }
@@ -225,6 +229,41 @@ internal fun MobsterCameraPublisher(owner:String,room:MobsterLiveStudioApi.Room,
             val id=++generation
             job=scope.launch {
                 try {
+                    if(BuildConfig.MOBSTER_LIVE_WSS_ORIGIN.isNotBlank()) {
+                        status="Preparing the private media server…"
+                        withContext(Dispatchers.IO) {
+                            MobsterLiveWssEndpoint.remote(BuildConfig.MOBSTER_LIVE_WSS_ORIGIN,
+                                BuildConfig.MOBSTER_LIVE_HLS_ORIGIN,room.id)
+                            val healthClient=okhttp3.OkHttpClient.Builder().followRedirects(false)
+                                .followSslRedirects(false).callTimeout(75,java.util.concurrent.TimeUnit.SECONDS).build()
+                            try {
+                                healthClient.newCall(okhttp3.Request.Builder()
+                                    .url(BuildConfig.MOBSTER_LIVE_HLS_ORIGIN+"/ready").build()).execute().use { response ->
+                                    check(response.isSuccessful)
+                                    val raw=response.body?.byteStream()?.use { source ->
+                                        val out=java.io.ByteArrayOutputStream()
+                                        val buffer=ByteArray(1024)
+                                        while(true) {
+                                            val n=source.read(buffer)
+                                            if(n<0) break
+                                            check(out.size()+n<=4096)
+                                            out.write(buffer,0,n)
+                                        }
+                                        out.toByteArray()
+                                    } ?: error("empty media readiness")
+                                    val ready=org.json.JSONObject(raw.toString(Charsets.UTF_8))
+                                    check(ready.optString("status")=="ready" &&
+                                        ready.optString("mode")=="guarded-pilot" &&
+                                        !ready.optBoolean("recording",true))
+                                }
+                            } finally {
+                                healthClient.dispatcher.executorService.shutdown()
+                                healthClient.connectionPool.evictAll()
+                            }
+                        }
+                        currentCoroutineContext().ensureActive()
+                        check(generation==id && MobsterSession.accountId.value==owner && permitted())
+                    }
                     val requestedAt=SystemClock.elapsedRealtime()
                     val grant=MobsterLiveStudioApi.issue(owner,room.id,nativeCamera=true)
                     currentCoroutineContext().ensureActive()
@@ -248,7 +287,15 @@ internal fun MobsterCameraPublisher(owner:String,room:MobsterLiveStudioApi.Room,
                     }
                     check(camera.prepareVideo(640,480,24,800_000,2,90))
                     check(camera.prepareAudio(64_000,32_000,false))
-                    camera.startStream(endpoint(room.id,grant))
+                    val target=if(BuildConfig.MOBSTER_LIVE_WSS_ORIGIN.isNotBlank()) {
+                        val bridge=MobsterLiveRtmpTunnel(BuildConfig.MOBSTER_LIVE_WSS_ORIGIN,
+                            BuildConfig.MOBSTER_LIVE_HLS_ORIGIN,room.id,grant.token,grant.expiry) {
+                            scope.launch { if(generation==id) stop("Secure media tunnel closed.") }
+                        }
+                        tunnel=bridge
+                        bridge.encoderEndpoint
+                    } else endpoint(room.id,grant)
+                    camera.startStream(target)
                 } catch(e:CancellationException) {throw e}
                 catch(_:Exception) {if(generation==id) stop("Could not start authorized broadcast.")}
             }

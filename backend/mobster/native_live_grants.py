@@ -97,7 +97,8 @@ class LiveGrantService:
         playback = "protected_hls" if role == "view" else "unavailable"
         return {"roomId": room_id, "purpose": role, "grant": token,
                 "expiresAt": row[0].isoformat(), "playbackPolicy": playback,
-                "publisherPolicy": "native_rtmps_pilot" if native_camera else "unavailable"}
+                "publisherPolicy": (("native_wss_pilot" if os.environ.get("MOBSTER_NATIVE_CAMERA_WSS_ENABLED") == "true"
+                    else "native_rtmps_pilot") if native_camera else "unavailable")}
 
     def renew_view(self, owner, room_id, token):
         """Extend the exact current viewer lease without invalidating in-flight HLS requests."""

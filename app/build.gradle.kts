@@ -32,8 +32,14 @@ require(mobsterLiveHlsOrigin.isEmpty() || (mobsterLiveHlsOrigin.matches(Regex("h
 // Debug-only publisher adapter. Default build needs neither this repository nor encoder.
 val mobsterEncoderEnabled = providers.gradleProperty("MOBSTER_EXPERIMENTAL_CAMERA_PUBLISHER").orElse("false").get() == "true"
 val mobsterRtmpsOrigin = providers.gradleProperty("MOBSTER_LIVE_RTMPS_ORIGIN").orElse("").get().trim().trimEnd('/')
-require(!mobsterEncoderEnabled || mobsterRtmpsOrigin.matches(Regex("rtmps://[A-Za-z0-9.-]+:[0-9]{1,5}"))) {
-    "Experimental publisher requires explicit RTMPS host and port"
+val mobsterLiveWssOrigin = providers.gradleProperty("MOBSTER_LIVE_WSS_ORIGIN").orElse("").get().trim().trimEnd('/')
+require(mobsterLiveWssOrigin.isEmpty() || (mobsterLiveWssOrigin.matches(Regex("wss://[A-Za-z0-9.-]+(:443)?")) &&
+    mobsterLiveHlsOrigin.removeSuffix(":443") == mobsterLiveWssOrigin.replaceFirst("wss://","https://").removeSuffix(":443"))) {
+    "WSS publisher must use the same fixed HTTPS HLS media origin"
+}
+require(!mobsterEncoderEnabled || ((mobsterRtmpsOrigin.matches(Regex("rtmps://[A-Za-z0-9.-]+:[0-9]{1,5}")) &&
+    mobsterLiveWssOrigin.isEmpty()) || (mobsterRtmpsOrigin.isEmpty() && mobsterLiveWssOrigin.isNotEmpty()))) {
+    "Experimental publisher requires exactly one explicit RTMPS or WSS media origin"
 }
 // Public, provider-issued direct-client app key only. Never embed a server credential.
 val mobsterKlipyClientKey = providers.gradleProperty("MOBSTER_KLIPY_CLIENT_APP_KEY").orElse("").get().trim()
@@ -64,6 +70,7 @@ android {
         buildConfigField("String", "MOBSTER_PASSKEY_RP_ID", "\"$mobsterPasskeyRpId\"")
         buildConfigField("String", "MOBSTER_LIVE_HLS_ORIGIN", "\"$mobsterLiveHlsOrigin\"")
         buildConfigField("String", "MOBSTER_LIVE_RTMPS_ORIGIN", "\"$mobsterRtmpsOrigin\"")
+        buildConfigField("String", "MOBSTER_LIVE_WSS_ORIGIN", "\"$mobsterLiveWssOrigin\"")
 
         ndk {
             abiFilters += listOf("arm64-v8a")
