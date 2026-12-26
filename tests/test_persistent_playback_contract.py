@@ -32,6 +32,12 @@ class PersistentPlaybackContract(unittest.TestCase):
         self.assertIn("playRequested = false", suspension)
         video = (ROOT / "NativeWatchScreen.kt").read_text()
         self.assertIn("binder.stopPlayback(preserveMusic = true, restoreSuspendedMusic = true)", video)
+        main = (ROOT / "MainActivity.kt").read_text()
+        self.assertIn("activeTab == 12) MobsterPlaybackService.restoreSuspendedMusicIfIdle()", main)
+        mini = (ROOT / "MobsterPlaybackMiniPlayer.kt").read_text()
+        self.assertIn("if (!start.attach) VideoPresentation.close()", mini)
+        audio = (ROOT / "MobsterAudioPlayerActivity.kt").read_text()
+        self.assertIn("if (!attach) VideoPresentation.close()", audio)
 
     def test_shorts_resume_uses_stable_identity_not_stream_url(self):
         source = (ROOT / "ShortsPlaybackCoordinator.kt").read_text()

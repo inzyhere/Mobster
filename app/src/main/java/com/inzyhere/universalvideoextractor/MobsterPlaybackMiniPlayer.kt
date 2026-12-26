@@ -89,6 +89,7 @@ internal fun MobsterPlaybackMiniPlayer(
         try {
             context.startService(Intent(context, MobsterPlaybackService::class.java)
                 .setAction(MobsterPlaybackService.ACTION_LOCAL_BIND))
+            if (!start.attach) VideoPresentation.close()
             service.startAudio(start.initial, start.queue, start.local, start.attach)
             // Browsing starts playback in the compact player. Expand only by tapping/swiping it.
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }

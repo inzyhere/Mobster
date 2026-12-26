@@ -422,6 +422,7 @@ private fun ExtractorScreen(
             if (!VideoPresentation.active || activeTab in setOf(2, 12, 13)) {
                 VideoPresentation.close()
                 MobsterPlaybackService.stopForSurfaceChange()
+                if (activeTab == 12) MobsterPlaybackService.restoreSuspendedMusicIfIdle()
             }
             lastVideoNavigationTab = activeTab
         }
