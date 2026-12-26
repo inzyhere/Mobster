@@ -98,9 +98,9 @@ function feedCard(item, view, session) {
     button.type='button'; button.append(detail(title,meta)); button.setAttribute('aria-label','Play '+title);
     button.addEventListener('click',()=>{state.activeQueue=state.musicQueue.slice();state.queueIndex=state.activeQueue.findIndex(x=>x.item.contentId===item.contentId);return play(item,session,true);}); row.append(button,svg('play'));accountUI.musicControls(row,item,session);return row;
   }
-  const thumb=thumbnail(item.thumbnailUrl,'video',durationLabel(item.durationMs));
+  const thumb=thumbnail(item.thumbnailUrl||(item.mediaType==='image'?item.mediaUrl:null),item.mediaType==='image'?'image':'video',durationLabel(item.durationMs));
   if (item.mediaType === 'image') {
-    row.append(thumb,publisherMeta(item,title,meta));
+    row.classList.add('image-post');row.append(publisherMeta(item,title,meta),thumb);
     if(item.body)row.append(make('div','post-body',item.body)); accountUI.communityControls(row,item);return row;
   }
   if (url && (item.mediaType === 'video' || item.mediaType === 'audio') && item.playbackPolicy !== 'unavailable') {

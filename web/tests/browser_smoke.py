@@ -70,7 +70,7 @@ class Server(SimpleHTTPRequestHandler):
                     data={'items':[{'contentId':'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa','mediaType':'audio','title':'Fixture music row'}],'feedSessionToken':'fixture-session','nextCursor':None}
                 else:
                     item={'contentId':'two' if q.get('cursor') else 'one','mediaType':'text','title':'Second fixture' if q.get('cursor') else 'First fixture','body':'Fixture only','creatorName':'Test publisher'}
-                    data={'items':[item],'feedSessionToken':'fixture-session','nextCursor':None if q.get('cursor') else 'next'}
+                    data={'items':[item,{'contentId':'photo','mediaType':'image','title':'Fixture photo','mediaUrl':'https://example.com/photo.png'}],'feedSessionToken':'fixture-session','nextCursor':None if q.get('cursor') else 'next'}
                     if q.get('cursor') and self.headers.get('X-Feed-Session')!='fixture-session':
                         self.send_error(400);return
             elif op=='search':
@@ -103,7 +103,7 @@ class BrowserTests(unittest.TestCase):
             with self.subTest(viewport=viewport):
                 page=self.browser.new_page(viewport=viewport)
                 page.set_default_timeout(7000);errors=[];page.on('pageerror',lambda err:errors.append(str(err)))
-                page.goto(self.url);page.get_by_text('First fixture').wait_for()
+                page.route('https://example.com/photo.png',lambda route:route.fulfill(status=200,content_type='image/svg+xml',body='<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="red"/></svg>'));page.goto(self.url);page.get_by_text('First fixture').wait_for();page.locator('.image-post img').wait_for();self.assertEqual(page.locator('.image-post img').get_attribute('src'),'https://example.com/photo.png')
                 page.get_by_role('button',name='Create',exact=True).click();page.get_by_role('heading',name='Create').wait_for();page.get_by_role('button',name='Close dialog').click()
                 page.get_by_role('button',name='Music',exact=True).click();page.get_by_text('First fixture').wait_for();page.get_by_role('button',name='For You').click();page.get_by_text('First fixture').wait_for()
                 self.assertEqual(page.evaluate('document.documentElement.scrollWidth'),viewport['width'])
