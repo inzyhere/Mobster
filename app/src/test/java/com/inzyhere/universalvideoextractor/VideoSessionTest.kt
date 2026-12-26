@@ -114,6 +114,44 @@ class VideoSessionTest {
         assertFalse(MobsterPlaybackService.musicSuspendedForShorts.value)
     }
 
+    @Test fun longVideoDismissRestoresPausedManagedMusicQueueWithoutItsOldTransport() {
+        val controller = Robolectric.buildService(MobsterPlaybackService::class.java).create()
+        try {
+            val binder = controller.get().onBind(Intent(MobsterPlaybackService.ACTION_LOCAL_BIND))
+                as MobsterPlaybackService.LocalBinder
+            val uri = Uri.parse("content://media/external/audio/media/101")
+            val track = PlayerQueueItem(uri.toString(), "Current track")
+            val next = PlayerQueueItem("content://media/external/audio/media/102", "Next track")
+            binder.playLocalMedia(uri, track.title, "local-media:" + uri.toString().hashCode(), audioOnly = true)
+            binder.startAudio(track, listOf(next), uri, attach = true)
+            val player = binder.player
+            player.seekTo(7654L)
+            val timeline = requireNotNull(binder.audioState.value).timeline
+            val video = Uri.parse("content://media/external/video/media/103")
+
+            MobsterPlaybackService.selectExplicitVideo(video.toString())
+            binder.playLocalMedia(video, "Video", video.toString())
+            assertNull(binder.audioState.value)
+            assertFalse(MobsterPlaybackService.musicSessionActive.value)
+            assertSame(player, binder.player)
+
+            binder.stopPlayback(preserveMusic = true, restoreSuspendedMusic = true)
+            val recovered = requireNotNull(binder.audioState.value)
+            assertEquals(timeline, recovered.timeline)
+            assertEquals(7654L, recovered.recoveryPositionMs)
+            assertFalse(recovered.playRequested)
+            assertFalse(player.playWhenReady)
+            assertEquals(0, player.mediaItemCount)
+            assertTrue(MobsterPlaybackService.musicSessionActive.value)
+
+            binder.stopPlayback()
+            assertNull(binder.audioState.value)
+            assertFalse(MobsterPlaybackService.musicSessionActive.value)
+        } finally {
+            controller.destroy()
+        }
+    }
+
     @Test fun socialPagesRequireResolutionAndManifestsStayNative() {
         for (host in listOf("www.facebook.com", "www.instagram.com", "vimeo.com")) {
             assertTrue(MobsterPlaybackRouter.route("https://$host/watch/42") is

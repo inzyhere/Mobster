@@ -127,7 +127,12 @@ internal object VideoPresentation {
                 }
             }
             MobsterAppTheme {
-                VideoRequest.Render(session.requestState.value) { if (current === session) close() }
+                VideoRequest.Render(session.requestState.value) {
+                    if (current === session) {
+                        close()
+                        MobsterPlaybackService.restoreSuspendedMusicIfIdle()
+                    }
+                }
             }
         }
         activity.addContentView(layout, ViewGroup.LayoutParams(

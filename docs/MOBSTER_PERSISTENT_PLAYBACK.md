@@ -63,8 +63,11 @@ not active; that is distinct from keeping three hardware decoding pipelines aliv
    directions of every cross-domain transition and signed-out/account switch.
    Initial slice: explicit Shorts Play yields the managed music session without
    dismissing it; pending audio completion receives the paused intent. The
-   remaining long-form/restricted-media queue retention is not implemented.
-   Next slice: a process-local foreground Shorts route lease and synchronous
+   next slice adds suspension of the independent managed music timeline and
+   checkpoint during native or restricted video handoff. Closing the video
+   restores the paused logical music session without restoring any signed
+   source. Its source is resolved afresh only on explicit music playback.
+   Further slice: a process-local foreground Shorts route lease and synchronous
    native audio-revocation guard prevent stale screen callbacks and service
    starts from leaving two active native Shorts decoders. This does not retain
    the actual decoder across navigation; resume checkpoints remain the durable

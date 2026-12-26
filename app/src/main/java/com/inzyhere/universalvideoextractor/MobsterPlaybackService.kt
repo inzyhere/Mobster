@@ -247,6 +247,9 @@ class MobsterPlaybackService : MediaSessionService() {
         val repeatMode get() = timeline.repeatMode
     }
     private val audioUiSession = MutableStateFlow<AudioUiSession?>(null)
+    // A decoder handoff is not a queue dismissal. Retain only logical track
+    // identity/timeline, never the previous resolved media source or grant.
+    private var suspendedAudioUiSession: AudioUiSession? = null
     // Timer follows music playback, not a composable or individual track.
     private val musicSleepDeadline = MutableStateFlow<Long?>(null)
     private var musicSleepJob: Job? = null
@@ -396,33 +399,81 @@ class MobsterPlaybackService : MediaSessionService() {
         return pending
     }
 
-    private fun persistMusicQueue(session: AudioUiSession) {
-        // Never persist signed transports or account grants. An account change invalidates the checkpoint.
-        val encrypted = if (session.feedOwner == MobsterSession.accountId.value) runCatching {
-            MobsterMusicCheckpoint.encode(session.timeline, session.feedOwner)?.let(::encryptPlaybackDescriptor)
-        }.getOrNull() else null
-        if (encrypted == null) preferences.edit().remove(KEY_MUSIC_QUEUE).apply()
-        else preferences.edit().putString(KEY_MUSIC_QUEUE, encrypted).apply()
+    private fun clearMusicCheckpoint() {
+        suspendedAudioUiSession = null
+        preferences.edit().remove(KEY_MUSIC_QUEUE).remove(KEY_MUSIC_QUEUE_SUSPENDED).apply()
     }
 
-    private fun restoreMusicQueue(): Boolean {
-        val encrypted = preferences.getString(KEY_MUSIC_QUEUE, null) ?: return false
+    private fun persistMusicQueue(session: AudioUiSession, suspended: Boolean = false) {
+        // Never persist signed transports or account grants. An account change invalidates the checkpoint.
+        val encrypted = if (session.feedOwner == MobsterSession.accountId.value &&
+            session.sessionGeneration == MobsterSession.sessionGeneration.value) runCatching {
+            MobsterMusicCheckpoint.encode(session.timeline, session.feedOwner)?.let(::encryptPlaybackDescriptor)
+        }.getOrNull() else null
+        val edit = preferences.edit()
+        if (encrypted == null) edit.remove(KEY_MUSIC_QUEUE).remove(KEY_MUSIC_QUEUE_SUSPENDED)
+        else edit.putString(KEY_MUSIC_QUEUE, encrypted).putBoolean(KEY_MUSIC_QUEUE_SUSPENDED, suspended)
+        edit.apply()
+    }
+
+    private fun readMusicQueue(): AudioUiSession? {
+        val encrypted = preferences.getString(KEY_MUSIC_QUEUE, null) ?: return null
         val timeline = runCatching {
             MobsterMusicCheckpoint.decode(decryptPlaybackDescriptor(encrypted), MobsterSession.accountId.value)
         }.getOrNull()
         if (timeline == null) {
-            preferences.edit().remove(KEY_MUSIC_QUEUE).apply()
-            return false
+            clearMusicCheckpoint()
+            return null
         }
         val track = timeline.current.track
         val key = audioKey(track)
-        // Only restore presentation and the queue here. No automatic network request,
-        // playback, or use of a previously issued grant after process restart.
-        audioUiSession.value = AudioUiSession(key, timeline, localUri = localAudioUri(track),
+        return AudioUiSession(key, timeline, localUri = localAudioUri(track),
             feedOwner = MobsterSession.accountId.value, loading = false, recovered = true, playRequested = false,
             recoveryPositionMs = preferences.getLong(positionKey(key), 0L).coerceAtLeast(0L))
+    }
+
+    private fun suspendedMusicQueue(): AudioUiSession? {
+        val memory = suspendedAudioUiSession
+        if (memory != null) {
+            if (memory.feedOwner == MobsterSession.accountId.value &&
+                memory.sessionGeneration == MobsterSession.sessionGeneration.value) return memory
+            clearMusicCheckpoint()
+            return null
+        }
+        return if (preferences.getBoolean(KEY_MUSIC_QUEUE_SUSPENDED, false)) readMusicQueue() else null
+    }
+
+    private fun restoreMusicQueue(allowSuspended: Boolean = false): Boolean {
+        val suspended = suspendedAudioUiSession != null || preferences.getBoolean(KEY_MUSIC_QUEUE_SUSPENDED, false)
+        if (suspended && !allowSuspended && preferences.contains(KEY_ACTIVE_PLAYBACK_KEY)) return false
+        val saved = if (suspended) suspendedMusicQueue() else readMusicQueue()
+        if (saved == null) return false
+        // Restore only the paused logical queue; acquire a new source on play.
+        suspendedAudioUiSession = null
+        audioUiSession.value = saved
+        persistMusicQueue(saved)
         musicActive.value = true
         return true
+    }
+
+    /** Leave the managed music queue available for another music session/mini
+     * player, but release the underlying decoder and pending source resolution. */
+    private fun suspendMusicQueueForVideo() {
+        val active = audioUiSession.value
+        if (active != null && active.feedOwner == MobsterSession.accountId.value &&
+            active.sessionGeneration == MobsterSession.sessionGeneration.value) {
+            persistPlaybackPosition()
+            val position = if (activePlaybackKey == active.playbackKey && activeAudioOnly)
+                player.currentPosition.coerceAtLeast(0L) else active.recoveryPositionMs
+            val saved = active.copy(loading = false, playRequested = false,
+                recovered = true, recoveryPositionMs = position)
+            suspendedAudioUiSession = saved
+            persistMusicQueue(saved, suspended = true)
+        } else if (active != null) {
+            clearMusicCheckpoint()
+        }
+        cancelAudioQueue(preserveCheckpoint = true)
+        musicActive.value = false
     }
 
     private suspend fun resolveRecoveredNative(track: PlayerQueueItem, session: AudioUiSession): JSONObject {
@@ -454,13 +505,14 @@ class MobsterPlaybackService : MediaSessionService() {
         if (!destroying && ::player.isInitialized && mediaSession?.player === musicSessionPlayer)
             mediaSession?.setPlayer(player)
         musicYieldedToShorts.value = false
-        if (!preserveCheckpoint) preferences.edit().remove(KEY_MUSIC_QUEUE).apply()
+        if (!preserveCheckpoint) clearMusicCheckpoint()
     }
 
     private fun loadAudio(session: AudioUiSession, retry: Boolean = false,
                           restartAtBeginning: Boolean = false) {
         if (MediaPlaybackCache.isAccountScoped(session.track.url) &&
             session.sessionGeneration != MobsterSession.sessionGeneration.value) return
+        suspendedAudioUiSession = null
         if (session.playRequested) {
             musicYieldedToShorts.value = false
             shortsNativeOwnership.revoke()
@@ -629,7 +681,7 @@ class MobsterPlaybackService : MediaSessionService() {
         internal fun beginRestrictedMedia(lease: Any): Boolean {
             if (destroying) return false
             shortsNativeOwnership.revoke()
-            stopPlayback()
+            stopPlayback(preserveMusic = true)
             restrictedOwner.value = lease
             mediaSession?.release()
             mediaSession = null
@@ -646,6 +698,7 @@ class MobsterPlaybackService : MediaSessionService() {
             if (!destroying && activePlaybackKey == null && mediaSession == null) {
                 player.stop()
                 player.clearMediaItems()
+                if (restoreMusicQueue(allowSuspended = true)) ensureMediaSession()
             }
         }
 
@@ -678,6 +731,13 @@ class MobsterPlaybackService : MediaSessionService() {
                 current.sessionGeneration == MobsterSession.sessionGeneration.value && current.error.isBlank()) {
                 if (!current.loading) resumeAudio()
                 return
+            }
+            if (!attach && current == null) {
+                val suspended = suspendedMusicQueue()
+                if (suspended?.playbackKey == key) {
+                    loadAudio(suspended.copy(playRequested = true))
+                    return
+                }
             }
             val session = AudioUiSession(key, MusicTimeline.start(track,
                 queue.filter { (local == null || localAudioUri(it) != null) && MobsterPlaybackRouter.youtubeVideoId(it.url) == null }),
@@ -778,8 +838,8 @@ class MobsterPlaybackService : MediaSessionService() {
             if (startPlaying) shortsNativeOwnership.revoke()
             restrictedOwner.value = null
             val wasAudioOnly = activeAudioOnly
+            suspendMusicQueueForVideo()
             activeAudioOnly = false
-            cancelAudioQueue()
             musicActive.value = false
             ensureMediaSession()
             restoreJob?.cancel()
@@ -990,7 +1050,8 @@ class MobsterPlaybackService : MediaSessionService() {
             offlineProgressKey: String? = null
         ) {
             restrictedOwner.value = null
-            if (!managedAudio) cancelAudioQueue()
+            if (!audioOnly) suspendMusicQueueForVideo()
+            else if (!managedAudio) cancelAudioQueue()
             val wasAudioOnly = activeAudioOnly
             val scopedGeneration = if (MediaPlaybackCache.isAccountScoped(playbackKey))
                 audioUiSession.value?.sessionGeneration ?: MobsterSession.sessionGeneration.value else null
@@ -1064,11 +1125,11 @@ class MobsterPlaybackService : MediaSessionService() {
             player.playWhenReady = startPlaying
             player.prepare()
         }
-        fun stopPlayback() {
+        fun stopPlayback(preserveMusic: Boolean = false, restoreSuspendedMusic: Boolean = false) {
             restrictedOwner.value = null
             MobsterVideoHandoff.clearNative()
             recordMusicListening(force = true)
-            cancelAudioQueue()
+            if (preserveMusic) suspendMusicQueueForVideo() else cancelAudioQueue()
             // Capture the live playhead before stop()/clearMediaItems() reset it.
             // This checkpoint is required when Home is genuinely dismissed.
             persistPlaybackPosition()
@@ -1089,7 +1150,9 @@ class MobsterPlaybackService : MediaSessionService() {
             musicActive.value = false
             preferences.edit().remove(KEY_ACTIVE_PLAYBACK_KEY)
                 .remove(KEY_ACTIVE_PLAYBACK_DESCRIPTOR).remove(KEY_PLAY_WHEN_READY).apply()
-            stopSelf()
+            if (preserveMusic && restoreSuspendedMusic && restoreMusicQueue(allowSuspended = true)) {
+                ensureMediaSession()
+            } else stopSelf()
         }
     }
 
@@ -1302,7 +1365,7 @@ class MobsterPlaybackService : MediaSessionService() {
             MobsterSession.sessionGeneration.collect { generation ->
                 if (generation == observedGeneration) return@collect
                 observedGeneration = generation
-                preferences.edit().remove(KEY_MUSIC_QUEUE).apply()
+                clearMusicCheckpoint()
                 val session = audioUiSession.value
                 val hasNativeQueue = session != null &&
                     (MediaPlaybackCache.isAccountScoped(session.track.url) ||
@@ -1821,6 +1884,16 @@ class MobsterPlaybackService : MediaSessionService() {
         private val musicYieldedToShorts = MutableStateFlow(false)
         internal val musicSuspendedForShorts: StateFlow<Boolean> = musicYieldedToShorts
 
+        /** Official/provider watch surfaces may dismiss without a native item. */
+        internal fun restoreSuspendedMusicIfIdle() {
+            val service = runningInstance ?: return
+            if (!service::player.isInitialized || service.destroying || VideoPresentation.active ||
+                service.activePlaybackKey != null || service.restrictedOwner.value != null ||
+                service.ownsMusic()) return
+            if (service.suspendedMusicQueue() != null && service.restoreMusicQueue(allowSuspended = true))
+                service.ensureMediaSession()
+        }
+
         internal fun permitsNativeShorts(): Boolean {
             if (VideoPresentation.active || (musicActive.value && !musicYieldedToShorts.value)) return false
             val service = runningInstance ?: return true
@@ -1860,7 +1933,7 @@ class MobsterPlaybackService : MediaSessionService() {
         /** Browsing never stops music; an explicit replacement or close may. */
         fun stopForSurfaceChange() {
             runningInstance?.let { service ->
-                if (service::player.isInitialized && !service.ownsMusic()) service.localBinder.stopPlayback()
+                if (service::player.isInitialized && !service.ownsMusic()) service.localBinder.stopPlayback(preserveMusic = true)
             }
         }
 
@@ -1902,14 +1975,14 @@ class MobsterPlaybackService : MediaSessionService() {
                 (service.ownsMusic() || service.activePlaybackKey != key ||
                     service.activeCatalogContext != contentContext) &&
                 (service.activePlaybackKey != null || service.ownsMusic())) {
-                service.localBinder.stopPlayback()
+                service.localBinder.stopPlayback(preserveMusic = true)
             }
         }
 
         internal fun stopForExplicitVideo() {
             shortsNativeOwnership.revoke()
             runningInstance?.let { service ->
-                if (service::player.isInitialized) service.localBinder.stopPlayback()
+                if (service::player.isInitialized) service.localBinder.stopPlayback(preserveMusic = true)
             }
         }
 
@@ -1965,6 +2038,7 @@ class MobsterPlaybackService : MediaSessionService() {
         const val EXTRA_PRELOAD_INDEX = "preload_index"
         const val EXTRA_PRELOAD_CURRENT_INDEX = "preload_current_index"
         private const val KEY_MUSIC_QUEUE = "music_queue_v1"
+        private const val KEY_MUSIC_QUEUE_SUSPENDED = "music_queue_suspended_v1"
         private const val KEY_ACTIVE_PLAYBACK_KEY = "active_playback_key"
         private const val KEY_ACTIVE_PLAYBACK_DESCRIPTOR = "active_playback_descriptor"
         private const val KEY_PLAYBACK_DESCRIPTOR_KEY_ALIAS = "mobster_playback_descriptor_v1"

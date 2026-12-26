@@ -209,7 +209,7 @@ internal fun MobsterPlaybackMiniPlayer(
         val local = binder ?: return
         if (local.currentPlaybackKey == mediaUrl || local.audioState.value?.playbackKey == mediaUrl) {
             MobsterVideoHandoff.clearNative()
-            local.stopPlayback()
+            local.stopPlayback(preserveMusic = !audioOnly, restoreSuspendedMusic = !audioOnly)
         }
         visible = false
     }
