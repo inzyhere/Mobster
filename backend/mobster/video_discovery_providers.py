@@ -20,12 +20,16 @@ from .video_discovery_urls import discovery_link_url
 # Only submitted bounded search phrases may reach discovery providers.
 # Never attach account IDs, location, authorization headers or history.
 # Block explicit private markers and unrelated numeric identifiers.
-_PRIVATE = re.compile(
-    r'\b(?:my|mine|me|our|password|passcode|token|secret|address|email|phone|private|'
+_PRIVATE_MARKER = (
+    r'(?:my|mine|me|our|password|passcode|token|secret|address|email|phone|private|'
     r'login|patient|diagnosis|medical|bank|account|suicide|pregnant|hiv|cancer|porn|sex|'
     r'depression|anxiety|therapy|prescription|disease|symptoms|pregnancy|abortion|'
     r'addiction|assault|abuse|passport|ssn|otp|pin|key|wallet|near|address|family|'
-    r'मेरा|मेरी|पासवर्ड|میرا|پاسورڈ)\b', re.I)
+    r'मेरा|मेरी|पासवर्ड|میرا|پاسورڈ)')
+# Keep every existing boundary check. Also match whole whitespace-delimited
+# tokens, since a final Devanagari vowel sign is not a Python word character.
+# Check both edges together so a name ending in the same letters still works.
+_PRIVATE = re.compile(rf'\b{_PRIVATE_MARKER}\b|(?<!\S){_PRIVATE_MARKER}(?!\S)', re.I)
 _SEASON = re.compile(r'\b(?:season|series)\s+0*\d{1,3}\b', re.I)
 _WEAK = {'season', 'episode', 'movie', 'series', 'interviews', 'interview',
          'tutorial', 'tutorials', 'highlights', 'music', 'official', 'live', 'songs'}

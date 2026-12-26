@@ -1,7 +1,13 @@
-"""Exercise discovery timing and URL accounting without network or DB."""
+"""Exercise discovery timing and URL accounting without publisher requests."""
+import tempfile
 import unittest
 
-from verify_real_discovery import delayed_slots, measure_cold, probe_reuse, web_yield
+import psycopg
+from verify_real_discovery import delayed_slots, measure_cold, pending_slots, probe_reuse, web_yield
+from backend.mobster.migrations import apply_migrations
+from backend.mobster.video_demand import Discovery, normalize_demand
+from backend.mobster.video_frontier import enqueue
+from backend.tests.native_postgres import NativePostgres, native_available
 
 
 class UrlOverlapTests(unittest.TestCase):
@@ -38,6 +44,43 @@ class UrlOverlapTests(unittest.TestCase):
         result = web_yield(set(), {url}, set(), {url}, set())
         self.assertEqual(result['outside_inputs'], dict(urls=1, queued=1, public=0, by_25s=1, delayed=0))
         self.assertEqual(sum(info['urls'] for info in result.values()), 1)
+
+
+@unittest.skipUnless(native_available(), 'requires disposable native PostgreSQL')
+class PendingSlotTests(unittest.TestCase):
+    def test_snapshot_excludes_other_demands_and_expired_links(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pg = NativePostgres(directory)
+            try:
+                def connect():
+                    return psycopg.connect(pg.get_uri())
+                service = Discovery(connect,b'x'*32,[],public_index=True)
+                self.addCleanup(service.close)
+                with connect() as db:
+                    apply_migrations(db)
+                    key = service.consider(db,'ocean currents',[])[1][0]
+                    other = service.consider(db,'city lights',[])[1][0]
+                    hosts = [f'https://site{i}.example.org' for i in range(6)]
+                    urls = [host+'/watch/one' for host in hosts]
+                    for host in hosts:
+                        db.execute("""INSERT INTO mobster_video_crawl_source
+                            (origin,enabled,watch_allowed) VALUES (%s,true,true)""",(host,))
+                    self.assertEqual(enqueue(db,urls[:5],2,key),5)
+                    self.assertEqual(enqueue(db,urls[5:],2,other),1)
+                    db.execute("""UPDATE mobster_video_crawl_source
+                        SET watch_after=now()+interval '1 minute' WHERE origin=%s""",(hosts[1],))
+                    db.execute("""UPDATE mobster_video_watch_job SET lease_id=gen_random_uuid(),
+                        lease_until=now()+interval '1 minute' WHERE origin=%s""",(hosts[2],))
+                    db.execute("""UPDATE mobster_video_watch_job
+                        SET due=now()+interval '1 minute' WHERE origin=%s""",(hosts[3],))
+                    db.execute("UPDATE mobster_video_crawl_source SET enabled=false WHERE origin=%s",(hosts[4],))
+                    slots = pending_slots(db,service._fingerprint(normalize_demand('Ｏcean  currents')))
+                    self.assertEqual(slots,dict(zip(urls,('ready','publisher_wait','in_flight','job_wait','disabled'))))
+                    db.execute("""UPDATE mobster_video_demand SET expires_at=now()-interval '1 second'
+                        WHERE fingerprint=%s""",(key,))
+                    self.assertFalse(pending_slots(db,key))
+            finally:
+                pg.cleanup()
 
 
 class ColdWindowTests(unittest.TestCase):

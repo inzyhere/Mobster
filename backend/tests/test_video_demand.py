@@ -866,6 +866,16 @@ class WatchTests(unittest.TestCase):
         self.assertIsNone(public_words('Suits season 1 5551234'))
         self.assertIsNone(public_words('alice@example.org season 1'))
 
+    def test_demands_keep_private_markers_ending_in_a_vowel_sign_local(self):
+        for text in ('मेरा वीडियो', 'वीडियो मेरी', 'गीत मेरा पसंदीदा', 'मेरी',
+                     'मेरा\u00a0कैमरा', 'सीखें मेरी Season 2'):
+            with self.subTest(text=text):
+                self.assertIsNone(public_words(text))
+                self.assertIsNone(lookup_phrase(text))
+                self.assertIsNone(keyword(text))
+        for text in ('मराठी सिनेमा', 'कैमरा ठीक करें', 'सुमेरा संगीत'):
+            self.assertEqual(lookup_phrase(text), text)
+
     def test_keyless_general_web_discovery_uses_original_publisher_hints(self):
         from backend.mobster.video_discovery_providers import firecrawl
         response = {'success':True,'data':{'web':[
@@ -2124,10 +2134,14 @@ class DurableTests(unittest.TestCase):
                 FROM mobster_video_watch_job WHERE outcome='retry'""").fetchone(),(1,True))
 
     def test_private_input_does_not_create_a_demand_or_provider_call(self):
-        with patch.object(self.service, 'start'):
-            self.assertEqual(self.search('my patient record')['discovery'], 'limited')
+        with patch.object(self.service, 'start'), patch.object(self.service.workers, 'submit') as submit:
+            for query in ('my patient record', 'मेरा वीडियो', 'वीडियो मेरी'):
+                self.assertEqual(self.search(query)['discovery'], 'limited')
+                self.assertEqual(self.search(query,kind='refresh')['discovery'], 'limited')
+            submit.assert_not_called()
         with self.connect() as db:
             self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_demand').fetchone(), (0,))
+            self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_provider_budget').fetchone(), (0,))
         self.assertFalse(self.calls)
 
     def test_inconclusive_recrawl_preserves_existing_public_metadata(self):
