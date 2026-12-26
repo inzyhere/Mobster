@@ -10,9 +10,14 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.SQLiteMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
+// These tests inspect Media3 session ownership/control state, not SQLite internals.
+// Use Robolectric's supported legacy SQLite shadow to avoid the host-native
+// SQLiteConnectionNatives JNI mismatch in headless JVM runs.
+@SQLiteMode(SQLiteMode.Mode.LEGACY)
 @UnstableApi
 class VideoSessionTest {
     @Test fun preloadedTransportRequiresMatchingAudioHeadersAndFreshness() {

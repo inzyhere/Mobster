@@ -450,6 +450,7 @@ class MobsterPlaybackService : MediaSessionService() {
         if (saved == null) return false
         // Restore only the paused logical queue; acquire a new source on play.
         suspendedAudioUiSession = null
+        if (::player.isInitialized) player.pause()
         audioUiSession.value = saved
         persistMusicQueue(saved)
         musicActive.value = true
@@ -703,6 +704,7 @@ class MobsterPlaybackService : MediaSessionService() {
             if (restrictedOwner.value !== lease) return
             restrictedOwner.value = null
             if (!destroying && activePlaybackKey == null && mediaSession == null) {
+                player.pause()
                 player.stop()
                 player.clearMediaItems()
                 if (restoreMusicQueue(allowSuspended = true)) ensureMediaSession()
@@ -1139,6 +1141,7 @@ class MobsterPlaybackService : MediaSessionService() {
             restrictedOwner.value = null
             MobsterVideoHandoff.clearNative()
             recordMusicListening(force = true)
+            player.pause()
             if (preserveMusic) suspendMusicQueueForVideo() else cancelAudioQueue()
             // Capture the live playhead before stop()/clearMediaItems() reset it.
             // This checkpoint is required when Home is genuinely dismissed.
