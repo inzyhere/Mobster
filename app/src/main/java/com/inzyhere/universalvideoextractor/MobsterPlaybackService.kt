@@ -461,13 +461,20 @@ class MobsterPlaybackService : MediaSessionService() {
     private fun suspendMusicQueueForVideo() {
         val active = audioUiSession.value
         if (active != null && active.feedOwner == MobsterSession.accountId.value &&
-            active.sessionGeneration == MobsterSession.sessionGeneration.value) {
+            active.sessionGeneration == MobsterSession.sessionGeneration.value &&
+            (listOf(active.track) + active.queue + active.history).all { track ->
+                MobsterPlaybackRouter.youtubeVideoId(track.url) == null &&
+                    (MobsterSavedMusic.canStore(track.url) || localAudioUri(track) != null)
+            }) {
             persistPlaybackPosition()
             val position = if (activePlaybackKey == active.playbackKey && activeAudioOnly)
                 player.currentPosition.coerceAtLeast(0L) else active.recoveryPositionMs
             val saved = active.copy(loading = false, playRequested = false,
                 recovered = true, recoveryPositionMs = position)
             suspendedAudioUiSession = saved
+            // Once the music decoder is yielded, the old audio descriptor must
+            // no longer be treated as a restorable *video* after process death.
+            if (activeAudioOnly) clearSavedPlayback()
             persistMusicQueue(saved, suspended = true)
         } else if (active != null) {
             clearMusicCheckpoint()
@@ -1893,8 +1900,9 @@ class MobsterPlaybackService : MediaSessionService() {
             if (!service::player.isInitialized || service.destroying || VideoPresentation.active ||
                 service.activePlaybackKey != null || service.restrictedOwner.value != null ||
                 service.ownsMusic()) return
-            if (service.suspendedMusicQueue() != null && service.restoreMusicQueue(allowSuspended = true))
-                service.ensureMediaSession()
+            if ((service.suspendedAudioUiSession != null ||
+                    service.preferences.getBoolean(KEY_MUSIC_QUEUE_SUSPENDED, false)) &&
+                service.restoreMusicQueue(allowSuspended = true)) service.ensureMediaSession()
         }
 
         internal fun permitsNativeShorts(): Boolean {
