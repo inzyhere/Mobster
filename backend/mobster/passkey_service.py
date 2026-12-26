@@ -26,7 +26,7 @@ class PasskeyConflict(Exception):
 class PasskeyAuthService:
     CHALLENGE_TTL_SECONDS = 300
 
-    def __init__(self, *, rp_id, rp_name, expected_origins):
+    def __init__(self, *, rp_id, rp_name, expected_origins, related_origins=()):
         if not isinstance(rp_id, str):
             raise ValueError("a canonical WebAuthn RP ID is required")
         rp_id = rp_id.lower().rstrip(".")
@@ -35,15 +35,26 @@ class PasskeyAuthService:
             raise ValueError("RP ID must be a canonical DNS domain, without scheme or path")
         if not isinstance(rp_name, str) or not rp_name.strip():
             raise ValueError("a WebAuthn RP name is required")
+        # Cross-domain browser ceremonies are opt-in, constrained to the two
+        # owner-controlled web origins. Legacy origin configuration still cannot
+        # silently authorize an unrelated domain.
+        owned_web_origins = {"https://mobster.online", "https://m.mobster.online"}
+        if not isinstance(related_origins, (tuple, list, set, frozenset)) or any(
+                not isinstance(origin, str) or origin not in owned_web_origins
+                for origin in related_origins):
+            raise ValueError("related origins must be explicit Mobster web origins")
+        self.related_origins = tuple(sorted(set(related_origins)))
         if isinstance(expected_origins, str):
             raise ValueError("expected_origins must be an explicit collection, not a string")
         origins = tuple(sorted({
             value.rstrip("/") if isinstance(value, str) and value.startswith("https://") else value
-            for value in (expected_origins or ())
+            for value in (*tuple(expected_origins or ()), *self.related_origins)
         }))
         def trusted_origin(value):
             if not isinstance(value, str) or len(value) > 255:
                 return False
+            if value in self.related_origins:
+                return True
             if value.startswith("https://"):
                 parsed = urlsplit(value)
                 host = (parsed.hostname or "").lower().rstrip(".")

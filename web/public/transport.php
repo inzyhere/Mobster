@@ -15,7 +15,7 @@ function web_headers(): void {
 }
 /** Fixed upstream, bounded responses, no redirects, no caller-selected URLs. */
 function web_upstream(string $path, string $method='GET', array $query=[], array $headers=[], ?array $body=null): array {
-    if (!function_exists('curl_init') || !str_starts_with($path, '/v1/') || str_contains($path, '..')) return [503,['code'=>'api_unavailable']];
+    if (!function_exists('curl_init') || (!str_starts_with($path, '/v1/') && $path!=='/.well-known/webauthn') || str_contains($path, '..')) return [503,['code'=>'api_unavailable']];
     $url=MOBSTER_API_ORIGIN.$path.($query?'?'.http_build_query($query,'','&',PHP_QUERY_RFC3986):'');
     $raw='';
     $ch=curl_init($url);

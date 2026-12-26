@@ -13,4 +13,4 @@ header('Cache-Control: no-cache');
 header('Referrer-Policy: no-referrer');
 header('X-Content-Type-Options: nosniff');
 header("Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' https:; media-src 'self' https:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'");
-readfile(__DIR__ . '/assets/v2/shell.html');
+readfile(__DIR__ . '/assets/v3/shell.html');
