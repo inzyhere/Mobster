@@ -174,7 +174,7 @@ jobs:
           retention-days: 2
 
   sign-existing:
-    if: ${{ github.event.repository.id == 1462986075 && startsWith(github.event.head_commit.message, '[owner-sign-existing-51894349399]') }}
+    if: ${{ github.event.repository.id == 1462986075 && startsWith(github.event.head_commit.message, '[owner-sign-diag-51894349399]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
     permissions:
@@ -213,6 +213,10 @@ jobs:
           printf '%s' "$MOBSTER_SIGNING_KEY_BASE64" | base64 --decode > "$key"
           unset MOBSTER_SIGNING_KEY_BASE64
           test -s "$key"
+          actual="$(keytool -exportcert -alias mobster -keystore "$key" -storetype PKCS12 -storepass:env MOBSTER_SIGNING_KEY_PASSWORD | sha256sum | awk '{print $1}')"
+          echo "Keystore certificate SHA256: $actual"
+          if [ "$actual" != '44edc9ce858a7700a52f06dc7ec17cc8395fb733a37fc85f8637efab9a981eb2' ]; then echo "::error::Keystore certificate does not match Mobster's registered owner certificate."; exit 1; fi
+          echo 'Owner certificate preflight passed.'
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           signer="$(find "$sdk" -path '*/build-tools/*/apksigner' -type f | sort -V | tail -n 1)"
           align="$(find "$sdk" -path '*/build-tools/*/zipalign' -type f | sort -V | tail -n 1)"
@@ -222,12 +226,21 @@ jobs:
           input=verified-input/Mobster-combined-owner-unsigned.apk
           out=signed-dist/Mobster-owner-signed.apk
           "$align" -c -P 16 4 "$input"
+          echo "Input alignment verified; signing."
           "$signer" sign --ks "$key" --ks-type PKCS12 --ks-key-alias mobster --ks-pass env:MOBSTER_SIGNING_KEY_PASSWORD --key-pass env:MOBSTER_SIGNING_KEY_PASSWORD --v4-signing-enabled false --out "$out" "$input"
           unset MOBSTER_SIGNING_KEY_PASSWORD
-          "$signer" verify --verbose --print-certs "$out" > "$RUNNER_TEMP/owner-signature.txt"
-          grep -qi 'Signer #1 certificate SHA-256 digest: 44edc9ce858a7700a52f06dc7ec17cc8395fb733a37fc85f8637efab9a981eb2' "$RUNNER_TEMP/owner-signature.txt"
-          test "$(grep -ci 'certificate SHA-256 digest:' "$RUNNER_TEMP/owner-signature.txt")" = 1
-          "$align" -c -P 16 4 "$out"
+          echo "Signing completed; verifying signature."
+          if ! "$signer" verify --verbose --print-certs "$out" > "$RUNNER_TEMP/owner-signature.txt" 2>&1; then
+            grep -Ei 'DOES NOT VERIFY|ERROR|WARNING|Verified using' "$RUNNER_TEMP/owner-signature.txt" || true
+            echo "::error::APK signature verification failed"; exit 1
+          fi
+          grep -Ei '^(Verifies|Verified using|Number of signers|Signer #[0-9]+ certificate SHA-256 digest)' "$RUNNER_TEMP/owner-signature.txt" || true
+          actual_apk="$(awk 'tolower($0) ~ /^signer #1 certificate sha-256 digest:/ {print tolower($NF)}' "$RUNNER_TEMP/owner-signature.txt" | tr -d ':')"
+          test "$actual_apk" = "$actual" || { echo "::error::Signed APK fingerprint mismatch"; exit 1; }
+          test "$(grep -Eic '^Signer #[0-9]+ certificate SHA-256 digest:' "$RUNNER_TEMP/owner-signature.txt")" = 1 || { echo "::error::Unexpected number of APK signers"; exit 1; }
+          echo "Signature and certificate verified."
+          "$align" -c -P 16 4 "$out" || { echo "::error::Signed APK alignment failed"; exit 1; }
+          echo "Signed APK alignment verified."
           unzip -tq "$out"
           "$aapt2" dump badging "$out" > "$RUNNER_TEMP/signed-badging.txt"
           grep -q "^package: name='online.mobster'" "$RUNNER_TEMP/signed-badging.txt"
