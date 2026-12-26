@@ -71,7 +71,8 @@ at dc81ba0f. [PR 193](https://github.com/inzyhere/Mobster/pull/193)
 added publisher, matching and scheduling repairs. The later API
 deployment includes these changes. The two empty-index samples still
 missed the deadline on seven of eleven submissions. See the
-[latest results and deployment check](#combined-source-verification-on-december-26).
+[paired results and deployment check](#combined-source-verification-on-december-26)
+and the [field check](#publisher-slots-and-field-queries-on-december-26).
 
 ## Previous checkpoint, December 21, 2026
 
@@ -4308,3 +4309,94 @@ ready publisher slots from content that never qualifies. Track which
 newly discovered URLs help a subsequent unseen query. Check the one
 missing embedding after a normal refresh. Preserve the 25-second limit,
 publisher reservations, access restrictions and independent evidence.
+
+#### Publisher slots and field queries on December 26
+
+Audited the roadmap, release and replacement notes, run 45, demand
+and refresh paths, durable validation, public views, publisher limits,
+semantic worker, Android polling and web refresh on b168bc28. The 113
+files changed between 2e8597cc and 108bbdf7 are outside this change.
+No client, schema, publisher interval, result admission or deployment
+change. The web client still relies on manual refresh.
+
+On disposable PostgreSQL, two retained titles and a saved crawl hint
+for one metadata publisher all took leading priority for one request.
+They now share one lead with fresh nominations. Other candidates
+remain queued. A different topic can take the next available turn.
+The strict worker could only claim one of three promoted jobs. Both
+shortlists now apply its origin filter before limiting the result set.
+
+In a controlled PostgreSQL and pgvector experiment with a stub encoder,
+one late commit left 31 of 32 test records embedded. Restart recovered
+the last record automatically, even before this repair. In a separate
+case, another connection held the embedding reservation during the
+initial scan. Releasing it left 32 of 33 embedded after three seconds.
+The dispatcher now schedules one retry after one second, with no
+sleeping worker or held database connection. The final repeat reached
+33/33 in 1.095 s. Persistent contention alone did not schedule a third
+attempt. This experiment cannot identify the cause of run 45's gap.
+
+The isolated verifier now counts the outstanding jobs for the current
+demand immediately after the last timed response. It compares exact
+URLs against the delayed read. A missing link might already have
+committed. A ready link might never qualify. Separate read-only probe
+counts exclude normalized submitted queries and count distinct result
+URLs, including those absent from the web inputs. These diagnostics
+make no extra provider calls and do not establish relevance.
+
+[Run 46](https://github.com/inzyhere/Mobster/actions/runs/51919021218)
+at 8192d7db repeated the four field submissions from run 35. It
+started without video records, used six web lookups and made no
+catalogue requests. No first response contained a result. Only one
+of four submissions returned a video within 25 seconds, so the
+[live job](https://github.com/inzyhere/Mobster/actions/runs/51919021218/job/160521595352)
+failed. Both delayed hits matched exact pending URLs that were waiting
+for a publisher slot. They remain outside the cold score.
+
+| Submission | Earliest result | Evidence |
+| --- | --- | --- |
+| Cricket highlights | 5.059 s | India vs Sri Lanka match highlights title |
+| Blurry phone camera | Empty | Privacy policy kept the request local. The index had no answer. |
+| Python में list reverse कैसे करें | 73.199 s | Hindi list reversal lesson title |
+| Suits S01E06 | 78.128 s | Season 1 episode 6 title and identifier |
+
+The titles do not establish spoken language, full episode availability,
+playability or rights. The worker produced 18 public documents and 18
+current embeddings across Febspot and YouTube. Of 24 distinct extra
+read-only probes, five returned results on four distinct URLs in each
+mode. Two URLs were also delivered during the measured submissions.
+None of the 13 public URLs absent from the web inputs appeared in the
+extra probe results. The 22 application requests had no reported
+isolation failures. The separate jobs passed 1,192 backend, 176 tool,
+254 Rust and nine JVM tests. The 300 focused tests overlap these suites.
+
+**Correction to run 46.** The raw warm aggregate reported 4/4 because
+the episode also appeared in the additional probes. Both modes actually
+returned results on 3/4 submissions. The verifier now compares each
+submission with its own cold response and skips repeated probe phrases
+after normalization. Replaying the recorded rows confirmed 3/4 for
+both modes and left both run 45 samples unchanged. The 25-second score
+was unaffected.
+
+Two subsequent source changes were checked locally. The existing
+private markers `मेरा` and `मेरी` end in vowel signs. The word boundary
+test missed them next to a space or at the end of a phrase. Exact token
+matching now supplements the original checks. All 384 synthetic marker
+cases stayed local, including 16 previously missed. No prior rejection
+was lost across 8,281 surrounding character combinations. The second
+change retains a later caption or title for an unlabeled thumbnail link
+even when the eight-link shortlist is full. A PostgreSQL test confirmed
+that the caption can route a later search to the right validation job.
+The ninth link and nofollow text were excluded and only the verified
+parent was publicly visible.
+
+On the final source, 1,194 backend tests, 179 search tool tests,
+16 application requests and 6,144 controlled worker observations
+passed locally. No repeat external run for the subsequent fixes.
+The recorded field timings apply only to 8192d7db.
+
+**Stage 1 remains open.** The next coverage check should measure
+how often retained captions can route an unrelated later submission
+to an independently verified hit. Track the concentration by publisher
+and the benefit of background discovery for local-only queries. Keep
+the privacy filter, publisher reservations and original deadline intact.

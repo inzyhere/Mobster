@@ -123,8 +123,8 @@ jobs:
           # Keep the URL-filter diagnostic separate from ordinary submissions.
           options=()
           if [[ "${{ matrix.mode }}" == web-only ]]; then
-            # Aggregate exact URL overlap after workers stop on the empty-index run.
-            options+=(--trace-yield)
+            # Compare deferred URLs with pending jobs and count reuse on read-only probes.
+            options+=(--trace-yield --trace-slots)
           fi
           if [[ "${{ contains(github.event.head_commit.message, '[video paths]') }}" == true ]]; then
             options+=(--video-paths)

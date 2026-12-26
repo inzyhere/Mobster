@@ -59,8 +59,12 @@ def enqueue(db, urls, priority, fingerprint=None, *, metadata_evidence=False, hi
             ([identity(u) for u in selected],selected))
         observed=dict(cur.fetchall())
         primary_origins=set()
-        if deferred_metadata and fingerprint and priority == 2:
-            # Multiple discovery inputs can nominate the same publisher.
+        # A retained title, a crawl hint and a new web lookup can all name
+        # the same metadata publisher. Share its lead across all three.
+        # Only explicit deferred nominations may link a job on backoff.
+        metadata_leads = ({url for url in selected if metadata_only_origin(url)}
+                          if fingerprint and priority == 2 else set())
+        if metadata_leads:
             # Keep at most one leading nomination per demand and origin
             # ahead of the remaining batch, even after the short poll
             # window ends. Do not extend a demand or advance a cooldown.
@@ -91,7 +95,7 @@ def enqueue(db, urls, priority, fingerprint=None, *, metadata_evidence=False, hi
             # within a batch instead of sorting tied videos by opaque URL.
             # Never move an existing due time, including a publisher backoff.
             retain_deferred = url in deferred_metadata
-            weight = 1 if retain_deferred and priority == 2 and origin in primary_origins else priority
+            weight = 1 if url in metadata_leads and origin in primary_origins else priority
             cur.execute("""INSERT INTO mobster_video_watch_job(watch_url,origin,priority,hint_terms,due)
                 SELECT %s,%s,%s,%s,statement_timestamp() WHERE
                     (SELECT count(*) FROM mobster_video_watch_job WHERE origin=%s)<2000
@@ -111,7 +115,7 @@ def enqueue(db, urls, priority, fingerprint=None, *, metadata_evidence=False, hi
             if cur.fetchone():
                 pending += 1
                 if fingerprint:
-                    if retain_deferred and weight == 2:
+                    if url in metadata_leads and weight == 2:
                         primary_origins.add(origin)
                     cur.execute("""INSERT INTO mobster_video_validation(fingerprint,watch_url)
                         VALUES (%s,%s) ON CONFLICT DO NOTHING""", (fingerprint, url))
@@ -147,7 +151,12 @@ def enqueue_metadata_only(db, urls, priority, fingerprint=None, *, hint_titles=N
                    deferred_metadata=candidates)
 
 
-def promote_discovery_hints(db, terms, fingerprint, *, discovery_landing=False):
+def watch_origin_gate(public_metadata):
+    """Use the worker's origin policy before limiting either demand shortlist."""
+    return '' if public_metadata else ' AND '+html_origin_predicate('s.origin')
+
+
+def promote_discovery_hints(db, terms, fingerprint, *, public_metadata=False):
     """Promote independently discovered pending URLs by submitted topic.
 
     A GIN shortlist is bounded and interleaved by origin; the existing
@@ -173,7 +182,8 @@ def promote_discovery_hints(db, terms, fingerprint, *, discovery_landing=False):
                     coalesce(j.lease_until>statement_timestamp(),false),j.due,j.watch_url) AS pos
             FROM mobster_video_watch_job j
             JOIN mobster_video_crawl_source s USING(origin)
-            WHERE s.enabled AND s.watch_allowed AND j.due<=statement_timestamp()
+            WHERE s.enabled AND s.watch_allowed {watch_origin_gate(public_metadata)}
+              AND j.due<=statement_timestamp()
               AND j.hint_terms IS NOT NULL
               AND to_tsvector('simple',j.hint_terms) @@ ({predicate})
               AND NOT EXISTS (SELECT 1 FROM mobster_video_validation v
@@ -187,7 +197,7 @@ def promote_discovery_hints(db, terms, fingerprint, *, discovery_landing=False):
                     (*params, fingerprint))
         urls = [url for url, in cur.fetchall()]
     return enqueue(db, urls, 2, fingerprint, metadata_evidence=True,
-                   discovery_landing=discovery_landing)
+                   discovery_landing=public_metadata)
 
 
 def enqueue_indexed(db):
@@ -251,7 +261,7 @@ def pending_metadata_fallback():
 
 def validation_delay(db, maximum, *, public_metadata=False):
     """Wake at the first eligible demand job, never move a lease or cooldown."""
-    gate = '' if public_metadata else ' AND '+html_origin_predicate('s.origin')
+    gate = watch_origin_gate(public_metadata)
     fallback = ' OR '+pending_metadata_fallback() if public_metadata else ''
     # The job survives the short demand TTL. If the dispatcher goes idle
     # after that TTL, still wake for a leading metadata job when its real
@@ -284,7 +294,7 @@ def validation_delay(db, maximum, *, public_metadata=False):
 def claim(db, *, public_metadata=False):
     token = uuid.uuid4()
     with db.cursor() as cur:
-        html_gate = '' if public_metadata else ' AND '+html_origin_predicate('s.origin')
+        html_gate = watch_origin_gate(public_metadata)
         cur.execute(f"""SELECT j.watch_url,j.origin,j.failures FROM mobster_video_watch_job j
             JOIN mobster_video_crawl_source s USING(origin)
             WHERE s.enabled AND s.watch_allowed AND s.watch_after<=now()

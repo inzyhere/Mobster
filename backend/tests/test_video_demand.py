@@ -866,6 +866,16 @@ class WatchTests(unittest.TestCase):
         self.assertIsNone(public_words('Suits season 1 5551234'))
         self.assertIsNone(public_words('alice@example.org season 1'))
 
+    def test_demands_keep_private_markers_ending_in_a_vowel_sign_local(self):
+        for text in ('मेरा वीडियो', 'वीडियो मेरी', 'गीत मेरा पसंदीदा', 'मेरी',
+                     'मेरा\u00a0कैमरा', 'सीखें मेरी Season 2'):
+            with self.subTest(text=text):
+                self.assertIsNone(public_words(text))
+                self.assertIsNone(lookup_phrase(text))
+                self.assertIsNone(keyword(text))
+        for text in ('मराठी सिनेमा', 'कैमरा ठीक करें', 'सुमेरा संगीत'):
+            self.assertEqual(lookup_phrase(text), text)
+
     def test_keyless_general_web_discovery_uses_original_publisher_hints(self):
         from backend.mobster.video_discovery_providers import firecrawl
         response = {'success':True,'data':{'web':[
@@ -2124,10 +2134,14 @@ class DurableTests(unittest.TestCase):
                 FROM mobster_video_watch_job WHERE outcome='retry'""").fetchone(),(1,True))
 
     def test_private_input_does_not_create_a_demand_or_provider_call(self):
-        with patch.object(self.service, 'start'):
-            self.assertEqual(self.search('my patient record')['discovery'], 'limited')
+        with patch.object(self.service, 'start'), patch.object(self.service.workers, 'submit') as submit:
+            for query in ('my patient record', 'मेरा वीडियो', 'वीडियो मेरी'):
+                self.assertEqual(self.search(query)['discovery'], 'limited')
+                self.assertEqual(self.search(query,kind='refresh')['discovery'], 'limited')
+            submit.assert_not_called()
         with self.connect() as db:
             self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_demand').fetchone(), (0,))
+            self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_provider_budget').fetchone(), (0,))
         self.assertFalse(self.calls)
 
     def test_inconclusive_recrawl_preserves_existing_public_metadata(self):
@@ -2770,6 +2784,48 @@ class DurableTests(unittest.TestCase):
             self.assertIsNone(claim(db,public_metadata=True))
             self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_watch_job').fetchone(),(4,))
 
+    def test_retained_metadata_shares_one_lead_with_index_and_next_topic_gets_a_turn(self):
+        from backend.mobster.video_frontier import enqueue_metadata_only
+        host = 'https://www.youtube.com'
+        first, second, hint, newer = [host+'/watch?v='+c*11 for c in 'abcf']
+        self.service.public_index = True
+        with self.connect() as db:
+            enqueue_metadata_only(db,[hint],0,hint_titles={hint:'Ocean currents'})
+            import_documents(db, [(identity(u),u,host,'www.youtube.com','Ocean currents',
+                                   host+'/picture.jpg',180,None,None,None) for u in (first,second)])
+            ticket = self.service.consider(db,'ocean currents',[])[1]
+        self.assertEqual(self.service.prioritize(*ticket),3)
+        with self.connect() as db:
+            priorities = dict(db.execute('SELECT watch_url,priority FROM mobster_video_watch_job'))
+            self.assertEqual(sorted(priorities.values()),[1,1,2])
+            self.assertEqual(priorities[hint],1)
+            # Let the first publisher slot finish and both validation windows pass.
+            db.execute("UPDATE mobster_video_watch_job SET due=now()+interval '1 day' WHERE priority=2")
+            key = self.service.consider(db,'planet formation',[])[1][0]
+            enqueue_metadata_only(db,[newer],2,key)
+            db.execute('DELETE FROM mobster_video_demand')
+            self.assertEqual(claim(db,public_metadata=True)[0],newer)
+            self.assertIsNone(claim(db,public_metadata=True))
+
+    def test_strict_promotion_only_links_jobs_its_workers_can_claim(self):
+        from backend.mobster.video_frontier import enqueue_metadata_only
+        host = 'https://www.youtube.com'
+        indexed, hint = [host+'/watch?v='+c*11 for c in 'ab']
+        self.service.public_index = True
+        with self.connect() as db:
+            enqueue_metadata_only(db,[hint],0,hint_titles={hint:'Ocean currents'})
+            import_documents(db, [(identity(indexed),indexed,host,'www.youtube.com','Ocean currents',
+                                   host+'/picture.jpg',180,None,None,None)])
+            enqueue(db,[URL],0,hint_titles={URL:'Ocean currents'})
+            ticket = self.service.consider(db,'ocean currents',[])[1]
+        with patch.dict(os.environ, MOBSTER_WEB_STRICT_ADMISSION='true'):
+            self.assertEqual(self.service.prioritize(*ticket),1)
+        with self.connect() as db:
+            self.assertEqual(db.execute('SELECT watch_url FROM mobster_video_validation').fetchall(),[(URL,)])
+            self.assertEqual(claim(db)[0],URL)
+            self.assertIsNone(claim(db))
+            self.assertEqual(claim(db,public_metadata=True)[0],hint)
+
     def test_child_only_metadata_slot_survives_short_poll_window_for_active_demand(self):
         from backend.mobster.video_frontier import enqueue_metadata_only, validation_delay
         host = 'https://www.youtube.com'
@@ -3190,6 +3246,34 @@ class DurableTests(unittest.TestCase):
             self.assertEqual([hit['url'] for hit in results],[related])
             self.assertNotIn('hint_terms',results[0])
             dispatch.assert_not_called()
+
+    def test_late_captions_can_name_existing_thumbnail_links_after_the_cap(self):
+        # The first eight thumbnails have no labels. Later text links
+        # point back to them, sometimes with only a title attribute.
+        html = page()+''.join(f'<a href="/watch/item{i}"></a>' for i in range(1,8))
+        html += ('<a href="/watch/item1?utm_source=caption">Ocean waves</a>'
+                 '<a href="/watch/item2" title="Jazz guitar lesson"></a>'
+                 '<a href="/watch/item3" rel="nofollow">Jazz guitar lesson</a>'
+                 '<a href="/watch/item9">Jazz guitar lesson</a>'
+                 '<a href="https://other.example.org/watch/2" title="City lights"></a>')
+        observation = parse(html)
+        self.assertEqual(len(observation.links),8)
+        self.assertNotIn(ORIGIN+'/watch/item9',observation.links)
+        labels = dict(observation.link_titles)
+        self.assertEqual(labels[ORIGIN+'/watch/item1'].strip(),'Ocean waves')
+        self.assertEqual(labels[ORIGIN+'/watch/item3'],'')
+        self.assertEqual(dict(observation.external_links)['https://other.example.org/watch/2'],'City lights')
+        self.service.public_index = True
+        with self.connect() as db:
+            enqueue(db,[URL],2)
+            self.assertTrue(finish(db,claim(db),observation,0))
+        with self.connect() as db:
+            ticket = self.service.consider(db,'jazz guitar lesson',[])[1]
+        self.assertEqual(self.service.prioritize(*ticket),1)
+        with self.connect() as db:
+            self.assertEqual(claim(db)[0],ORIGIN+'/watch/item2')
+            self.assertEqual(db.execute('SELECT watch_url FROM mobster_public_video_search_document').fetchall(),
+                             [(URL,)])
 
     def test_background_anchor_does_not_rename_an_active_demand_hint(self):
         with self.connect() as db:

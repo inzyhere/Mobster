@@ -17,9 +17,16 @@ import uuid
 from .video_discovery_providers import Provider, crawlable_hint, lookup_phrase, providers, public_words
 from .video_frontier import (enqueue, enqueue_indexed, nominate_metadata_only,
                              pending_metadata_fallback, promote_discovery_hints,
-                             run_one, validation_delay)
+                             run_one, validation_delay, watch_origin_gate)
 from .video_search import episode, identity, rank, row, tokens, _EPISODE, topic_query
 from .video_watch import landing_target, target
+
+
+_EMBEDDING_RETRY_SECONDS = 1.0
+
+
+def normalize_demand(query):
+    return ' '.join(unicodedata.normalize('NFKC', query).casefold().split())
 
 
 def insufficient(query, results):
@@ -212,7 +219,7 @@ class Discovery:
 
     def progress(self, db, query):
         """Read progress without creating or extending demand or reserving a lookup."""
-        normalized = ' '.join(unicodedata.normalize('NFKC', query).casefold().split())
+        normalized = normalize_demand(query)
         if not public_words(normalized):
             return 'limited', None
         key = self._fingerprint(normalized)
@@ -251,7 +258,7 @@ class Discovery:
     def consider(self, db, query, results):
         if not insufficient(query, results):
             return 'complete', None
-        normalized = ' '.join(unicodedata.normalize('NFKC', query).casefold().split())
+        normalized = normalize_demand(query)
         if not public_words(normalized):
             return 'limited', None
         key = self._fingerprint(normalized)
@@ -349,6 +356,8 @@ class Discovery:
         from .video_index import demand_predicate, retrieval_source
         predicate, params = demand_predicate(terms)
         source = retrieval_source(safe_only=True, public_index=self.public_index)
+        public_metadata = (self.public_index and
+            os.getenv('MOBSTER_WEB_STRICT_ADMISSION', 'false').lower() != 'true')
         with self.connect() as db, db.cursor() as cur:
             cur.execute("SET LOCAL statement_timeout='750ms'")
             # Take a turn per publisher before limiting the shortlist.
@@ -357,7 +366,7 @@ class Discovery:
             cur.execute(f"""SELECT d.title,d.watch_url FROM mobster_video_search_document d
                 JOIN mobster_video_crawl_source s ON s.origin='https://'||d.domain
                 LEFT JOIN mobster_video_watch_job j ON j.watch_url=d.watch_url
-                WHERE s.enabled AND s.watch_allowed
+                WHERE s.enabled AND s.watch_allowed {watch_origin_gate(public_metadata)}
                   AND (j.watch_url IS NULL OR j.due<=statement_timestamp())
                   AND d.title_tokens @@ ({predicate})
                   AND NOT EXISTS (SELECT 1 FROM mobster_video_search_safety_review r
@@ -391,8 +400,7 @@ class Discovery:
                 try:
                     with db.transaction():
                         count += promote_discovery_hints(db, terms, key,
-                            discovery_landing=self.public_index and os.getenv(
-                                'MOBSTER_WEB_STRICT_ADMISSION','false').lower() != 'true')
+                            public_metadata=public_metadata)
                 except Exception as error:
                     logging.warning('Independent frontier promotion deferred=%s', type(error).__name__)
         if count:
@@ -651,12 +659,17 @@ class Discovery:
                 return None
             return self._embedding_change
 
-    def _refresh(self):
+    def _refresh(self, *, retry_on_contention=True):
         # Do not block the request, the dispatcher or the sitemap worker on
         # model loading. Process only committed rows from the public view.
         from .video_semantic_search import refresh_public
         try:
             result = refresh_public(self.connect, self.semantic[0])
+            # Another process may have selected its batch just before our
+            # observation committed. Only lock contention merits a short
+            # retry. The connection is already closed at this point.
+            if result is None and retry_on_contention:
+                return time.monotonic() + _EMBEDDING_RETRY_SECONDS
             if result and result['written']:
                 # refresh_public has exited its database context and committed.
                 with self.lock:
@@ -671,6 +684,7 @@ class Discovery:
 
     def maintain(self):
         next_scan = 0
+        retry_at = None
         pause = 5
         active = set()
         while not self.stopping.is_set():
@@ -684,11 +698,21 @@ class Discovery:
                     if self.semantic:
                         self.refresh_needed.set()
                     self.scan()
-                if (self.semantic and self.refresh_needed.is_set()
-                        and (self.refresh_job is None or self.refresh_job.done())):
-                    self.refresh_needed.clear()
-                    self.refresh_job = self.watch_pool.submit(self._refresh)
-                    self.refresh_job.add_done_callback(lambda _: self.wake.set())
+                if self.refresh_job is not None and self.refresh_job.done():
+                    retry_at = self.refresh_job.result()
+                    self.refresh_job = None
+                if (self.semantic and self.refresh_job is None
+                        and (retry_at is None or time.monotonic() >= retry_at)):
+                    # Coalesce any new observations into the same attempt.
+                    # A retry without new work cannot schedule another retry.
+                    requested = self.refresh_needed.is_set()
+                    if requested or retry_at is not None:
+                        if requested:
+                            self.refresh_needed.clear()
+                        retry_at = None
+                        self.refresh_job = self.watch_pool.submit(
+                            self._refresh, retry_on_contention=requested)
+                        self.refresh_job.add_done_callback(lambda _: self.wake.set())
                 public_metadata = (self.public_index and
                     os.getenv('MOBSTER_WEB_STRICT_ADMISSION', 'false').lower() != 'true')
                 # Each slot independently returns to the same leased queue.
@@ -717,7 +741,8 @@ class Discovery:
             except Exception:
                 logging.warning('Video maintenance deferred')
             # An idle worker must still honour the next scheduled scan.
-            delay = min(delay, max(0, next_scan-time.monotonic()))
+            wake_at = min(next_scan, retry_at) if retry_at is not None else next_scan
+            delay = min(delay, max(0, wake_at-time.monotonic()))
             pause = 5 if self.wake.wait(delay) else min(60, pause * 2)
 
     def watch_checkpoint(self):
