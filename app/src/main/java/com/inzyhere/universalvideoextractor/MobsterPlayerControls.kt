@@ -23,7 +23,7 @@ import androidx.compose.material.icons.outlined.Forward10
 import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.FullscreenExit
 import androidx.compose.material.icons.outlined.ClosedCaption
-import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Replay10
@@ -93,8 +93,8 @@ internal fun MobsterPlayerTopActions(
                         menuExpanded = true
                     }) {
                         Icon(
-                            Icons.Outlined.MoreVert,
-                            contentDescription = "More player actions",
+                            Icons.Outlined.Settings,
+                            contentDescription = "Player settings",
                             tint = Color.White
                         )
                     }

@@ -413,8 +413,12 @@ private fun ExtractorScreen(
     var lastVideoNavigationTab by remember { mutableIntStateOf(activeTab) }
     LaunchedEffect(activeTab) {
         if (lastVideoNavigationTab != activeTab) {
-            VideoPresentation.close()
-            MobsterPlaybackService.stopForSurfaceChange()
+            // A watched video remains available while browsing ordinary app tabs.
+            // Shorts, Music and creation own separate media surfaces.
+            if (!VideoPresentation.active || activeTab in setOf(2, 12, 13)) {
+                VideoPresentation.close()
+                MobsterPlaybackService.stopForSurfaceChange()
+            }
             lastVideoNavigationTab = activeTab
         }
     }
@@ -641,8 +645,7 @@ private fun ExtractorScreen(
             0 -> Box(Modifier.fillMaxSize().padding(scrollPadding)) {
                 HomeDashboard(
                     onSearch = {
-                        VideoPresentation.close()
-                        MobsterPlaybackService.stopForSurfaceChange()
+                        if (!VideoPresentation.releaseForNavigation()) MobsterPlaybackService.stopForSurfaceChange()
                         context.startActivity(android.content.Intent(context, DiscoverySearchActivity::class.java).putExtra(DiscoverySearchActivity.EXTRA_QUERY, ""))
                     },
                     onOpenNotifications = { notificationsReturnTab = 0; activeTab = 7 },

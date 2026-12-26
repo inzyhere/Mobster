@@ -23,6 +23,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
@@ -56,6 +60,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import coil.compose.AsyncImage
 import org.json.JSONArray
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
@@ -108,6 +113,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import kotlin.math.roundToInt
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -670,7 +681,8 @@ private fun PlayerScreen(
     }
 
     androidx.activity.compose.BackHandler(enabled = expansion > 0f) {
-        minimizeVideo()
+        // Back first leaves the immersive orientation, then minimizes the watch page.
+        if (fullscreen) fullscreen = false else minimizeVideo()
     }
 
     // The host owns edge-to-edge policy. Only override orientation and bar flags
@@ -683,7 +695,7 @@ private fun PlayerScreen(
         val statusVisible = originalInsets?.isVisible(WindowInsetsCompat.Type.statusBars()) ?: true
         val navigationVisible = originalInsets?.isVisible(WindowInsetsCompat.Type.navigationBars()) ?: true
         if (fullscreen) {
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             decor?.systemUiVisibility = (originalSystemUiVisibility
                 or View.SYSTEM_UI_FLAG_FULLSCREEN
                 or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
@@ -707,52 +719,60 @@ private fun PlayerScreen(
         }
     }
 
+    var miniLarge by remember(url) { mutableStateOf(false) }
+    var miniHorizontal by remember(url) { mutableFloatStateOf(1f) }
+    var miniVertical by remember(url) { mutableFloatStateOf(1f) }
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomEnd) {
         // The expanded watch toolbar overlays the actual media, not a blank row.
         val watchWidth = maxWidth
         val geometry = mobsterWatchGeometry(watchWidth.value, maxHeight.value, layoutAspect, 0f)
-        val strip = mobsterWatchStripGeometry(maxWidth.value, maxHeight.value, geometry,
-            WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding().value)
-        val compactWidth = geometry.compactWidth.dp
-        val smallVideoHeight = geometry.compactHeight.dp
-        val smallHeight = strip.height.dp
+        val sideMargin = minOf(12f, maxWidth.value * .04f).dp
+        val bottomMargin = minOf(76f + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding().value,
+            maxHeight.value * .30f).dp
+        val topMargin = minOf(WindowInsets.statusBars.asPaddingValues().calculateTopPadding().value + 12f,
+            maxHeight.value * .15f).dp
+        val mini = mobsterVideoMiniSize(
+            (maxWidth.value - 2f * sideMargin.value).coerceAtLeast(0f),
+            (maxHeight.value - bottomMargin.value - topMargin.value).coerceAtLeast(0f),
+            layoutAspect, miniLarge
+        )
+        val compactWidth = mini.width.dp
+        val smallVideoHeight = mini.height.dp
+        val smallHeight = smallVideoHeight
+        val moveHorizontal = with(LocalDensity.current) {
+            (maxWidth - sideMargin * 2 - compactWidth).toPx().coerceAtLeast(0f)
+        }
+        val moveVertical = with(LocalDensity.current) {
+            (maxHeight - bottomMargin - topMargin - smallHeight).toPx().coerceAtLeast(0f)
+        }
         val expandedVideoHeight = if (fullscreen) maxHeight else geometry.expandedVideoHeight.dp
         val videoHeight = smallVideoHeight + (expandedVideoHeight - smallVideoHeight) * expansion
         val travel = with(LocalDensity.current) { (maxHeight - smallHeight).toPx().coerceAtLeast(1f) }
         val margin = (1f - expansion)
-        val bottomMargin = strip.bottom.dp
-        val stripLight = MaterialTheme.colorScheme.background.luminance() > .5f
-        val stripShape = RoundedCornerShape(20.dp * margin)
-        val foreground = MaterialTheme.colorScheme.onBackground
-        Column(Modifier.padding(start = strip.side.dp * margin, end = strip.side.dp * margin, bottom = bottomMargin * margin)
-            .width(strip.width.dp + (watchWidth - strip.width.dp) * expansion)
+        val miniShape = RoundedCornerShape(12.dp * margin)
+        Column(Modifier.padding(start = sideMargin * margin, end = sideMargin * margin, bottom = bottomMargin * margin)
+            .width(compactWidth + (watchWidth - compactWidth) * expansion)
             .height(smallHeight + (maxHeight - smallHeight) * expansion)
-            .graphicsLayer { translationY = motion.downwardOverdrag }
-            .clip(stripShape)
+            .offset {
+                IntOffset((-(1f - miniHorizontal) * moveHorizontal * margin).roundToInt(),
+                    (-(1f - miniVertical) * moveVertical * margin).roundToInt())
+            }
+            .clip(miniShape)
             .onGloballyPositioned { VideoPresentation.updateInteractiveBounds(context, it.boundsInWindow()) }
-            .background(if (fullscreen) Color.Black else lerp(MobsterPalette.glassFill(stripLight),
-                MaterialTheme.colorScheme.background, expansion))
-            .then(if (expansion < 1f) Modifier.border(1.dp,
-                MobsterPalette.White.copy(alpha = if (stripLight) .7f * margin else .2f * margin), stripShape)
-                else Modifier)) {
+            .background(if (fullscreen) Color.Black else lerp(Color.Black,
+                MaterialTheme.colorScheme.background, expansion))) {
             // A single stable player instance serves compact and fullscreen layouts.
-            Row(Modifier.fillMaxWidth().height(smallHeight + (expandedVideoHeight - smallHeight) * expansion)
-                .padding(horizontal = 6.dp * margin), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().height(smallHeight + (expandedVideoHeight - smallHeight) * expansion), verticalAlignment = Alignment.CenterVertically) {
             Box(
                 modifier = Modifier.width(compactWidth + (watchWidth - compactWidth) * expansion)
                     .height(videoHeight).clip(RoundedCornerShape(7.dp * margin)).clipToBounds()
                     .background(Color.Black)
                     // Keep the same gesture owner while the resolver, poster and
                     // decoded player replace each other inside this container.
-                    .mobsterPlayerDrag(
+                     .then(if (!fullscreen && (expansion > .05f || motion.dragging)) Modifier.mobsterPlayerDrag(
                         motion, travel,
-                        onDismiss = {
-                            MobsterPlaybackService.stopForSurfaceChange()
-                            onBack()
-                        },
-                        onCollapsed = { fullscreen = false },
-                        onSwipeUp = if (!fullscreen) ({ fullscreen = true }) else null
-                    )
+                        onCollapsed = { fullscreen = false }
+                    ) else Modifier)
             ) {
                 androidx.compose.runtime.key(url, contentContext) {
                 ResolvedMediaPlayer(
@@ -844,36 +864,39 @@ private fun PlayerScreen(
                         modifier = Modifier.fillMaxSize()
                     )
                 }
-                if (!fullscreen && (expansion < 1f || motion.dragging) && (!motion.dragging || !motion.dragStartedExpanded)) {
+                if (!fullscreen && expansion < .05f && !motion.dragging) {
+                    val miniControlSize = minOf(44.dp, compactWidth / 2, smallHeight)
                     Box(Modifier.matchParentSize()
-                        .clickable(onClickLabel = "Expand video") { motion.settle(true) })
-
-                }
-            }
-
-                if (!fullscreen && expansion < .35f) {
-                    Row(Modifier.weight(1f).fillMaxHeight().clipToBounds()
-                        .graphicsLayer { alpha = (1f - expansion / .35f).coerceIn(0f, 1f) }
-                        .mobsterPlayerDrag(motion, travel, onDismiss = {
-                            MobsterPlaybackService.stopForSurfaceChange(); onBack()
-                        }),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f).clickable(onClickLabel = "Expand video") { motion.settle(true) }
-                            .padding(horizontal = 8.dp)) {
-                            Text(title, color = foreground, style = MaterialTheme.typography.titleSmall,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (uploader.isNotBlank()) Text(uploader, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        .semantics {
+                            onClick(label = "Expand video") { motion.settle(true); true }
+                            customActions = listOf(CustomAccessibilityAction(
+                                if (miniLarge) "Reduce mini-player" else "Enlarge mini-player"
+                            ) { miniLarge = !miniLarge; true })
                         }
-                        IconButton(onClick = { MobsterPlaybackService.toggleVideo(url) }) {
-                            Icon(if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                                if (playing) "Pause" else "Play", tint = foreground, modifier = Modifier.size(22.dp))
+                        .pointerInput(url, moveHorizontal, moveVertical) {
+                            detectDragGestures { change, amount ->
+                                change.consume()
+                                miniHorizontal = mobsterMiniAnchor(miniHorizontal, amount.x, moveHorizontal)
+                                miniVertical = mobsterMiniAnchor(miniVertical, amount.y, moveVertical)
+                            }
                         }
-                        IconButton(onClick = { MobsterPlaybackService.stopForSurfaceChange(); onBack() }) {
-                            Icon(Icons.Outlined.Close, "Close video", tint = foreground, modifier = Modifier.size(20.dp))
-                        }
+                        .pointerInput(url) {
+                            detectTapGestures(onTap = { motion.settle(true) },
+                                onDoubleTap = { miniLarge = !miniLarge })
+                        })
+                    IconButton(onClick = { MobsterPlaybackService.toggleVideo(url) },
+                        modifier = Modifier.align(Alignment.TopStart).size(miniControlSize)
+                            .background(Color.Black.copy(alpha = .5f), CircleShape)) {
+                        Icon(if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                            if (playing) "Pause" else "Play", tint = Color.White)
+                    }
+                    IconButton(onClick = { MobsterPlaybackService.stopForSurfaceChange(); onBack() },
+                        modifier = Modifier.align(Alignment.TopEnd).size(miniControlSize)
+                            .background(Color.Black.copy(alpha = .5f), CircleShape)) {
+                        Icon(Icons.Outlined.Close, "Close video", tint = Color.White)
                     }
                 }
+            }
             }
 
             if (!fullscreen && expansion > .1f && !isValidPlayerUrl(url)) {
@@ -1936,8 +1959,9 @@ internal fun ResolvedMediaPlayer(
             }
             var playerIsPlaying by remember(player) { mutableStateOf(player.playWhenReady && player.playbackState != Player.STATE_ENDED) }
             var scrubbing by remember(player, pageUrl) { mutableStateOf(false) }
+            var speedBoost by remember(player, pageUrl) { mutableStateOf(false) }
             val controlsVisibility = rememberMobsterPlayerControlsVisibility(player, playerIsPlaying, isFullscreen,
-                holdVisible = scrubbing || playbackBuffering)
+                holdVisible = scrubbing || playbackBuffering || speedBoost)
             val fullscreenControlsVisible = ownsCurrentMedia && controlsVisibility.visible &&
                 (presentationMotion?.progress ?: 1f) > .85f
             fun revealFullscreenControls() {
@@ -2043,8 +2067,46 @@ internal fun ResolvedMediaPlayer(
                 // transparent Compose layer, so the native PlayerView cannot swallow it.
                 Box(
                     Modifier.matchParentSize()
+                        .then(if (isWatchSurface && isFullscreen) Modifier.pointerInput(player, pageUrl) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                var zoom = 1f
+                                do {
+                                    val event = awaitPointerEvent()
+                                    if (event.changes.count { it.pressed } >= 2 && ownsPlayback()) {
+                                        zoom *= event.calculateZoom()
+                                        if (zoom > 1.15f) resize = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                                        else if (zoom < .87f) resize = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                        event.changes.forEach { it.consume() }
+                                    }
+                                } while (event.changes.any { it.pressed })
+                            }
+                        } else Modifier)
                         .pointerInput(player, pageUrl, isFullscreen) {
                             detectTapGestures(
+                                onPress = {
+                                    if (isWatchSurface) kotlinx.coroutines.coroutineScope {
+                                        val temporaryRate = MobsterTemporaryVideoRate(
+                                            read = { player.playbackParameters.speed },
+                                            write = { player.setPlaybackSpeed(it) }
+                                        )
+                                        val boost = launch {
+                                            delay(viewConfiguration.longPressTimeoutMillis)
+                                            if (ownsPlayback() && player.isPlaying && player.isCurrentMediaItemSeekable) {
+                                                temporaryRate.start()
+                                                speedBoost = true
+                                                revealFullscreenControls()
+                                            }
+                                        }
+                                        try { tryAwaitRelease() } finally {
+                                            boost.cancel()
+                                            runCatching { temporaryRate.finish() }
+                                            speedBoost = false
+                                        }
+                                    } else tryAwaitRelease()
+                                },
+                                // Suppress a tap after a hold on a watch page.
+                                onLongPress = if (isWatchSurface) ({ _ -> }) else null,
                                 onTap = {
                                     onUserInteraction()
                                     if (controlsVisibility.visible) controlsVisibility.hide()
@@ -2072,7 +2134,7 @@ internal fun ResolvedMediaPlayer(
                     controlsVisible = fullscreenControlsVisible,
                     captionsEnabled = subtitlesEnabled,
                     showPlayerMenu = ownsCurrentMedia && showPlayerMenu && (isFullscreen || presentationMotion != null),
-                    showCaptions = false,
+                    showCaptions = ownsCurrentMedia && isWatchSurface,
                     onToggleCaptions = {
                         revealFullscreenControls()
                         runCatching {
@@ -2202,7 +2264,7 @@ internal fun ResolvedMediaPlayer(
                         revealFullscreenControls()
                     },
                     playbackFeedback = playbackFeedback,
-                    gestureFeedback = gestureMessage,
+                    gestureFeedback = if (speedBoost) "2× speed" else gestureMessage,
                     onPlayPause = {
                         revealFullscreenControls()
                         if (ownsPlayback() && player.playWhenReady && player.playbackState != Player.STATE_ENDED) {

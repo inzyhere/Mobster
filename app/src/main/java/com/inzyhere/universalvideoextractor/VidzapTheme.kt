@@ -2,6 +2,8 @@ package com.inzyhere.universalvideoextractor
 
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.CompositionLocalProvider
 import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.SideEffect
@@ -117,12 +119,10 @@ private val MobsterShapes = Shapes(
 
 @Composable
 fun VidzapTheme(darkMode: Boolean, content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = if (darkMode) MobsterDarkColors else MobsterLightColors,
-        typography = MobsterTypography,
-        shapes = MobsterShapes,
-        content = content
-    )
+    val colors = if (darkMode) MobsterDarkColors else MobsterLightColors
+    MaterialTheme(colorScheme = colors, typography = MobsterTypography, shapes = MobsterShapes) {
+        CompositionLocalProvider(LocalContentColor provides colors.onBackground, content = content)
+    }
 }
 
 

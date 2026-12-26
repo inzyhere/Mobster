@@ -56,6 +56,17 @@ internal object VideoPresentation {
         (layout.parent as? ViewGroup)?.removeView(layout)
     }
 
+    /** Detach a watch host for an in-app Activity transition. Only known, current-owner
+     * handoff metadata qualifies for retaining service playback across that transition. */
+    fun releaseForNavigation(): Boolean {
+        val session = current ?: return false
+        val url = session.requestState.value.getStringExtra(VideoRequest.EXTRA_PLAYER_URL)
+        val canRetain = session.owner.matchesCurrent() &&
+            url != null && MobsterVideoHandoff.nativeFor(url) != null
+        close()
+        return canRetain
+    }
+
     fun updateInteractiveBounds(context: Context, bounds: Rect) {
         val session = current ?: return
         if (session.host.get() === audioHostActivity(context)) {

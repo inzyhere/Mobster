@@ -1808,20 +1808,56 @@ fun VideoDiscoverySection(
                                         .map { PlayerQueueItem(url = it.url, title = it.title,
                                             thumbnail = it.thumbnail, uploader = it.uploader, platform = it.platform) }))
                             })
+                        } else if (video.isShort && !video.isLive) {
+                            // Reuse the dedicated Shorts feed under the same account and
+                            // provider permissions, with a bounded local selection window.
+                            leaveVideoSurface()
+                            val eligible = playbackRows.filter { it.isShort && !it.isLive && !it.isMusic &&
+                                (it.url.startsWith("https://") || it.url.startsWith("http://")) }
+                            val ordered = (eligible + video).distinctBy { it.url }
+                            val selected = ordered.indexOfFirst { it.url == video.url }.coerceAtLeast(0)
+                            val windowStart = (selected - 10).coerceAtLeast(0)
+                            val window = ordered.drop(windowStart).take(32)
+                            val session = org.json.JSONArray().apply {
+                                window.forEach { item ->
+                                    put(JSONObject().put("url", item.url).put("title", item.title)
+                                        .put("thumbnail", item.thumbnail).put("uploader", item.uploader)
+                                        .put("platform", item.platform).put("duration", item.duration)
+                                        .put("width", item.width).put("height", item.height)
+                                        .put("channel_follower_count", item.creatorFollowers)
+                                        .put("channel_id", item.channelId).put("channel_url", item.channelUrl)
+                                        .put("creator_avatar", item.creatorAvatar).put("like_count", item.likeCount))
+                                }
+                            }
+                            context.startActivity(Intent(context, ShortsSearchPlayerActivity::class.java).apply {
+                                putExtra(ShortsSearchPlayerActivity.EXTRA_ITEMS, session.toString())
+                                putExtra(ShortsSearchPlayerActivity.EXTRA_INITIAL_INDEX, selected - windowStart)
+                            })
                         } else {
-                            VideoPresentation.close()
-                            MobsterPlaybackService.selectExplicitVideo(video.url)
-                            val liveProvider = video.platform.trim().lowercase()
-                            val providerId = if (video.isLive) mobsterPulseProviderStreamId(liveProvider, video.id, video.url) else null
-                            val liveId = providerId?.let { mobsterPulseStreamId(liveProvider, it) }
-                            MobsterVideoHandoff.rememberNative(
-                                PlayerQueueItem(url = video.url, title = video.title, thumbnail = video.thumbnail,
-                                    uploader = video.uploader, platform = video.platform,
-                                    channelId = video.channelId, channelUrl = video.channelUrl),
-                                if (video.isLive) "live" else "home", handoffQueue(),
-                                liveId, liveProvider.takeIf { liveId != null }, providerId
-                            )
-                            activePlayer = video
+                            // A deliberate tap opens the watch page, rather than starting a
+                            // second inline preview. Service selection owns source replacement.
+                            activePlayer = null
+                            launchMobsterAudioOrActivity(context, Intent(VideoRequest.ACTION).apply {
+                                putExtra(VideoRequest.EXTRA_PLAYER_URL, video.url)
+                                putExtra(VideoRequest.EXTRA_PLAYER_TITLE, video.title)
+                                putExtra(VideoRequest.EXTRA_PLAYER_THUMBNAIL, video.thumbnail)
+                                putExtra(VideoRequest.EXTRA_PLAYER_UPLOADER, video.uploader)
+                                putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, video.platform)
+                                putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_ID, video.channelId)
+                                putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_URL, video.channelUrl)
+                                putExtra(VideoRequest.EXTRA_PLAYER_SURFACE, if (video.isLive) "live" else "home")
+                                if (video.isLive) {
+                                    val provider = video.platform.trim().lowercase()
+                                    val providerId = mobsterPulseProviderStreamId(provider, video.id, video.url)
+                                    val streamId = providerId?.let { mobsterPulseStreamId(provider, it) }
+                                    if (!streamId.isNullOrBlank()) {
+                                        putExtra(VideoRequest.EXTRA_MOBSTER_LIVE_STREAM_ID, streamId)
+                                        putExtra(VideoRequest.EXTRA_MOBSTER_LIVE_PROVIDER, provider)
+                                        putExtra(VideoRequest.EXTRA_MOBSTER_LIVE_PROVIDER_STREAM_ID, providerId)
+                                    }
+                                }
+                                putExtra(VideoRequest.EXTRA_PLAYER_QUEUE_JSON, encodePlayerQueue(handoffQueue()))
+                            })
                         }
                     },
                     onDownload = { downloadTarget = video },
@@ -2179,19 +2215,26 @@ private fun FeedVideoCard(
                 }
             } else {
                 Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
-                    val poster = if (nativeFooter != null) nativePoster(video.url) else video.thumbnail.ifBlank { null }
-                    var failedPoster by remember(video.url, poster) { mutableStateOf(false) }
+                    val posters: List<Any> = if (nativeFooter != null) {
+                        listOfNotNull(nativePoster(video.url))
+                    } else {
+                        remember(video.url, video.thumbnail) {
+                            MobsterPlaybackRouter.publicPosterCandidates(video.url, video.thumbnail)
+                        }
+                    }
+                    var posterIndex by remember(video.url, posters) { mutableStateOf(0) }
+                    val poster = posters.getOrNull(posterIndex)
                     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant)
                         .pointerInput(video.url, liked) {
                             detectTapGestures(onTap = { onPlay() },
                                 onDoubleTap = { if (nativeFooter != null) onLike() else if (!video.isLive) setLiked(true) })
                         }, contentAlignment = Alignment.Center) {
-                        if (poster != null && !failedPoster) AsyncImage(
+                        if (poster != null) AsyncImage(
                             model = poster,
                             contentDescription = video.title,
                             modifier = Modifier.fillMaxSize(),
                             contentScale = ContentScale.Fit,
-                            onError = { failedPoster = true }
+                            onError = { if (posters.getOrNull(posterIndex) == poster) posterIndex++ }
                         ) else IconButton(onClick = onPlay, modifier = Modifier.size(48.dp)) {
                             Icon(Icons.Outlined.PlayArrow, "Play video", Modifier.size(32.dp),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant)

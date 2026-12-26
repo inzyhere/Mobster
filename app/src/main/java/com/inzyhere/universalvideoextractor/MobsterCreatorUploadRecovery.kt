@@ -19,7 +19,7 @@ internal object MobsterCreatorUploadRecovery {
     private val lock = Mutex()
     internal data class Entry(val owner: String, val uploadId: String, val connectionId: String,
         val uri: Uri, val bytes: Long, val mime: String, val sha256: String,
-        val title: String, val attested: Boolean, val paused: Boolean = false, val terabox: Boolean = false) {
+        val title: String, val attested: Boolean, val paused: Boolean = false, val terabox: Boolean = false, val customPoster: String? = null) {
         fun digest(): ByteArray {
             require(sha256.matches(Regex("[0-9a-f]{64}")))
             return ByteArray(32) { sha256.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
@@ -37,24 +37,26 @@ internal object MobsterCreatorUploadRecovery {
         .put("uploadId", entry.uploadId).put("connectionId", entry.connectionId)
         .put("uri", entry.uri.toString()).put("bytes", entry.bytes)
         .put("mime", entry.mime).put("sha256", entry.sha256)
-        .put("title", entry.title).put("attested", entry.attested).put("paused", entry.paused).put("terabox", entry.terabox).toString()
+        .put("title", entry.title).put("attested", entry.attested).put("paused", entry.paused).put("terabox", entry.terabox).put("customPoster", entry.customPoster).toString()
 
     private fun decode(owner: String, key: String, value: String): Entry {
         val data = JSONObject(value)
         val entry = Entry(data.getString("owner"), canonical(data.getString("uploadId")),
             canonical(data.getString("connectionId")), Uri.parse(data.getString("uri")),
             data.getLong("bytes"), data.getString("mime"), data.getString("sha256"),
-            data.optString("title"), data.optBoolean("attested", false), data.optBoolean("paused", true), data.optBoolean("terabox"))
+            data.optString("title"), data.optBoolean("attested", false), data.optBoolean("paused", true), data.optBoolean("terabox"), data.optString("customPoster").takeIf { !data.isNull("customPoster") && it.isNotBlank() })
         require(entry.owner == owner && entry.uploadId == key && entry.uri.scheme == "content" && entry.bytes > 0)
         entry.digest()
         return entry
     }
 
     suspend fun prepare(context: Context, owner: String, connectionId: String, uri: Uri,
-                        bytes: Long, mime: String, title: String, attested: Boolean, terabox: Boolean = false): Entry = withContext(Dispatchers.IO) {
+                        bytes: Long, mime: String, title: String, attested: Boolean, terabox: Boolean = false, customPoster: ByteArray? = null): Entry = withContext(Dispatchers.IO) {
         lock.withLock {
             requireOwner(owner)
             require(uri.scheme == "content" && bytes > 0 && attested && title.isNotBlank() && title.length <= 255)
+            require(customPoster == null || mime.startsWith("video/"))
+            val poster = MobsterUploadPoster.encoded(customPoster)
             val resolver = context.contentResolver
             // Fail before contacting the backend if durable permission is unavailable.
             resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -65,9 +67,9 @@ internal object MobsterCreatorUploadRecovery {
             val existing = prefs(context, owner).all.mapNotNull { (id, value) ->
                 runCatching { decode(owner, id, value as String) }.getOrNull()
             }.firstOrNull { it.connectionId == canonical(connectionId) && it.uri == uri &&
-                it.bytes == bytes && it.mime == mime && it.sha256 == hash && it.title == title.trim() && it.attested }
+                it.bytes == bytes && it.mime == mime && it.sha256 == hash && it.title == title.trim() && it.attested && it.customPoster == poster }
             if (existing != null) return@withLock existing
-            val entry = Entry(owner, UUID.randomUUID().toString(), canonical(connectionId), uri, bytes, mime, hash, title.trim(), true, terabox = terabox)
+            val entry = Entry(owner, UUID.randomUUID().toString(), canonical(connectionId), uri, bytes, mime, hash, title.trim(), true, terabox = terabox, customPoster = poster)
             check(prefs(context, owner).edit().putString(entry.uploadId, encode(entry)).commit()) {
                 "Could not save upload recovery."
             }
@@ -123,7 +125,8 @@ internal object MobsterCreatorUploadRecovery {
             requireOwner(owner)
             val result = MobsterSession.authenticated("POST", "/me/storage/uploads/$id/publish",
                 JSONObject().put("title", entry.title).put("sha256", entry.sha256).put("attested", true)
-                    .withVideoMetadata(context, entry.uri, entry.mime),
+                    .withVideoMetadata(context, entry.uri, entry.mime)
+                    .apply { entry.customPoster?.let { put("customThumbnail", it) } },
                 expectedId = owner)
             if (result.optString("state") == "rejected" || result.optString("publicationState") == "published") {
                 requireOwner(owner)

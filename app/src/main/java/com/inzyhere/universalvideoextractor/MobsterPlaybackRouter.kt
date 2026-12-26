@@ -96,6 +96,24 @@ internal object MobsterPlaybackRouter {
         return Route.ResolveProvider(provider)
     }
 
+    /** A distinct public poster candidate for the exact video ID, never a request
+     * for a different video's artwork. Reject malformed or non-HTTPS URLs. */
+    fun publicPosterCandidates(sourceUrl: String, providerPoster: String): List<String> {
+        val normalized = providerPoster.trim().let { if (it.startsWith("//")) "https:$it" else it }
+        val explicit = runCatching {
+            val uri = java.net.URI(normalized)
+            normalized.takeIf {
+                uri.scheme.equals("https", ignoreCase = true) &&
+                    !uri.host.isNullOrBlank() && uri.userInfo == null &&
+                    (uri.port == -1 || uri.port == 443)
+            }
+        }.getOrNull()
+        val canonical = youtubeVideoId(sourceUrl)
+            ?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{11}")) }
+            ?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }
+        return listOfNotNull(explicit, canonical).distinct()
+    }
+
     fun youtubeVideoId(rawUrl: String): String? {
         val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: return null
         val host = uri.host?.lowercase()?.removePrefix("www.").orEmpty()
