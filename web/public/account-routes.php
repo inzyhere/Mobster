@@ -51,20 +51,6 @@ function web_account_route(array $args,string $method,?array $body,string $feedS
     if($operation==='follow'&&$post){$keys([]);$fields(['targetId','following']);web_uuid($body['targetId']);if(!is_bool($body['following']))throw new InvalidArgumentException();return ['/v1/me/follow',[],[],$body];}
     if($operation==='people'&&$post){$keys([]);$fields(['query']);$str($body['query'],400);return ['/v1/community/accounts/search',[],[],$body];}
     if($operation==='public-profile'&&$get){$keys(['id']);return ['/v1/community/profiles/'.web_uuid($args['id']??null),[],[],null];}
-
-    if($operation==='relationships'&&$get){
-        $keys(['kind','id','cursor']);$kind=$args['kind']??'';
-        if($kind==='blocked'){if(isset($args['id']))throw new InvalidArgumentException();return ['/v1/me/blocked',$page($args),[],null];}
-        if(!in_array($kind,['followers','following','posts','assets'],true))throw new InvalidArgumentException();
-        return ['/v1/community/profiles/'.web_uuid($args['id']??null).'/'.$kind,$page($args),[],null];
-    }
-    if($operation==='unblock'&&$post){$keys([]);$fields(['targetId']);web_uuid($body['targetId']);return ['/v1/me/block',[],[],['targetId'=>$body['targetId'],'blocked'=>false]];}
-    if($operation==='hidden-creators'){
-        $keys([]);if($get)return ['/v1/me/recommendations/hidden-creators',[],[],null];
-        if($post){$fields(['key']);$str($body['key'],1120);return ['/v1/me/recommendations/hidden-creators',[],[],['action'=>'remove','keys'=>[$body['key']]]];}
-    }
-    if($operation==='subscriptions'&&$get){$keys(['after']);return ['/v1/me/subscriptions/external',empty($args['after'])?[]:['after'=>$args['after']],[],null];}
-    if($operation==='uploads'&&$get){$keys([]);return ['/v1/me/uploads',['limit'=>'50'],[],null];}
     if($operation==='playlists'){
         $keys([]);
         if($get)return ['/v1/music/playlists',[],[],null];

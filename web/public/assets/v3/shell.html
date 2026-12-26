@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark"><meta name="description" content="Discover videos and music with Mobster.">
+<title>Mobster</title><link rel="icon" href="/assets/logo.svg" type="image/svg+xml"><link rel="stylesheet" href="/assets/v3/styles.css"><script type="module" src="/assets/v3/app.js"></script>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+<symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V21h-6v-7H9v7H3z"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></symbol>
+<symbol id="i-music" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13M9 8l12-2"/><ellipse cx="6" cy="18" rx="3" ry="2.5"/><ellipse cx="18" cy="16" rx="3" ry="2.5"/></symbol>
+<symbol id="i-shorts" viewBox="0 0 24 24"><rect x="6" y="3" width="12" height="18" rx="3"/><path d="m10 9 5 3-5 3z"/></symbol>
+<symbol id="i-theme" viewBox="0 0 24 24"><path d="M20 15a8 8 0 1 1-11-11 8 8 0 0 0 11 11z"/></symbol>
+<symbol id="i-play" viewBox="0 0 24 24"><path d="m9 5 11 7-11 7z"/></symbol>
+<symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+<symbol id="i-arrow" viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"/></symbol>
+<symbol id="i-history" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/></symbol>
+<symbol id="i-person" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2"/></symbol>
+<symbol id="i-video" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9 5 3-5 3z"/></symbol>
+</svg>
+<header class="topbar">
+<a href="#home" class="brand" aria-label="Mobster home"><img src="/assets/logo.svg" alt="" width="34" height="34"><span>Mobster</span></a>
+<form id="search-form" class="search" role="search">
+<label class="visually-hidden" for="query">Search videos</label><svg class="icon"><use href="#i-search"/></svg><input id="query" type="search" maxlength="512" placeholder="Search videos" autocomplete="off" required><button class="search-submit" type="submit" aria-label="Search"><svg class="icon"><use href="#i-arrow"/></svg></button>
+</form>
+<button id="theme" class="icon-button" type="button" aria-label="Change color theme" title="Change color theme"><svg class="icon"><use href="#i-theme"/></svg></button>
+</header>
+<aside class="sidebar" aria-label="Navigation">
+<nav class="navigation">
+<a href="#home" data-view="home"><svg class="icon"><use href="#i-home"/></svg><span>Home</span></a>
+<a href="#shorts" data-view="shorts"><svg class="icon"><use href="#i-shorts"/></svg><span>Shorts</span></a>
+<a href="#music" data-view="music"><svg class="icon"><use href="#i-music"/></svg><span>Music</span></a>
+<a href="#history" data-view="history"><svg class="icon"><use href="#i-history"/></svg><span>Library</span></a>
+<a href="#account" data-view="account"><svg class="icon"><use href="#i-person"/></svg><span>Me</span></a>
+</nav>
+<div class="side-footer"><span id="identity-label">Guest browsing</span><a href="https://github.com/inzyhere/Mobster" target="_blank" rel="noreferrer">Open source <span aria-hidden="true">↗</span></a></div>
+</aside>
+<main id="main">
+<section class="page-heading"><div><p class="eyebrow" id="eyebrow">DISCOVER</p><h1 id="heading">Home</h1><p id="subtitle" class="muted">Videos and posts from Mobster.</p></div><button id="refresh" type="button" class="secondary">Refresh</button></section>
+<div id="status" class="status" role="status" aria-live="polite"></div>
+<div id="content" class="content" aria-busy="false"></div>
+<div class="pagination"><button id="more" type="button" class="secondary" hidden>Load more</button></div>
+</main>
+<section id="player" class="player" aria-label="Media player" hidden>
+<div class="player-header"><div><strong id="player-title"></strong><p id="player-meta" class="muted"></p></div><button class="icon-button" id="close-player" aria-label="Close player"><svg class="icon"><use href="#i-close"/></svg></button></div>
+<div id="media-slot"></div><div id="queue-controls" class="queue-controls" hidden><button id="previous-track" type="button" class="secondary">Previous</button><button id="next-track" type="button" class="secondary">Next</button></div><p id="player-status" class="muted" role="status"></p>
+</section>
+<dialog id="detail-dialog" class="detail-dialog"><div class="dialog-heading"><h2 id="dialog-title"></h2><button type="button" id="dialog-close" class="icon-button" aria-label="Close dialog"><svg class="icon"><use href="#i-close"/></svg></button></div><div id="dialog-content"></div><p id="dialog-status" class="muted" role="status"></p></dialog>
+</body></html>
