@@ -1,0 +1,13 @@
+Options -Indexes
+DirectoryIndex index.php
+<Files "default.php">
+    Require all denied
+</Files>
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteCond %{HTTP_HOST} !^search\.mobster\.online$ [NC]
+    RewriteRule ^ - [R=404,L]
+    RewriteCond %{HTTPS} !=on
+    RewriteCond %{REQUEST_URI} !^/\.well-known/
+    RewriteRule ^ https://search.mobster.online%{REQUEST_URI} [R=308,L]
+</IfModule>
