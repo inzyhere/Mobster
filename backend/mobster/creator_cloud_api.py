@@ -218,9 +218,11 @@ def dispatch(api, environ, start_response, request_id):
             data = terabox.action(owner, path[len(TB_ROOT):], api._read_json(environ))
             return api._response(start_response, "200 OK", data)
         # Separate opt-in for supervised B2 linking; not public upload readiness.
-        # Leave off until safe free-tier onboarding and revocation are verified.
+        # The owner-only development mode verifies scoped keys and local revocation.
+        # Neither mode enables public uploads; those require verified spending controls.
         b2_store = None
-        if os.getenv("MOBSTER_CREATOR_B2_LINK_ENABLED") == "true":
+        if (os.getenv("MOBSTER_CREATOR_B2_LINK_ENABLED") == "true"
+                or str(owner) == os.getenv("MOBSTER_CREATOR_B2_DEV_ACCOUNT_ID", "").strip()):
             try:
                 b2_store = CreatorCloudStore(api.connection_factory, CredentialVault.from_environment())
             except CloudConsentError:

@@ -188,6 +188,38 @@ class CreatorCloudApiTests(unittest.TestCase):
                 disconnect_standard_local(connect, self.OWNER, provider, cid)
             self.assertEqual(cur.execute.call_count, 1)
 
+    def test_b2_dev_link_is_only_for_authenticated_owner(self):
+        api = Mock()
+        api._read_json.return_value = {"keyId": "scoped", "applicationKey": "test"}
+        with patch.dict("os.environ", {"MOBSTER_CREATOR_B2_DEV_ACCOUNT_ID": self.OWNER}, clear=True), patch.object(
+                CreatorCloudService, "from_environment", return_value=None), patch(
+                "mobster.creator_cloud_api.CredentialVault.from_environment", return_value=Mock()), patch(
+                "mobster.creator_cloud_api.CreatorCloudStore") as store, patch(
+                "mobster.creator_cloud_api.list_local_connections", return_value=[]), patch(
+                "mobster.creator_cloud_api.list_local_standard_connections", return_value=[]), patch(
+                "mobster.creator_cloud_api.connect_backblaze",
+                return_value={"state": "spending_control_required", "publicUploadAvailable": False,
+                              "effectiveUploadLimitBytes": 0}) as connect:
+            store.return_value.list_connections.return_value = []
+            api._account_id.return_value = self.OWNER
+            dispatch(api, {"PATH_INFO": OPTIONS, "REQUEST_METHOD": "GET"}, Mock(), "request")
+            payload = api._response.call_args.args[2]
+            option = next(p for p in payload["options"] if p["id"] == "backblaze_b2")
+            self.assertTrue(option["connectAvailable"])
+            self.assertFalse(option["publicUploadAvailable"])
+            dispatch(api, {"PATH_INFO": "/me/storage/backblaze/connect", "REQUEST_METHOD": "POST"}, Mock(), "request")
+            self.assertEqual(api._response.call_args.args[1], "200 OK")
+            self.assertFalse(api._response.call_args.args[2]["publicUploadAvailable"])
+            connect.assert_called_once()
+            api._account_id.return_value = "00000000-0000-0000-0000-000000000002"
+            dispatch(api, {"PATH_INFO": OPTIONS, "REQUEST_METHOD": "GET"}, Mock(), "request")
+            payload = api._response.call_args.args[2]
+            option = next(p for p in payload["options"] if p["id"] == "backblaze_b2")
+            self.assertFalse(option["connectAvailable"])
+            dispatch(api, {"PATH_INFO": "/me/storage/backblaze/connect", "REQUEST_METHOD": "POST"}, Mock(), "request")
+            self.assertEqual(api._response.call_args.args[1], "503 Service Unavailable")
+            connect.assert_called_once()
+
     def test_configuration_requires_public_versioned_callback(self):
         config = {"MOBSTER_CREATOR_CLOUD_CONSENT_ENABLED":"true",
                   "MOBSTER_CF_OAUTH_CLIENT_ID":"id",
