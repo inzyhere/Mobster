@@ -200,8 +200,8 @@ internal fun MobsterPlaybackMiniPlayer(
         val player = local.player
         if (player.playbackState == Player.STATE_ENDED) {
             player.seekTo(0L)
-            player.play()
-        } else if (player.playWhenReady) player.pause() else player.play()
+            local.resume()
+        } else if (player.playWhenReady) player.pause() else local.resume()
         isPlaying = player.playWhenReady
     }
 

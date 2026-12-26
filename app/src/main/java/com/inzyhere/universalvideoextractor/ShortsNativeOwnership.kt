@@ -39,8 +39,9 @@ internal class ShortsForegroundOwnership(private val native: ShortsNativeOwnersh
 
     fun enter(route: Any) {
         if (selected.value === route) return
-        selected.value = route
+        selected.value = null
         native.revoke()
+        selected.value = route
     }
 
     fun leave(route: Any) {

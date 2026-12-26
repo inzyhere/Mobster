@@ -662,7 +662,7 @@ class MobsterPlaybackService : MediaSessionService() {
 
     private fun advanceAudio(completed: Boolean) {
         val session = audioUiSession.value ?: return
-        if (completed && (session.loading || session.error.isNotBlank() ||
+        if (completed && (!session.playRequested || session.loading || session.error.isNotBlank() ||
                 !activeAudioOnly || activePlaybackKey != session.playbackKey)) return
         if (completed && (session.repeatMode == 1 ||
                     (session.repeatMode == 2 && session.queue.isEmpty() && session.history.isEmpty()))) {
@@ -1033,7 +1033,10 @@ class MobsterPlaybackService : MediaSessionService() {
         }
 
         fun pause() = player.pause()
-        fun resume() = player.play()
+        fun resume() {
+            shortsNativeOwnership.revoke()
+            player.play()
+        }
         /**
          * Routes downloaded/local media through the same long-lived player used
          * for streamed media. Activities only attach a PlayerView; they never
@@ -1943,6 +1946,7 @@ class MobsterPlaybackService : MediaSessionService() {
             with(service.player) {
                 if (playWhenReady && playbackState != Player.STATE_ENDED) pause() else {
                     if (playbackState == Player.STATE_ENDED) seekToDefaultPosition()
+                    shortsNativeOwnership.revoke()
                     play()
                 }
             }
@@ -1960,7 +1964,7 @@ class MobsterPlaybackService : MediaSessionService() {
         internal fun resumeHiddenVideo(key: String, contentContext: CatalogContentContext?) {
             val service = runningInstance ?: return
             if (service::player.isInitialized && service.localBinder.ownsVideo(key, contentContext) &&
-                service.player.playbackState != Player.STATE_ENDED) service.player.play()
+                service.player.playbackState != Player.STATE_ENDED) service.localBinder.resume()
         }
 
         /** A new explicit selection replaces unrelated media immediately; surface handoffs do not. */
