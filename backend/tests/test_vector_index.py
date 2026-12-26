@@ -46,6 +46,7 @@ class VectorIndexTests(unittest.TestCase):
         self.assertEqual(result, ["candidate"])
         sql, params = cur.execute.call_args.args
         for expression in ("c.visibility = 'public'", "c.rights_state = 'cleared'",
+                           "c.post_job IS NULL",
                            "v.source_updated_at = c.updated_at", "account_block",
                            "feed_item_feedback", "c.is_short", "v.embedding <=>"):
             self.assertIn(expression, sql)
@@ -70,6 +71,7 @@ class VectorIndexTests(unittest.TestCase):
         sql, params = cur.execute.call_args.args
         self.assertIn("c.updated_at = %s", sql)
         self.assertIn("c.visibility = 'public'", sql)
+        self.assertIn("c.post_job IS NULL", sql)
         self.assertEqual(sql.count("%s"), len(params))
         connection.commit.assert_not_called()
 

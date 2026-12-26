@@ -166,6 +166,14 @@ native_catalogue_filter = """
           AND post.publication_state='published' AND post.moderation_state='approved'
           AND post.rights_state='cleared' AND post.deleted_at IS NULL
           AND post.availability_state='available' AND post.safety_state IN ('clean','unscanned')
+          AND mobster_gallery_ready(p.creator_account_id,p.extra_image_ids)
+          AND EXISTS (SELECT 1 FROM content_item cover
+              WHERE cover.content_id=p.attachment_content_id
+                AND cover.creator_account_id=p.creator_account_id AND cover.media_type=p.post_type
+                AND cover.source_type='catalogue_asset' AND cover.publication_state='published'
+                AND cover.visibility='public' AND cover.rights_state='cleared'
+                AND cover.moderation_state='approved' AND cover.safety_state IN ('clean','unscanned')
+                AND cover.availability_state='available' AND cover.deleted_at IS NULL)
           AND (p.attachment_content_id=c.content_id OR
                (cardinality(p.extra_image_ids)>0 AND p.extra_image_ids @> ARRAY[c.content_id]))))
     AND (sp.attachment_content_id IS NULL OR EXISTS (

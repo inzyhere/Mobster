@@ -273,6 +273,38 @@ class NativePosts(PostDatabase):
         self.assertEqual(profile["publishedCount"], 2)
         self.assertCountEqual([row["contentId"] for row in profile["posts"]], ids)
 
+    def test_incomplete_carousel_does_not_hide_independent_assets(self):
+        from backend.mobster.creator_profile_service import get_account_profile
+        from backend.mobster.report_service import withdraw_post
+        from backend.mobster.recommendation.vector_index import _PUBLIC
+        ids = [self.asset("image"), self.asset("video"), self.asset("image")]
+        post = self.repo.create_social_post(self.author, idempotency_key=uid(),
+                                            post_type="image", attachment_content_ids=ids)
+        self.assertEqual(get_account_profile(self.db, self.author)["publishedCount"], 1)
+        # A withdrawn extra hides the parent, not the remaining independent uploads.
+        withdraw_post(self.db, self.author, dict(assetId=ids[2]))
+        profile = get_account_profile(self.db, self.author)
+        self.assertCountEqual([r["contentId"] for r in profile["posts"]], ids[:2])
+        self.assertEqual(profile["publishedCount"], 2)
+        self.assertCountEqual([r["contentId"] for r in
+                               self.repo.get_ranked_feed(account_id=self.viewer)["items"]], ids[:2])
+        # Restoring the extra but withdrawing the cover also hides just the parent.
+        self.db.execute("UPDATE content_item SET publication_state='published' WHERE content_id=%s",
+                        (ids[2],))
+        withdraw_post(self.db, self.author, dict(assetId=ids[0]))
+        profile = get_account_profile(self.db, self.author)
+        self.assertCountEqual([r["contentId"] for r in profile["posts"]], ids[1:])
+        self.assertEqual(profile["publishedCount"], 2)
+        self.assertNotIn(post["postId"], [r["contentId"] for r in profile["posts"]])
+        # Post-owned videos must never consume independent catalogue vector slots.
+        video = ids[1]
+        self.db.execute("UPDATE content_item SET safety_state='clean' WHERE content_id=%s", (video,))
+        query = """SELECT c.content_id FROM content_item c JOIN fluxhub_account a
+                   ON a.account_id=c.creator_account_id WHERE c.content_id=%s AND """ + _PUBLIC
+        self.assertIsNotNone(self.db.execute(query, (video,)).fetchone())
+        self.db.execute("UPDATE content_item SET post_job=%s WHERE content_id=%s", (uid(), video))
+        self.assertIsNone(self.db.execute(query, (video,)).fetchone())
+
     def test_gallery_page_and_withdrawal(self):
         ids = [self.asset() for _ in range(7)]
         key = uid()
