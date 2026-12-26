@@ -21,6 +21,15 @@ class GalleryRequestTests(unittest.TestCase):
         self.assertNotEqual(first[-1], _decode(dict(self.payload, body="other"))[-1])
         self.assertNotEqual(first[-1], _decode(dict(self.payload, parentId=str(uuid.uuid4())))[-1])
 
+    def test_reply_target_is_bound_to_gallery_request(self):
+        root, target = str(uuid.uuid4()), str(uuid.uuid4())
+        request = dict(self.payload, parentId=root)
+        self.assertNotEqual(_decode(request)[-1], _decode(dict(request, replyToId=target))[-1])
+        with self.assertRaises(ValueError):
+            _decode(dict(self.payload, replyToId=target))
+        with self.assertRaises(ValueError):
+            _decode(dict(request, replyToId=root))
+
     def test_attachment_only(self):
         self.assertEqual(_decode(dict(self.payload, body=""))[3], "")
 

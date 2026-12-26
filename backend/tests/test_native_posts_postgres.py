@@ -114,6 +114,34 @@ class NativePosts(unittest.TestCase):
             set_post_like(self.db,self.viewer,dict(postId=post,notInterested=True))
         self.assertFalse(self.repo.get_ranked_feed(account_id=self.viewer)["items"])
 
+    def test_reply_to_reply_is_flat_and_rejects_blocked_or_deleted_target(self):
+        post = self.asset("video")
+        root, child, addressed = uid(), uid(), uid()
+        def create(account, identifier, **extra):
+            return change_comment(self.db, account, dict(action="create", postId=post,
+                commentId=identifier, body="Reply", **extra))
+        create(self.author, root)
+        self.db.execute("UPDATE mobster_post_comment SET state='approved' WHERE comment_id=%s", (root,))
+        create(self.viewer, child, parentId=root)
+        with self.assertRaisesRegex(ValueError, "reply target unavailable"):
+            create(self.author, addressed, parentId=root, replyToId=child)
+        self.db.execute("UPDATE mobster_post_comment SET state='approved' WHERE comment_id=%s", (child,))
+        self.assertEqual(create(self.author, addressed, parentId=root, replyToId=child)["state"], "pending")
+        own = list_comments(self.db, self.author, post, parent_id=root)["items"]
+        self.assertEqual({item["commentId"] for item in own}, {child, addressed})
+        self.assertTrue(all(item["parentId"] == root for item in own))
+        self.assertEqual([item["commentId"] for item in list_comments(self.db, self.viewer, post,
+            parent_id=root)["items"]], [child])
+        self.db.execute("INSERT INTO account_block(blocker_account_id,blocked_account_id) VALUES(%s,%s)",
+            (self.author, self.viewer))
+        with self.assertRaisesRegex(ValueError, "reply target unavailable"):
+            create(self.author, uid(), parentId=root, replyToId=child)
+        self.db.execute("DELETE FROM account_block WHERE blocker_account_id=%s AND blocked_account_id=%s",
+            (self.author, self.viewer))
+        change_comment(self.db, self.viewer, dict(action="remove", commentId=child))
+        with self.assertRaisesRegex(ValueError, "reply target unavailable"):
+            create(self.author, uid(), parentId=root, replyToId=child)
+
     def test_comment_attachment_rejects_unverified_or_foreign_media(self):
         post = self.asset("video")
         for asset in (self.asset("image"), self.asset("image", owner=self.viewer),

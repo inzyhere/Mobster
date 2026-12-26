@@ -16,7 +16,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -826,11 +829,15 @@ internal fun ShortsFeedScreen(
                 }
                 val shouldPrepare = selectedMixed?.isClip != false && screenResumed && (index == pager.settledPage ||
                     (speculationAllowed && index >= pager.currentPage && index <= pager.currentPage + playbackTuning.preloadDepth))
+                val providerPage = officialYouTubeId(video.url) != null
                 ShortVideoPage(
                     video = video,
                     index = absoluteIndex,
                     playbackCoordinator = playbackCoordinator,
-                    isActive = active,
+                    isActive = active && (!providerPage || !pager.isScrollInProgress),
+                    providerTopClearance = if (onBack != null || musicActive) 64.dp else 0.dp,
+                    onPrevious = if (index > 0) ({ scope.launch { pager.animateScrollToPage(index - 1) }; Unit }) else null,
+                    onNext = if (index < videos.lastIndex) ({ scope.launch { pager.animateScrollToPage(index + 1) }; Unit }) else null,
                     shouldPrepare = shouldPrepare && !musicActive && !VideoPresentation.active,
                     navTailClearance = navTailClearance,
                     onLike = { FeedEngagement.toggleReaction(context, "like", video.url, video.title, video.uploader, video.platform,
@@ -925,6 +932,9 @@ private fun ShortVideoPage(
     video: ShortFeedVideo, index: Int, playbackCoordinator: ShortsPlaybackCoordinator,
     isActive: Boolean, shouldPrepare: Boolean,
     navTailClearance: androidx.compose.ui.unit.Dp,
+    providerTopClearance: androidx.compose.ui.unit.Dp,
+    onPrevious: (() -> Unit)?,
+    onNext: (() -> Unit)?,
     onLike: () -> Unit, onDislike: () -> Unit,
     onSave: () -> Unit, onNotInterested: () -> Unit, onDownload: () -> Unit, onOpen: () -> Unit
 ) {
@@ -1020,6 +1030,21 @@ private fun ShortVideoPage(
         }
     }
     var speedBoost by remember(video.url) { mutableStateOf(false) }
+    var speedLocked by remember(video.url) { mutableStateOf(false) }
+    var restoreLockedRate by remember(video.url) { mutableFloatStateOf(1f) }
+    var clearScreen by remember(video.url) { mutableStateOf(false) }
+    fun ownsShort(player: Player) = playbackCoordinator.player === player &&
+        playbackCoordinator.activeMediaId == video.url && player.currentMediaItem?.mediaId == video.url
+    fun unlockRate() {
+        val player = playbackCoordinator.player
+        if (speedLocked && ownsShort(player)) runCatching { player.setPlaybackSpeed(restoreLockedRate) }
+        speedLocked = false
+    }
+    LaunchedEffect(isActive) {
+        if (!isActive) { unlockRate(); clearScreen = false; moreExpanded = false }
+    }
+    DisposableEffect(video.url, playbackCoordinator) { onDispose { unlockRate() } }
+    BackHandler(enabled = isActive && clearScreen) { clearScreen = false }
     fun syncYouTubeRating(rating: String) {
         // Mobster account reactions are private to Mobster; a provider rating
         // remains a separate legacy integration.
@@ -1051,7 +1076,7 @@ private fun ShortVideoPage(
         LaunchedEffect(isActive, youtubeId) { if (isActive) playbackCoordinator.pause() }
         var recorded by remember(video.url) { mutableStateOf(false) }
         Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding()
-            .padding(bottom = navTailClearance)) {
+            .padding(top = providerTopClearance, bottom = navTailClearance)) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (isActive) MobsterOfficialYouTubePlayer(youtubeId,
                     Modifier.fillMaxSize(), active = true, muted = muted,
@@ -1068,8 +1093,21 @@ private fun ShortVideoPage(
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
                 Text(video.title, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.titleMedium)
-                Text(video.uploader + " · YouTube", color = Color.White.copy(alpha = .8f),
-                    style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(video.uploader + " · YouTube", Modifier.weight(1f), color = Color.White.copy(alpha = .8f),
+                        style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (creatorKey != null) TextButton(enabled = !creatorActionBusy, onClick = {
+                        val owner = nativeLibraryOwner
+                        if (owner == null) Toast.makeText(context, "Sign in to follow creators.", Toast.LENGTH_SHORT).show()
+                        else actionScope.launch {
+                            creatorActionBusy = true
+                            try { MobsterExternalSubscriptions.change(owner, creatorKey, video.uploader, !creatorFollowed) }
+                            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                            catch (_: Exception) { Toast.makeText(context, "Could not update subscription.", Toast.LENGTH_SHORT).show() }
+                            finally { creatorActionBusy = false }
+                        }
+                    }) { Text(if (creatorFollowed) "Following" else "Follow", color = Color.White) }
+                }
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     verticalAlignment = Alignment.CenterVertically) {
                     ShortActionButton(if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
@@ -1081,8 +1119,11 @@ private fun ShortVideoPage(
                         }
                         onLike()
                     }
+                    if (video.likeCount > 0L) Text(formatShortCount(video.likeCount), color = Color.White, style = MaterialTheme.typography.labelSmall)
                     if (isActive) MobsterDiscussionAction(video.url, tint = Color.White)
                     ShortActionButton(Icons.Outlined.Share, "Share") {
+                        FeedEngagement.record(context, "share_intent", video.url, video.title, video.uploader, video.platform,
+                            surface = "shorts", duration = video.duration.toLong(), position = index, thumbnail = video.thumbnail)
                         val send = Intent(Intent.ACTION_SEND).apply {
                             type = "text/plain"; putExtra(Intent.EXTRA_TEXT, video.url)
                         }
@@ -1111,41 +1152,60 @@ private fun ShortVideoPage(
                     }
                 }
             }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                TextButton(enabled = onPrevious != null, onClick = { onPrevious?.invoke() }) { Text("Previous", color = Color.White) }
+                TextButton(enabled = onNext != null, onClick = { onNext?.invoke() }) { Text("Next", color = Color.White) }
+            }
         }
         return
     }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         Box(
             Modifier.fillMaxSize().pointerInput(video.url, isActive) {
-                val edge = 48.dp.toPx()
-                fun ownsShort() = isActive && playbackCoordinator.activeMediaId == video.url
-                detectTapGestures(
-                    onTap = { if (ownsShort()) manuallyPaused = !manuallyPaused },
-                    onLongPress = { /* Holding an edge is handled during the press. */ },
-                    onPress = { point ->
-                        if (point.x <= edge || point.x >= size.width - edge) {
-                            kotlinx.coroutines.coroutineScope {
-                                val player = playbackCoordinator.player
-                                val temporaryRate = MobsterTemporaryVideoRate(
-                                    read = { player.playbackParameters.speed },
-                                    write = { player.setPlaybackSpeed(it) }
-                                )
-                                val boost = launch {
-                                    delay(viewConfiguration.longPressTimeoutMillis)
-                                    if (ownsShort() && player.isPlaying) {
-                                        temporaryRate.start()
-                                        speedBoost = true
-                                    }
-                                }
-                                try { tryAwaitRelease() } finally {
-                                    boost.cancel()
-                                    runCatching { temporaryRate.finish() }
-                                    speedBoost = false
-                                }
-                            }
-                        } else tryAwaitRelease()
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = true)
+                    val player = playbackCoordinator.player
+                    if (!isActive || !ownsShort(player)) return@awaitEachGesture
+                    val edge = minOf(48.dp.toPx(), size.width * .2f)
+                    val edgePress = down.position.x <= edge || down.position.x >= size.width - edge
+                    val tapped = withTimeoutOrNull<Boolean>(viewConfiguration.longPressTimeoutMillis) {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Main)
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull false
+                            if (change.isConsumed || event.changes.count { it.pressed } > 1 ||
+                                (change.position - down.position).getDistance() >= viewConfiguration.touchSlop) return@withTimeoutOrNull false
+                            if (!change.pressed) { change.consume(); return@withTimeoutOrNull true }
+                        }
+                        @Suppress("UNREACHABLE_CODE")
+                        false
                     }
-                )
+                    if (tapped == true) {
+                        if (ownsShort(player)) { if (clearScreen) clearScreen = false else manuallyPaused = !manuallyPaused }
+                        return@awaitEachGesture
+                    }
+                    if (tapped != null || !edgePress || !ownsShort(player) || !player.isPlaying || speedLocked) return@awaitEachGesture
+                    val previousRate = player.playbackParameters.speed
+                    var lockedByGesture = false
+                    try {
+                        player.setPlaybackSpeed(2f)
+                        speedBoost = true
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed || change.isConsumed || !ownsShort(player) || event.changes.count { it.pressed } > 1) break
+                            change.consume()
+                            if (change.position.y - down.position.y >= 64.dp.toPx()) {
+                                lockedByGesture = true
+                                restoreLockedRate = previousRate
+                                speedLocked = true
+                                speedBoost = false
+                            }
+                        }
+                    } finally {
+                        if (!lockedByGesture && ownsShort(player)) runCatching { player.setPlaybackSpeed(previousRate) }
+                        speedBoost = false
+                    }
+                }
             }
         ) {
             ShortInlinePlayer(
@@ -1159,29 +1219,31 @@ private fun ShortVideoPage(
                 muted = muted
             )
         }
-        if (speedBoost) Text(
-            "2× speed",
+        if (speedBoost || speedLocked) Text(
+            if (speedLocked) "2× locked · Tap to reset" else "2× speed",
             color = Color.White,
-            modifier = Modifier.align(Alignment.Center)
+            modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 56.dp)
+                .clickable(enabled = speedLocked) { unlockRate() }
                 .background(Color.Black.copy(alpha = .65f), RoundedCornerShape(20.dp))
                 .padding(horizontal = 14.dp, vertical = 8.dp)
         )
         AnimatedVisibility(
-            visible = manuallyPaused && isActive && playbackCoordinator.activeMediaId == video.url,
+            visible = !clearScreen && manuallyPaused && isActive && playbackCoordinator.activeMediaId == video.url,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.Center)
         ) {
-            MobsterPlayerCenterButton(
-                isPlaying = !manuallyPaused,
-                onClick = {
-                    manuallyPaused = !manuallyPaused
-                },
-                buttonSize = 56.dp,
-                iconSize = 30.dp,
-                backgroundAlpha = .38f
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                MobsterPlayerCenterButton(isPlaying = !manuallyPaused, onClick = { manuallyPaused = !manuallyPaused },
+                    buttonSize = 56.dp, iconSize = 30.dp, backgroundAlpha = .38f)
+                IconButton(onClick = { muted = !muted },
+                    modifier = Modifier.size(48.dp).background(Color.Black.copy(alpha = .38f), CircleShape)) {
+                    Icon(if (muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,
+                        if (muted) "Unmute" else "Mute", tint = Color.White)
+                }
+            }
         }
+        if (!clearScreen) {
         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(192.dp + navTailClearance)
             .background(androidx.compose.ui.graphics.Brush.verticalGradient(
                 listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f)))))
@@ -1310,6 +1372,7 @@ private fun ShortVideoPage(
                     expanded = moreExpanded,
                     onDismissRequest = { moreExpanded = false }
                 ) {
+                    DropdownMenuItem(text = { Text("Clear screen") }, onClick = { moreExpanded = false; clearScreen = true })
                     DropdownMenuItem(
                         text = { Text(if (subtitlesEnabled) "Turn subtitles off" else "Turn subtitles on") },
                         leadingIcon = { Icon(Icons.Outlined.ClosedCaption, null) },
@@ -1406,6 +1469,7 @@ private fun ShortVideoPage(
                     )
                 }
             }
+        }
         if (showSatisfactionDialog) {
             AlertDialog(
                 onDismissRequest = { showSatisfactionDialog = false },

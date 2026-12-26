@@ -5,7 +5,6 @@ package com.inzyhere.universalvideoextractor
 
 import androidx.lifecycle.withResumed
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import android.content.pm.ActivityInfo
 import android.util.TypedValue
 import android.content.ComponentName
 import android.content.Context
@@ -21,12 +20,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
@@ -53,10 +48,6 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInWindow
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import org.json.JSONArray
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
@@ -68,7 +59,9 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.ThumbDown
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Fullscreen
+import androidx.compose.material.icons.outlined.FullscreenExit
 import androidx.compose.material.icons.outlined.ClosedCaption
 import androidx.compose.material.icons.outlined.VolumeOff
 import androidx.compose.material.icons.outlined.VolumeUp
@@ -87,6 +80,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
@@ -407,6 +401,7 @@ private fun PlayerScreen(
     val recommendationScrollState = androidx.compose.runtime.key(url) { rememberLazyListState() }
     var description by remember(url) { mutableStateOf("") }
     var descriptionExpanded by remember(url) { mutableStateOf(false) }
+    var watchCommentsOpen by remember(url) { mutableStateOf(false) }
     val nativeLibraryOwner by MobsterSession.accountId.collectAsState()
     val nativeLibraryRevision by MobsterNativeLibrary.changes.collectAsState()
     var liked by remember(url, nativeLibraryOwner) { mutableStateOf(FeedEngagement.isLiked(context, url)) }
@@ -657,21 +652,20 @@ private fun PlayerScreen(
     }
 
     val activity = audioHostActivity(context)
-    val originalRequestedOrientation = remember(activity) {
-        activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-    }
-    val originalSystemUiVisibility = remember(activity) {
-        activity?.window?.decorView?.systemUiVisibility ?: View.SYSTEM_UI_FLAG_VISIBLE
-    }
-
     var playing by remember(url) { mutableStateOf(false) }
     LaunchedEffect(youtubeId) {
         if (youtubeId != null) MobsterPlaybackService.stopForExplicitVideo()
     }
+    fun changeFullscreen(enabled: Boolean) {
+        fullscreen = enabled
+        motion.settle(true)
+        VideoPresentation.setFullscreen(context, enabled)
+    }
     fun minimizeVideo() {
         if (activity == null) return
-        // Playlist and ordinary video sessions use the same persistent mini player.
-        motion.settle(false) { fullscreen = false }
+        if (fullscreen) { changeFullscreen(false); return }
+        VideoPresentation.setFullscreen(context, false)
+        motion.settle(false)
     }
 
     LaunchedEffect(url, contentContext, title, thumbnail, uploader, platform, channelId, channelUrl,
@@ -685,46 +679,14 @@ private fun PlayerScreen(
         )
     }
 
-    androidx.activity.compose.BackHandler(enabled = expansion > 0f) {
-        // Back first leaves the immersive orientation, then minimizes the watch page.
-        if (fullscreen) fullscreen = false else minimizeVideo()
+    androidx.activity.compose.BackHandler(enabled = fullscreen || expansion > 0f) {
+        if (fullscreen) changeFullscreen(false) else minimizeVideo()
     }
-
-    // The host owns edge-to-edge policy. Only override orientation and bar flags
-    // during fullscreen, restoring the captured values without altering host insets.
-    DisposableEffect(fullscreen, activity) {
-        val decor = activity?.window?.decorView
-        val controller = activity?.window?.let { WindowCompat.getInsetsController(it, it.decorView) }
-        val originalBehavior = controller?.systemBarsBehavior
-        val originalInsets = decor?.let { ViewCompat.getRootWindowInsets(it) }
-        val statusVisible = originalInsets?.isVisible(WindowInsetsCompat.Type.statusBars()) ?: true
-        val navigationVisible = originalInsets?.isVisible(WindowInsetsCompat.Type.navigationBars()) ?: true
-        if (fullscreen) {
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            decor?.systemUiVisibility = (originalSystemUiVisibility
-                or View.SYSTEM_UI_FLAG_FULLSCREEN
-                or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION)
-            controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            controller?.hide(WindowInsetsCompat.Type.systemBars())
-        }
-        onDispose {
-            if (fullscreen) {
-                activity?.requestedOrientation = originalRequestedOrientation
-                decor?.systemUiVisibility = originalSystemUiVisibility
-                if (originalBehavior != null) controller?.systemBarsBehavior = originalBehavior
-                if (statusVisible) controller?.show(WindowInsetsCompat.Type.statusBars())
-                else controller?.hide(WindowInsetsCompat.Type.statusBars())
-                if (navigationVisible) controller?.show(WindowInsetsCompat.Type.navigationBars())
-                else controller?.hide(WindowInsetsCompat.Type.navigationBars())
-            }
-        }
-    }
+    SideEffect { VideoPresentation.setFullscreen(context, fullscreen) }
 
     var miniLarge by remember(url) { mutableStateOf(false) }
+    var miniHidden by remember(url) { mutableStateOf(false) }
+    var resumeOnReveal by remember(url) { mutableStateOf(false) }
     var miniHorizontal by remember(url) { mutableFloatStateOf(1f) }
     var miniVertical by remember(url) { mutableFloatStateOf(1f) }
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomEnd) {
@@ -741,8 +703,8 @@ private fun PlayerScreen(
             (maxHeight.value - bottomMargin.value - topMargin.value).coerceAtLeast(0f),
             layoutAspect, miniLarge
         )
-        val compactWidth = mini.width.dp
-        val smallVideoHeight = mini.height.dp
+        val compactWidth = if (miniHidden) minOf(48.dp, maxWidth) else mini.width.dp
+        val smallVideoHeight = if (miniHidden) minOf(96.dp, maxHeight * .34f) else mini.height.dp
         val smallHeight = smallVideoHeight
         val moveHorizontal = with(LocalDensity.current) {
             (maxWidth - sideMargin * 2 - compactWidth).toPx().coerceAtLeast(0f)
@@ -774,12 +736,7 @@ private fun PlayerScreen(
                 modifier = Modifier.width(compactWidth + (watchWidth - compactWidth) * expansion)
                     .height(videoHeight).clip(RoundedCornerShape(7.dp * margin)).clipToBounds()
                     .background(Color.Black)
-                    // Keep the same gesture owner while the resolver, poster and
-                    // decoded player replace each other inside this container.
-                     .then(if (youtubeId == null && !fullscreen && (expansion > .05f || motion.dragging)) Modifier.mobsterPlayerDrag(
-                        motion, travel,
-                        onCollapsed = { fullscreen = false }
-                    ) else Modifier)
+
             ) {
                 androidx.compose.runtime.key(url, contentContext) {
                 if (youtubeId != null) {
@@ -807,13 +764,17 @@ private fun PlayerScreen(
                     recommendationSurface = recommendationSurface,
                     onPlaybackStarted = onPlaybackStarted,
                     isFullscreen = fullscreen,
-                    onToggleFullscreen = {
-                        if (fullscreen) fullscreen = false
-                        else { motion.settle(true); fullscreen = true }
+                    onToggleFullscreen = { changeFullscreen(!fullscreen) },
+                    onMinimizeWatch = { minimizeVideo() },
+                    onNextVideo = if (offlinePlan != null) offlinePlan.upcoming.firstOrNull()?.let { next ->
+                        { launchOfflineEntry(next) }
+                    } else recommendationItems.firstOrNull()?.let { next ->
+                        { launchQueuedVideo(next, recommendationItems.drop(1)) }
                     },
                     onDownload = { requestVideoDownload() },
                     allowNativeDownload = ownedNativeDownload,
                     presentationMotion = motion,
+                    watchTravelPx = travel,
                     onMetadata = { description = it },
                     onVideoAspect = { sourceAspect = it },
                     onPlayingChanged = {
@@ -827,13 +788,6 @@ private fun PlayerScreen(
                 )
                 }
 
-                if (youtubeId == null && !fullscreen && expansion > .85f) {
-                    IconButton(onClick = { minimizeVideo() },
-                        modifier = Modifier.align(Alignment.TopStart).statusBarsPadding(),
-                        enabled = !motion.dragging) {
-                        Icon(Icons.Outlined.KeyboardArrowDown, "Minimize player", tint = Color.White)
-                    }
-                }
                 if (youtubeId == null && ended && !endSuggestionDismissed && expansion > .9f && !nextNavigationStarted) {
                     recommendationItems.firstOrNull()?.let { next ->
                         Surface(Modifier.fillMaxSize(), color = Color.Black.copy(alpha = .94f),
@@ -883,7 +837,16 @@ private fun PlayerScreen(
                         modifier = Modifier.fillMaxSize()
                     )
                 }
-                if (!fullscreen && expansion < .05f && !motion.dragging) {
+                if (!fullscreen && expansion < .05f && !motion.dragging && miniHidden) {
+                    Box(Modifier.matchParentSize().background(MaterialTheme.colorScheme.surfaceVariant)
+                        .clickable { miniHidden = false
+                            if (resumeOnReveal) MobsterPlaybackService.resumeHiddenVideo(url, contentContext)
+                            resumeOnReveal = false
+                        }, contentAlignment = Alignment.Center) {
+                        Icon(Icons.Outlined.PlayArrow, "Show video mini-player",
+                            tint = MaterialTheme.colorScheme.onSurface)
+                    }
+                } else if (!fullscreen && expansion < .05f && !motion.dragging) {
                     val miniControlSize = minOf(44.dp, compactWidth / 2, smallHeight)
                     Box(Modifier.matchParentSize()
                         .semantics {
@@ -893,11 +856,30 @@ private fun PlayerScreen(
                             ) { miniLarge = !miniLarge; true })
                         }
                         .pointerInput(url, moveHorizontal, moveVertical) {
-                            detectDragGestures { change, amount ->
-                                change.consume()
-                                miniHorizontal = mobsterMiniAnchor(miniHorizontal, amount.x, moveHorizontal)
-                                miniVertical = mobsterMiniAnchor(miniVertical, amount.y, moveVertical)
-                            }
+                            val tracker = androidx.compose.ui.input.pointer.util.VelocityTracker()
+                            var delta = androidx.compose.ui.geometry.Offset.Zero
+                            detectDragGestures(
+                                onDragStart = { delta = androidx.compose.ui.geometry.Offset.Zero; tracker.resetTracking() },
+                                onDrag = { change, amount ->
+                                    change.consume()
+                                    delta += amount
+                                    tracker.addPosition(change.uptimeMillis, delta)
+                                    miniHorizontal = mobsterMiniAnchor(miniHorizontal, amount.x, moveHorizontal)
+                                    miniVertical = mobsterMiniAnchor(miniVertical, amount.y, moveVertical)
+                                },
+                                onDragEnd = {
+                                    if (youtubeId == null) {
+                                        val side = mobsterMiniHideSide(miniHorizontal, delta.x / density, tracker.calculateVelocity().x / density)
+                                        if (side != 0) {
+                                            miniHorizontal = if (side < 0) 0f else 1f
+                                            MobsterPlaybackService.pauseHiddenVideo(url, contentContext)?.let { wasPlaying ->
+                                                resumeOnReveal = wasPlaying
+                                                miniHidden = true
+                                            }
+                                        }
+                                    }
+                                }
+                            )
                         }
                         .pointerInput(url) {
                             detectTapGestures(onTap = { motion.settle(true) },
@@ -923,7 +905,7 @@ private fun PlayerScreen(
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween) {
                     TextButton(onClick = { minimizeVideo() }) { Text("Minimize") }
-                    TextButton(onClick = { motion.settle(true); fullscreen = true }) { Text("Fullscreen") }
+                    TextButton(onClick = { changeFullscreen(true) }) { Text("Fullscreen") }
                 }
             }
 
@@ -963,17 +945,25 @@ private fun PlayerScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     item(key = "video-details") {
-                    Column(Modifier.fillMaxWidth().mobsterAmbientThumbnail(thumbnail),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         title,
                         modifier = Modifier.fillMaxWidth().padding(top = MobsterSpacing.xs),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 3,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
+                    if (description.isNotBlank()) Row(Modifier.fillMaxWidth()
+                        .clickable { descriptionExpanded = true }.padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(description, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                        Text("More", modifier = Modifier.padding(start = 8.dp),
+                            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
+                    }
                     if (uploader.isNotBlank() || channelId.isNotBlank() || channelUrl.isNotBlank()) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1047,41 +1037,37 @@ private fun PlayerScreen(
                             }
                         }
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (liveStreamId.isNullOrBlank()) {
                             MobsterWatchAction(Icons.Outlined.FavoriteBorder, if (liked) "Liked" else "Like",
                                 selected = liked, onClick = toggleLike)
+                            MobsterWatchAction(Icons.Outlined.ThumbDown, if (disliked) "Disliked" else "Dislike",
+                                selected = disliked, onClick = toggleDislike)
                         }
-                        MobsterDiscussionAction(url, labeledAction = true)
+                        MobsterWatchAction(Icons.Outlined.Share, "Share", onClick = shareVideo)
                         if (youtubeId == null && (!MobsterCommunityMedia.isReference(url) || ownedNativeDownload))
                             MobsterWatchAction(Icons.Outlined.Download, "Download", onClick = { requestVideoDownload() })
-                        MobsterWatchAction(Icons.Outlined.Share, "Share", onClick = shareVideo)
+                        MobsterWatchAction(Icons.Outlined.BookmarkBorder, if (saved) "Saved" else "Save", saved, toggleSave)
                         WatchFeedback(url, title, uploader, platform, recommendationSurface, channelId,
-                            compact = true, extraActions = { dismissMenu ->
-                                if (liveStreamId.isNullOrBlank()) DropdownMenuItem(
-                                    text = { Text(if (disliked) "Undo dislike" else "Dislike") },
-                                    leadingIcon = { Icon(Icons.Outlined.ThumbDown, null) }, onClick = { dismissMenu(); toggleDislike() })
-                                DropdownMenuItem(text = { Text(if (saved) "Remove from saved" else "Save") },
-                                    leadingIcon = { Icon(Icons.Outlined.BookmarkBorder, null) }, onClick = { dismissMenu(); toggleSave() })
-                            }) {
+                            compact = true) {
                             MobsterPlaybackService.stopForSurfaceChange()
                             onBack()
                         }
                     }
-                    if (description.isNotBlank()) {
-                        Text(
-                            description,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 4
-                        )
-                        if (description.length > 180) {
-                            Text(
-                                "Show more",
-                                modifier = Modifier.clickable { descriptionExpanded = !descriptionExpanded },
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary
-                            )
+                    if (liveStreamId.isNullOrBlank()) Surface(
+                        onClick = { watchCommentsOpen = true },
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("Comments", style = MaterialTheme.typography.titleSmall)
+                                Text("View comments and replies", color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
+                            Icon(Icons.Outlined.ChatBubbleOutline, "Open comments", tint = MaterialTheme.colorScheme.onSurface)
                         }
                     }
                     if (liveStreamId.isNullOrBlank()) {
@@ -1114,36 +1100,26 @@ private fun PlayerScreen(
                     }
                     if (liveStreamId.isNullOrBlank()) {
                         itemsIndexed(recommendationItems, key = { _, item -> MobsterFeedIdentity.key(item.url) }) { index, item ->
-                                Surface(
-                                    onClick = { launchQueuedVideo(item, recommendationItems.drop(index + 1)) },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(MobsterCorners.card),
-                                    color = MaterialTheme.colorScheme.background
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().padding(MobsterSpacing.xs),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
-                                    ) {
-                                        MobsterVideoPoster(item.url, item.thumbnail,
-                                            contentDescription = item.title,
-                                            modifier = Modifier.size(width = 112.dp, height = 63.dp)
-                                                .clip(RoundedCornerShape(MobsterCorners.control))
-                                                .background(MaterialTheme.colorScheme.background),
-                                            contentScale = ContentScale.Crop) {
-                                            Icon(Icons.Outlined.PlayArrow, contentDescription = null)
-                                        }
-                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                            Text(item.title, style = MaterialTheme.typography.titleSmall,
-                                                maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                                            Text(item.uploader.ifBlank { item.platform },
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                                        }
-                                        MobsterDiscussionAction(item.url)
-                                    }
+                            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                .clickable { launchQueuedVideo(item, recommendationItems.drop(index + 1)) },
+                                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                MobsterVideoPoster(item.url, item.thumbnail, contentDescription = item.title,
+                                    modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                                    contentScale = ContentScale.Crop) {
+                                    Icon(Icons.Outlined.PlayArrow, contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
+                                Column(Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(item.title, style = MaterialTheme.typography.titleMedium, maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis)
+                                    Text(item.uploader.ifBlank { item.platform }, style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis)
+                                }
+                            }
                         }
                     }
                     if (recommendationsLoading) {
@@ -1177,6 +1153,7 @@ private fun PlayerScreen(
         }
     }
 
+    if (watchCommentsOpen) MobsterDiscussionSheet(url) { watchCommentsOpen = false }
     if (descriptionExpanded) ModalBottomSheet(onDismissRequest = { descriptionExpanded = false },
         containerColor = MaterialTheme.colorScheme.background.copy(alpha = .97f),
         contentColor = MaterialTheme.colorScheme.onBackground) {
@@ -1227,6 +1204,9 @@ internal fun ResolvedMediaPlayer(
     initialPositionMs: Long = 0L,
     offlineProgressKey: String? = null,
     presentationMotion: MobsterPlayerMotion? = null,
+    watchTravelPx: Float = 1f,
+    onMinimizeWatch: (() -> Unit)? = null,
+    onNextVideo: (() -> Unit)? = null,
     onClosePlayer: (() -> Unit)? = null,
     onVideoAspect: (Float) -> Unit = {},
     allowNativeDownload: Boolean = false,
@@ -1598,13 +1578,17 @@ internal fun ResolvedMediaPlayer(
                     }
                 }
             }
-            if (onClosePlayer != null) IconButton(onClick = onClosePlayer,
+            if (onMinimizeWatch != null && (presentationMotion?.progress ?: 1f) > .85f) {
+                IconButton(onClick = onMinimizeWatch, modifier = Modifier.align(Alignment.TopStart)) {
+                    Icon(Icons.Outlined.KeyboardArrowDown, if (isFullscreen) "Exit fullscreen" else "Minimize player", tint = Color.White)
+                }
+            } else if (onClosePlayer != null) IconButton(onClick = onClosePlayer,
                 modifier = Modifier.align(Alignment.TopStart)) {
                 Icon(Icons.Outlined.Close, "Close video", tint = Color.White)
             }
             if (presentationMotion == null || presentationMotion.progress > .85f) {
                 IconButton(onClick = onToggleFullscreen, modifier = Modifier.align(Alignment.BottomEnd)) {
-                    Icon(Icons.Outlined.Fullscreen,
+                    Icon(if (isFullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
                         if (isFullscreen) "Exit fullscreen" else "Enter fullscreen", tint = Color.White)
                 }
             }
@@ -1961,7 +1945,14 @@ internal fun ResolvedMediaPlayer(
                 }
             }
         } else {
-            var resize by remember(player) { mutableIntStateOf(androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT) }
+            var resize by remember(player, pageUrl) { mutableIntStateOf(androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT) }
+            var zoomScale by remember(player, pageUrl) { mutableFloatStateOf(1f) }
+            LaunchedEffect(isFullscreen) {
+                if (!isFullscreen) {
+                    zoomScale = 1f
+                    resize = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+                }
+            }
             var speed by remember(player) { mutableFloatStateOf(player.playbackParameters.speed) }
             var showSpeedSheet by remember(pageUrl) { mutableStateOf(false) }
             LaunchedEffect(ownsCurrentMedia) { if (!ownsCurrentMedia) showSpeedSheet = false }
@@ -1987,7 +1978,7 @@ internal fun ResolvedMediaPlayer(
                 controlsVisibility.reveal()
             }
             LaunchedEffect(gestureFeedbackVersion) {
-                if (gestureMessage.startsWith("10s")) {
+                if (gestureMessage.endsWith("⏩⏩") || gestureMessage.endsWith("⏪⏪")) {
                     delay(700)
                     gestureMessage = ""
                 }
@@ -2053,6 +2044,10 @@ internal fun ResolvedMediaPlayer(
                             MobsterVideoSurface.attach(it, player, role)
                         } else MobsterVideoSurface.detach(it)
                         it.resizeMode = resize
+                        it.videoSurfaceView?.let { videoView ->
+                            videoView.scaleX = zoomScale
+                            videoView.scaleY = zoomScale
+                        }
                         it.useController = false
                     },
                     onRelease = { MobsterVideoSurface.detach(it) }
@@ -2082,28 +2077,24 @@ internal fun ResolvedMediaPlayer(
                 // transparent Compose layer, so the native PlayerView cannot swallow it.
                 Box(
                     Modifier.matchParentSize()
-                        .then(if (isWatchSurface && isFullscreen) Modifier.pointerInput(player, pageUrl) {
-                            awaitEachGesture {
-                                awaitFirstDown(requireUnconsumed = false)
-                                var zoom = 1f
-                                do {
-                                    val event = awaitPointerEvent()
-                                    if (event.changes.count { it.pressed } >= 2 && ownsPlayback()) {
-                                        zoom *= event.calculateZoom()
-                                        if (zoom > 1.15f) resize = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                                        else if (zoom < .87f) resize = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
-                                        event.changes.forEach { it.consume() }
-                                    }
-                                } while (event.changes.any { it.pressed })
+                        .then(if (presentationMotion != null) Modifier.mobsterWatchSurfaceGestures(
+                            presentationMotion, isFullscreen, watchTravelPx,
+                            canControl = { ownsPlayback() },
+                            onEnterFullscreen = { revealFullscreenControls(); onToggleFullscreen() },
+                            onExitFullscreen = { revealFullscreenControls(); onToggleFullscreen() },
+                            onMinimize = { onMinimizeWatch?.invoke() },
+                            onZoom = { scale ->
+                                resize = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                zoomScale = mobsterContinuousZoom(zoomScale, scale)
                             }
-                        } else Modifier)
+                        ) else Modifier)
                         .pointerInput(player, pageUrl, isFullscreen) {
                             detectTapGestures(
                                 onPress = {
                                     if (isWatchSurface) kotlinx.coroutines.coroutineScope {
                                         val temporaryRate = MobsterTemporaryVideoRate(
                                             read = { player.playbackParameters.speed },
-                                            write = { player.setPlaybackSpeed(it) }
+                                            write = { if (ownsPlayback()) player.setPlaybackSpeed(it) }
                                         )
                                         val boost = launch {
                                             delay(viewConfiguration.longPressTimeoutMillis)
@@ -2135,7 +2126,10 @@ internal fun ResolvedMediaPlayer(
                                         val target = mobsterSeekTarget(player.currentPosition, player.duration, if (forward) 10_000L else -10_000L)
                                         player.seekTo(target)
                                         currentPosition = target
-                                        gestureMessage = if (forward) "10s ⏩⏩" else "10s ⏪⏪"
+                                        val direction = if (forward) "⏩⏩" else "⏪⏪"
+                                        val previous = gestureMessage.takeIf { it.endsWith(direction) }
+                                            ?.substringBefore("s")?.toIntOrNull() ?: 0
+                                        gestureMessage = "${(previous + 10).coerceAtMost(600)}s $direction"
                                         gestureFeedbackVersion++
                                     }
                                 }
@@ -2170,7 +2164,7 @@ internal fun ResolvedMediaPlayer(
                         }
                     },
                     onOpenMenu = { revealFullscreenControls() },
-                    modifier = Modifier.align(Alignment.TopEnd).padding(4.dp),
+                    modifier = Modifier.align(Alignment.TopEnd).then(if (isFullscreen) Modifier else Modifier.statusBarsPadding()).padding(4.dp).zIndex(2f),
                     menuContent = { closeMenu ->
                         Text("Player options", Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                             style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
@@ -2199,11 +2193,12 @@ internal fun ResolvedMediaPlayer(
                             trailingIcon = { Text("${speed}×", color = MaterialTheme.colorScheme.onSurfaceVariant) },
                             onClick = { closeMenu(); if (ownsPlayback()) showSpeedSheet = true })
                         DropdownMenuItem(text = {
-                            Text(if (resize == androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT)
+                            Text(if (resize == androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT && zoomScale == 1f)
                                 "Zoom to fill" else "Fit to screen")
                         }, onClick = {
-                            resize = if (resize == androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT)
-                                androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                            val fill = resize == androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT && zoomScale == 1f
+                            zoomScale = 1f
+                            resize = if (fill) androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                             else androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
                             closeMenu()
                         })
@@ -2267,6 +2262,8 @@ internal fun ResolvedMediaPlayer(
                 }
                 MobsterPlayerChrome(
                     mediaTitle = mediaTitle,
+                    onBackOrMinimize = if (isWatchSurface) onMinimizeWatch else null,
+                    onNext = onNextVideo,
                     isFullscreen = isFullscreen,
                     controlsVisible = fullscreenControlsVisible,
                     isPlaying = playerIsPlaying,

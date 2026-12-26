@@ -787,6 +787,9 @@ class MobsterPlaybackService : MediaSessionService() {
                 (requestedMediaUri == null || requestedMediaUri == currentMediaUri)
             ) return
             persistPlaybackPosition()
+            // A new video cannot inherit a temporary hold rate from its predecessor.
+            if (wasAudioOnly || activePlaybackKey != playbackKey || activeCatalogContext != requestedCatalogContext)
+                player.setPlaybackSpeed(1f)
             activeOfflineProgressKey = null
             activePlaybackKey = playbackKey
             activeCatalogContext = requestedCatalogContext
@@ -1001,6 +1004,7 @@ class MobsterPlaybackService : MediaSessionService() {
             }
 
             persistPlaybackPosition()
+            if (!audioOnly && (wasAudioOnly || activePlaybackKey != playbackKey)) player.setPlaybackSpeed(1f)
             activeOfflineProgressKey = null
             activeAudioOnly = audioOnly
             musicActive.value = audioOnly
@@ -1833,6 +1837,21 @@ class MobsterPlaybackService : MediaSessionService() {
                     play()
                 }
             }
+        }
+
+        /** Hiding the in-app mini player pauses only its owned video, never music. */
+        internal fun pauseHiddenVideo(key: String, contentContext: CatalogContentContext?): Boolean? {
+            val service = runningInstance ?: return null
+            if (!service::player.isInitialized || !service.localBinder.ownsVideo(key, contentContext)) return null
+            val wasPlaying = service.player.playWhenReady && service.player.playbackState != Player.STATE_ENDED
+            service.player.pause()
+            return wasPlaying
+        }
+
+        internal fun resumeHiddenVideo(key: String, contentContext: CatalogContentContext?) {
+            val service = runningInstance ?: return
+            if (service::player.isInitialized && service.localBinder.ownsVideo(key, contentContext) &&
+                service.player.playbackState != Player.STATE_ENDED) service.player.play()
         }
 
         /** A new explicit selection replaces unrelated media immediately; surface handoffs do not. */

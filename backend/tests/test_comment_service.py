@@ -8,6 +8,8 @@ OWNER = "11111111-1111-4111-8111-111111111111"
 AUTHOR = "22222222-2222-4222-8222-222222222222"
 POST = "33333333-3333-4333-8333-333333333333"
 COMMENT = "44444444-4444-4444-8444-444444444444"
+ROOT = "55555555-5555-4555-8555-555555555555"
+CHILD = "66666666-6666-4666-8666-666666666666"
 
 class CommentTests(unittest.TestCase):
     def setUp(self):
@@ -27,6 +29,49 @@ class CommentTests(unittest.TestCase):
         self.assertEqual(insert.args[1], (COMMENT, POST, OWNER, "Hello", None, None, None, None, None))
         self.assertEqual(readback.args[1], (COMMENT, OWNER, POST, "Hello", None, None, None, None, None))
         self.assertLess(calls.index(collision), calls.index(insert))
+
+    def test_reply_to_approved_comment_uses_existing_parent(self):
+        self.cur.fetchone.side_effect = [(AUTHOR,), None, (ROOT,), ("pending",)]
+        result = change_comment(self.conn, OWNER, {"action": "create", "postId": POST,
+            "commentId": COMMENT, "body": "Thanks", "parentId": ROOT})
+        self.assertEqual(result["state"], "pending")
+        calls = self.cur.execute.call_args_list
+        insert = next(call for call in calls if "INSERT INTO mobster_post_comment" in call.args[0])
+        self.assertEqual(insert.args[1][:5], (COMMENT, POST, OWNER, "Thanks", ROOT))
+        self.assertTrue(any("c.parent_id IS NULL" in call.args[0] and "c.state='approved'" in call.args[0]
+                            for call in calls))
+
+    def test_reply_to_visible_child_remains_in_root_thread(self):
+        self.cur.fetchone.side_effect = [(AUTHOR,), None, (ROOT,), (CHILD,), ("pending",)]
+        result = change_comment(self.conn, OWNER, {"action": "create", "postId": POST,
+            "commentId": COMMENT, "body": "@other Thanks", "parentId": ROOT, "replyToId": CHILD})
+        self.assertEqual(result["state"], "pending")
+        calls = self.cur.execute.call_args_list
+        target = next(call for call in calls if "c.parent_id=%s" in call.args[0])
+        insert = next(call for call in calls if "INSERT INTO mobster_post_comment" in call.args[0])
+        self.assertEqual(target.args[1], (CHILD, POST, ROOT, OWNER, OWNER))
+        self.assertEqual(insert.args[1][:5], (COMMENT, POST, OWNER, "@other Thanks", ROOT))
+        self.assertLess(calls.index(target), calls.index(insert))
+
+    def test_child_target_gate_rejects_unavailable_before_insert(self):
+        self.cur.fetchone.side_effect = [(AUTHOR,), None, (ROOT,), None]
+        with self.assertRaisesRegex(ValueError, "reply target unavailable"):
+            change_comment(self.conn, OWNER, {"action": "create", "postId": POST,
+                "commentId": COMMENT, "body": "Reply", "parentId": ROOT, "replyToId": CHILD})
+        calls = self.cur.execute.call_args_list
+        target = next(call for call in calls if "c.parent_id=%s" in call.args[0])
+        self.assertIn("c.post_id=%s", target.args[0])
+        self.assertIn("c.state='approved'", target.args[0])
+        self.assertIn("a.account_status='active'", target.args[0])
+        self.assertIn("b.blocker_account_id=%s AND b.blocked_account_id=c.author_id", target.args[0])
+        self.assertIn("b.blocked_account_id=%s AND b.blocker_account_id=c.author_id", target.args[0])
+        self.assertFalse(any("INSERT INTO mobster_post_comment" in call.args[0] for call in calls))
+
+    def test_reply_target_cannot_exist_without_root(self):
+        with self.assertRaisesRegex(ValueError, "reply target requires a parent"):
+            change_comment(self.conn, OWNER, {"action": "create", "postId": POST,
+                "commentId": COMMENT, "body": "Reply", "replyToId": CHILD})
+        self.cur.execute.assert_not_called()
 
     @patch.dict(os.environ, {"MOBSTER_KLIPY_CLIENT_GIF_ENABLED":"1"}, clear=True)
     @patch("backend.mobster.comment_service.lookup")

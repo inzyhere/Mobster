@@ -42,3 +42,52 @@ history and Shorts; native-account assets retain their authorized poster route.
 See official requirements: https://developers.google.com/youtube/terms/required-minimum-functionality
 and API: https://developers.google.com/youtube/iframe_api_reference.
 Actual provider playability and device/Compose verification require the signed APK.
+
+## 26 December follow-up: watch interaction and reply implementation
+
+Owner's phone exposed an orientation leak (landscape after pressing exit-fullscreen,
+then landscape Home with compact player). The old composable captured a mutable
+requested orientation and only restored it on fullscreen effect disposal. Now the
+stable watch host owns a transition policy: ordinary and compact = requested portrait,
+fullscreen = requested sensor landscape; icon, Back and vertical video gestures share
+one transition. Exit fullscreen leaves the watch expanded and does not close or
+resubmit native playback; only a later minimize action collapses. Queue changes do
+not capture landscape as the return baseline. Window insets are restored from the
+pre-fullscreen snapshot. On large screens Android may ignore orientation requests.
+
+Native authorized video: swipe up on the video enters fullscreen, swipe down
+in fullscreen exits to expanded portrait, swipe down from portrait minimizes.
+Video-only gesture arbitration separates seeking/buttons from navigation, multi-touch
+cancels a vertical drag, pinch adjusts the media surface continuously within 1–3×,
+and repeated seeks display directional feedback. Press-and-hold returns the previous
+playback rate on release; new video selection resets a temporary speed carry-over.
+The seek track commits once on release, previews the selected time, allows finer
+movement by lifting upward and switches remaining/total time on tap. No fabricated
+seek thumbnails/chapters. Native floating mini-player: drag, tap to expand, double-tap
+size, pause/play, close, or intentional fast-edge swipe to hide and pause; tap the
+edge handle to resume only if it was previously playing. No hidden audio playback.
+The provider-owned visible YouTube embed retains its controls, branding, ads and
+size constraints; compact states retain a poster rather than unauthorized playback.
+
+Watch layout: media first, title and real description summary, creator row,
+horizontal action chips, explicit Comments entry, then full-width recommendation
+posters and readable metadata. Removed redundant per-recommendation comment buttons.
+Fullscreen controls are contextual and the navigation arrow hides with them.
+Shorts: native tap/edge-hold/lock, reset on source switch, pause mute action and clear
+screen mode; YouTube iframe has separate non-overlaid action and previous/next rows.
+Music navigation, player and gestures are not redesigned.
+
+Reference research (official): https://support.google.com/youtube/answer/72689 ,
+https://blog.youtube/news-and-events/tips-and-tricks-watching-your-favorite-videos/ ,
+https://support.google.com/youtube/answer/7509567 ,
+https://support.google.com/youtube/answer/12820428 ,
+https://support.google.com/youtube/answer/12825599 ,
+https://support.google.com/youtube/answer/9162927 ,
+https://blog.youtube/inside-youtube/design-principles-use-put-creators-center-stage/ ,
+https://support.google.com/youtube/thread/445002770 ,
+https://developers.google.com/youtube/terms/required-minimum-functionality .
+These are documented behaviors, not a claim to proprietary assets, internal
+algorithms, exact live-app UX, or physical device parity. Test on the owner device:
+portrait -> fullscreen -> exit restored portrait, Back -> mini, close -> portrait
+Home, repeat and queue switch preserving position, drag vs scrub, pinch, hold/release,
+hidden pause/resume, native Shorts gestures and provider iframe bounds.

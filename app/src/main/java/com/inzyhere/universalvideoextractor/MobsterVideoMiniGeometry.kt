@@ -18,3 +18,13 @@ internal fun mobsterMiniAnchor(current: Float, deltaPx: Float, travelPx: Float):
     if (travelPx <= 0f || !travelPx.isFinite() || !deltaPx.isFinite()) return current
     return (current + deltaPx / travelPx).coerceIn(0f, 1f)
 }
+
+/** A deliberate quick horizontal fling at an edge, not ordinary positioning, hides the mini. */
+internal fun mobsterMiniHideSide(anchor: Float, displacementDp: Float, velocityDp: Float): Int {
+    if (!anchor.isFinite() || !displacementDp.isFinite() || !velocityDp.isFinite()) return 0
+    return when {
+        anchor <= .12f && displacementDp < -28f && velocityDp < -900f -> -1
+        anchor >= .88f && displacementDp > 28f && velocityDp > 900f -> 1
+        else -> 0
+    }
+}

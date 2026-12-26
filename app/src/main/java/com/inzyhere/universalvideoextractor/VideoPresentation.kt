@@ -42,6 +42,7 @@ internal object VideoPresentation {
         val surface = WeakReference(view)
         val container = WeakReference(layout)
         val requestState = mutableStateOf(Intent(request))
+        val window = MobsterWatchWindow(activity)
     }
     private var current: Session? = null
     var active by mutableStateOf(false)
@@ -51,6 +52,7 @@ internal object VideoPresentation {
         val previous = current
         current = null
         active = false
+        previous?.window?.release()
         previous?.surface?.get()?.disposeComposition()
         val layout = previous?.container?.get() ?: return
         (layout.parent as? ViewGroup)?.removeView(layout)
@@ -65,6 +67,11 @@ internal object VideoPresentation {
             url != null && MobsterVideoHandoff.nativeFor(url) != null
         close()
         return canRetain
+    }
+
+    fun setFullscreen(context: Context, enabled: Boolean) {
+        val session = current ?: return
+        if (session.host.get() === audioHostActivity(context)) session.window.update(enabled)
     }
 
     fun updateInteractiveBounds(context: Context, bounds: Rect) {
@@ -106,6 +113,7 @@ internal object VideoPresentation {
             DisposableEffect(view) {
                 onDispose {
                     if (current === session) {
+                        session.window.release()
                         current = null
                         active = false
                     }
