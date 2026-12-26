@@ -1,5 +1,6 @@
 import json
 import unittest
+from backend.tests.live_env import isolated_live_environment
 from unittest.mock import MagicMock, patch
 
 from backend.mobster import realtime_scopes as scopes
@@ -12,6 +13,7 @@ OTHER="10000000-0000-4000-8000-000000000003"
 def frame(value):
     return {"type":"websocket.receive","text":json.dumps(value)}
 
+@isolated_live_environment
 class RealtimeScopeTests(unittest.TestCase):
     def test_backward_compatible_resume(self):
         self.assertEqual(parse_resume(frame({"type":"resume","cursor":"5"})),("5",[]))

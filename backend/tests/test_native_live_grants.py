@@ -1,4 +1,5 @@
 import unittest
+from backend.tests.live_env import isolated_live_environment
 from datetime import datetime, timezone
 from unittest.mock import patch
 from backend.mobster.native_live_grants import LiveGrantService, digest, authorized_edge
@@ -19,6 +20,7 @@ class Connection:
     def execute(self, sql, params): self.calls.append((sql, params))
     def fetchone(self): return next(self.rows)
 
+@isolated_live_environment
 class LiveGrantTests(unittest.TestCase):
     def setUp(self):
         flags=patch.dict("os.environ",{"MOBSTER_NATIVE_LIVE_CONTROL_ENABLED":"true",

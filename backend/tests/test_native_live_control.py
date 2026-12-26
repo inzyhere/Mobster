@@ -1,4 +1,5 @@
 import unittest
+from backend.tests.live_env import isolated_live_environment
 from datetime import datetime, timezone, timedelta
 from unittest.mock import patch
 from backend.mobster.native_live_control import (
@@ -23,6 +24,7 @@ class Connection:
     def fetchone(self): return self.row
 
 
+@isolated_live_environment
 class LiveControlTests(unittest.TestCase):
     def test_terminal_states_never_restart(self):
         self.assertEqual(transition("scheduled", "start"), "broadcasting")

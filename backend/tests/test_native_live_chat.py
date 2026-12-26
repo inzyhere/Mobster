@@ -1,4 +1,5 @@
 import unittest
+from backend.tests.live_env import isolated_live_environment
 from datetime import datetime, timezone
 from backend.mobster.native_live_chat import LiveChat, clean_body
 from backend.mobster.native_live_control import LiveConflict, LiveNotFound
@@ -17,6 +18,7 @@ class Connection:
     def execute(self,sql,args): self.calls.append((sql,args))
     def fetchone(self): return next(self.rows)
     def fetchall(self): return self.many
+@isolated_live_environment
 class ChatTests(unittest.TestCase):
     def test_plain_text(self):
         self.assertEqual(clean_body(" hello "),"hello")

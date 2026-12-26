@@ -173,13 +173,13 @@ class LiveRoomControl:
         owner = identifier(owner)
         slot = ephemeral_camera_room(owner)
         pilot = owner_pilot_only()
-        if pilot and slot is None:
-            return {"rooms": [], "eligibleVideos": [], "roomsTruncated": False,
-                    "videosTruncated": False, "cameraCreationAvailable": False}
         with self.connection.cursor() as cur:
             cur.execute("SELECT account_id FROM fluxhub_account WHERE account_id=%s AND account_status='active'", (owner,))
             if not cur.fetchone():
                 raise PermissionError("active account required")
+            if pilot and slot is None:
+                return {"rooms": [], "eligibleVideos": [], "roomsTruncated": False,
+                        "videosTruncated": False, "cameraCreationAvailable": False}
             room_filter = "AND r.room_id=%s AND c.source_type='live_session'" if pilot else ""
             room_params = (owner, slot[0]) if pilot else (owner,)
             cur.execute(f"""SELECT {_COLUMNS}, c.title, c.source_type

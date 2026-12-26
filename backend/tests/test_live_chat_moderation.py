@@ -1,4 +1,5 @@
 import unittest
+from backend.tests.live_env import isolated_live_environment
 from datetime import datetime, timezone
 from unittest.mock import patch
 from backend.mobster.native_live_chat import LiveChat
@@ -20,6 +21,7 @@ class Conn:
     def fetchone(self): return next(self.rows)
     def fetchall(self): return self.many
 
+@isolated_live_environment
 class GlobalChatReviewTests(unittest.TestCase):
     def test_queue_permission_and_priority(self):
         conn=Conn([(1,)],[(MID,ROOM,AUTHOR,"author","body",NOW,"room",False)])
