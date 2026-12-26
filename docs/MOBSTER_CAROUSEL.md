@@ -149,3 +149,31 @@ checks or mark them complete. Render Free is 512 MB RAM and provides no free
 background-worker compute plan; ClamAV recommends at least 3 GiB with current
 signatures. See https://render.com/docs/compute-plans and
 https://docs.clamav.net/manual/Installing/Docker.html.
+
+## Optional, expiring operator scan bridge (legacy gated uploads)
+
+Immediate public carousel finalization remains unchanged. The legacy scan and
+metadata outbox can be drained by a trusted operator runtime with fresh ClamAV
+and FFprobe without exporting branch-wide storage or database keys. The API
+retains storage promotion and database state transitions. `RemoteUploadWorker`
+is disabled by default and exposes only two internal POST routes when
+`MOBSTER_REMOTE_UPLOAD_WORKER_TOKEN` (random 32-byte hex) and
+`MOBSTER_REMOTE_UPLOAD_WORKER_EXPIRES_AT` (explicit UTC expiry) are present.
+The operator client runs `python backend/remote_worker_client.py --max-jobs 24`
+after local `--check`; configure its API origin and short-lived token through
+environment secrets, not Git or user-visible logs.
+
+The server claims a single eligible outbox row using the existing database
+lease/owner/attempt mechanism, copies the exact finalized object to its
+deterministic immutable key, and issues a single short-lived GET for that
+object. The trusted worker downloads, independently verifies the exact size
+and SHA-256, performs a real scan or metadata extraction, and returns evidence
+with the lease-bound signed ticket. Completion uses the existing worker's
+publication-independent safety transitions and exact object-version checks;
+it does not recopy inspected bytes or claim other jobs. Repeated or expired
+claims cannot complete twice. Failed or unreturned jobs retain existing
+backoff/lease behavior and unpublished content remains unpublished. The
+operator bridge bounds transfers at 64 MiB per item; larger legacy jobs use
+the dedicated worker. Standard user traffic cannot wake or access the bridge.
+This is an on-demand drain mechanism, not a claim of an always-running free
+antivirus service. Disable/expire the operator token once a drain completes.
