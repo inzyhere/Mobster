@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import uuid
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, quote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -31,26 +32,33 @@ def _key(provider):
     return os.getenv(env, "").strip() if env else ""
 
 
-def direct_klipy_enabled():
-    # This is a rollout capability, not a provider credential. KLIPY allows
-    # free ad-disabled client-side development, not server-side requests.
-    return os.getenv("MOBSTER_KLIPY_CLIENT_GIF_ENABLED", "").strip() == "1"
+def direct_klipy_enabled(account_id=None):
+    # Public publication is reserved for explicitly approved production access.
+    if os.getenv("MOBSTER_KLIPY_CLIENT_GIF_ENABLED", "").strip() == "1":
+        return True
+    # A testing client is available only to the authenticated configured owner.
+    # No account parameter (e.g. moderation approval) means production only.
+    try:
+        return account_id is not None and uuid.UUID(str(account_id)) == uuid.UUID(
+            os.getenv("MOBSTER_KLIPY_DEV_ACCOUNT_ID", "").strip())
+    except (ValueError, TypeError, AttributeError):
+        return False
 
 
-def _enabled(provider):
-    return direct_klipy_enabled() if provider == "klipy" else bool(_key(provider))
+def _enabled(provider, account_id=None):
+    return direct_klipy_enabled(account_id) if provider == "klipy" else bool(_key(provider))
 
 
-def active_provider():
+def active_provider(account_id=None):
     """One provider per search grid; never merge or fail over within a query."""
     choice = os.getenv("MOBSTER_COMMENT_GIF_PROVIDER", "").strip()
     if choice:
-        return choice if choice in PROVIDERS and _enabled(choice) else None
-    return next((p for p in PROVIDERS if _enabled(p)), None)
+        return choice if choice in PROVIDERS and _enabled(choice, account_id) else None
+    return next((p for p in PROVIDERS if _enabled(p, account_id)), None)
 
 
-def search_active(query="", page=0):
-    provider = active_provider()
+def search_active(query="", page=0, *, account_id=None):
+    provider = active_provider(account_id)
     if provider is None:
         return {"items": [], "nextPage": None, "enabled": False}
     if provider == "klipy":
