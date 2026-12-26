@@ -119,7 +119,7 @@ def interest_query_vectors(examples):
 # This path is intentionally stricter than the native mixed social feed.
 # Social posts, follower-only content and unresolved rights never enter ANN.
 _PUBLIC = """
-    c.source_type = 'catalogue_asset' AND c.visibility = 'public'
+    c.source_type = 'catalogue_asset' AND c.visibility = 'public' AND c.post_job IS NULL
     AND c.publication_state = 'published' AND c.rights_state = 'cleared'
     AND c.moderation_state = 'approved' AND c.safety_state = 'clean'
     AND c.availability_state = 'available' AND c.deleted_at IS NULL

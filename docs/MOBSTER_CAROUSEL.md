@@ -9,6 +9,14 @@ and [Android listing and screenshots](https://play.google.com/store/apps/details
 were attempted. This environment denied all four destinations at CONNECT (403).
 No Instagram device was available. These are research leads, not verified current
 Android evidence. No screenshot measurements or app observations are claimed.
+A later independent review accessed Meta's [Japanese-language 2017 carousel announcement](https://about.fb.com/ja/news/2017/02/instagram_sharemultiple/).
+It confirms the original single-post design: mixed photos/videos, horizontal
+paging, first-item cover, reordering/removal, one caption and shared engagement,
+and page indicators. It also describes per-item editing. This verifies the
+historical interaction model, not contemporary Android screenshots, dimensions,
+current limits or exact gestures. Crop/trim and visual device validation remain
+open rather than being claimed as implemented.
+
 The following are Mobster decisions from the request and source audit.
 
 | Area | Mobster target | Instagram evidence missing |
