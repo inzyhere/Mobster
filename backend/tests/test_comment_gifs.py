@@ -48,6 +48,22 @@ class TestCommentGifs(unittest.TestCase):
         os.environ["MOBSTER_COMMENT_GIF_PROVIDER"] = "invalid"
         self.assertFalse(gifs.search_active("hello")["enabled"])
 
+    @patch.dict(os.environ, {"MOBSTER_KLIPY_DEV_ACCOUNT_ID": "11111111-1111-4111-8111-111111111111"}, clear=True)
+    def test_dev_key_capability_is_only_authenticated_owner_and_not_public(self):
+        owner = "11111111-1111-4111-8111-111111111111"
+        other = "22222222-2222-4222-8222-222222222222"
+        self.assertIsNone(gifs.active_provider())
+        self.assertIsNone(gifs.active_provider(other))
+        self.assertFalse(gifs.direct_klipy_enabled())
+        self.assertTrue(gifs.direct_klipy_enabled(owner))
+        self.assertEqual(gifs.active_provider(owner), "klipy")
+        with patch.object(gifs, "_read") as read:
+            self.assertTrue(gifs.search_active("clap", account_id=owner)["directClient"])
+            self.assertFalse(gifs.search_active("clap", account_id=other)["enabled"])
+            read.assert_not_called()
+        os.environ["MOBSTER_KLIPY_DEV_ACCOUNT_ID"] = "invalid"
+        self.assertFalse(gifs.direct_klipy_enabled(owner))
+
     @patch.dict(os.environ, {"MOBSTER_GIFS_SO_KEY": "test"}, clear=True)
     def test_gifs_so_adapter_uses_its_own_request_and_no_other_source(self):
         with patch.object(gifs, "_read", return_value={"items": [GIFS_SO, KLIPY]}) as request:

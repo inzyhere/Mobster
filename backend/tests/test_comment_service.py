@@ -45,6 +45,27 @@ class CommentTests(unittest.TestCase):
         self.assertFalse(any("INSERT INTO mobster_post_comment" in call.args[0]
             for call in self.cur.execute.call_args_list))
 
+    @patch.dict(os.environ, {"MOBSTER_KLIPY_DEV_ACCOUNT_ID": OWNER}, clear=True)
+    @patch("backend.mobster.comment_service.lookup")
+    def test_development_owner_comment_stays_pending_and_cannot_be_published(self, lookup):
+        gif = {"provider": "klipy", "id": "clap"}
+        request = {"action":"create", "postId":POST, "commentId":COMMENT, "body":"", "gif":gif}
+        self.cur.fetchone.side_effect = [(AUTHOR,), None, None, ("pending",)]
+        self.assertEqual(change_comment(self.conn, OWNER, request)["state"], "pending")
+        self.cur.reset_mock(side_effect=True)
+        self.cur.fetchone.side_effect = [(OWNER,), None, None]
+        with self.assertRaisesRegex(ValueError, "GIF source is not available"):
+            change_comment(self.conn, AUTHOR, request)
+        self.cur.reset_mock(side_effect=True)
+        self.cur.fetchone.side_effect = [(1,), (POST,OWNER,"pending",None,None,None,"klipy","clap"),
+                                        (AUTHOR,), (1,)]
+        with self.assertRaisesRegex(ValueError, "independent client inspection"):
+            review_comment(self.conn, AUTHOR, {"commentId": COMMENT, "decision":"approved",
+                "reviewedGif": gif})
+        lookup.assert_not_called()
+        self.assertFalse(any("INSERT INTO mobster_comment_review" in call.args[0]
+            for call in self.cur.execute.call_args_list))
+
     @patch.dict(os.environ, {}, clear=True)
     @patch("backend.mobster.comment_service.lookup")
     def test_direct_gif_is_disabled_by_default(self, lookup):

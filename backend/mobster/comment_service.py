@@ -318,7 +318,7 @@ def change_comment(connection, account_id, payload):
             if provider == "klipy":
                 # Untrusted client supplies an ID only. It stays pending until
                 # an independent moderator resolves and inspects the exact item.
-                if active_provider() != "klipy" or not direct_klipy_enabled():
+                if active_provider(owner) != "klipy" or not direct_klipy_enabled(owner):
                     raise ValueError("GIF source is not available")
             elif lookup(provider, gif_key) is None:
                 raise ValueError("GIF is no longer available")

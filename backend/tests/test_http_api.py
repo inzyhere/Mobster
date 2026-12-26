@@ -294,7 +294,7 @@ class FeedHttpApiTests(unittest.TestCase):
             self.assertEqual(response["status"], "200 OK")
             self.assertEqual(response["headers"]["Cache-Control"], "no-store")
             self.assertEqual(payload, {"items": [], "nextPage": None})
-            search.assert_called_once_with("clap", 0)
+            search.assert_called_once_with("clap", 0, account_id="11111111-1111-4111-8111-111111111111")
         self.assertEqual(self.connections, [])
 
     def test_comment_gif_recent_rejects_other_owner_and_loads_authenticated_history(self):

@@ -399,7 +399,7 @@ class FeedHttpApi:
                     raise ValueError("invalid GIF query")
                 try:
                     if path.endswith("/recent") and not query:
-                        provider = active_provider()
+                        provider = active_provider(account_id)
                         if provider is None:
                             result = {"items": [], "enabled": False}
                         else:
@@ -409,7 +409,7 @@ class FeedHttpApi:
                                        "enabled": True, "source": provider, "directClient": provider == "klipy"}
                             connection.commit()
                     elif path.endswith("/search") and not set(query) - {"q", "page"}:
-                        result = search_active(query.get("q", [""])[0], int(query.get("page", ["0"])[0]))
+                        result = search_active(query.get("q", [""])[0], int(query.get("page", ["0"])[0]), account_id=account_id)
                     elif path.endswith("/item") and set(query) == {"provider", "id"}:
                         result = {"item": lookup(query["provider"][0], query["id"][0])}
                     else:
