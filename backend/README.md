@@ -1,5 +1,10 @@
 # Mobster backend
 
+Video search follows the [parallel release policy](../docs/MOBSTER_GLOBAL_SEARCH_ROADMAP.md#release-policy).
+Check the [beta deployment record](../docs/MOBSTER_GLOBAL_SEARCH_ROADMAP.md#beta-deployment-on-december-26)
+and [release checklist](../search-engine/AUTONOMOUS_SEARCH_RELEASE.md#beta-release-checklist)
+before a rollout. Existing data and provider permissions still apply.
+
 This is the Mobster-owned API package. It brings the existing Neon-backed media
 catalogue, discovery feed, creator uploads, social publishing, moderation, private
 media delivery and recommendation engine into the Mobster repository.

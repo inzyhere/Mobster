@@ -1,5 +1,16 @@
 # Mobster — canonical cross-chat handover
 
+## Video search handover, December 26, 2026
+
+Release stable beta increments and improve search in parallel. Follow the
+[owner decision](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#release-policy) and
+[deployment record](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#beta-deployment-on-december-26).
+Check the live component and the latest branch before editing. Preserve
+concurrent work and keep quality misses visible. An open discovery
+milestone alone does not postpone production.
+
+## Earlier project handover
+
 Updated 2026-12-11. Read this first when continuing Mobster in a new chat. Verify the current branch HEAD before editing; this document describes the checkpoint based on 1182a409ec4f646b5ded4657471413c3e1f7adca plus the artwork-prefetch commit that introduces this file. Git history, source and test results supersede old chat claims.
 
 ## Project and rules

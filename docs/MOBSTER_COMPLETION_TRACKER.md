@@ -1,5 +1,16 @@
 # Mobster completion tracker
 
+## Video search, December 26, 2026
+
+- Production API beta shipped at `71acd172`. Health, readiness and search
+  were verified. [Deployment record](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#beta-deployment-on-december-26)
+- Independent discovery, breadth, latency and relevance remain in progress.
+  [Field measurements](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#publisher-slots-and-field-queries-on-december-26)
+- Track production and improvements in parallel under the
+  [release policy](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#release-policy).
+
+## Historical tracker
+
 Updated: 2026-12-10 (historical checkpoint; current signup review: [Phone-verified signup](PHONE_VERIFIED_SIGNUP.md))
 
 Primary implementation branch: `feature/mobster-discovery-feed`

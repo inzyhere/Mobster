@@ -1,14 +1,41 @@
-# Mobster global video search — binding development order
+# Mobster global video search roadmap
 
 Owner direction, 2026-12-16. Build a Google-inspired independent, global,
 continuously refreshed video search engine, not a provider-catalogue
 aggregator. Providers are optional discovery inputs, not coverage boundaries.
 
-## Development order
+## Release policy
 
-Complete the stages in this order; fix blockers and shared-contract defects
-before dependent features. Existing implementations count only after audit
-and verification, not merely because their files exist.
+On December 26, 2026 the owner replaced the sequential release rule.
+This section takes precedence over earlier instructions to wait for all
+eight stages or to stop all releases while Stage 1 is open.
+
+**Production.** Prioritize a stable beta. Commit and merge each verified
+change promptly so work survives session limits. Select a reviewed revision,
+compare it with the running version and protect concurrent work. Verify
+the affected functionality, record a rollback target, deploy the approved
+scope and check real requests. Monitor failures after traffic moves.
+Block or roll back the affected change for a concrete security, privacy,
+data-loss or critical functionality risk. Examples include exposing
+private queries, returning withdrawn videos or breaking existing search.
+
+**Continuous improvement.** Keep measuring independent discovery,
+publisher breadth, cold and delayed results, indexing, freshness,
+multilingual matching, relevance, personalization and latency. Publish
+the limitations alongside the beta. Missing a coverage or speed target
+alone does not block a working release. A quality test that misses its
+target must still report the failure. A release does not close any
+unverified milestone.
+
+Use the [release checklist](../search-engine/AUTONOMOUS_SEARCH_RELEASE.md#beta-release-checklist).
+Existing privacy, publisher rights, zero-cost and authorization rules
+remain in effect. The API, web client and Android package can ship
+independently when their shared contracts remain compatible.
+
+## Engineering milestones
+
+Respect actual technical dependencies. Work on independent milestones
+in parallel and verify behavior before reporting completion.
 
 1. **Independent open-web discovery** — discover diverse public video URL
    candidates from web snapshots, links, sitemaps and authorized indexes.
@@ -36,9 +63,9 @@ and verification, not merely because their files exist.
    relevance and latency, durable indexing and recrawl/withdrawal tests.
    Full backend and cross-component regression checks. Never substitute
    provider hint counts or HTTP 200 for relevant serving results.
-8. **Production deployment** — rehearsal migrations and release gates
-   verified, merge into the canonical branch, deploy and verify live
-   results. APK only with explicit owner permission.
+8. **Production deployment** — an ongoing activity across all milestones.
+   Rehearse any required migration, merge reviewed changes, deploy and
+   verify live results. APK only with explicit owner permission.
 
 ## Mandatory audit before every change
 
@@ -65,7 +92,10 @@ freshness without measured evidence.
 
 ## Current checkpoint, December 26, 2026
 
-**Stage 1 remains open.** [PR 161](https://github.com/inzyhere/Mobster/pull/161)
+**Production beta and discovery work are running in parallel.**
+The search API now includes [PR 211](https://github.com/inzyhere/Mobster/pull/211).
+See the [beta deployment record](#beta-deployment-on-december-26).
+Stage 1 remains open. [PR 161](https://github.com/inzyhere/Mobster/pull/161)
 landed in the [source consolidation](https://github.com/inzyhere/Mobster/pull/192)
 at dc81ba0f. [PR 193](https://github.com/inzyhere/Mobster/pull/193)
 added publisher, matching and scheduling repairs. The later API
@@ -4400,3 +4430,24 @@ how often retained captions can route an unrelated later submission
 to an independently verified hit. Track the concentration by publisher
 and the benefit of background discovery for local-only queries. Keep
 the privacy filter, publisher reservations and original deadline intact.
+
+#### Beta deployment on December 26
+
+The production API went live at `71acd172` on the existing free service.
+The rollback revision is `163206c8`. The backend delta was four search
+modules and two test files. No migration, new provider permission,
+directory deployment, Android build or change to the main website was
+part of this API release.
+
+Both `/health` and `/ready` returned HTTP 200. The read-only exact-title
+control returned the same video identity before and after deploy. A
+submitted cricket highlights request initially had zero results and a
+later read-only refresh returned two Archive.org records. The check
+did not time the first available hit or establish general coverage.
+Run 46's cold miss remains recorded above.
+
+A later deployment moved the API to `4a59eeb6` and the directory to
+`ccea86b6`. The API revision includes the beta and retains the same
+search gateway, demand, publisher, frontier and watch modules. Check
+the live revision again before selecting a rollback target. Preserve
+later independent releases.

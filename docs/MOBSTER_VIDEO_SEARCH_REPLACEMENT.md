@@ -2,8 +2,13 @@
 
 ## Current development status, December 26, 2026
 
-Follow the [ordered roadmap](MOBSTER_GLOBAL_SEARCH_ROADMAP.md) and
-[release checks](../search-engine/AUTONOMOUS_SEARCH_RELEASE.md).
+Follow the [parallel beta and improvement policy](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#release-policy)
+and [release checks](../search-engine/AUTONOMOUS_SEARCH_RELEASE.md#beta-release-checklist).
+The [API deployment](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#beta-deployment-on-december-26)
+at `71acd172` includes the search fixes from PR 211. Broad discovery
+and lower latency remain active work.
+
+### Before this beta deployment
 [PR 161](https://github.com/inzyhere/Mobster/pull/161)
 landed through the source-only merge of [PR 192](https://github.com/inzyhere/Mobster/pull/192).
 The merged gateway's optional

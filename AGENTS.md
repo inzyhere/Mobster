@@ -62,6 +62,7 @@ See `docs/MOBSTER_HASSLE_FREE_PRODUCT_RULE.md` for the binding product direction
 - Obtain explicit permission before building an APK. Finish and consolidate pending source changes first. Run targeted local checks; do not trigger a separate GitHub workflow or produce an artifact for each patch. Build one reviewed combined candidate only when appropriate and authorized.
 - Deliver the owner-approved candidate as a directly installable, owner-signed, unencrypted `.apk` through a private authorized channel by default. A ZIP, encrypted download, or unsigned APK is not an acceptable final delivery. Keep signing material private; any encrypted transport or CI archive is internal only. Extract/decrypt it privately before delivery, verify the actual delivered file's package, signer certificate, alignment, ZIP integrity and SHA-256, and label the exact merged source commit. Do not publish private test builds or keys to public releases. If a direct verified APK cannot be delivered, report the blocker rather than sending an unusable substitute.
 - Continue authorized implementation without waiting for repeated prompts to proceed.
+- For Mobster search, commit and merge each verified change into the current canonical branch promptly. Recheck the branch head and affected paths first. Preserve concurrent changes, verify the merged tree and keep deployment status separate from merge status.
 
 ## Authentication
 
@@ -74,7 +75,8 @@ See `docs/MOBSTER_HASSLE_FREE_PRODUCT_RULE.md` for the binding product direction
 
 ## Search and discovery
 
-- Mandatory: follow `docs/MOBSTER_GLOBAL_SEARCH_ROADMAP.md` in its exact development order. Before **every** search-related change, audit the roadmap, existing search architecture and release docs, canonical source, current PR, logs, tests and affected contracts. Reuse the existing crawler, frontier, index and ranking infrastructure; repair overlap before building dependent features. Record actual verification and remaining blockers. No fixed provider boundaries, manual video indexing or fabricated results. The roadmap is binding for future search work.
+- Owner decision, 2026-12-26. Prioritize a stable video search beta. Run releases and continuous improvements in parallel under `docs/MOBSTER_GLOBAL_SEARCH_ROADMAP.md`. The eight areas describe engineering dependencies. A release may ship with discovery still in progress. Document limited coverage, empty searches, relevance gaps and latency honestly. A missed quality target alone does not block release. Stop or roll back the affected change for concrete security, privacy, data-loss or critical functionality risks.
+- Before each search change, review the roadmap, architecture, release notes, canonical source, PRs, logs, tests and affected contracts. Preserve concurrent work. Reuse the crawler, frontier, index and ranker. Verify the candidate, deployed version, actual search and rollback path. Keep the zero-cost, publisher access, verified-evidence and authorization rules. No manual indexing, fabricated results or fixed provider boundaries.
 
 
 - Use the supplied Endless Feed and Cold-Start Music Recommendation & Search Ranking guides as architecture references for Mobster's own feeds and in-app search. Keep query intent ahead of personalization; never change external providers' search operations or ranking contracts to implement Mobster personalization. Internal retrieval lanes are not separate user-facing feeds. See `docs/MOBSTER_ALGORITHM_GUIDE_IMPLEMENTATION.md` for implementation boundaries and verification gaps.
