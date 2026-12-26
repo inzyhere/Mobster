@@ -1,7 +1,7 @@
 name: Mobster Stage 1 isolated search verification
 
 # Run only when this verification recipe is explicitly changed on the
-# existing development PR. No schedule, APK, deployment or storage workflow.
+# existing repair branch. No schedule, APK, deployment or storage workflow.
 on:
   push:
     branches:
@@ -23,8 +23,12 @@ jobs:
     timeout-minutes: 20
     strategy:
       fail-fast: false
+      # Keep independent cold samples on separate empty databases. Run them
+      # sequentially so the same verification never overlaps provider calls.
+      max-parallel: 1
       matrix:
         mode: ${{ contains(github.event.head_commit.message, '[web only]') && fromJSON('["web-only"]') || fromJSON('["combined"]') }}
+        sample: ${{ contains(github.event.head_commit.message, '[web only]') && contains(github.event.head_commit.message, '[both samples]') && fromJSON('["holdout","breadth"]') || fromJSON('["single"]') }}
     env:
       MOBSTER_SEMANTIC_SEARCH_ENABLED: 'true'
       MOBSTER_E5_BACKEND: 'onnx'
@@ -93,7 +97,7 @@ jobs:
             # A single new database and one submission distinguish this
             # diagnostic from field queries sharing a publisher budget.
             cases=(--query "python में list reverse कैसे करें")
-          elif [[ "${{ contains(github.event.head_commit.message, '[holdout]') }}" == true ]]; then
+          elif [[ "${{ matrix.sample }}" == holdout || "${{ contains(github.event.head_commit.message, '[holdout]') }}" == true ]]; then
             # Report independently of the original seven. These phrases
             # only drive the real search gateway on an empty database.
             cases=(--query "how to light an interview with one lamp"
@@ -112,7 +116,7 @@ jobs:
           elif [[ "${{ matrix.mode }}" == web-only ]]; then
             # Preserve the original web-only control. A separate breadth
             # run keeps all seven submissions, still without catalogues.
-            if [[ "${{ contains(github.event.head_commit.message, '[breadth]') }}" != true ]]; then
+            if [[ "${{ matrix.sample }}" != breadth && "${{ contains(github.event.head_commit.message, '[breadth]') }}" != true ]]; then
               cases=("${cases[@]:0:6}")
             fi
           fi
@@ -143,6 +147,7 @@ jobs:
             --probe-query "क्रिकेट की हाइलाइट्स" \
             --probe-query "cricket news highlights" \
             --probe-query "tennis highlights" \
+            --probe-query "how to light an interview using one lamp" \
             --probe-query "how to light an interview with two lamps" \
             --probe-query "how to record an interview with one microphone" \
             --probe-query "Suits S01E06" \
