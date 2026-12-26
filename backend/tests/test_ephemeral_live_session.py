@@ -3,6 +3,7 @@ import io
 import json
 import os
 import unittest
+from backend.tests.live_env import isolated_live_environment
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -41,6 +42,7 @@ class Connection:
     def rollback(self): pass
     def close(self): pass
 
+@isolated_live_environment
 class EphemeralLiveTests(unittest.TestCase):
     def test_disabled_wrong_owner_and_missing_viewer_deny_before_db(self):
         for flags,owner in (({},OWNER),(FLAGS,VIEWER),(dict(FLAGS,MOBSTER_NATIVE_EPHEMERAL_VIEWER_IDS=""),OWNER)):
@@ -120,8 +122,11 @@ class EphemeralLiveTests(unittest.TestCase):
             with self.assertRaises(LiveNotFound):
                 LiveGrantService(db).issue(OWNER,ROOM,"publish")
             self.assertFalse(db.calls)
-            self.assertFalse(LiveRoomControl(db).dashboard(VIEWER)["cameraCreationAvailable"])
-            self.assertFalse(db.calls)
+            outsider = Connection([(VIEWER,)])
+            self.assertFalse(LiveRoomControl(outsider).dashboard(VIEWER)["cameraCreationAvailable"])
+            self.assertEqual(len(outsider.calls),1)
+            with self.assertRaises(PermissionError):
+                LiveRoomControl(Connection([None])).dashboard(VIEWER)
             room=LiveRoomControl(Connection([(OWNER,NOW),None])).schedule(OWNER,PAYLOAD)
             self.assertTrue(room["ephemeral"])
             pub=LiveGrantService(Connection([(ROOM,),(NOW+timedelta(minutes=5),)])).issue(
@@ -180,6 +185,7 @@ class EphemeralLiveTests(unittest.TestCase):
             self.assertEqual(worker.tick(),"accepted")
         self.assertEqual(calls[-1][1]["action"],"end")
 
+@isolated_live_environment
 class EphemeralRouteTests(unittest.TestCase):
     def test_authenticated_create_http_route(self):
         from backend.mobster.http_api import FeedHttpApi

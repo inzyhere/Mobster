@@ -1,4 +1,5 @@
 import unittest
+from backend.tests.live_env import isolated_live_environment
 from backend.mobster.native_live_chat_reports import LiveChatReports, cleanup_chat
 from backend.mobster.native_live_control import LiveConflict
 from backend.mobster.feed_repository import ModeratorAccessDenied
@@ -16,6 +17,7 @@ class Conn:
     def __exit__(self,*args): pass
     def execute(self,sql,args=None): self.calls.append((sql,args))
     def fetchone(self): return next(self.rows)
+@isolated_live_environment
 class LiveReportTests(unittest.TestCase):
     def test_report_dedup_and_budget(self):
         payload={"messageId":M,"reason":"spam"}

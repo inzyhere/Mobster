@@ -1,4 +1,5 @@
 import unittest
+from backend.tests.live_env import isolated_live_environment
 from datetime import datetime, timezone, timedelta
 from unittest.mock import patch
 from backend.mobster.native_live_grants import LiveGrantService,digest
@@ -17,6 +18,7 @@ class Conn:
     def __exit__(self,*args): pass
     def execute(self,sql,params): self.calls.append((sql,params))
     def fetchone(self): return next(self.rows)
+@isolated_live_environment
 class ViewerRenewalTests(unittest.TestCase):
     def setUp(self):
         self.flags=patch.dict("os.environ",{"MOBSTER_NATIVE_LIVE_CONTROL_ENABLED":"true",

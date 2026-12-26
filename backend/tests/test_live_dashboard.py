@@ -1,4 +1,5 @@
 import unittest
+from backend.tests.live_env import isolated_live_environment
 from datetime import datetime, timezone, timedelta
 from backend.mobster.native_live_control import LiveRoomControl
 
@@ -20,6 +21,7 @@ class Connection:
     def fetchone(self): return (OWNER,) if self.active else None
     def fetchall(self): return next(self.rows)
 
+@isolated_live_environment
 class LiveDashboardTests(unittest.TestCase):
     def test_owner_only_and_bounded(self):
         conn=Connection()
