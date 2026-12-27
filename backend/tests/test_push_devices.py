@@ -1,7 +1,7 @@
 import hashlib
 import unittest
 from unittest.mock import MagicMock
-from backend.mobster.push_devices import register, revoke
+from backend.mobster.push_devices import register, revoke, registration_status
 
 ACCOUNT = "10000000-0000-4000-8000-000000000001"
 SESSION = "10000000-0000-4000-8000-000000000002"
@@ -57,3 +57,11 @@ class PushDeviceTests(unittest.TestCase):
         sql, args = self.cur.execute.call_args.args
         self.assertIn("session_id=%s AND binding_id=%s", sql)
         self.assertEqual(args, (SESSION,BINDING))
+
+    def test_status_does_not_disclose_registration_token_or_other_sessions(self):
+        self.cur.fetchone.side_effect = [(SESSION,), (True,)]
+        self.assertEqual(registration_status(self.db, ACCOUNT, BEARER), {"registered": True})
+        sql, args = self.cur.execute.call_args.args
+        self.assertIn("session_id=%s", sql)
+        self.assertEqual(args, (SESSION,))
+        self.assertNotIn("registration_token", sql)

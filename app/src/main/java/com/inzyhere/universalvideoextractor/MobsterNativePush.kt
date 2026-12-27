@@ -31,6 +31,8 @@ import coil.request.SuccessResult
 import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -42,6 +44,9 @@ internal object MobsterNativePush {
     private const val CHANNEL = "mobster_native_activity"
     private var generation = 0L
     private var foreground = false
+    private val registrationRevision = MutableStateFlow(0L)
+    val registrationChanges = registrationRevision.asStateFlow()
+    @Synchronized fun registrationChecked() { registrationRevision.value++ }
     private val prefs get() = context.getSharedPreferences("mobster_native_push", Context.MODE_PRIVATE)
 
     @Synchronized fun initialize(value: Context) {
@@ -55,6 +60,7 @@ internal object MobsterNativePush {
 
     @Synchronized fun invalidate() {
         generation++
+        registrationChecked()
         if (!::context.isInitialized) return
         val rotate = prefs.getBoolean("rotate", false) || prefs.contains("binding") || prefs.getBoolean("tokenRequested", false)
         // Synchronous disk update prevents a killed process restoring an old binding.
@@ -92,7 +98,9 @@ internal object MobsterNativePush {
         if (!current(owner,epoch) || runCatching { UUID.fromString(binding).toString() }.getOrNull()!=binding) return false
         val editor=prefs.edit().putString("owner",owner).putString("binding",binding).putBoolean("rotate",false)
         if(prefs.getString("binding",null)!=binding) editor.remove("seen")
-        return editor.commit()
+        val stored = editor.commit()
+        registrationChecked()
+        return stored
     }
 
     @Synchronized fun binding(owner: String): String? =
@@ -115,10 +123,7 @@ internal object MobsterNativePush {
     @Synchronized fun receive(envelope: NativePushEnvelope) {
         val owner=MobsterSession.accountId.value ?: return
         if(binding(owner)!=envelope.bindingId || !permitted(context)) return
-        if(foreground) {
-            MobsterRealtime.pushHint(owner)
-            return
-        }
+        if(foreground) MobsterRealtime.pushHint(owner)
         if (alreadySeen(envelope)) return
         val request=OneTimeWorkRequestBuilder<MobsterNoticeDeliveryWorker>()
             .setInputData(workDataOf("id" to envelope.notificationId, "binding" to envelope.bindingId,
@@ -133,15 +138,21 @@ internal object MobsterNativePush {
     private fun alreadySeen(envelope: NativePushEnvelope): Boolean =
         envelope.notificationId in prefs.getString("seen","").orEmpty().split(',')
 
+    @Synchronized fun actionOwner(envelope: NativePushEnvelope): String? =
+        MobsterSession.accountId.value?.takeIf { binding(it)==envelope.bindingId }
+
+    @Synchronized fun cancelNotice(envelope: NativePushEnvelope, owner: String) {
+        if(actionOwner(envelope)!=owner) return
+        context.getSystemService(NotificationManager::class.java)?.cancel(envelope.notificationId,1)
+        MobsterRealtime.pushHint(owner)
+    }
+
     @Synchronized fun deliveryOwner(envelope: NativePushEnvelope): String? =
         MobsterSession.accountId.value?.takeIf { binding(it)==envelope.bindingId && permitted(context) && !alreadySeen(envelope) }
 
     @Synchronized fun deliver(envelope: NativePushEnvelope, owner: String, notice: MobsterActivityNotice, avatar: Bitmap?) {
         if(deliveryOwner(envelope)!=owner || notice.id!=envelope.notificationId || notice.read) return
-        if(foreground) {
-            MobsterRealtime.pushHint(owner)
-            return
-        }
+        if(foreground) MobsterRealtime.pushHint(owner)
         val manager=context.getSystemService(NotificationManager::class.java) ?: return
         manager.createNotificationChannel(NotificationChannel(CHANNEL,"Mobster activity",
             NotificationManager.IMPORTANCE_DEFAULT).apply { description="Activity in your notification inbox" })
@@ -154,16 +165,20 @@ internal object MobsterNativePush {
         }
         val pending=PendingIntent.getActivity(context,0,intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val detail = listOf(notice.action,notice.contextLine).filter { it.isNotBlank() }.joinToString(" · ")
         val notification=NotificationCompat.Builder(context,CHANNEL)
             .setSmallIcon(R.drawable.ic_mobster_notification)
-            .setContentTitle(notice.name)
-            .setContentText(listOf(notice.handle,notice.action).filter { it.isNotBlank() }.joinToString(" "))
-            .setStyle(NotificationCompat.BigTextStyle().bigText(notice.title))
+            .setContentTitle(listOf(notice.name,notice.handle).filter { it.isNotBlank() }.joinToString(" · "))
+            .setContentText(detail)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(detail))
             .setPublicVersion(NotificationCompat.Builder(context,CHANNEL)
                 .setSmallIcon(R.drawable.ic_mobster_notification).setContentTitle("Mobster")
                 .setContentText("You have new activity.").build())
             .apply { if(avatar!=null) setLargeIcon(avatar) }
             .setContentIntent(pending)
+            .addAction(0,notice.openLabel,pending)
+            .addAction(0,"Mark read",MobsterNoticeActionReceiver.pending(context,envelope,"read"))
+            .addAction(0,"Dismiss",MobsterNoticeActionReceiver.pending(context,envelope,"dismiss"))
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setOnlyAlertOnce(true).setAutoCancel(true).build()
         // Hold the local authorization lock through posting: logout cannot
@@ -230,6 +245,8 @@ class MobsterNativePushWorker(context: Context, params: WorkerParameters): Corou
             return if(runAttemptCount<5) Result.retry() else Result.failure()
         } catch(_:Exception) {
             return if(runAttemptCount<5) Result.retry() else Result.failure()
+        } finally {
+            MobsterNativePush.registrationChecked()
         }
     }
 }

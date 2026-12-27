@@ -217,6 +217,10 @@ class MainActivity : ComponentActivity() {
                 notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
             }
         }
+        MobsterSession.accountId.value?.let { owner ->
+            if (MobsterNativePush.permitted(this) && MobsterNativePush.binding(owner) == null)
+                MobsterNativePush.schedule()
+        }
         clipboardManager = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboardManager?.addPrimaryClipChangedListener(clipboardListener)
         refreshClipboardLink()

@@ -46,7 +46,7 @@ class NotificationTests(unittest.TestCase):
         self.conn.cursor.assert_not_called()
 
     def test_cursor_and_read_state(self):
-        row = (NOTICE, ACTOR, "", "m_temp", "new_follower", datetime.now(timezone.utc), None, None, None, None, None)
+        row = (NOTICE, ACTOR, "", "m_temp", "new_follower", datetime.now(timezone.utc), None, None, None, None, None, False, None, None)
         self.cur.fetchall.return_value = [row, row]
         result = inbox(self.conn, OWNER, limit=1)
         self.assertFalse(result["items"][0]["read"])
@@ -67,12 +67,15 @@ class NotificationTests(unittest.TestCase):
 
     def test_detail_is_owner_scoped_and_enriched(self):
         self.cur.fetchall.return_value = [(NOTICE, ACTOR, "Creator", "creator", "comment_like",
-            datetime.now(timezone.utc), None, NOTICE, ACTOR, None, OWNER)]
+            datetime.now(timezone.utc), None, NOTICE, ACTOR, None, OWNER, True, "Track title", "Comment text")]
         result = notification_detail(self.conn, OWNER, NOTICE)["item"]
         self.assertEqual(result["actorUsername"], "creator")
         self.assertEqual(result["avatarAssetId"], OWNER)
         self.assertEqual(result["commentId"], ACTOR)
         self.assertEqual(result["postId"], NOTICE)
+        self.assertTrue(result["externalDiscussion"])
+        self.assertEqual(result["contentTitle"], "Track title")
+        self.assertEqual(result["commentPreview"], "Comment text")
         sql, params = self.cur.execute.call_args.args
         self.assertIn("n.recipient_id = %s", sql)
         self.assertIn("n.notification_id = %s", sql)

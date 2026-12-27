@@ -209,6 +209,7 @@ internal fun MobsterAudioContent(service: MobsterPlaybackService.LocalBinder, in
         else musicSocialReference(track.url, current.localUri != null, BuildConfig.MOBSTER_ACCOUNT_API_URL)
     val nativeMusicId = discussionUrl?.takeIf(MobsterCommunityMedia::isReference)?.substringAfterLast('/')
     var discussionOpen by remember(owner, discussionUrl) { mutableStateOf(false) }
+    var nativeShareOpen by remember(owner, nativeMusicId) { mutableStateOf(false) }
     val engagement = rememberVideoEngagementCounts(discussionUrl.orEmpty(), discussionUrl != null && nativeMusicId == null, discussionOpen)
     var commentCount by remember(owner, discussionUrl) { mutableStateOf<DiscussionCommentCounts?>(null) }
     var likeCount by remember(owner, discussionUrl) { mutableStateOf<Long?>(null) }
@@ -331,7 +332,8 @@ internal fun MobsterAudioContent(service: MobsterPlaybackService.LocalBinder, in
                 onMinimize()
                 MobsterMusicNavigation.openCreator(context, owner, track.channelId, track.artist.ifBlank { track.uploader })
             }) else null,
-        onShare = if (current != null && current.feedOwner == owner && track.url.startsWith("https://") &&
+        onShare = if (owner != null && nativeMusicId != null) ({ nativeShareOpen = true })
+        else if (current != null && current.feedOwner == owner && track.url.startsWith("https://") &&
             MobsterSavedMusic.canStore(track.url) &&
             MobsterPlaybackRouter.route(track.url) is MobsterPlaybackRouter.Route.ResolveProvider) ({
             val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, track.url)
@@ -364,6 +366,9 @@ internal fun MobsterAudioContent(service: MobsterPlaybackService.LocalBinder, in
             onMinimize()
         }
     )
+    val shareOwner=owner
+    if (nativeShareOpen && shareOwner != null && nativeMusicId != null)
+        MobsterNativeShareSheet(shareOwner, nativeMusicId, track.title) { nativeShareOpen = false }
     if (discussionOpen && discussionUrl != null) MobsterDiscussionSheet(
         discussionUrl, onCount = { commentCount = it }, onDismiss = { discussionOpen = false })
     downloadTrack?.let { item ->

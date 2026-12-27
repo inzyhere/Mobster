@@ -419,6 +419,8 @@ private fun PlayerScreen(
         if (!watchCommentsOpen) watchEngagement?.comments?.let { watchDiscussionCount = it }
     }
     val nativeLibraryOwner by MobsterSession.accountId.collectAsState()
+    var nativeShareOpen by remember(url,nativeLibraryOwner) { mutableStateOf(false) }
+    val nativePostForShare = url.takeIf(MobsterCommunityMedia::isReference)?.substringAfterLast('/')
     val nativeLibraryRevision by MobsterNativeLibrary.changes.collectAsState()
     var liked by remember(url, nativeLibraryOwner) { mutableStateOf(FeedEngagement.isLiked(context, url)) }
     var disliked by remember(url, nativeLibraryOwner) { mutableStateOf(FeedEngagement.isDisliked(context, url)) }
@@ -1057,7 +1059,11 @@ private fun PlayerScreen(
                             )
                             if (nativeLibraryOwner == null) saved = selected
                         }
-                    val shareVideo: () -> Unit = {
+                    val shareVideo: () -> Unit = share@{
+                            if(nativeLibraryOwner!=null && nativePostForShare!=null && liveStreamId.isNullOrBlank()) {
+                                nativeShareOpen=true
+                                return@share
+                            }
                             FeedEngagement.record(
                                 context, "share_intent", url, title, uploader, platform,
                                 surface = recommendationSurface
@@ -1192,6 +1198,9 @@ private fun PlayerScreen(
     }
 
     if (watchCommentsOpen) MobsterDiscussionSheet(url, onCount = { watchDiscussionCount = it }) { watchCommentsOpen = false }
+    val shareOwner=nativeLibraryOwner
+    if(nativeShareOpen && shareOwner!=null && nativePostForShare!=null)
+        MobsterNativeShareSheet(shareOwner,nativePostForShare,title) { nativeShareOpen=false }
     if (descriptionExpanded) ModalBottomSheet(onDismissRequest = { descriptionExpanded = false },
         containerColor = MaterialTheme.colorScheme.background.copy(alpha = .97f),
         contentColor = MaterialTheme.colorScheme.onBackground) {

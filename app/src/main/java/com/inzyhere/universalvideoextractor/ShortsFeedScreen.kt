@@ -962,6 +962,12 @@ private fun ShortVideoPage(
     val accountProfileRevision by YouTubeAccountSession.profileRevision.collectAsState()
     val actionScope = rememberCoroutineScope()
     val nativeLibraryOwner by MobsterSession.accountId.collectAsState()
+    var nativeShareOpen by remember(video.url,nativeLibraryOwner) { mutableStateOf(false) }
+    LaunchedEffect(isActive) { if(!isActive) nativeShareOpen=false }
+    val nativeShareId=video.url.takeIf(MobsterCommunityMedia::isReference)?.substringAfterLast('/')
+    val shareOwner=nativeLibraryOwner
+    if(nativeShareOpen && isActive && shareOwner!=null && nativeShareId!=null)
+        MobsterNativeShareSheet(shareOwner,nativeShareId,video.title) { nativeShareOpen=false }
     val subscriptions by MobsterExternalSubscriptions.state.collectAsState()
     val creatorKey=MobsterExternalSubscriptions.key(video.platform,video.channelId,video.channelUrl)
     var creatorActionBusy by remember(creatorKey,nativeLibraryOwner) { mutableStateOf(false) }
@@ -1365,7 +1371,11 @@ private fun ShortVideoPage(
             }
             if (isActive) MobsterDiscussionAction(video.url, tint = Color.White,
                 knownCount = engagement?.comments, onOpenChanged = { discussionShowing = it })
-            ShortActionButton(Icons.Outlined.Share, "Share") {
+            ShortActionButton(Icons.Outlined.Share, "Share") share@{
+                if(nativeLibraryOwner!=null && nativeShareId!=null) {
+                    nativeShareOpen=true
+                    return@share
+                }
                 FeedEngagement.record(
                     context, "share_intent", video.url, video.title,
                     video.uploader, video.platform, surface = "shorts",

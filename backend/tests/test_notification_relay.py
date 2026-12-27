@@ -29,3 +29,29 @@ class NotificationRelayTests(TestCase):
         relay.wake.assert_not_called()
         handler({"PATH_INFO":"/v1/me/notifications","HTTP_AUTHORIZATION":"Bearer foo"},Mock())
         relay.wake.assert_called_once()
+
+    @patch("backend.mobster.notification_relay.drain_live_notices", return_value=0)
+    @patch("backend.mobster.notification_relay.drain_publication_notices", return_value=0)
+    def test_request_during_drain_is_not_lost(self, publication, live):
+        relay=NotificationRelay(Mock(),env={})
+        relay._running=True
+        relay.wake()
+        self.assertTrue(relay._pending)
+        relay._pending_delay=Mock(return_value=None)
+        relay._schedule_locked=Mock()
+        relay._drain()
+        relay._schedule_locked.assert_called_once_with(5)
+        self.assertFalse(relay._running)
+
+    @patch("backend.mobster.notification_relay.drain_live_notices", return_value=0)
+    @patch("backend.mobster.notification_relay.drain_publication_notices", return_value=0)
+    def test_deferred_publication_schedules_only_real_due_job(self, publication, live):
+        relay=NotificationRelay(Mock(),env={})
+        relay._schedule_locked=Mock()
+        relay._pending_delay=Mock(return_value=117.0)
+        relay._drain()
+        relay._schedule_locked.assert_called_once_with(117.0)
+        relay._schedule_locked.reset_mock()
+        relay._pending_delay.return_value=None
+        relay._drain()
+        relay._schedule_locked.assert_not_called()

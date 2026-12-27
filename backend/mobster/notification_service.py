@@ -127,7 +127,15 @@ def _notification_rows(connection, owner, boundary, params, limit):
                        n.comment_id, n.room_id,
                        (SELECT c.content_id FROM mobster_profile_avatar av JOIN content_item c
                         ON c.content_id=av.asset_id AND c.creator_account_id=av.account_id
-                        WHERE av.account_id=a.account_id AND """ + AVATAR_GATE + ") "
+                        WHERE av.account_id=a.account_id AND """ + AVATAR_GATE + """),
+                       EXISTS (SELECT 1 FROM mobster_discussion_target t
+                         WHERE t.target_id=COALESCE(n.post_id,(SELECT c.post_id FROM mobster_post_comment c
+                           WHERE c.comment_id=n.comment_id)) AND t.external_key IS NOT NULL),
+                       (SELECT LEFT(ci.title,160) FROM content_item ci
+                         WHERE ci.content_id=COALESCE(n.post_id,(SELECT c.post_id FROM mobster_post_comment c
+                           WHERE c.comment_id=n.comment_id))),
+                       (SELECT LEFT(c.body,200) FROM mobster_post_comment c
+                         WHERE c.comment_id=n.comment_id AND c.state='approved') """
                     + _VISIBLE_INBOX + boundary
                     + " ORDER BY n.created_at DESC, n.notification_id DESC LIMIT %s", params + [limit])
         return cur.fetchall()
@@ -141,7 +149,10 @@ def _notification_item(r):
             "postId": str(r[7]) if r[7] else None,
             "commentId": str(r[8]) if r[8] else None,
             "roomId": str(r[9]) if r[9] else None,
-            "avatarAssetId": str(r[10]) if r[10] else None}
+            "avatarAssetId": str(r[10]) if r[10] else None,
+            "externalDiscussion": bool(r[11]),
+            "contentTitle": r[12] or "",
+            "commentPreview": r[13] or ""}
 
 
 def notification_detail(connection, account_id, identifier):
