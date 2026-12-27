@@ -92,13 +92,20 @@ freshness without measured evidence.
 
 ## Current checkpoint, December 27, 2026
 
+[PR 239](https://github.com/inzyhere/Mobster/pull/239) is live on the
+production API at `b648258d`. Active searches now get priority at the
+next eligible publisher turn. The [release check](#publisher-queue-release-on-december-27)
+covers concurrency, the live topic probe and remaining limits.
+
+### Initial web release
+
 The [video search beta](https://search.mobster.online/) is live on its
 own HTTPS host. [PR 237](https://github.com/inzyhere/Mobster/pull/237)
 shipped the guest client at `8f06c418` using the existing production API.
 See the [web verification and rollback steps](../web/search/README.md).
 The earlier API release and the coverage measurements below remain separate.
 
-At the December 27 check, the public index held 107 records on five
+At the initial web check, the public index held 107 records on five
 domains. The earlier “Interview with Kim Cameron” control had a
 `withdrawn` watch outcome and a `legacy` record. It was correctly absent
 from the public view and the guest results. The reason for the publisher
@@ -4467,3 +4474,58 @@ A later deployment moved the API to `4a59eeb6` and the directory to
 search gateway, demand, publisher, frontier and watch modules. Check
 the live revision again before selecting a rollback target. Preserve
 later independent releases.
+
+#### Publisher queue release on December 27
+
+At 08:15 IST a read-only snapshot found 172 due Archive.org jobs whose
+age and priority would place them ahead of a newly submitted direct
+check under the old two-hour maximum time bonus. This was an ordering
+comparison. The publisher was on cooldown, so those jobs could not all
+run immediately. The source audit covered the release policy, existing
+clients and API, validation deadlines, current leases and migration 058.
+
+[PR 239](https://github.com/inzyhere/Mobster/pull/239) changed only
+`video_frontier.claim` and its tests. A job linked to a live search
+outranks the background backlog within the existing validation window.
+Direct checks precede links found on another page. Only previously
+eligible untried metadata jobs keep priority after polling ends, and
+only until the demand expires. Background jobs keep their weighted
+ordering. Source grants, cooldowns, due times, leases, withdrawals,
+provider configuration and database schema are unchanged.
+
+**Local verification.** Three of four new tests failed before the fix.
+All four passed after it. The full runs passed 1,261 backend tests and
+179 search tool tests with no skips. In a separate disposable PostgreSQL
+check with 8,000 queued jobs, eight simultaneous workers claimed one
+active job from each of three available publishers. Five returned idle,
+and the fourth publisher remained on cooldown. After expiry its oldest
+eligible background work won. This checks selection and exclusion, not
+sustained throughput under continuous user demand.
+
+**Production verification.** The existing free API went live at
+`b648258d` at 08:23:57 IST. The prior API revision was `4a59eeb6`.
+If a critical regression requires rollback, first check for newer releases,
+restore the previous verified API revision and repeat the health, readiness
+and search controls. No web, directory or Android rollout was needed.
+
+- Both health routes returned 200 before and after deployment. The four
+  cricket highlights URLs matched in order. The withdrawn interview
+  remained absent. The web refresh returned the same four cricket videos.
+- The public index held 189 records on six domains before the probe.
+  The term pair “identity management” had no full title-token match.
+  The guest site returned one existing related result in 6.74 seconds.
+  A separate refresh about 33 seconds after submission returned four.
+  Three new title matches came from Archive.org and FairTube. At 08:25
+  IST the public view held 192 records on seven domains.
+- On a busy publisher, 24 matching jobs entered active validation while
+  hundreds of older jobs were due. A match was running within the polling
+  window. The first three observed completions increased the withdrawal
+  count. The three new results came from other publishers, so their arrival
+  does not establish a latency improvement from queue ordering.
+- The service logged two maintenance deferrals in the first two minutes.
+  This warning also occurred before deployment. The log omitted the cause.
+  Watch background progress and measure sustained demand, publisher yield
+  and the time to the first relevant video separately.
+
+This was a targeted live check on an existing index. It leaves the
+independent cold coverage score and all unfinished milestones open.
