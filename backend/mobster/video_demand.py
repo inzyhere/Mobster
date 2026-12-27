@@ -160,7 +160,7 @@ class Discovery:
         self.semantic = semantic if public_index else None
         self.refresh_needed = threading.Event()
         self.refresh_job = None
-        self.sources = tuple(providers() if sources is None else sources)
+        self.sources = tuple(providers(public_index=public_index) if sources is None else sources)
         self.capacity = threading.BoundedSemaphore(2)
         self.workers = ThreadPoolExecutor(2, thread_name_prefix='demand')
         self.slots = threading.BoundedSemaphore(5)
@@ -428,7 +428,7 @@ class Discovery:
         """Verify sequentially per input, never hold a connection during I/O."""
         from .video_provider_admission import (verify_peer, persist_peer,
                                                verify_archive, persist_public_watch)
-        peer = provider.name == 'sepia'
+        peer = provider.name in ('sepia', 'searxng')
         verify, persist = (verify_peer, persist_peer) if peer else (verify_archive, persist_public_watch)
         matches = discovery_candidates(query, hints)
         accepted = 0
@@ -533,13 +533,22 @@ class Discovery:
             withheld = False
             web_attempts = 0
             web_indexed = 0
+            peer_check = None
             for task, check in self._lookups(tasks, key, generation, query):
                 provider = tasks[task]
                 try:
                     hints = task.result()
                     strict = os.getenv('MOBSTER_WEB_STRICT_ADMISSION', 'false').lower() == 'true'
                     verified_count = 0
-                    if check is not None:
+                    if provider.name == 'searxng':
+                        # Preserve the independent PeerTube API verification lane.
+                        # Queue watch pages now, even if a peer API is slow.
+                        peers = [hit for hit in hints if hit.get('provider_video_uuid')]
+                        if peers:
+                            peer_check = self.network.submit(self._verify_catalogue,
+                                key, generation, query, provider, peers)
+                        matches = discovery_candidates(query, hints)
+                    elif check is not None:
                         matches, verified_count = check.result()
                     else:
                         matches = discovery_candidates(query, hints,
@@ -656,6 +665,9 @@ class Discovery:
                 state = 'partial'
                 logging.info('video discovery provider=%s eligible_hints=%d queued=%d admitted=%d',
                              provider.name, len(urls), queued, admitted)
+            if peer_check is not None:
+                _, peer_count = peer_check.result()
+                queued_total += peer_count
             if successes == len(self.sources) and successes:
                 # This lookup started because verified coverage was insufficient.
                 # Provider completion is not verification or a searchable result.

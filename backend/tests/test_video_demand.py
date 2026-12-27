@@ -55,6 +55,49 @@ def parse(html):
 
 
 class WatchTests(unittest.TestCase):
+    def test_searxng_opt_in_and_fail_closed(self):
+        from backend.mobster import video_metasearch as meta
+        defaults = ['sepia', 'archive']
+        with patch.dict(os.environ, {}, clear=True), patch.object(meta, 'installed', return_value=True):
+            self.assertEqual([p.name for p in providers(public_index=True)], defaults)
+            os.environ['MOBSTER_FREE_URL_DISCOVERY'] = 'searxng'
+            self.assertEqual([p.name for p in providers()], defaults)
+            with patch.object(meta, 'installed', return_value=False):
+                self.assertEqual([p.name for p in providers(public_index=True)], defaults)
+            os.environ['MOBSTER_WEB_STRICT_ADMISSION'] = 'true'
+            self.assertEqual([p.name for p in providers(public_index=True)], defaults)
+        with patch.object(meta.subprocess, 'run', side_effect=TimeoutError) as run:
+            self.assertEqual(meta.videos('my email address'), [])
+            run.assert_not_called()
+            for _ in range(2):
+                with self.assertRaises(TimeoutError):
+                    meta.videos('ocean currents')
+            self.assertEqual(run.call_count, 2)
+
+    def test_searxng_only_clean_video_links(self):
+        from backend.mobster import video_metasearch as meta
+        url = 'https://www.dailymotion.com/video/x42yxv7'
+        items = [['dailymotion', value, 'Interview'] for value in (
+            url, url, url+'?token=hidden', url+'#comment', url.replace('https:', 'http:'),
+            url.replace('com/', 'com.evil.org/'), url.replace('/video/', '/playlist/'),
+            'https://127.0.0.1/video/x42yxv7', None)]
+        items.extend([['unknown', url, 'Interview'], ['sepiasearch', url, 'Interview'],
+                      ['sepiasearch', ORIGIN+'/videos/watch/not-a-uuid', 'Interview']])
+        hits = meta.parse_leads(json.dumps(items).encode())
+        self.assertEqual([h['url'] for h in hits], [url])
+        for payload in (b' '*65537, b'{}', json.dumps(items*3).encode()):
+            with self.assertRaises(ValueError):
+                meta.parse_leads(payload)
+
+    def test_searxng_pins_match_checkout(self):
+        from pathlib import Path
+        from backend.mobster import video_metasearch as meta
+        if not meta.installed():
+            self.skipTest('submodule not initialized')
+        root = Path(__file__).resolve().parents[2]
+        pins = (root/'search-engine/searxng/requirements.txt').read_text()
+        self.assertTrue((root/'backend/requirements.txt').read_text().endswith(pins))
+
     def test_public_snippet_breaks_a_nomination_tie_without_becoming_evidence(self):
         from backend.mobster.video_discovery_providers import _hints
         from backend.mobster.video_demand import discovery_candidates
@@ -1750,6 +1793,57 @@ class DurableTests(unittest.TestCase):
         with self.connect() as db:
             self.assertCountEqual([r[0] for r in db.execute('SELECT watch_url FROM mobster_video_watch_job')],
                                   urls[:12])
+
+    def test_searxng_only_nominates_then_publisher_verifies_for_refresh(self):
+        from backend.mobster import video_discovery_providers as inputs, video_metasearch as meta
+        from backend.mobster import video_provider_admission as admission
+        origin = 'https://www.dailymotion.com'
+        url = origin + '/video/x42yxv7'
+        uid = '2cbfc0a3-ab47-4e78-895b-64a799867591'
+        peer_url = 'https://video.example.org/videos/watch/' + uid
+        with patch.dict(os.environ, {'MOBSTER_FREE_URL_DISCOVERY': 'searxng',
+                                     'DATABASE_URL': 'secret'}, clear=True), \
+             patch.object(meta, 'installed', return_value=True), \
+             patch.object(inputs, 'archive_page', return_value=([], False)), \
+             patch.object(admission, 'publisher_video_registry', return_value=[]), \
+             patch.object(admission, 'verify_peer', return_value=None) as peer, \
+             patch.object(meta.subprocess, 'run') as run:
+            run.return_value.stdout = json.dumps([
+                ['dailymotion', url, 'Ocean currents preview'],
+                ['sepiasearch', peer_url, 'Ocean currents on PeerTube'],
+            ]).encode()
+            self.service = Discovery(self.connect, b'x'*32, public_index=True)
+            self.addCleanup(self.service.close)
+            self.assertEqual([p.name for p in self.service.sources], ['searxng', 'archive'])
+            with patch.object(self.service, 'start'):
+                self.search('my patient record')
+                self.search(kind='suggest')
+                self.search(kind='refresh')
+                run.assert_not_called()
+                self.assertEqual(self.search(kind='video')['results'], [])
+                self.service.workers.shutdown(wait=True)
+                run.assert_called_once()
+                self.assertEqual(run.call_args.kwargs['input'], b'ocean currents')
+                self.assertNotIn('DATABASE_URL', run.call_args.kwargs['env'])
+                self.assertNotIn('ocean currents', str(run.call_args.args))
+                self.assertLess(run.call_args.kwargs['timeout'], 12)
+                peer.assert_called_once()
+                self.assertEqual(peer.call_args.args[0]['provider_video_uuid'], uid)
+                self.assertEqual(self.search(kind='refresh')['results'], [])
+                with self.connect() as db:
+                    self.assertEqual(set(db.execute('SELECT watch_url FROM mobster_video_watch_job')
+                                         .fetchall()), {(url,), (peer_url,)})
+                    db.execute('DELETE FROM mobster_video_watch_job WHERE watch_url=%s', (peer_url,))
+                def verify(candidate, publisher, *, public_metadata):
+                    self.assertEqual((candidate, publisher, public_metadata), (url, origin, True))
+                    parser = WatchPage(url)
+                    parser.feed(page().replace(URL, url).replace(ORIGIN, origin))
+                    parser.close()
+                    return parser.observation(), 2
+                self.assertTrue(run_one(self.connect, verify, public_metadata=True))
+                hits = self.search(kind='refresh')['results']
+                self.assertEqual([(h['url'], h['title']) for h in hits], [(url, 'Ocean currents')])
+                run.assert_called_once()
 
     def test_freeserp_submission_reaches_refresh_only_after_publisher_verification(self):
         from backend.mobster import video_discovery_providers as inputs

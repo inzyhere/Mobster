@@ -10,6 +10,7 @@ or empty. A result does not guarantee playback.
 On December 27, [PR 243](https://github.com/inzyhere/Mobster/pull/243)
 updated the notice in `index.php` to name FreeSerp, Sepia Search and
 Internet Archive. The hosted file and public HTML matched `efb474e0`.
+The SearXNG integration adds Dailymotion to that disclosure.
 Keep the disclosure current with [API discovery settings](../../docs/MOBSTER_GLOBAL_SEARCH_ROADMAP.md#public-web-search-on-december-27).
 
 ## Deployment
@@ -21,7 +22,10 @@ DNS, certificate and branch before publishing any update.
 
 - Keep `transport.php` and `gateway.php` in the parent directory.
   Compare them with `web/public` before updating the client.
-- Publish only `.htaccess`, `search.css`, `search.js` and `index.php`
+- Publish the standalone [SearXNG CLI](../../search-engine/searxng_videos.py)
+  as plain text at `searxng-videos.txt`. Check that it matches the deployed
+  version and that the footer links to the exact upstream revision.
+- Publish `.htaccess`, `search.css`, `search.js` and `index.php`
   from this directory. Copy `core.js` and `logo.svg` from
   `web/public/assets` beside them. Publish the entry point last.
   Preserve files already present and check for concurrent changes.
