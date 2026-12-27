@@ -2,6 +2,11 @@
 
 ## Video search handover, December 27, 2026
 
+The API at `322cfea8` reuses relevant alternatives when nominated URLs
+cannot be scheduled. See [production results](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#production-results-on-december-27)
+for the repeat-search check, source concentration, slow startup and
+remaining misses. Keep the same publisher waits and public evidence rules.
+
 The API at `dc6b48be` includes [tutorial matching and live checks](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#tutorial-search-on-december-27).
 The Hindi Python tutorial search now finds verified full courses. The
 first submission returned one result and a later read returned two.
