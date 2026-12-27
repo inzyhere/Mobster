@@ -141,6 +141,8 @@ internal object VideoRequest {
     const val EXTRA_PLAYER_CHANNEL_ID = "com.inzyhere.mobster.PLAYER_CHANNEL_ID"
     const val EXTRA_PLAYER_CHANNEL_URL = "com.inzyhere.mobster.PLAYER_CHANNEL_URL"
     const val EXTRA_PLAYER_CREATOR_AVATAR = "com.inzyhere.mobster.PLAYER_CREATOR_AVATAR"
+    const val EXTRA_PLAYER_IS_SHORT = "com.inzyhere.mobster.PLAYER_IS_SHORT"
+    const val EXTRA_PLAYER_DURATION_SECONDS = "com.inzyhere.mobster.PLAYER_DURATION_SECONDS"
     const val EXTRA_PLAYER_HEADERS = "com.inzyhere.mobster.PLAYER_HEADERS"
     const val EXTRA_PLAYER_SURFACE = "com.inzyhere.mobster.PLAYER_SURFACE"
     const val EXTRA_PLAYER_QUEUE_JSON = "com.inzyhere.mobster.PLAYER_QUEUE_JSON"
@@ -283,7 +285,9 @@ internal data class PlayerQueueItem(
     val genre: String = "",
     // Transient account-bound hint only; never a download credential.
     val nativeDownloadAccount: String? = null,
-    val creatorAvatar: String = ""
+    val creatorAvatar: String = "",
+    val isShort: Boolean? = null,
+    val durationSeconds: Int = 0
 )
 
 internal fun encodePlayerQueue(items: List<PlayerQueueItem>): String =
@@ -303,6 +307,8 @@ internal fun encodePlayerQueue(items: List<PlayerQueueItem>): String =
                         .put("channelId", item.channelId.take(128))
                         .put("channelUrl", item.channelUrl.take(2048))
                         .put("creatorAvatar", validatedPlaybackAvatar(item.creatorAvatar))
+                        .put("isShort", item.isShort)
+                        .put("durationSeconds", item.durationSeconds.coerceAtLeast(0))
                         .put("artist", item.artist.take(160))
                         .put("album", item.album.take(160))
                         .put("genre", item.genre.take(80))
@@ -332,7 +338,9 @@ internal fun parsePlayerQueue(raw: String): List<PlayerQueueItem> {
                     artist = item.optString("artist").take(160),
                     album = item.optString("album").take(160),
                     genre = item.optString("genre").take(80),
-                    creatorAvatar = validatedPlaybackAvatar(item.optString("creatorAvatar"))
+                    creatorAvatar = validatedPlaybackAvatar(item.optString("creatorAvatar")),
+                    isShort = item.opt("isShort") as? Boolean,
+                    durationSeconds = item.optInt("durationSeconds").coerceAtLeast(0)
                 )
             )
         }
@@ -486,6 +494,8 @@ private fun PlayerScreen(
             putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_ID, item.channelId)
             putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_URL, item.channelUrl)
             putExtra(VideoRequest.EXTRA_PLAYER_CREATOR_AVATAR, item.creatorAvatar)
+            item.isShort?.let { putExtra(VideoRequest.EXTRA_PLAYER_IS_SHORT, it) }
+            putExtra(VideoRequest.EXTRA_PLAYER_DURATION_SECONDS, item.durationSeconds)
             item.contentContext?.let {
                 putExtra(VideoRequest.EXTRA_PLAYER_CONTENT_CONTEXT, it.toJson().toString())
             }
@@ -629,7 +639,8 @@ private fun PlayerScreen(
                     add(PlayerQueueItem(url = candidate, title = candidateTitle,
                         thumbnail = row.optString("thumbnail"), uploader = row.optString("uploader"),
                         platform = row.optString("platform"), channelId = row.optString("channel_id"),
-                        channelUrl = row.optString("channel_url"), creatorAvatar = validatedPlaybackAvatar(row.optString("creator_avatar"))))
+                        channelUrl = row.optString("channel_url"), creatorAvatar = validatedPlaybackAvatar(row.optString("creator_avatar")),
+                        isShort = (row.opt("is_short") as? Boolean) ?: (row.opt("isShort") as? Boolean), durationSeconds = row.optInt("duration").coerceAtLeast(0)))
                 }
             }
             val ranked = rankPlayerRecommendations(candidates)

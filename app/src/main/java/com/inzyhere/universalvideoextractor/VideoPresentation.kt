@@ -8,6 +8,11 @@ import android.view.MotionEvent
 import android.widget.FrameLayout
 import androidx.compose.ui.geometry.Rect
 import androidx.activity.ComponentActivity
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.ComposeView
 import java.lang.ref.WeakReference
@@ -45,10 +50,12 @@ internal object VideoPresentation {
         val window = MobsterWatchWindow(activity)
     }
     private var current: Session? = null
+    private var requestEpoch = 0L
     var active by mutableStateOf(false)
         private set
 
     fun close() {
+        requestEpoch++
         val previous = current
         current = null
         active = false
@@ -82,6 +89,67 @@ internal object VideoPresentation {
     }
 
     fun open(context: Context, request: Intent) {
+        val activity = audioHostActivity(context) as? ComponentActivity ?: return
+        if (activity.isFinishing || activity.isDestroyed) return
+        val url = request.getStringExtra(VideoRequest.EXTRA_PLAYER_URL) ?: return
+        val ticket=++requestEpoch
+        val captured=Intent(request)
+        val owner=MobsterFeedOwner.capture()
+        fun currentRequest() = requestEpoch==ticket && owner.matchesCurrent() &&
+            !activity.isFinishing && !activity.isDestroyed &&
+            activity.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+        // A known Short must not accidentally create a long Watch session,
+        // even from a caller that bypassed the common launch helper.
+        if (isShortPlaybackIntent(captured)) {
+            launchShortPlaybackIntent(context,captured)
+            return
+        }
+        val nativeId=url.takeIf(MobsterCommunityMedia::isReference)?.substringAfterLast('/')
+        val explicit=captured.hasExtra(VideoRequest.EXTRA_PLAYER_IS_SHORT)
+        val surface=captured.getStringExtra(VideoRequest.EXTRA_PLAYER_SURFACE)
+        if(nativeId!=null && !explicit && surface !in setOf("live","music") &&
+            captured.getStringExtra(VideoRequest.EXTRA_MOBSTER_LIVE_STREAM_ID).isNullOrBlank()) {
+            val account=MobsterSession.accountId.value
+            if(account!=null) {
+                activity.lifecycleScope.launch {
+                    try {
+                        val row=MobsterSession.authenticated("GET","/community/posts/$nativeId",expectedId=account)
+                        if(!currentRequest()) return@launch
+                        check(row.optString("contentId")==nativeId)
+                        val post=NativePost(row)
+                        check(row.has("isShort") || post.kind != "video" || post.carousel)
+                        if(post.isKnownShort) {
+                            captured.putExtra(VideoRequest.EXTRA_PLAYER_IS_SHORT,true)
+                            captured.putExtra(VideoRequest.EXTRA_PLAYER_DURATION_SECONDS,post.duration)
+                            captured.putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_ID,post.creatorId)
+                            launchShortPlaybackIntent(context,captured)
+                        } else openWatch(context,captured)
+                    } catch(cancelled:CancellationException) { throw cancelled }
+                    catch(_:Exception) {
+                        if(currentRequest()) android.widget.Toast.makeText(context,"Could not verify this video's playback type.",android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }
+                return
+            }
+        }
+        // Ordered offline playlist playback retains its occurrence contract.
+        // Standalone local videos are classified from actual file metadata.
+        if (ShortsEntrypointPolicy.localUri(url) && !explicit &&
+            !captured.hasExtra(VideoRequest.EXTRA_OFFLINE_PLAYLIST_ID) &&
+            !captured.getBooleanExtra(VideoRequest.EXTRA_RETURN_TO_PLAYLIST,false) &&
+            !captured.getBooleanExtra(VideoRequest.EXTRA_ATTACH_ACTIVE_VIDEO,false)) {
+            activity.lifecycleScope.launch {
+                val duration=withContext(Dispatchers.IO) { localShortDuration(context,url) }
+                if(!currentRequest()) return@launch
+                if(duration!=null) launchShortPlaybackIntent(context,captured,local=true,duration=duration)
+                else openWatch(context,captured)
+            }
+            return
+        }
+        openWatch(context,captured)
+    }
+
+    private fun openWatch(context: Context, request: Intent) {
         val activity = audioHostActivity(context) as? ComponentActivity ?: return
         if (activity.isFinishing || activity.isDestroyed) return
         val url = request.getStringExtra(VideoRequest.EXTRA_PLAYER_URL) ?: return

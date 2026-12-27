@@ -86,7 +86,8 @@ internal fun MobsterNativeLibraryScreen(
                         && "/community/media/" in entry.url) {
                         context.startActivity(Intent(context, SharedPostActivity::class.java)
                             .setData(android.net.Uri.parse("mobster://post/" + entry.url.substringAfterLast('/')))
-                            .putExtra("notice_owner", owner))
+                            .putExtra("notice_owner", owner)
+                            .putExtra("play_short_if_known", true))
                     } else if (MobsterSession.accountId.value == owner) launchMobsterAudioOrActivity(context, Intent(VideoRequest.ACTION).apply {
                             putExtra(VideoRequest.EXTRA_PLAYER_URL, entry.url)
                             putExtra(VideoRequest.EXTRA_PLAYER_TITLE, entry.title)

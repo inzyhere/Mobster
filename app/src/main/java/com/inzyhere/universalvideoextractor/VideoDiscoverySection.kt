@@ -1710,7 +1710,7 @@ fun VideoDiscoverySection(
                     .filter { !it.isLive && !it.isShort && !NativePlaybackAccess.playbackUnavailable(it.url) &&
                         (!it.isMusic || MobsterPlaybackRouter.youtubeVideoId(it.url) != null) }
                     .take(20).map { PlayerQueueItem(url = it.url, title = it.title, thumbnail = it.thumbnail,
-                        uploader = it.uploader, platform = it.platform, channelId = it.channelId, channelUrl = it.channelUrl, creatorAvatar = it.creatorAvatar) }
+                        uploader = it.uploader, platform = it.platform, channelId = it.channelId, channelUrl = it.channelUrl, creatorAvatar = it.creatorAvatar, isShort = it.isShort, durationSeconds = it.duration) }
                 FeedVideoCard(
                     video = video,
                     isPlaying = !VideoPresentation.active && activePlayer?.url == video.url,
@@ -1731,6 +1731,8 @@ fun VideoDiscoverySection(
                                 putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_ID, video.channelId)
                                 putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_URL, video.channelUrl)
                                 putExtra(VideoRequest.EXTRA_PLAYER_CREATOR_AVATAR, video.creatorAvatar)
+                                putExtra(VideoRequest.EXTRA_PLAYER_IS_SHORT, video.isShort)
+                                putExtra(VideoRequest.EXTRA_PLAYER_DURATION_SECONDS, video.duration)
                                 putExtra(VideoRequest.EXTRA_PLAYER_SURFACE, if (video.isLive) "live" else "home")
                                 if (video.isLive) {
                                     val provider = video.platform.trim().lowercase()
@@ -1845,6 +1847,8 @@ fun VideoDiscoverySection(
                                 putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_ID, video.channelId)
                                 putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_URL, video.channelUrl)
                                 putExtra(VideoRequest.EXTRA_PLAYER_CREATOR_AVATAR, video.creatorAvatar)
+                                putExtra(VideoRequest.EXTRA_PLAYER_IS_SHORT, video.isShort)
+                                putExtra(VideoRequest.EXTRA_PLAYER_DURATION_SECONDS, video.duration)
                                 putExtra(VideoRequest.EXTRA_PLAYER_SURFACE, if (video.isLive) "live" else "home")
                                 if (video.isLive) {
                                     val provider = video.platform.trim().lowercase()

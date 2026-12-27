@@ -499,7 +499,8 @@ private fun DiscoverySearchScreen(
 
     fun searchVideoItem(item: DiscoverySearchResult) = PlayerQueueItem(
         url = item.url, title = item.title, thumbnail = item.thumbnail, uploader = item.uploader,
-        platform = item.platform, channelId = item.channelId, channelUrl = item.channelUrl, creatorAvatar = item.creatorAvatar)
+        platform = item.platform, channelId = item.channelId, channelUrl = item.channelUrl, creatorAvatar = item.creatorAvatar,
+        isShort = !item.isLive && isShortSearchResult(item), durationSeconds = item.duration)
 
     fun indexedSearchItem(video: MobsterIndexedVideo) = DiscoverySearchResult(video.url, video.title,
         video.url, video.thumbnail, video.creator.ifBlank { video.domain }, video.duration, video.domain,
@@ -526,7 +527,7 @@ private fun DiscoverySearchScreen(
 
     fun previewVideo(item: DiscoverySearchResult) {
         if (NativePlaybackAccess.requiresAuthorizedStream(item.url)) return
-        if (item.isLive || selectedTab == "Shorts" || selectedTab == "Music") {
+        if (item.isLive || selectedTab == "Shorts" || selectedTab == "Music" || isShortSearchResult(item)) {
             // Special-purpose surfaces are handled by the existing route below.
             return
         }
@@ -593,6 +594,8 @@ private fun DiscoverySearchScreen(
             putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_ID, item.channelId)
             putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_URL, item.channelUrl)
             putExtra(VideoRequest.EXTRA_PLAYER_CREATOR_AVATAR, item.creatorAvatar)
+            putExtra(VideoRequest.EXTRA_PLAYER_IS_SHORT, false) // Shorts already routed above.
+            putExtra(VideoRequest.EXTRA_PLAYER_DURATION_SECONDS, item.duration)
             val queueSource = searchRows()
             val currentIndex = queueSource.indexOfFirst { it.url == item.url }
             val queue = if (item.isLive || currentIndex < 0) emptyList() else {

@@ -22,13 +22,14 @@ class ShortsSearchPlayerActivity : ComponentActivity() {
             finish()
             return
         }
+        val localOnly = intent.getBooleanExtra(EXTRA_LOCAL_ONLY,false)
         val itemsJson = intent.getStringExtra(EXTRA_ITEMS).orEmpty()
         val itemsArray = runCatching { JSONArray(itemsJson) }.getOrDefault(JSONArray())
         val videos = buildList {
             for (index in 0 until itemsArray.length()) {
                 val item = itemsArray.optJSONObject(index) ?: continue
                 val url = item.optString("url")
-                if (!ShortsEntrypointPolicy.safeUrl(url)) continue
+                if (if (localOnly) !ShortsEntrypointPolicy.localUri(url) else !ShortsEntrypointPolicy.safeUrl(url)) continue
                 if (MobsterCommunityMedia.isReference(url) && MobsterSession.accountId.value == null) continue
                 add(
                     ShortFeedVideo(
@@ -70,22 +71,24 @@ class ShortsSearchPlayerActivity : ComponentActivity() {
         const val EXTRA_INITIAL_INDEX = "com.inzyhere.mobster.SHORTS_SEARCH_INITIAL_INDEX"
         const val EXTRA_EXPECTED_OWNER = "mobster.shorts.EXPECTED_OWNER"
         const val EXTRA_EXPECTED_GENERATION = "mobster.shorts.EXPECTED_GENERATION"
+        const val EXTRA_LOCAL_ONLY = "mobster.shorts.LOCAL_ONLY"
     }
 }
 
 /** One bounded explicit entry for home, search, native cards and known history Shorts. */
-internal fun launchShortsSession(context: Context, queue: JSONArray, index: Int): Boolean {
+internal fun launchShortsSession(context: Context, queue: JSONArray, index: Int, allowLocal: Boolean = false): Boolean {
+    fun eligibleUrl(url: String) = if (allowLocal) ShortsEntrypointPolicy.localUri(url) else ShortsEntrypointPolicy.safeUrl(url)
     val selected = queue.optJSONObject(index)?.optString("url").orEmpty()
-    if (!ShortsEntrypointPolicy.safeUrl(selected)) {
+    if (!eligibleUrl(selected)) {
         Toast.makeText(context, "Could not open this Short.", Toast.LENGTH_SHORT).show()
         return false
     }
     val rows = (0 until queue.length()).mapNotNull(queue::optJSONObject)
         .filter { row ->
             val url = row.optString("url")
-            ShortsEntrypointPolicy.safeUrl(url) &&
+            eligibleUrl(url) &&
                 (!MobsterCommunityMedia.isReference(url) || MobsterSession.accountId.value != null)
-        }.distinctBy { it.optString("url") }
+        }.distinctBy { it.optString("url") }.let { if(allowLocal) it.filter { row -> row.optString("url")==selected } else it }
     val selectedRow = rows.indexOfFirst { it.optString("url") == selected }
     if (selectedRow < 0) {
         Toast.makeText(context, "Could not open this Short.", Toast.LENGTH_SHORT).show()
@@ -114,7 +117,13 @@ internal fun launchShortsSession(context: Context, queue: JSONArray, index: Int)
             .putExtra(ShortsSearchPlayerActivity.EXTRA_ITEMS, safe.toString())
             .putExtra(ShortsSearchPlayerActivity.EXTRA_INITIAL_INDEX, selectedRow - start)
             .putExtra(ShortsSearchPlayerActivity.EXTRA_EXPECTED_OWNER, MobsterSession.accountId.value.orEmpty())
-            .putExtra(ShortsSearchPlayerActivity.EXTRA_EXPECTED_GENERATION, MobsterSession.sessionGeneration.value))
+            .putExtra(ShortsSearchPlayerActivity.EXTRA_EXPECTED_GENERATION, MobsterSession.sessionGeneration.value)
+            .putExtra(ShortsSearchPlayerActivity.EXTRA_LOCAL_ONLY,allowLocal).apply {
+                if (allowLocal) {
+                    data=android.net.Uri.parse(selected)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            })
         true
     }.getOrElse {
         Toast.makeText(context, "Could not open this Short.", Toast.LENGTH_SHORT).show()
@@ -132,8 +141,9 @@ internal fun launchSingleShort(context: Context, url: String, title: String, upl
 /** Unknown historical media stays in its established player. Only canonical
  * short pages or actual account-scoped short playback choose Shorts. */
 internal fun launchHistoryShortIfKnown(context: Context, entry: WatchHistoryEntry): Boolean {
+    if (MobsterCommunityMedia.isReference(entry.url)) return false // Current native metadata is authoritative.
     val canonical = MobsterFeedRestore.publicPage(entry.url) &&
-        MobsterMediaSurfacePolicy.shortCandidate(entry.url, 0)
+        ShortsEntrypointPolicy.canonicalShort(entry.url)
     if (!canonical && !FeedEngagement.lastObservedPlaybackWasShort(entry.url)) return false
     launchSingleShort(context, entry.url, entry.title, entry.uploader, entry.platform, entry.thumbnail)
     return true

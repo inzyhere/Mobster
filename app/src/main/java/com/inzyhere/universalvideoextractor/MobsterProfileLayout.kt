@@ -60,6 +60,7 @@ internal fun MobsterProfileMediaGrid(
     footer: (@Composable () -> Unit)? = null,
     onOpen: (NativePost) -> Unit
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     LazyVerticalGrid(columns = GridCells.Fixed(3), state = state, modifier = modifier,
         contentPadding = PaddingValues(bottom = tail + 12.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -68,7 +69,11 @@ internal fun MobsterProfileMediaGrid(
                 verticalArrangement = Arrangement.spacedBy(8.dp)) { header() }
         }
         items(posts, key = { it.id }) { post ->
-            Box(Modifier.aspectRatio(1f).clickable { onOpen(post) }) {
+            Box(Modifier.aspectRatio(1f).clickable {
+                if (post.public && post.isKnownShort && MobsterSession.accountId.value == viewer) {
+                    launchNativeProfileShorts(context, posts, post)
+                } else onOpen(post)
+            }) {
                 MobsterV3NativeMedia(viewer, post, Modifier.fillMaxSize())
             }
         }

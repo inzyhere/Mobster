@@ -42,6 +42,14 @@ class SharedPostActivity : ComponentActivity() {
                     } catch (e: CancellationException) { throw e }
                     catch (_: Exception) { failed = true }
                 }
+                LaunchedEffect(item, user) {
+                    val post = item ?: return@LaunchedEffect
+                    if (intent.getBooleanExtra("play_short_if_known", false) &&
+                        user != null && user == MobsterSession.accountId.value && post.public && post.isKnownShort) {
+                        if (launchSingleShort(this@SharedPostActivity, post.reference, post.title, post.creator,
+                                "Mobster", duration = post.duration, channelId = post.creatorId)) finish()
+                    }
+                }
                 if (comments && user != null && item != null && !failed) {
                     ModalBottomSheet(onDismissRequest = { comments=false },
                         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded=true)) {

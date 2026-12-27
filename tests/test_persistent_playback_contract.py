@@ -110,7 +110,8 @@ class PersistentPlaybackContract(unittest.TestCase):
         library = (ROOT / "MobsterNativeLibraryScreen.kt").read_text()
         self.assertIn("launchShortsSession(context, session, selected - windowStart)", home)
         self.assertIn("launchShortsSession(context, session, startIndex)", search)
-        self.assertIn('post.row.optBoolean("isShort")', native)
+        self.assertIn('row.optBoolean("isShort")', native)
+        self.assertIn("if (post.isKnownShort)", native)
         self.assertIn("launchHistoryShortIfKnown(context, entry)", history)
         self.assertIn("launchHistoryShortIfKnown(context, entry)", library)
         self.assertIn("EXTRA_EXPECTED_GENERATION", routes)
@@ -125,6 +126,27 @@ class PersistentPlaybackContract(unittest.TestCase):
         self.assertIn("LocalPlaybackProgressStore.key", source)
         self.assertIn("player.isCurrentMediaItemLive", source)
         self.assertIn("!player.isCurrentMediaItemSeekable", source)
+
+
+class ShortRoutingRegression(unittest.TestCase):
+    def test_profile_native_metadata_and_watch_gateway_use_same_short_route(self):
+        profile = (ROOT / "MobsterProfileLayout.kt").read_text()
+        gateway = (ROOT / "VideoPresentation.kt").read_text()
+        native = (ROOT / "MobsterHomeAsset.kt").read_text()
+        library = (ROOT / "MobsterNativeLibraryScreen.kt").read_text()
+        detail = (ROOT / "SharedPostActivity.kt").read_text()
+        shorts = (ROOT / "ShortsFeedScreen.kt").read_text()
+        self.assertIn("post.public && post.isKnownShort", profile)
+        self.assertIn("launchNativeProfileShorts(context, posts, post)", profile)
+        self.assertIn("if (isShortPlaybackIntent(captured))", gateway)
+        self.assertIn('"/community/posts/$nativeId"', gateway)
+        self.assertIn('check(row.has("isShort")', gateway)
+        self.assertIn("if (post.isKnownShort)", native)
+        self.assertIn('"play_short_if_known", true', library)
+        self.assertIn("post.public && post.isKnownShort", detail)
+        self.assertNotIn('Text("Open full player")', shorts)
+        self.assertIn("DefaultMediaSourceFactory(context).createMediaSource(item)", shorts)
+        self.assertIn("if(!shouldPlay || local) return@LaunchedEffect", shorts)
 
 if __name__ == "__main__":
     unittest.main()

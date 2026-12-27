@@ -23,4 +23,21 @@ class ShortsEntrypointPolicyTest {
             "https://example.org:0/video", "https://example.org/video bad"))
             assertFalse(bad, ShortsEntrypointPolicy.safeUrl(bad))
     }
+    @Test fun authoritativeClassificationWinsOverDurationAndHistory() {
+        assertTrue(ShortsEntrypointPolicy.routeShort(url,true,0,false,false,false))
+        assertFalse(ShortsEntrypointPolicy.routeShort(url,false,43,true,false,false))
+        assertTrue(ShortsEntrypointPolicy.routeShort(url,null,43,false,false,false))
+        assertFalse(ShortsEntrypointPolicy.routeShort(url,null,181,true,false,false))
+        assertFalse(ShortsEntrypointPolicy.routeShort(url,true,43,true,true,false))
+        assertFalse(ShortsEntrypointPolicy.routeShort(url,true,43,true,false,true))
+    }
+
+    @Test fun canonicalAndObservedShortsNeverDependOnEntryScreen() {
+        assertTrue(ShortsEntrypointPolicy.routeShort("https://www.youtube.com/shorts/AbCdEfGhI12",null,0,false,false,false))
+        assertTrue(ShortsEntrypointPolicy.routeShort(url,null,0,true,false,false))
+        assertFalse(ShortsEntrypointPolicy.routeShort(url,null,0,false,false,false))
+        assertFalse(ShortsEntrypointPolicy.canonicalShort("https://youtube.com.example.org/shorts/AbCdEfGhI12"))
+        assertTrue(ShortsEntrypointPolicy.localUri("content://media/external/video/media/43"))
+        assertFalse(ShortsEntrypointPolicy.localUri("https://example.org/a"))
+    }
 }

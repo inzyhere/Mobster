@@ -701,12 +701,12 @@ internal fun ShortsFeedScreen(
     LaunchedEffect(pager.currentPage, videos.size, hasMore, loading, retryScheduled) {
         val current = videos.getOrNull(pager.currentPage)
         if (current != null && lastPage != pager.currentPage) {
-            if (lastPage >= 0) videos.getOrNull(lastPage)?.takeIf { it.isClip && !FeedEngagement.wasWatched(context,it.url) }?.let { previous ->
+            if (lastPage >= 0) videos.getOrNull(lastPage)?.takeIf { it.isClip && !ShortsEntrypointPolicy.localUri(it.url) && !FeedEngagement.wasWatched(context,it.url) }?.let { previous ->
                 FeedEngagement.record(context, "swipe_away", previous.url, previous.title,
                     previous.uploader, previous.platform, duration = previous.duration.toLong(),
                     surface = "shorts", position = feedBaseIndex + lastPage, thumbnail = previous.thumbnail)
             }
-            if (current.isClip || current.imagePost != null) FeedEngagement.record(context, "impression", current.url, current.title,
+            if (!ShortsEntrypointPolicy.localUri(current.url) && (current.isClip || current.imagePost != null)) FeedEngagement.record(context, "impression", current.url, current.title,
                 current.uploader, current.platform, duration = current.duration.toLong(),
                 surface = "shorts", position = feedBaseIndex + pager.currentPage, thumbnail = current.thumbnail)
             lastPage = pager.currentPage
@@ -868,20 +868,7 @@ internal fun ShortsFeedScreen(
                         surface = "shorts", duration = video.duration.toLong(), thumbnail = video.thumbnail) },
                     onNotInterested = { FeedEngagement.record(context, "not_interested", video.url, video.title, video.uploader, video.platform,
                         duration = video.duration.toLong(), surface = "shorts", thumbnail = video.thumbnail) },
-                    onDownload = { downloadTarget = video },
-                    onOpen = {
-                        launchMobsterAudioOrActivity(context, Intent(VideoRequest.ACTION).apply {
-                            putExtra(VideoRequest.EXTRA_PLAYER_URL, video.url)
-                            putExtra(VideoRequest.EXTRA_PLAYER_TITLE, video.title)
-                            putExtra(VideoRequest.EXTRA_PLAYER_THUMBNAIL, video.thumbnail)
-                            putExtra(VideoRequest.EXTRA_PLAYER_UPLOADER, video.uploader)
-                            putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, video.platform)
-                            putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_ID, video.channelId)
-                            putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_URL, video.channelUrl)
-                            putExtra(VideoRequest.EXTRA_PLAYER_CREATOR_AVATAR, video.creatorAvatar)
-                            putExtra(VideoRequest.EXTRA_PLAYER_SURFACE, "shorts")
-                        })
-                    }
+                    onDownload = { downloadTarget = video }
                 )
             }
         } else {
@@ -911,10 +898,10 @@ internal fun ShortsFeedScreen(
         ) {
             if (onBack != null) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.Outlined.ArrowBack, contentDescription = "Back to search", tint = chromeColor)
+                    Icon(Icons.Outlined.ArrowBack, contentDescription = "Back", tint = chromeColor)
                 }
             }
-            if (onBack != null || videos.isEmpty()) Text(if (initialVideos.isNotEmpty()) "Search Shorts" else "Discover",
+            if (onBack != null || videos.isEmpty()) Text(if (initialVideos.isNotEmpty()) "Shorts" else "Discover",
                 color = chromeColor, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
             Spacer(Modifier.weight(1f))
             if (musicBlocksShorts && videos.isNotEmpty()) {
@@ -955,9 +942,21 @@ private fun ShortVideoPage(
     providerTopClearance: androidx.compose.ui.unit.Dp,
     navTailClearance: androidx.compose.ui.unit.Dp,
     onLike: () -> Unit, onDislike: () -> Unit,
-    onSave: () -> Unit, onNotInterested: () -> Unit, onDownload: () -> Unit, onOpen: () -> Unit
+    onSave: () -> Unit, onNotInterested: () -> Unit, onDownload: () -> Unit
 ) {
     val context = LocalContext.current
+    if (ShortsEntrypointPolicy.localUri(video.url)) {
+        var paused by remember(video.url) { mutableStateOf(false) }
+        Box(Modifier.fillMaxSize().background(Color.Black).clickable { paused = !paused }) {
+            ShortInlinePlayer(video, index, playbackCoordinator, Modifier.fillMaxSize(),
+                isActive, isActive && !paused, shouldPrepare, false)
+            if (paused) Icon(Icons.Outlined.PlayArrow, "Play", tint = Color.White,
+                modifier = Modifier.align(Alignment.Center).size(48.dp))
+            Text(video.title, color = Color.White,
+                modifier = Modifier.align(Alignment.BottomStart).padding(bottom = navTailClearance + 16.dp, start = 16.dp))
+        }
+        return
+    }
     val accountToken by YouTubeAccountSession.accessToken.collectAsState()
     val accountProfileRevision by YouTubeAccountSession.profileRevision.collectAsState()
     val actionScope = rememberCoroutineScope()
@@ -1185,7 +1184,6 @@ private fun ShortVideoPage(
                                     onDislike()
                                 })
                             DropdownMenuItem(text = { Text("Not interested") }, onClick = { moreExpanded = false; onNotInterested() })
-                            DropdownMenuItem(text = { Text("Open full player") }, onClick = { moreExpanded = false; onOpen() })
                         }
                     }
                 }
@@ -1499,11 +1497,6 @@ private fun ShortVideoPage(
                         leadingIcon = { Icon(Icons.Outlined.Download, null) },
                         onClick = { moreExpanded = false; onDownload() }
                     )
-                    if (!nativeUnavailable) DropdownMenuItem(
-                        text = { Text("Open full player") },
-                        leadingIcon = { Icon(Icons.Outlined.PlayArrow, null) },
-                        onClick = { moreExpanded = false; onOpen() }
-                    )
                 }
             }
         }
@@ -1675,6 +1668,7 @@ private fun ShortInlinePlayer(
 ) {
     val context = LocalContext.current
     val pageUrl = video.url
+    val local = ShortsEntrypointPolicy.localUri(pageUrl)
     val thumbnail = video.thumbnail
     if (NativePlaybackAccess.requiresAuthorizedStream(pageUrl)) {
         LaunchedEffect(isActive, coordinator, coordinator.routeEpoch, pageUrl) {
@@ -1721,6 +1715,15 @@ private fun ShortInlinePlayer(
             return@LaunchedEffect
         }
         try {
+            if (local) {
+                val item = MediaItem.Builder().setMediaId(pageUrl).setUri(pageUrl).build()
+                val source = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(context).createMediaSource(item)
+                if (coordinator.register(item, source, index, null, null, routeEpoch)) {
+                    prepared = true
+                    buffering = true
+                }
+                return@LaunchedEffect
+            }
             val resolverStartedAtMs = SystemClock.elapsedRealtime()
             android.util.Log.i(
                 "MobsterPlaybackMetrics",
@@ -1857,7 +1860,7 @@ private fun ShortInlinePlayer(
                     resolverRefreshToken += 1
                     failure = ""
                 } else {
-                    failure = "This video couldn't be played right now. Retry or open the original source."
+                    failure = if (local) "Could not play this local video. Retry." else "This video couldn't be played right now. Retry or open the original source."
                 }
                 return@LaunchedEffect
             }
@@ -1882,7 +1885,7 @@ private fun ShortInlinePlayer(
                 resolverRefreshToken += 1
                 failure = ""
             } else {
-                failure = "This video couldn't be played right now. Retry or open the original source."
+                failure = if (local) "Could not play this local video. Retry." else "This video couldn't be played right now. Retry or open the original source."
             }
         }
     }
@@ -1916,7 +1919,7 @@ private fun ShortInlinePlayer(
     val evidenceOwner=MobsterFeedOwner.capture()
     val evidence=remember(pageUrl,evidenceOwner) { WatchEvidenceMeter() }
     fun reportWatch(player:Player,force:Boolean=false) {
-        if(!evidenceOwner.matchesCurrent() || !coordinator.ownsEpoch(routeEpoch) ||
+        if(local || !evidenceOwner.matchesCurrent() || !coordinator.ownsEpoch(routeEpoch) ||
             coordinator.activeMediaId != pageUrl) return
         evidence.takeReport(force)?.let { seconds ->
             FeedEngagement.record(context,"watch_duration",pageUrl,video.title,video.uploader,video.platform,
@@ -1926,7 +1929,7 @@ private fun ShortInlinePlayer(
     }
     LaunchedEffect(shouldPlay,pageUrl,evidenceOwner,routeEpoch) {
         evidence.discontinuity()
-        if(!shouldPlay) return@LaunchedEffect
+        if(!shouldPlay || local) return@LaunchedEffect
         try {
             while(coordinator.ownsEpoch(routeEpoch)) {
                 val player=coordinator.player
@@ -1992,7 +1995,7 @@ private fun ShortInlinePlayer(
                     }
                     if(playbackState==Player.STATE_ENDED) {
                         reportWatch(player,true)
-                        if(evidenceOwner.matchesCurrent() && evidence.takeCompletion(player.duration))
+                        if(!local && evidenceOwner.matchesCurrent() && evidence.takeCompletion(player.duration))
                             FeedEngagement.record(context,"watch_complete",pageUrl,video.title,video.uploader,video.platform,
                                 duration=(player.duration/1000L).coerceAtLeast(0),surface="shorts",thumbnail=thumbnail)
                     }
@@ -2078,7 +2081,7 @@ private fun ShortInlinePlayer(
 
     Box(modifier) {
         if (!isActive) {
-            MobsterVideoPoster(pageUrl, thumbnail, contentDescription = null,
+            if (!local) MobsterVideoPoster(pageUrl, thumbnail, contentDescription = null,
                 modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
         } else if (failure.isNotBlank()) {
             Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
@@ -2098,7 +2101,7 @@ private fun ShortInlinePlayer(
                             nativeRecovery.reset()
                             manualRetryGeneration += 1
                         }) { Text("Retry") }
-                        TextButton(onClick = {
+                        if (!local) TextButton(onClick = {
                             runCatching {
                                 context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(pageUrl)))
                             }
@@ -2107,7 +2110,7 @@ private fun ShortInlinePlayer(
                 }
             }
         } else if (!prepared || !ownsNativePlayer) {
-            MobsterVideoPoster(pageUrl, thumbnail, contentDescription = null,
+            if (!local) MobsterVideoPoster(pageUrl, thumbnail, contentDescription = null,
                 modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
             ShortsVideoLoader()
         } else {
@@ -2127,7 +2130,7 @@ private fun ShortInlinePlayer(
                 onRelease = MobsterVideoSurface::detach
             )
             if (!firstFrameRendered) {
-                MobsterVideoPoster(pageUrl, thumbnail, contentDescription = null,
+                if (!local) MobsterVideoPoster(pageUrl, thumbnail, contentDescription = null,
                     modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
             }
             if (!firstFrameRendered || buffering) {

@@ -259,6 +259,29 @@ class NativePosts(PostDatabase):
                     dict(image="image/jpeg",video="video/mp4",audio="audio/mpeg")[kind], kind=="video"))
         return cid
 
+    def test_short_identity_survives_profile_owned_list_and_shared_detail(self):
+        from backend.mobster.community_service import shared_post
+        from backend.mobster.creator_profile_service import get_account_profile
+        short, long = self.asset("video"), self.asset("video")
+        self.db.execute("UPDATE content_item SET duration_ms=43000 WHERE content_id=%s", (short,))
+        self.db.execute("UPDATE content_item SET duration_ms=43000,is_short=false WHERE content_id=%s", (long,))
+        parents = [self.repo.create_social_post(self.author, idempotency_key=uid(),
+                    post_type="video", attachment_content_id=asset)["postId"] for asset in (short, long)]
+        for owner, own in ((self.author, True), (self.viewer, False)):
+            rows = list_text_posts(self.db, owner, own=own, details=True)["items"]
+            flags = {row["postId"]:row["isShort"] for row in rows}
+            self.assertTrue(flags[parents[0]])
+            self.assertFalse(flags[parents[1]])
+        for row_id, expected in zip(parents, (True,False)):
+            self.assertEqual(shared_post(self.db,self.viewer,row_id)["isShort"],expected)
+        profile = get_account_profile(self.db,self.author)
+        flags = {row["contentId"]:row["isShort"] for row in profile["posts"]}
+        self.assertTrue(flags[parents[0]])
+        self.assertFalse(flags[parents[1]])
+        assets = [{"assetId":short},{"assetId":long}]
+        annotate_posts(self.db,self.viewer,assets)
+        self.assertEqual([row["isShort"] for row in assets],[True,False])
+
     def test_reused_library_items_retained_after_parent_withdrawal(self):
         from backend.mobster.creator_profile_service import get_account_profile
         from backend.mobster.report_service import withdraw_post

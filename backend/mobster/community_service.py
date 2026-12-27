@@ -65,7 +65,7 @@ def list_text_posts(connection, account_id, *, own=False, limit=20, cursor=None,
                            WHERE f.account_id = %s AND f.content_id = sp.post_id
                              AND f.feedback_type = 'like' AND f.is_active),
                    """ + public_post_like_count_sql("sp.post_id") + """,
-                   sp.post_type, sp.attachment_content_id
+                   sp.post_type, sp.attachment_content_id, ci.is_short
                    FROM social_post sp
                    JOIN content_item ci ON ci.content_id = sp.post_id
                    JOIN fluxhub_account a ON a.account_id = sp.creator_account_id
@@ -79,7 +79,8 @@ def list_text_posts(connection, account_id, *, own=False, limit=20, cursor=None,
               "createdAt": r[5].isoformat(), "visibility": r[6],
               "moderationState": r[7], "publicationState": r[8],
               "following": bool(r[9]), "liked": bool(r[10]), "likeCount": int(r[11]),
-              "postType": r[12], "attachmentContentId": str(r[13]) if r[13] else None} for r in rows[:limit]]
+              "postType": r[12], "attachmentContentId": str(r[13]) if r[13] else None,
+              "isShort": bool(r[14])} for r in rows[:limit]]
     if details:
         annotate_posts(connection, account_id, items)
     return {"items": items, "nextCursor":
@@ -208,18 +209,18 @@ def annotate_posts(connection, account_id, items):
                 ARRAY(SELECT f.feedback_type FROM feed_item_feedback f WHERE f.content_id=i.content_id
                     AND f.account_id=%s AND f.is_active),
                 p.visibility, """ + public_comment_count_sql("i.content_id") + """,
-                """ + owner_pending_comment_count_sql("i.content_id") + """
+                """ + owner_pending_comment_count_sql("i.content_id") + """, i.is_short
             FROM content_item i JOIN fluxhub_account a ON a.account_id=i.creator_account_id
             LEFT JOIN social_post p ON p.post_id=i.content_id WHERE i.content_id=ANY(%s::uuid[])
         """, (account_id, account_id, account_id,
                account_id, account_id, account_id, account_id,
                account_id, account_id, account_id, account_id, account_id, list(by_id)))
-        for cid, username, name, duration, avatar, extra, likes, flags, visibility, comments, pending in cur.fetchall():
+        for cid, username, name, duration, avatar, extra, likes, flags, visibility, comments, pending, is_short in cur.fetchall():
             item = by_id[str(cid)]
             # Fetch IDs and kinds in one ordered projection, including the cover.
             item.update(username="" if username.startswith("m_") else username,
                         displayName=name or ("Mobster member" if username.startswith("m_") else username),
-                        avatarAssetId=str(avatar) if avatar else None, durationMs=duration,
+                        avatarAssetId=str(avatar) if avatar else None, durationMs=duration, isShort=bool(is_short),
                         attachmentContentIds=[entry[0] for entry in extra],
                         attachmentMediaTypes=[entry[1] for entry in extra],
                         likeCount=likes, commentCount=int(comments), pendingCommentCount=int(pending), liked="like" in flags, disliked="dislike" in flags,

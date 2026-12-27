@@ -132,3 +132,25 @@ music likes write the existing public feedback row and refresh the music library
 external public tracks reuse canonical public reactions. GIF remains subject to
 the configured account/provider eligibility. The floating music mini-player UI,
 audio service, queue and playback behavior are unchanged.
+
+## Short routing across entry surfaces (28 Dec)
+
+Home and public profile/video detail previously consumed different projections of
+the same native content. The non-feed community projection dropped
+`content_item.is_short`, so a 43-second published Short could enter Watch when
+opened from a profile. Community lists and shared detail now carry the existing
+authoritative flag; no database migration is needed for this change. Profile
+grids select the shared Shorts session directly and preserve the nearby Shorts
+ordering. A history/library play action resolves native identity when metadata
+is absent. The common Watch presentation gate also routes explicitly classified
+Shorts, trusted canonical short URLs, and known external Short observations.
+Unclassified external media is not guessed from its title. Live and music routes
+are excluded. Standalone local clips use file metadata and Media3 only; no
+social/discovery events are emitted for their local URI. Ordered offline
+playlist occurrences retain the existing playlist player to preserve repeat
+occurrences, order, and resume behavior. No alternative "Open full player"
+action remains inside Shorts. The music mini-player is unchanged.
+
+Device coverage still required: owner and other profiles, shared posts,
+saved/liked/history, search results, Home and downloads, Back navigation,
+rotation, switching between long/Short/music, and ordered local playlists.

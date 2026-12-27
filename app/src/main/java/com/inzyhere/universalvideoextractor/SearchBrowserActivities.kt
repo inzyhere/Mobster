@@ -728,11 +728,12 @@ class SearchActivity : ComponentActivity() {
                                         putExtra(VideoRequest.EXTRA_PLAYER_URL, item.url)
                                         putExtra(VideoRequest.EXTRA_PLAYER_TITLE, item.title)
                                         putExtra(VideoRequest.EXTRA_PLAYER_THUMBNAIL, item.thumbnail)
+                                        putExtra(VideoRequest.EXTRA_PLAYER_DURATION_SECONDS, item.durationSeconds)
                                         putExtra(VideoRequest.EXTRA_PLAYER_SURFACE, "home")
                                         putExtra(VideoRequest.EXTRA_RETURN_TO_PLAYLIST, true)
                                         putExtra(VideoRequest.EXTRA_PLAYER_QUEUE_JSON,
                                             encodePlayerQueue(playlistEntries.drop(index + 1).map {
-                                                PlayerQueueItem(it.url, it.title, it.thumbnail)
+                                                PlayerQueueItem(it.url, it.title, it.thumbnail, durationSeconds = it.durationSeconds)
                                             }))
                                     })
                                 }

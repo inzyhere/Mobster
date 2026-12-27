@@ -55,6 +55,8 @@ internal class NativePost(val row: JSONObject, private val exposureOwner:String?
     val id = UUID.fromString(row.optString("postId").takeUnless { asset }
         ?: row.optString("contentId", row.optString("assetId"))).toString()
     val kind = row.optString("mediaType", row.optString("postType", "text"))
+    val isKnownShort: Boolean get() = kind == "video" && !carousel && row.optBoolean("isShort")
+
     val creatorId = row.optString("authorId", row.optString("creatorId"))
     val creator = row.valueOrEmpty("username").takeIf { it.isNotBlank() && !it.startsWith("m_") }?.let { "@$it" }
         ?: row.valueOrEmpty("displayName").ifBlank { row.valueOrEmpty("creatorName") }
@@ -263,7 +265,7 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
         if (MobsterSession.accountId.value != owner) return
         val audio = post.kind == "audio"
         // Native cards carry an authoritative server-side short flag.
-        if (post.kind == "video" && !post.carousel && post.row.optBoolean("isShort")) {
+        if (post.isKnownShort) {
             launchSingleShort(context, post.reference, post.title, post.creator, "Mobster",
                 duration = post.duration, channelId = post.creatorId)
             return
@@ -274,6 +276,9 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
             .putExtra(VideoRequest.EXTRA_PLAYER_TITLE, post.title)
             .putExtra(VideoRequest.EXTRA_PLAYER_UPLOADER, post.creator)
             .putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, "Mobster")
+            .apply { if (post.row.has("isShort") || post.carousel || post.kind != "video")
+                putExtra(VideoRequest.EXTRA_PLAYER_IS_SHORT, post.isKnownShort) }
+            .putExtra(VideoRequest.EXTRA_PLAYER_DURATION_SECONDS, post.duration)
             .putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_ID, post.creatorId)
             .putExtra(MobsterAudioPlayerActivity.EXTRA_ARTIST, post.creator)
             .putExtra(MobsterAudioPlayerActivity.EXTRA_CREATOR_ID, post.creatorId)
