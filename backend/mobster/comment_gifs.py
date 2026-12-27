@@ -32,18 +32,40 @@ def _key(provider):
     return os.getenv(env, "").strip() if env else ""
 
 
-def direct_klipy_enabled(account_id=None):
-    # Public publication is reserved for explicitly approved production access.
-    if os.getenv("MOBSTER_KLIPY_CLIENT_GIF_ENABLED", "").strip() == "1":
-        return True
-    # A testing client is available only to the authenticated configured owner.
-    # No account parameter (e.g. moderation approval) means production only.
-    try:
-        return account_id is not None and uuid.UUID(str(account_id)) == uuid.UUID(
-            os.getenv("MOBSTER_KLIPY_DEV_ACCOUNT_ID", "").strip())
-    except (ValueError, TypeError, AttributeError):
-        return False
+def _documented_client_key(name):
+    """Only documented client app keys, never legacy/server credentials."""
+    key = os.getenv(name, "").strip()
+    return key if re.fullmatch(r"[A-Za-z0-9._~-]{1,180}", key) else None
 
+
+def _klipy_client_key(account_id=None):
+    # Once production is selected, require its own approved key. Never fall
+    # back to a development key, even for the configured test owner.
+    if os.getenv("MOBSTER_KLIPY_CLIENT_GIF_ENABLED", "").strip() == "1":
+        return _documented_client_key("MOBSTER_KLIPY_PRODUCTION_CLIENT_APP_KEY")
+    try:
+        if account_id is not None and uuid.UUID(str(account_id)) == uuid.UUID(
+                os.getenv("MOBSTER_KLIPY_DEV_ACCOUNT_ID", "").strip()):
+            return _documented_client_key("MOBSTER_KLIPY_DEV_CLIENT_APP_KEY")
+    except (ValueError, TypeError, AttributeError):
+        pass
+    return None
+
+
+def direct_klipy_enabled(account_id=None):
+    # A call without an account (moderation approval) is production only.
+    return _klipy_client_key(account_id) is not None
+
+
+def klipy_client_config(account_id):
+    """Authenticated capability only; never include this in public metadata."""
+    if account_id is None or active_provider(account_id) != "klipy":
+        return {"enabled": False}
+    key = _klipy_client_key(account_id)
+    if key is None:
+        return {"enabled": False}
+    return {"enabled": True, "source": "klipy", "directClient": True,
+            "clientAppKey": key}
 
 def _enabled(provider, account_id=None):
     return direct_klipy_enabled(account_id) if provider == "klipy" else bool(_key(provider))

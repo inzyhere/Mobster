@@ -159,7 +159,7 @@ internal fun MobsterGifAttribution(gif: MobsterGif, picker: Boolean = false) {
 private suspend fun resolveCommentGif(owner: String, provider: String, id: String,
                                       useOwnerRecent: Boolean = false): MobsterGif? {
     return if (provider == "klipy") {
-        if (MobsterKlipyClient.available) MobsterKlipyClient.lookup(listOf(id), recentOwner = owner.takeIf { useOwnerRecent }).singleOrNull() else null
+        MobsterKlipyClient.lookup(owner, listOf(id), useOwnerRecent).singleOrNull()
     } else MobsterSession.authenticated("GET",
         "$GifPath/item?provider=${Uri.encode(provider)}&id=${Uri.encode(id)}",
         expectedId = owner).optJSONObject("item")?.gifOrNull()
@@ -301,11 +301,6 @@ internal fun MobsterCommentGifPicker(
             enabled = history.optBoolean("enabled")
             if (!enabled) { results = emptyList(); return@LaunchedEffect }
             val source = history.optString("source")
-            if (source == "klipy" && !MobsterKlipyClient.available) {
-                enabled = false
-                results = emptyList()
-                return@LaunchedEffect
-            }
             if (page > 0 && source != resultSource) { page = 0; return@LaunchedEffect }
             resultSource = source
             if (submitted.isEmpty() && page == 0) {
@@ -317,7 +312,7 @@ internal fun MobsterCommentGifPicker(
                         val known = refs.mapNotNull { it.gifFromReference() }.associateBy { it.id }
                         val missing = refs.map { it.optString("id") }.filter { it !in known }
                         val fetched = try {
-                            if (missing.isEmpty()) emptyList() else MobsterKlipyClient.lookup(missing, recentOwner = owner)
+                            if (missing.isEmpty()) emptyList() else MobsterKlipyClient.lookup(owner, missing, useOwnerRecent = true)
                         } catch (cancelled: CancellationException) { throw cancelled }
                         catch (_: Exception) { emptyList() }
                         val resolved = known + fetched.associateBy { it.id }
@@ -329,6 +324,13 @@ internal fun MobsterCommentGifPicker(
             }
             if (source == "klipy") {
                 val data = MobsterKlipyClient.search(owner, submitted, page)
+                if (data == null) {
+                    enabled = false
+                    results = emptyList()
+                    recent = emptyList()
+                    recentResolved = emptyList()
+                    return@LaunchedEffect
+                }
                 results = results + data.items
                 nextPage = data.nextPage
             } else {

@@ -335,7 +335,7 @@ class FeedHttpApi:
             return self._response(start_response, "405 Method Not Allowed",
                 self._problem(request_id, 405, "method_not_allowed", "Method Not Allowed"))
         comment_gif_route = path in {"/community/comment-gifs/recent", "/community/comment-gifs/search",
-                                    "/community/comment-gifs/item"}
+                                    "/community/comment-gifs/item", "/community/comment-gifs/client-config"}
         if comment_gif_route and method != "GET":
             return self._response(start_response, "405 Method Not Allowed",
                 self._problem(request_id, 405, "method_not_allowed", "Method Not Allowed"))
@@ -430,7 +430,7 @@ class FeedHttpApi:
             if comment_gif_route:
                 if not account_id:
                     raise PermissionError("sign-in is required")
-                from .comment_gifs import GifProviderUnavailable, active_provider, lookup, search_active
+                from .comment_gifs import GifProviderUnavailable, active_provider, klipy_client_config, lookup, search_active
                 raw = environ.get("QUERY_STRING", "")
                 if len(raw) > 1200:
                     raise ValueError("invalid GIF query")
@@ -438,7 +438,9 @@ class FeedHttpApi:
                 if any(len(v) != 1 for v in query.values()):
                     raise ValueError("invalid GIF query")
                 try:
-                    if path.endswith("/recent") and not query:
+                    if path.endswith("/client-config") and not query:
+                        result = klipy_client_config(account_id)
+                    elif path.endswith("/recent") and not query:
                         provider = active_provider(account_id)
                         if provider is None:
                             result = {"items": [], "enabled": False}

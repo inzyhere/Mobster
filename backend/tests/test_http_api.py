@@ -352,6 +352,45 @@ class FeedHttpApiTests(unittest.TestCase):
             self.assertTrue(body["directClient"])
             recent.assert_called_once_with(self.connections[0], "11111111-1111-4111-8111-111111111111", "klipy")
 
+    def test_klipy_client_key_endpoint_is_authenticated_no_store_and_owner_only(self):
+        import os
+        from unittest.mock import patch
+        path = "/community/comment-gifs/client-config"
+        headers = {"Authorization": "Bearer valid"}
+        owner = "11111111-1111-4111-8111-111111111111"
+        other = "22222222-2222-4222-8222-222222222222"
+        env = {"MOBSTER_KLIPY_DEV_ACCOUNT_ID": owner,
+               "MOBSTER_KLIPY_DEV_CLIENT_APP_KEY": "dev-http-fixture"}
+        with patch.dict(os.environ, env, clear=True), patch(
+                "backend.mobster.comment_gifs._read") as provider_read:
+            response, payload = self.request(path)
+            self.assertEqual(response["status"], "401 Unauthorized")
+            self.assertNotIn("clientAppKey", payload)
+            self.assertEqual(self.request(path, "POST", headers=headers)[0]["status"], "405 Method Not Allowed")
+            self.assertEqual(self.request(path, headers=headers, query="accountId="+owner)[0]["status"], "400 Bad Request")
+            response, payload = self.request(path, headers=headers)
+            self.assertEqual(response["status"], "200 OK")
+            self.assertEqual(response["headers"]["Cache-Control"], "no-store")
+            self.assertEqual(payload["clientAppKey"], "dev-http-fixture")
+            self.assertEqual(self.connections, [])
+            # Old APK endpoints remain reference-only; never return a key.
+            with patch("backend.mobster.comment_service.recent_comment_gifs", return_value={"items": []}):
+                response, recent = self.request("/community/comment-gifs/recent", headers=headers)
+                self.assertEqual(response["status"], "200 OK")
+                self.assertTrue(recent["enabled"])
+                self.assertNotIn("clientAppKey", recent)
+            response, old_search = self.request("/community/comment-gifs/search", query="q=clap", headers=headers)
+            self.assertEqual(response["status"], "200 OK")
+            self.assertFalse(old_search["enabled"])
+            self.assertNotIn("clientAppKey", old_search)
+            os.environ["MOBSTER_KLIPY_DEV_ACCOUNT_ID"] = other
+            self.assertEqual(self.request(path, headers=headers)[1], {"enabled": False})
+            os.environ["MOBSTER_KLIPY_CLIENT_GIF_ENABLED"] = "1"
+            self.assertEqual(self.request(path, headers=headers)[1], {"enabled": False})
+            os.environ["MOBSTER_KLIPY_PRODUCTION_CLIENT_APP_KEY"] = "prod-http-fixture"
+            self.assertEqual(self.request(path, headers=headers)[1]["clientAppKey"], "prod-http-fixture")
+            provider_read.assert_not_called()
+
     def test_comment_gif_provider_failure_isolated(self):
         from unittest.mock import patch
         from backend.mobster.comment_gifs import GifProviderUnavailable

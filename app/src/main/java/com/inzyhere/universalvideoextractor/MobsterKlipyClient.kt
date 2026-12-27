@@ -19,13 +19,41 @@ import org.json.JSONObject
 /**
  * KLIPY's free ad-disabled integration is direct-client only. Never route this
  * through MobsterSession, use a server credential, or cache its media on disk.
+ * MobsterSession only supplies an authenticated, account-scoped client capability.
+ * The client app key lives only for one operation, never in the APK or a cache.
  */
 internal object MobsterKlipyClient {
     private const val pageSize = 16
     private const val maxJsonBytes = 512 * 1024
     private val slugPattern = Regex("[A-Za-z0-9_-]{1,180}")
-    private val clientKey get() = BuildConfig.MOBSTER_KLIPY_CLIENT_APP_KEY
-    val available: Boolean get() = clientKey.isNotBlank()
+    private val clientKeyPattern = Regex("[A-Za-z0-9._~-]{1,180}")
+
+    internal fun clientKeyFromConfig(body: JSONObject): String? =
+        if (body.optBoolean("enabled") && body.optBoolean("directClient") &&
+            body.optString("source") == "klipy")
+            (body.opt("clientAppKey") as? String)?.takeIf { clientKeyPattern.matches(it) }
+        else null
+
+    // No retained instance across operations or sessions. Reject in-flight
+    // results after account replacement, including re-login to the same UUID.
+    private class Capability(val owner: String, val generation: Long, val key: String) {
+        fun requireCurrent() {
+            if (MobsterSession.accountId.value != owner ||
+                MobsterSession.sessionGeneration.value != generation)
+                throw IOException("GIF account changed")
+        }
+    }
+
+    private suspend fun capability(owner: String): Capability? {
+        val generation = MobsterSession.sessionGeneration.value
+        if (MobsterSession.accountId.value != owner) throw IOException("GIF account changed")
+        val config = MobsterSession.authenticated("GET", "/community/comment-gifs/client-config",
+            expectedId = owner)
+        if (MobsterSession.accountId.value != owner ||
+            MobsterSession.sessionGeneration.value != generation)
+            throw IOException("GIF account changed")
+        return clientKeyFromConfig(config)?.let { Capability(owner, generation, it) }
+    }
 
     private val http = OkHttpClient.Builder()
         .followRedirects(false)
@@ -42,10 +70,10 @@ internal object MobsterKlipyClient {
             .digest(("mobster-klipy-v1:" + owner).toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it.toInt() and 255) }
 
-    private fun endpoint(operation: String, slug: String? = null): HttpUrl.Builder {
-        check(available)
+    private fun endpoint(cap: Capability, operation: String, slug: String? = null): HttpUrl.Builder {
+        cap.requireCurrent()
         return HttpUrl.Builder().scheme("https").host("api.klipy.com")
-            .addPathSegment("api").addPathSegment("v1").addPathSegment(clientKey)
+            .addPathSegment("api").addPathSegment("v1").addPathSegment(cap.key)
             .addPathSegment("gifs").addPathSegment(operation).apply {
                 if (slug != null) {
                     require(slugPattern.matches(slug))
@@ -54,8 +82,10 @@ internal object MobsterKlipyClient {
             }
     }
 
-    private suspend fun request(url: HttpUrl, body: JSONObject? = null): JSONObject =
+    private suspend fun request(cap: Capability, url: HttpUrl, body: JSONObject? = null): JSONObject =
         withContext(Dispatchers.IO) {
+            ensureActive()
+            cap.requireCurrent()
             val builder = Request.Builder().url(url).header("Accept", "application/json")
             if (body != null) builder.post(body.toString().toRequestBody("application/json".toMediaType()))
             http.newCall(builder.build()).execute().use { response ->
@@ -65,11 +95,13 @@ internal object MobsterKlipyClient {
                 val buffer = ByteArray(8192)
                 while (true) {
                     ensureActive()
+                    cap.requireCurrent()
                     val count = input.read(buffer)
                     if (count < 0) break
                     if (data.size() + count > maxJsonBytes) throw IOException("GIF response too large")
                     data.write(buffer, 0, count)
                 }
+                cap.requireCurrent()
                 JSONObject(String(data.toByteArray(), Charsets.UTF_8))
             }
         }
@@ -116,10 +148,11 @@ internal object MobsterKlipyClient {
         return Page(items, if (data.optBoolean("has_next") && page < 30) page + 1 else null)
     }
 
-    suspend fun search(owner: String, query: String, page: Int): Page {
+    suspend fun search(owner: String, query: String, page: Int): Page? {
         require(query.length <= 100 && page in 0..30)
+        val cap = capability(owner) ?: return null
         val locale = Locale.getDefault()
-        val url = endpoint(if (query.isBlank()) "trending" else "search")
+        val url = endpoint(cap, if (query.isBlank()) "trending" else "search")
             .addQueryParameter("page", (page + 1).toString())
             .addQueryParameter("per_page", pageSize.toString())
             .addQueryParameter("customer_id", customerId(owner))
@@ -130,49 +163,57 @@ internal object MobsterKlipyClient {
                         locale.country.uppercase(Locale.ROOT))
                 if (query.isNotBlank()) addQueryParameter("q", query)
             }.build()
-        return parsePage(request(url), page, query)
+        val parsed = parsePage(request(cap, url), page, query)
+        cap.requireCurrent()
+        return parsed
     }
 
-    suspend fun lookup(ids: List<String>, recentOwner: String? = null): List<MobsterGif> {
+    suspend fun lookup(owner: String, ids: List<String>, useOwnerRecent: Boolean = false): List<MobsterGif> {
         require(ids.size in 1..12 && ids.all { slugPattern.matches(it) })
+        val cap = capability(owner) ?: return emptyList()
         val rows = try {
-            parsePage(request(endpoint("items").addQueryParameter("slugs", ids.joinToString(",")).build()), 0)
+            parsePage(request(cap, endpoint(cap, "items").addQueryParameter("slugs", ids.joinToString(",")).build()), 0)
                 .items.associateBy { it.id }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (failure: IOException) {
-            if (recentOwner == null) throw failure
+            cap.requireCurrent()
+            if (!useOwnerRecent) throw failure
             emptyMap()
         }
-        if (recentOwner == null || ids.all { it in rows }) return ids.mapNotNull { rows[it] }
+        cap.requireCurrent()
+        if (!useOwnerRecent || ids.all { it in rows }) return ids.mapNotNull { rows[it] }
         // Some older Mobster comments stored only a slug. A single documented
         // provider recents request can restore the author's exact previously
         // shared item without guessing slug aliases or fetching media server-side.
         val recent = try {
-            parsePage(request(endpoint("recent", customerId(recentOwner))
+            parsePage(request(cap, endpoint(cap, "recent", customerId(owner))
                 .addQueryParameter("page", "1").addQueryParameter("per_page", "16").build()), 0)
                 .items.associateBy { it.id }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (_: IOException) { emptyMap() }
+        cap.requireCurrent()
         return ids.mapNotNull { rows[it] ?: recent[it] }
     }
 
     suspend fun share(owner: String, gif: MobsterGif) {
-        if (!available || gif.provider != "klipy") return
-        request(endpoint("share", gif.id).build(),
+        if (gif.provider != "klipy") return
+        val cap = capability(owner) ?: return
+        request(cap, endpoint(cap, "share", gif.id).build(),
             JSONObject().put("customer_id", customerId(owner)).put("q", gif.searchQuery))
     }
 
     suspend fun report(owner: String, reference: JSONObject, reason: String) {
-        if (!available || reference.optString("provider") != "klipy") return
+        if (reference.optString("provider") != "klipy") return
+        val cap = capability(owner) ?: return
         val mapped = when (reason) {
             "sexual_content" -> "nudity"
             "rights" -> "copyright"
             "violence", "harassment", "spam" -> reason
             else -> "other"
         }
-        request(endpoint("report", reference.optString("id")).build(),
+        request(cap, endpoint(cap, "report", reference.optString("id")).build(),
             JSONObject().put("customer_id", customerId(owner)).put("reason", mapped))
     }
 }

@@ -73,7 +73,7 @@ class CommentTests(unittest.TestCase):
                 "commentId": COMMENT, "body": "Reply", "replyToId": CHILD})
         self.cur.execute.assert_not_called()
 
-    @patch.dict(os.environ, {"MOBSTER_KLIPY_CLIENT_GIF_ENABLED":"1"}, clear=True)
+    @patch.dict(os.environ, {"MOBSTER_KLIPY_CLIENT_GIF_ENABLED":"1", "MOBSTER_KLIPY_PRODUCTION_CLIENT_APP_KEY":"prod-test-fixture"}, clear=True)
     @patch("backend.mobster.comment_service.lookup")
     def test_direct_gif_attaches_pending_and_retry_never_queries_provider(self, lookup):
         gif = {"provider": "klipy", "id": "clap"}
@@ -90,7 +90,7 @@ class CommentTests(unittest.TestCase):
         self.assertFalse(any("INSERT INTO mobster_post_comment" in call.args[0]
             for call in self.cur.execute.call_args_list))
 
-    @patch.dict(os.environ, {"MOBSTER_KLIPY_CLIENT_GIF_ENABLED":"1"}, clear=True)
+    @patch.dict(os.environ, {"MOBSTER_KLIPY_CLIENT_GIF_ENABLED":"1", "MOBSTER_KLIPY_PRODUCTION_CLIENT_APP_KEY":"prod-test-fixture"}, clear=True)
     def test_moderator_must_attest_to_exact_saved_delivery(self):
         delivery = {"url":"https://static.klipy.com/a.gif?track=keep",
                     "previewUrl":"https://static.klipy.com/a.webp", "title":"Clap", "attribution":""}
@@ -103,7 +103,7 @@ class CommentTests(unittest.TestCase):
                 review_comment(self.conn, OWNER, {"commentId":COMMENT,"decision":"approved","reviewedGif":claimed})
             self.assertFalse(any("INSERT INTO mobster_comment_review" in call.args[0] for call in self.cur.execute.call_args_list))
 
-    @patch.dict(os.environ, {"MOBSTER_KLIPY_DEV_ACCOUNT_ID": OWNER}, clear=True)
+    @patch.dict(os.environ, {"MOBSTER_KLIPY_DEV_ACCOUNT_ID": OWNER, "MOBSTER_KLIPY_DEV_CLIENT_APP_KEY":"dev-test-fixture"}, clear=True)
     @patch("backend.mobster.comment_service.lookup")
     def test_direct_gif_delivery_preserves_original_urls_and_validates_before_insert(self, lookup):
         import json
@@ -123,7 +123,7 @@ class CommentTests(unittest.TestCase):
         self.cur.execute.assert_not_called()
         lookup.assert_not_called()
 
-    @patch.dict(os.environ, {"MOBSTER_KLIPY_DEV_ACCOUNT_ID": OWNER}, clear=True)
+    @patch.dict(os.environ, {"MOBSTER_KLIPY_DEV_ACCOUNT_ID": OWNER, "MOBSTER_KLIPY_DEV_CLIENT_APP_KEY":"dev-test-fixture"}, clear=True)
     @patch("backend.mobster.comment_service.lookup")
     def test_development_owner_comment_stays_pending_and_cannot_be_published(self, lookup):
         gif = {"provider": "klipy", "id": "clap"}
@@ -155,7 +155,7 @@ class CommentTests(unittest.TestCase):
         self.assertFalse(any("INSERT INTO mobster_post_comment" in c.args[0]
             for c in self.cur.execute.call_args_list))
 
-    @patch.dict(os.environ, {"MOBSTER_KLIPY_CLIENT_GIF_ENABLED":"1"}, clear=True)
+    @patch.dict(os.environ, {"MOBSTER_KLIPY_CLIENT_GIF_ENABLED":"1", "MOBSTER_KLIPY_PRODUCTION_CLIENT_APP_KEY":"prod-test-fixture"}, clear=True)
     @patch("backend.mobster.comment_service.lookup")
     def test_direct_gif_review_requires_exact_independently_inspected_id(self, lookup):
         for review in (None, {"provider":"klipy","id":"other"}, {"provider":"gifs_so","id":"clap"}):
