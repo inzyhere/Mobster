@@ -393,6 +393,69 @@ class FeedHttpApiTests(unittest.TestCase):
         response, _ = self.request("/auth/passkeys/authentication/options", method="POST", payload={})
         self.assertEqual(response["status"], "200 OK")
 
+    def test_email_signup_gate_blocks_old_signup_and_preserves_login(self):
+        self.app.auth_service = FakeAuthService()
+        self.app.passkey_service = FakePasskeyService()
+        self.app.email_signup_required = True
+        self.app.email_signup_service = object()
+        for path, payload in (
+            ("/auth/accounts", {"credentialMethod":"passkey","username":"creator_01"}),
+            ("/auth/accounts", {"credentialMethod":"password","username":"creator_01","password":"correct horse battery staple"}),
+            ("/auth/passkeys/signup/verify", {"challengeId":"signup","credential":{}}),
+            ("/auth/usernames/availability", {"username":"creator_01"}),
+        ):
+            with self.subTest(path=path, payload=payload):
+                response, body = self.request(path, method="POST", payload=payload)
+                self.assertEqual(response["status"], "403 Forbidden")
+                self.assertEqual(body["code"], "email_proof_required")
+                self.assertEqual(self.connections[-1].commits, 0)
+        self.app.phone_signup_required = True
+        self.app.phone_signup_service = object()
+        response, body = self.request("/auth/signup/phone/send", method="POST",
+            payload={"phoneNumber":"+919876543210","requestId":"fixture"})
+        self.assertEqual(response["status"], "503 Service Unavailable")
+        self.app.email_signup_service = None
+        response, body = self.request("/auth/signup/email/send", method="POST",
+            payload={"email":"private@example.org","requestId":"fixture"})
+        self.assertEqual(response["status"], "503 Service Unavailable")
+        self.assertEqual(body["code"], "email_unavailable")
+        response, body = self.request("/auth/accounts", method="POST",
+            payload={"credentialMethod":"passkey","username":"creator_01","signupTicket":"fixture"})
+        self.assertEqual(response["status"], "503 Service Unavailable")
+        response, _ = self.request("/auth/username-sessions", method="POST",
+            payload={"username":"creator_01","password":"correct horse battery staple"})
+        self.assertEqual(response["status"], "200 OK")
+        response, _ = self.request("/auth/passkeys/authentication/options", method="POST", payload={})
+        self.assertEqual(response["status"], "200 OK")
+
+    def test_email_routes_commit_reservation_and_attempts_without_leaking_proof(self):
+        from unittest.mock import Mock
+        self.app.auth_service = FakeAuthService()
+        self.app.email_signup_required = True
+        service = Mock()
+        self.app.email_signup_service = service
+        service.reserve.return_value = ("private@example.org", "sensitive 123456", "fixture")
+        def send_reserved(connection, prepared):
+            self.assertEqual(connection.commits, 1)
+            self.assertEqual(prepared, service.reserve.return_value)
+        service.send_reserved.side_effect = send_reserved
+        response, body = self.request("/auth/signup/email/send", method="POST",
+            payload={"email":"private@example.org","requestId":"fixture"})
+        self.assertEqual(response["status"], "202 Accepted")
+        self.assertEqual(body, {"accepted": True})
+        self.assertEqual(self.connections[-1].commits, 2)
+        service.verify.return_value = None
+        response, body = self.request("/auth/signup/email/verify", method="POST",
+            payload={"requestId":"fixture","code":"000001"})
+        self.assertEqual(response["status"], "400 Bad Request")
+        self.assertEqual(body["code"], "invalid_email_code")
+        self.assertEqual(self.connections[-1].commits, 1)
+        service.verify.return_value = "t"*43
+        response, body = self.request("/auth/signup/email/verify", method="POST",
+            payload={"requestId":"fixture","code":"123456"})
+        self.assertEqual(response["status"], "200 OK")
+        self.assertEqual(body, {"signupTicket":"t"*43})
+
     def test_password_account_creation_route_is_mounted(self):
         self.app.auth_service = FakeAuthService()
         response, body = self.request(

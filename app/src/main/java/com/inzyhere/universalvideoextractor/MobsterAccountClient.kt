@@ -184,13 +184,13 @@ internal class MobsterAccountClient(private val activity: Activity) {
             .put("credential", JSONObject(created.registrationResponseJson))
     }
 
-    suspend fun requestPhoneCode(phone: String, requestId: String) {
-        MobsterSession.call("POST", "/auth/signup/phone/send",
-            JSONObject().put("phoneNumber", phone).put("requestId", requestId))
+    suspend fun requestSignupEmailCode(email: String, requestId: String) {
+        MobsterSession.call("POST", "/auth/signup/email/send",
+            JSONObject().put("email", email).put("requestId", requestId))
     }
 
-    suspend fun verifyPhoneCode(requestId: String, code: String): String =
-        MobsterSession.call("POST", "/auth/signup/phone/verify",
+    suspend fun verifySignupEmailCode(requestId: String, code: String): String =
+        MobsterSession.call("POST", "/auth/signup/email/verify",
             JSONObject().put("requestId", requestId).put("code", code)).getString("signupTicket")
 
     suspend fun signUp(username: String, signupTicket: String): JSONObject {

@@ -18,6 +18,7 @@ from .passkey_service import InvalidPasskey, PasskeyConflict
 from .phone_signup import (
     SignupProofRequired, SignupRateLimited, SmsUnavailable, PhoneSignupConflict,
 )
+from .email_signup import EmailUnavailable, EmailSignupConflict
 from .recovery_service import RecoveryDeliveryUnavailable
 from .provider_gateway import PROVIDER_PATHS, discover_provider, UnsupportedProviderSurface, ProviderUnavailable
 from .native_live_control import LiveRoomControl, LiveConflict, LiveNotFound, enabled as live_control_enabled, authorized_ingest
@@ -88,7 +89,8 @@ class FeedHttpApi:
                  upload_max_size_bytes=MAX_UPLOAD_FILE_BYTES, media_delivery=None,
                  auth_service=None, passkey_service=None, recovery_service=None, verify_migration=None,
                  creator_multipart_service=None, creator_publication_service=None,
-                 phone_signup_required=False, phone_signup_service=None):
+                 phone_signup_required=False, phone_signup_service=None,
+                 email_signup_required=False, email_signup_service=None):
         if not callable(connection_factory):
             raise ValueError("connection_factory is required")
         if not isinstance(cursor_secret, (bytes, bytearray)) or len(cursor_secret) < 32:
@@ -110,6 +112,8 @@ class FeedHttpApi:
         self.creator_publication_service = creator_publication_service
         self.phone_signup_required = bool(phone_signup_required)
         self.phone_signup_service = phone_signup_service
+        self.email_signup_required = bool(email_signup_required)
+        self.email_signup_service = email_signup_service
 
     def _annotate_music_downloads(self, connection, result, account_id):
         rows = result.get("items", [])
@@ -319,6 +323,7 @@ class FeedHttpApi:
         is_upload_create_route = path == "/uploads"
         is_auth_account_route = path == "/auth/accounts"
         is_phone_signup_route = path in {"/auth/signup/phone/send", "/auth/signup/phone/verify"}
+        is_email_signup_route = path in {"/auth/signup/email/send", "/auth/signup/email/verify"}
         is_auth_username_session_route = path == "/auth/username-sessions"
         is_auth_refresh_route = path == "/auth/refresh"
         is_auth_logout_route = path == "/auth/logout"
@@ -383,7 +388,7 @@ class FeedHttpApi:
         }
         is_passkey_route = path in passkey_routes
         is_auth_route = (
-            is_auth_account_route or is_phone_signup_route or is_auth_username_session_route or is_auth_refresh_route
+            is_auth_account_route or is_phone_signup_route or is_email_signup_route or is_auth_username_session_route or is_auth_refresh_route
             or is_auth_logout_route or is_recovery_contacts_route or is_recovery_consume_route
             or is_passkey_route or path in {"/auth/confirm", "/auth/password", "/auth/usernames/availability",
                                             "/auth/passkeys/signup/verify", "/auth/passkeys/migration/options",
@@ -1333,39 +1338,58 @@ class FeedHttpApi:
                                       "Identity service unavailable", retryable=True),
                     )
                 payload = self._read_json(environ)
-                signup_gate = self.phone_signup_required
-                signup_service = self.phone_signup_service if signup_gate else None
-                if is_phone_signup_route:
+                signup_gate = self.email_signup_required or self.phone_signup_required
+                signup_service = (self.email_signup_service if self.email_signup_required else
+                                  self.phone_signup_service if self.phone_signup_required else None)
+                if is_email_signup_route or is_phone_signup_route:
                     if account_id is not None:
                         raise ValueError("already signed in")
-                    if signup_service is None:
+                    route_service = (self.email_signup_service if is_email_signup_route and self.email_signup_required else
+                                     self.phone_signup_service if is_phone_signup_route and self.phone_signup_required and not self.email_signup_required else None)
+                    if route_service is None:
+                        if is_email_signup_route:
+                            raise EmailUnavailable("email verification is not configured")
                         raise SmsUnavailable("mobile verification is not configured")
                     if path.endswith("/send"):
-                        if set(payload) != {"phoneNumber", "requestId"}:
-                            raise ValueError("phoneNumber and requestId are required")
-                        prepared = signup_service.reserve(connection, payload["phoneNumber"], payload["requestId"])
+                        identity_field = "email" if is_email_signup_route else "phoneNumber"
+                        if set(payload) != {identity_field, "requestId"}:
+                            raise ValueError(identity_field + " and requestId are required")
+                        prepared = route_service.reserve(connection, payload[identity_field], payload["requestId"])
                         connection.commit()  # Charge the rate budget before any external send.
                         try:
-                            signup_service.send_reserved(connection, prepared)
-                        except SmsUnavailable:
+                            route_service.send_reserved(connection, prepared)
+                        except (SmsUnavailable, EmailUnavailable):
                             connection.commit()  # Persist invalidation of the unsuccessful delivery.
                             raise
                         connection.commit()
                         return self._response(start_response, "202 Accepted", {"accepted": True})
                     if set(payload) != {"requestId", "code"}:
                         raise ValueError("requestId and code are required")
-                    proof = signup_service.verify(connection, payload["requestId"], payload["code"])
+                    proof = route_service.verify(connection, payload["requestId"], payload["code"])
                     connection.commit()  # Persist even failed attempts.
                     if proof is None:
                         return self._response(start_response, "400 Bad Request",
-                            self._problem(request_id, 400, "invalid_sms_code", "Invalid or expired SMS code"))
+                            self._problem(request_id, 400, "invalid_email_code" if is_email_signup_route else "invalid_sms_code",
+                                          "Invalid or expired verification code"))
                     return self._response(start_response, "200 OK", {"signupTicket": proof})
                 # Both credential methods and the old direct signup verify route
                 # require proof once the gate is enabled, even for old clients.
                 if signup_gate and (is_auth_account_route or path == "/auth/passkeys/signup/verify") and signup_service is None:
+                    if self.email_signup_required:
+                        raise EmailUnavailable("email verification is not configured")
                     raise SmsUnavailable("mobile verification is not configured")
                 if path == "/auth/usernames/availability":
-                    if set(payload) != {"username"}:
+                    # Existing accounts can still check/claim usernames after sign-in.
+                    if self.email_signup_required and account_id is None:
+                        if signup_service is None:
+                            raise EmailUnavailable("email verification is not configured")
+                        if "signupTicket" not in payload:
+                            raise SignupProofRequired("verify your email first")
+                        if set(payload) != {"username", "signupTicket"}:
+                            raise ValueError("username and signupTicket are required")
+                        with connection.cursor() as cursor:
+                            signup_service.require_ticket(cursor, payload["signupTicket"])
+                    elif set(payload) != {"username"}:
                         raise ValueError("username is required")
                     from .creator_profile_service import username_availability
                     return self._response(start_response, "200 OK", username_availability(connection, payload["username"]))
@@ -1402,7 +1426,7 @@ class FeedHttpApi:
                         signup_kwargs = {}
                         if not migration and signup_gate:
                             if "signupTicket" not in payload:
-                                raise SignupProofRequired("verify your mobile number first")
+                                raise SignupProofRequired("verify your signup identity first")
                             if set(payload) != {"challengeId", "credential", "signupTicket"}:
                                 raise ValueError("challengeId, credential and signupTicket are required")
                             signup_kwargs = {"signup_service": signup_service, "signup_ticket": payload["signupTicket"]}
@@ -1421,7 +1445,7 @@ class FeedHttpApi:
                     allowed_fields = {"username", "credentialMethod", "password"}
                     if signup_gate:
                         if "signupTicket" not in payload:
-                            raise SignupProofRequired("verify your mobile number first")
+                            raise SignupProofRequired("verify your signup identity first")
                         allowed_fields.add("signupTicket")
                         signup_kwargs = {"signup_service": signup_service, "signup_ticket": payload["signupTicket"]}
                     if set(payload) - allowed_fields:
@@ -1973,11 +1997,21 @@ class FeedHttpApi:
         except SignupProofRequired:
             self._rollback(connection)
             return self._response(start_response, "403 Forbidden",
-                                  self._problem(request_id, 403, "phone_proof_required", "Verify your mobile number first"))
+                                  self._problem(request_id, 403, "email_proof_required" if self.email_signup_required else "phone_proof_required",
+                                                "Verify your email first" if self.email_signup_required else "Verify your mobile number first"))
         except SignupRateLimited:
             self._rollback(connection)
             return self._response(start_response, "429 Too Many Requests",
-                                  self._problem(request_id, 429, "sms_rate_limited", "SMS delivery limit reached; try again later"))
+                                  self._problem(request_id, 429, "email_rate_limited" if self.email_signup_required else "sms_rate_limited",
+                                                "Verification delivery limit reached; try again later"))
+        except EmailSignupConflict:
+            self._rollback(connection)
+            return self._response(start_response, "409 Conflict",
+                                  self._problem(request_id, 409, "signup_unavailable", "Could not create another account; sign in or contact support"))
+        except EmailUnavailable:
+            self._rollback(connection)
+            return self._response(start_response, "503 Service Unavailable",
+                                  self._problem(request_id, 503, "email_unavailable", "Email verification unavailable", retryable=True))
         except PhoneSignupConflict:
             self._rollback(connection)
             return self._response(start_response, "409 Conflict",
@@ -2091,7 +2125,7 @@ def create_feed_app(connection_factory, cursor_secret, authenticate_bearer, *,
                     media_delivery=None, auth_service=None, passkey_service=None,
                     recovery_service=None, verify_migration=None, creator_multipart_service=None,
                     creator_publication_service=None, phone_signup_required=False,
-                    phone_signup_service=None):
+                    phone_signup_service=None, email_signup_required=False, email_signup_service=None):
     """Return a WSGI app; mount it behind TLS, rate limits and request logging."""
     return FeedHttpApi(
         connection_factory, cursor_secret, authenticate_bearer,
@@ -2105,4 +2139,6 @@ def create_feed_app(connection_factory, cursor_secret, authenticate_bearer, *,
         creator_publication_service=creator_publication_service,
         phone_signup_required=phone_signup_required,
         phone_signup_service=phone_signup_service,
+        email_signup_required=email_signup_required,
+        email_signup_service=email_signup_service,
     )

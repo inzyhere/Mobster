@@ -1,0 +1,207 @@
+"""One-time email possession for signup; independent of optional recovery email.
+
+Email identities and codes are HMAC-derived; raw addresses/codes are never
+persisted in Mobster, and app-owned sending is explicitly configured.
+"""
+from __future__ import annotations
+
+import hmac
+import json
+import re
+import secrets
+import uuid
+
+from .phone_signup import SignupProofRequired, SignupRateLimited, request_uuid, ticket_digest
+from .recovery_service import RecoveryEmailService
+
+
+class EmailUnavailable(Exception):
+    pass
+
+
+class EmailSignupConflict(Exception):
+    pass
+
+
+def normalize_email(value):
+    return RecoveryEmailService.normalize_email(value)
+
+
+def canonical_email_identity(email):
+    # Prevent trivial case/known Gmail alias variants from creating new accounts.
+    # Other providers may offer aliases; verification is not proof of personhood.
+    local, domain = normalize_email(email).lower().rsplit("@", 1)
+    if domain in {"gmail.com", "googlemail.com"}:
+        local = local.split("+", 1)[0].replace(".", "")
+        domain = "gmail.com"
+    if not local:
+        raise ValueError("email is invalid")
+    return local + "@" + domain
+
+
+class ResendEmailGateway:
+    """HTTPS-only transactional sending; no sign-up or account provisioning."""
+    def __init__(self, key, sender):
+        if not isinstance(key, str) or not re.fullmatch(r"re_[A-Za-z0-9_-]{12,256}", key):
+            raise ValueError("configure an email sending-only API credential")
+        sender = normalize_email(sender)
+        domain = sender.rsplit("@", 1)[1]
+        if domain != "mobster.online" and not domain.endswith(".mobster.online"):
+            raise ValueError("configure an app-owned verified sending domain")
+        self.key, self.sender = key, sender
+
+    def send(self, email, message):
+        import requests
+        try:
+            with requests.post("https://api.resend.com/emails",
+                               json={"from": self.sender, "to": [email],
+                                     "subject": "Your Mobster signup code", "text": message},
+                               headers={"Authorization": "Bearer " + self.key},
+                               allow_redirects=False, timeout=(3, 10), stream=True) as response:
+                if not 200 <= response.status_code < 300:
+                    raise EmailUnavailable("email verification unavailable")
+                body = bytearray()
+                for chunk in response.iter_content(chunk_size=256):
+                    body.extend(chunk)
+                    if len(body) > 1024:
+                        raise EmailUnavailable("email verification unavailable")
+                result = json.loads(body.decode("utf-8"))
+                if not isinstance(result, dict) or not isinstance(result.get("id"), str) or not result["id"]:
+                    raise EmailUnavailable("email verification unavailable")
+        except Exception:
+            # Do not propagate provider details, addresses, request URLs or keys.
+            raise EmailUnavailable("email verification unavailable") from None
+
+
+class EmailSignupService:
+    challenge_ticket_column = "email_signup_ticket_id"
+
+    def __init__(self, secret, email_gateway, daily_limit):
+        if not isinstance(secret, bytes) or len(secret) < 32:
+            raise ValueError("configure a stable separate signup secret (at least 32 bytes)")
+        if not callable(getattr(email_gateway, "send", None)):
+            raise ValueError("configure real email delivery")
+        if type(daily_limit) is not int or not 1 <= daily_limit <= 90:
+            raise ValueError("configure a daily email budget between 1 and 90")
+        self.secret = secret
+        self.gateway = email_gateway
+        self.daily_limit = daily_limit
+
+    def _digest(self, context, *values):
+        return hmac.digest(self.secret, (context + "\0" + "\0".join(map(str, values))).encode("ascii"), "sha256")
+
+    def reserve(self, connection, email, request_id):
+        email = normalize_email(email)
+        request_id = request_uuid(request_id)
+        identity = self._digest("email-v1", canonical_email_identity(email))
+        otp = f"{secrets.randbelow(1_000_000):06d}"
+        otp_hash = self._digest("email-otp-v1", request_id, otp)
+        # Serialize global send budget and per-email cooldown, including failures.
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_xact_lock(hashtext('mobster-email-send-budget-v1')::bigint)")
+            cursor.execute("""SELECT count(*) FROM mobster_email_signup_challenge
+                WHERE created_at > now() - interval '24 hours'""")
+            if cursor.fetchone()[0] >= self.daily_limit:
+                raise SignupRateLimited("Email delivery limit reached; try again later")
+            cursor.execute("""SELECT count(*), coalesce(bool_or(created_at > now() - interval '60 seconds'),false)
+                FROM mobster_email_signup_challenge
+                WHERE email_hmac = %s AND created_at > now() - interval '24 hours'""", (identity,))
+            count, cooldown = cursor.fetchone()
+            if cooldown or count >= 3:
+                raise SignupRateLimited("Email delivery limit reached; try again later")
+            cursor.execute("""UPDATE mobster_email_signup_challenge SET invalidated_at = now()
+                WHERE email_hmac = %s AND verified_at IS NULL AND invalidated_at IS NULL""", (identity,))
+            cursor.execute("""INSERT INTO mobster_email_signup_challenge
+                (request_id, email_hmac, otp_hmac) VALUES (%s,%s,%s)
+                ON CONFLICT (request_id) DO NOTHING RETURNING request_id""",
+                (request_id, identity, otp_hash))
+            if not cursor.fetchone():
+                raise SignupRateLimited("start a new verification request")
+            # Bound temporary PII-derived records; preserve the verified account binding.
+            cursor.execute("""DELETE FROM mobster_email_signup_challenge
+                WHERE created_at < now() - interval '2 days'""")
+        message = f"Your Mobster signup code is {otp}. It expires in 5 minutes. If you did not request this code, ignore this email. Never share your code."
+        # Returned ONLY to server route, never serialized to a client.
+        return email, message, request_id
+
+    def send_reserved(self, connection, prepared):
+        email, message, request_id = prepared
+        try:
+            self.gateway.send(email, message)
+        except Exception:
+            with connection.cursor() as cursor:
+                cursor.execute("""UPDATE mobster_email_signup_challenge SET invalidated_at = now()
+                    WHERE request_id = %s""", (request_id,))
+            raise EmailUnavailable("Email verification is unavailable") from None
+        with connection.cursor() as cursor:
+            cursor.execute("""UPDATE mobster_email_signup_challenge SET sent_at = now()
+                WHERE request_id = %s AND invalidated_at IS NULL AND expires_at > now()
+                RETURNING request_id""", (request_id,))
+            if not cursor.fetchone():
+                raise EmailUnavailable("start a new verification request")
+
+    def verify(self, connection, request_id, otp):
+        request_id = request_uuid(request_id)
+        if not isinstance(otp, str) or not re.fullmatch(r"[0-9]{6}", otp):
+            raise ValueError("enter the six-digit email code")
+        with connection.cursor() as cursor:
+            cursor.execute("""SELECT email_hmac, otp_hmac FROM mobster_email_signup_challenge
+                WHERE request_id = %s AND expires_at > now() AND sent_at IS NOT NULL
+                AND invalidated_at IS NULL AND verified_at IS NULL AND attempts < 5
+                FOR UPDATE""", (request_id,))
+            row = cursor.fetchone()
+            if not row:
+                return None
+            identity, expected = row
+            valid = hmac.compare_digest(bytes(expected), self._digest("email-otp-v1", request_id, otp))
+            cursor.execute("""UPDATE mobster_email_signup_challenge SET attempts = attempts + 1
+                WHERE request_id = %s""", (request_id,))
+            if not valid:
+                # The route commits even on bad OTP to preserve attempt limit.
+                return None
+            token = secrets.token_urlsafe(32)
+            cursor.execute("""UPDATE mobster_email_signup_challenge SET verified_at = now()
+                WHERE request_id = %s""", (request_id,))
+            cursor.execute("""INSERT INTO mobster_email_signup_ticket
+                (ticket_id, token_sha256, email_hmac, request_id) VALUES (%s,%s,%s,%s)""",
+                (uuid.uuid4(), ticket_digest(token), identity, request_id))
+            return token
+
+    @staticmethod
+    def require_ticket(cursor, token):
+        cursor.execute("""SELECT ticket_id, email_hmac FROM mobster_email_signup_ticket
+            WHERE token_sha256 = %s AND expires_at > now() AND consumed_at IS NULL FOR UPDATE""",
+            (ticket_digest(token),))
+        row = cursor.fetchone()
+        if not row:
+            raise SignupProofRequired("verify your email first")
+        return row
+
+    @classmethod
+    def bind_account(cls, cursor, account_id, token, bound_ticket_id=None):
+        ticket_id, email_hash = cls.require_ticket(cursor, token)
+        if bound_ticket_id is not None and str(bound_ticket_id) != str(ticket_id):
+            raise SignupProofRequired("verify your email first")
+        # The unique email HMAC is the final guard, including racing requests
+        # with separately verified tickets. No orphan account on conflict.
+        cursor.execute("""INSERT INTO mobster_verified_account_email (account_id, email_hmac)
+            VALUES (%s,%s) ON CONFLICT (email_hmac) DO NOTHING RETURNING account_id""",
+            (account_id, email_hash))
+        if not cursor.fetchone():
+            raise EmailSignupConflict("could not create account; use your existing sign-in or contact support")
+        cursor.execute("""UPDATE mobster_email_signup_ticket SET consumed_at = now()
+            WHERE ticket_id = %s""", (ticket_id,))
+
+
+def configured_email_signup(environ):
+    # Explicit rollout only; absent/invalid transport never issues proof.
+    if environ.get("MOBSTER_REQUIRE_EMAIL_SIGNUP", "false").strip().lower() != "true":
+        return None
+    try:
+        secret = bytes.fromhex(environ.get("MOBSTER_EMAIL_SIGNUP_SECRET_HEX", ""))
+        return EmailSignupService(secret, ResendEmailGateway(
+            environ.get("MOBSTER_SIGNUP_RESEND_KEY", ""),
+            environ.get("MOBSTER_SIGNUP_EMAIL_FROM", "")),
+            int(environ.get("MOBSTER_EMAIL_DAILY_LIMIT", "0")))
+    except (ValueError, TypeError):
+        return None
