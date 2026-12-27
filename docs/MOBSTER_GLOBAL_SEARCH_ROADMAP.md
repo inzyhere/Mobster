@@ -4758,3 +4758,31 @@ backend tests, 179 search tool tests and 16 application requests.
 A separate live FreeSerp-only request against an empty index returned
 site profiles after 6.555 seconds. Coverage failed with zero results.
 Rollback target for the API is `dc6b48be`.
+
+### Production results on December 27
+
+[PR 248](https://github.com/inzyhere/Mobster/pull/248) went live at
+`322cfea8` at 14:56:24 IST. Six new jobs matched URLs from the independent
+response, including two alternatives outside the original nominations.
+The two alternatives ended up withdrawn or waiting to retry. The guest
+search for “SRK interview” remained empty after 50.2 seconds.
+
+For “JavaScript tutorial”, the first response took 7.69 seconds and
+returned zero. Refresh showed one video at 13.43 seconds and three by
+24.36 seconds across Archive and PeerTube. FreeSerp returned site profiles
+during this submission. The three results cannot be credited to FreeSerp.
+
+At 19:41 IST the public index had 2,063 videos from 23 domains, up from
+599 across 20 domains at 14:58. Two adult sites accounted for 1,187
+videos (57.5%). Archive and tv.404again.com together accounted for 255.
+The mix is concentrated. Index size alone does not establish query
+coverage or identify which change produced the growth.
+
+Guest reads found 15 ABBA results, eight football highlights, four
+cricket highlights, three JavaScript tutorials and two Hindi Python
+tutorial results. Both spellings of the SRK interview request missed.
+The withdrawn interview stayed absent. During worker startup the first
+search took 26.71 seconds and the health and readiness probes timed out.
+Both probes returned 200 on retry. After a fresh submission the queue
+showed three active watch leases. Track cold latency and the share of
+searches returning relevant videos alongside publisher diversity.

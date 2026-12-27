@@ -2,6 +2,8 @@
 
 ## Video search, December 27, 2026
 
+- [PR 248](https://github.com/inzyhere/Mobster/pull/248) shipped at `322cfea8`.
+  [Repeat searches, coverage and latency](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#production-results-on-december-27)
 - [PR 246](https://github.com/inzyhere/Mobster/pull/246) shipped at `dc6b48be`.
   [Hindi tutorial results and production checks](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#tutorial-search-on-december-27)
 - [PR 244](https://github.com/inzyhere/Mobster/pull/244) shipped on the API at
