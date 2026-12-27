@@ -4,6 +4,7 @@ import logging
 import os
 from pathlib import Path
 import re
+import select
 import subprocess
 import sys
 import threading
@@ -18,7 +19,8 @@ _CLI = Path(__file__).resolve().parents[2] / 'search-engine' / 'searxng_videos.p
 _SLOT = threading.BoundedSemaphore(1)
 # Includes starting Python and loading the engine on a shared CPU. The
 # upstream request limit is still 8s and this is off the HTTP request path.
-PROCESS_SECONDS = 35
+PROCESS_SECONDS = 60
+_child = None
 
 
 class Busy(Exception):
@@ -63,6 +65,68 @@ def parse_leads(payload):
     return list(unique.values())
 
 
+def _close():
+    global _child
+    process, _child = _child, None
+    if process is not None:
+        if process.poll() is None:
+            process.kill()
+        process.wait()
+        process.stdin.close()
+        process.stdout.close()
+
+
+def close():
+    with _SLOT:
+        _close()
+
+
+def _process():
+    global _child
+    if _child is None or _child.poll() is not None:
+        _close()
+        env = {'PATH': os.defpath}
+        for key in ('HTTPS_PROXY', 'SSL_CERT_FILE'):
+            if os.getenv(key):
+                env[key] = os.environ[key]
+        # No socket or server. EOF closes the child if the Gunicorn worker exits.
+        _child = subprocess.Popen(
+            [sys.executable, '-I', str(_CLI)], cwd=os.path.abspath(os.sep),
+            env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, bufsize=0)
+    return _child
+
+
+def warm():
+    """Begin imports after fork without sending input or waiting for startup."""
+    if not _SLOT.acquire(blocking=False):
+        return
+    try:
+        _process()
+    except OSError as exc:
+        logging.warning('Video metasearch start failed=%s', type(exc).__name__)
+    finally:
+        _SLOT.release()
+
+
+def _reply(stream, deadline):
+    # A partial line must not keep a lookup alive past its deadline.
+    payload = bytearray()
+    while len(payload) <= 65536:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not select.select([stream], [], [], remaining)[0]:
+            raise TimeoutError('metasearch deadline')
+        block = os.read(stream.fileno(), 65537 - len(payload))
+        if not block:
+            raise EOFError('metasearch stopped')
+        payload.extend(block)
+        if b'\n' in block:
+            if payload.count(b'\n') != 1 or payload[-1:] != b'\n':
+                raise ValueError('invalid metasearch response')
+            return bytes(payload[:-1])
+    raise ValueError('oversized metasearch response')
+
+
 def videos(phrase):
     from .video_discovery_providers import lookup_phrase
     word = lookup_phrase(phrase)
@@ -71,18 +135,21 @@ def videos(phrase):
     if not _SLOT.acquire(blocking=False):
         raise Busy()
     try:
-        env = {'PATH': os.defpath}
-        for key in ('HTTPS_PROXY', 'SSL_CERT_FILE'):
-            if os.getenv(key):
-                env[key] = os.environ[key]
         started = time.monotonic()
-        # Run outside the application checkout so upstream version detection
-        # cannot scan the parent repository. Allow interpreter bytecode caching.
-        result = subprocess.run(
-            [sys.executable, '-I', str(_CLI)], input=word.encode('utf-8'),
-            cwd=os.path.abspath(os.sep), env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            timeout=PROCESS_SECONDS, check=True)
-        hits = parse_leads(result.stdout)
+        try:
+            process = _process()
+            # One outstanding request, smaller than the atomic pipe write limit.
+            message = word.encode('utf-8') + b'\n'
+            if process.stdin.write(message) != len(message):
+                raise OSError('incomplete metasearch request')
+            payload = _reply(process.stdout, started + PROCESS_SECONDS)
+        except Exception:
+            # Discard the pipe so a late response cannot reach the next caller.
+            _close()
+            raise
+        if payload == b'null':
+            raise RuntimeError('metasearch unavailable')
+        hits = parse_leads(payload)
         logging.info('Video metasearch seconds=%.2f leads=%d', time.monotonic() - started, len(hits))
         return hits
     finally:

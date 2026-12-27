@@ -4790,7 +4790,7 @@ searches returning relevant videos alongside publisher diversity.
 ### SearXNG Videos on December 27
 
 The free API runs [SearXNG](https://github.com/searxng/searxng/tree/34c191342322802232b0769e07c3bf5c48e22a93)
-in a [single-use CLI](../search-engine/searxng_videos.py) with Dailymotion
+in a [standalone CLI](../search-engine/searxng_videos.py) with Dailymotion
 and Sepia Search. The CLI uses the upstream video engines and ranking.
 It replaces the separate Sepia lookup for eligible submissions. FreeSerp,
 Archive and automatic indexing continue. External titles and links can
@@ -4802,7 +4802,7 @@ The CLI and upstream search code are available under AGPL-3.0-or-later.
 Publish both source links and the updated guest notice before enabling
 `MOBSTER_FREE_URL_DISCOVERY=freeserp,searxng`. The subprocess receives
 only the bounded public phrase over stdin, minimal transport settings
-and a 35 second process timeout. It runs without API keys or a separate service.
+and a 60 second background deadline including initialization. It runs without API keys or a separate service.
 
 Test from a disposable database with
 `python search-engine/tools/verify_real_discovery.py --web-only --web-input searxng --query "SRK interview" --trace-yield`.
@@ -4810,9 +4810,45 @@ Check the deployed API separately for submitted and refreshed results.
 To disable metasearch, restore `MOBSTER_FREE_URL_DISCOVERY=freeserp` and
 redeploy the API. This restores direct Sepia discovery with no schema change.
 
-The initial deployment at `74293ca7` timed out twice at 11 seconds on
+The initial deployment at `74293ca7` timed out repeatedly at 11 seconds on
 Render before publisher verification. The background process now has
 room for Python startup outside the application checkout. Each upstream
 request still has eight seconds. The HTTP deadline is unchanged. When
 the local slot is occupied, the next search skips this input without
 penalizing it as an upstream failure.
+
+### SearXNG production checks on December 27
+
+[PR 250](https://github.com/inzyhere/Mobster/pull/250) shipped at
+`74293ca7`. The guest notice and the plain-text CLI source matched
+the repository before the API grant changed. The pre-release guest
+read for “SRK interview” had zero results. There were no Dailymotion
+videos in the public view at that check.
+
+[PR 251](https://github.com/inzyhere/Mobster/pull/251) shipped at
+`6bb3a7a2` at 20:09:18 IST on the existing free API. Health and readiness
+both returned HTTP 200. No schema or APK change was required. This
+revision passed 1,277 local backend tests with disposable PostgreSQL,
+179 search tool tests and four web core tests. The Render build skipped
+144 tests, so the PostgreSQL coverage comes from the local run.
+
+In an empty disposable database the SearXNG-only check returned ten
+Dailymotion leads for “SRK interview” in 6.41 seconds. The normal local
+transport could not resolve publisher DNS. A separate diagnostic used
+the environment HTTPS proxy and the downloaded public oEmbed registry
+with the same publisher checks. One worker turn confirmed metadata for
+“SRK interview after surgery” and the guest refresh returned that video.
+The production transport is unchanged.
+
+The first runtime on this revision started SearXNG from scratch.
+It timed out on the live API even with 35 seconds for the process.
+A refresh returned 503 during a worker restart. The API subsequently
+answered again. The free instance was using most of its 0.15 CPU
+allocation. Retain the shared failure cooldown across deployments.
+
+The follow-up keeps one isolated CLI per active worker. The existing
+discovery startup begins imports without a query or a listening port.
+The same process handled two local searches in sequence, returning ten
+links for “SRK interview” and twenty across seven hosts for “ocean
+currents”. A single outstanding request and a bounded pipe prevent
+response mixing. On timeout the child and its pipes are discarded.
