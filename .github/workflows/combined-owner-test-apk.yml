@@ -1,28 +1,40 @@
-name: Mobster combined owner-signed test APK
+name: Mobster 0.6.0 Beta 1 release APK
 
-# Owner-approved single candidate after physical passkey success and Clear Glass V3 source verification.
+# One owner-approved release-grade beta build. Draft only until the owner validates the APK.
 
 on:
   push:
-    branches: [review/combined-source-20261225]
+    branches: [release/v0.6.0-beta.1]
     paths: ['.github/workflows/combined-owner-test-apk.yml']
 
 permissions:
   contents: read
 
 concurrency:
-  group: mobster-combined-owner-test-20261225
+  group: mobster-release-v0.6.0-beta.1
   cancel-in-progress: false
 
 jobs:
   build:
-    if: ${{ github.event.repository.id == 1462986075 && startsWith(github.event.head_commit.message, '[combined-apk-once-20261226]') }}
+    if: ${{ github.event.repository.id == 1462986075 && startsWith(github.event.head_commit.message, '[beta-release-once-20261227]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          ref: 25626d778e8d7da561a19f089d2daf34431e7c6e
+      - name: Verify approved source and prevent duplicate release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '25626d778e8d7da561a19f089d2daf34431e7c6e'
+          if gh release view v0.6.0-beta.1 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'Beta release already exists; refusing duplicate build.'; exit 1
+          fi
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -222,11 +234,24 @@ jobs:
           (cd signed-dist && sha256sum Mobster-owner-signed.apk > SHA256SUMS.txt)
           cp dist/SOURCE_COMMIT.txt signed-dist/
           echo 'Compiled APK successfully signed and verified with registered owner certificate.'
-      - name: Upload single verified owner-signed test APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: Mobster-combined-owner-signed
-          path: signed-dist/
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 2
+      - name: Stage verified beta APK as a draft GitHub prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mv signed-dist/Mobster-owner-signed.apk signed-dist/Mobster-v0.6.0-beta.1-arm64.apk
+          (cd signed-dist && sha256sum Mobster-v0.6.0-beta.1-arm64.apk > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
+          cat > "$RUNNER_TEMP/beta-notes.md" <<'NOTES'
+          Mobster 0.6.0 Beta 1 — Android 10+, ARM64.
+
+          Owner-signed release APK, direct installation; not a debug build.
+          Includes persistent native playback for supported media sources, carousel posts, comment likes/replies, server-driven search with suggestions, and first-time email OTP signup.
+
+          The backend is live with schema 104 and authenticated email delivery verified. Physical-device validation is still required for signup, notifications, downloads, uploads, live viewing and playback. Native playback of arbitrary YouTube URLs is not supported. Public KLIPY GIF access awaits provider production approval; the development credential is not bundled in the APK. This is a beta, not a stable release.
+
+          Source: 25626d778e8d7da561a19f089d2daf34431e7c6e
+          NOTES
+          gh release create v0.6.0-beta.1 signed-dist/Mobster-v0.6.0-beta.1-arm64.apk signed-dist/SHA256SUMS.txt signed-dist/SOURCE_COMMIT.txt \
+            --repo "$GITHUB_REPOSITORY" --target 25626d778e8d7da561a19f089d2daf34431e7c6e \
+            --draft --prerelease --title "Mobster 0.6.0 Beta 1 (Android)" --notes-file "$RUNNER_TEMP/beta-notes.md"
+          echo 'Verified standalone signed APK staged as draft prerelease; no public release published.'
