@@ -52,7 +52,7 @@ class DiscussionIdentityTests(unittest.TestCase):
         self.assertEqual(indexed_external_key(cur, url),
                          "indexed:" + sha256(key.encode()).hexdigest())
         self.assertEqual(cur.execute.call_args.args[1], (key,))
-        self.assertIn("mobster_general_video_search_document", cur.execute.call_args.args[0])
+        self.assertIn("mobster_public_video_search_document", cur.execute.call_args.args[0])
         cur.fetchone.return_value = None
         with self.assertRaises(ValueError):
             indexed_external_key(cur, url)
@@ -67,6 +67,37 @@ class DiscussionIdentityTests(unittest.TestCase):
             with self.subTest(url=url), self.assertRaises(ValueError):
                 indexed_external_key(cur, url)
         cur.execute.assert_not_called()
+
+    def test_signed_private_direct_media_links_rejected_before_lookup(self):
+        from unittest.mock import Mock
+        from backend.mobster.discussion_targets import external_discussion_key
+        cur = Mock()
+        for url in (
+            "https://host.internal/watch/1", "https://127.0.0.1/watch/1",
+            "https://publisher.example/watch/123?%74oken=secret",
+            "https://publisher.example/watch/123?X-Amz-Signature=secret",
+            "https://publisher.example/watch/file.mp4",
+            "https://publisher.example/watch/file.m4s",
+            "https://publisher.example/watch/file%2Emp4",
+            "https://publisher.example/watch/../private",
+            "https://youtu.be/abcdefghijk?signature=secret",
+        ):
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                external_discussion_key(cur, url)
+        cur.execute.assert_not_called()
+
+    def test_canonical_index_aliases_use_one_digest_without_network(self):
+        from unittest.mock import Mock, patch
+        from backend.mobster.discussion_targets import external_discussion_key
+        cur = Mock()
+        key = "https://publisher.example/watch/123?episode=2"
+        cur.fetchone.return_value = (key,)
+        with patch("urllib.request.urlopen", side_effect=AssertionError("network must not be used")):
+            first = external_discussion_key(cur, key)
+            alias = external_discussion_key(cur, "https://www.publisher.example/watch/123/?utm_source=test&episode=2#t=12")
+        self.assertEqual(first, alias)
+        self.assertTrue(first.startswith("indexed:"))
+        self.assertEqual(cur.execute.call_args.args[1], (key,))
 
 
 import os
@@ -117,6 +148,34 @@ class DiscussionIntegrationTests(unittest.TestCase):
         self.assertEqual(list_comments(self.db,self.viewer,post)["commentCount"],2)
         self.db.execute("UPDATE mobster_post_comment SET state='removed' WHERE comment_id=%s",(root,))
         self.assertEqual(count(self.viewer),0)
+
+    def test_global_public_search_result_resolves_without_general_review(self):
+        from backend.mobster.video_provider_admission import persist_public_watch
+        from backend.mobster.video_index import search_index
+        from backend.mobster.video_search import identity
+        from backend.mobster.video_safety_review import apply_reviews
+        url = "https://public.example.org/watch/123"
+        key = identity(url)
+        persist_public_watch(self.db, (key, url, url, "public.example.org",
+            "Ocean currents", "https://public.example.org/cover.jpg", 180, None, None, None, None))
+        rows, _ = search_index(self.db, "ocean currents", 0, 10, public_index=True)
+        self.assertEqual([row["url"] for row in rows], [url])
+        self.assertEqual(search_index(self.db, "ocean currents", 0, 10, safe_only=True)[0], [])
+        self.assertEqual(discussion_count(self.db, self.viewer, {"url": url})["commentCount"], 0)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM mobster_discussion_target").fetchone()[0], 0)
+        first = resolve_discussion(self.db, self.author, {"url": url})
+        alias = resolve_discussion(self.db, self.viewer, {"url": url + "/?utm_campaign=test"})
+        self.assertEqual(first, alias)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM mobster_discussion_target").fetchone()[0], 1)
+        timestamp = self.db.execute("SELECT observed_at FROM mobster_video_search_document WHERE canonical_key=%s",
+                                    (key,)).fetchone()[0]
+        apply_reviews(self.db, [dict(canonical_key=key, observed_at=timestamp.isoformat(),
+                                    classification='blocked')], source='test')
+        self.assertEqual(search_index(self.db, "ocean currents", 0, 10, public_index=True)[0], [])
+        with self.assertRaises(ValueError):
+            resolve_discussion(self.db, self.viewer, {"url": url})
+        with self.assertRaises(ValueError):
+            discussion_count(self.db, self.viewer, {"url": url})
 
     def test_explicit_public_video_likes_count_once_across_aliases_and_private_stays_private(self):
         from backend.mobster.library_service import change_entry, reaction_state

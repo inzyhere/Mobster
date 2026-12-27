@@ -2,7 +2,7 @@
 import hashlib
 import re
 import uuid
-from urllib.parse import urlsplit, parse_qs
+from urllib.parse import urlsplit, urlunsplit, parse_qs, parse_qsl
 from .notification_service import _id
 
 YT = re.compile(r"[A-Za-z0-9_-]{11}")
@@ -10,14 +10,31 @@ TOKEN = re.compile(r"[A-Za-z0-9_-]{1,128}")
 HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}")
 
 
-def canonical_external_key(raw):
-    if not isinstance(raw, str) or not 1 <= len(raw) <= 2048 or any(ord(c) <= 32 for c in raw):
-        raise ValueError("invalid video reference")
-    parsed = urlsplit(raw)
-    host = (parsed.hostname or "").lower().removeprefix("www.")
-    if (parsed.scheme != "https" or parsed.username is not None or parsed.password is not None
-            or parsed.port not in (None,443) or not HOST.fullmatch(host)):
+def _public_reference(raw):
+    """Validate URL shape without ever resolving, following or requesting it."""
+    from .video_search import public_url
+    url = public_url(raw)
+    if not url:
         raise ValueError("invalid public video reference")
+    parsed = urlsplit(url)
+    host = (parsed.hostname or "").lower().removeprefix("www.")
+    if not HOST.fullmatch(host):
+        raise ValueError("invalid public video reference")
+    # Signed delivery URLs and client credentials are not stable public
+    # discussion identities, even when a provider alias could ignore them.
+    for name, _ in parse_qsl(parsed.query, keep_blank_values=True, max_num_fields=64):
+        normalized = re.sub(r"[^a-z0-9]", "", name.casefold())
+        if (normalized in {"token","accesstoken","authtoken","session","sessionid",
+                           "sid","auth","authorization","password","secret","signature",
+                           "sig","expires","expiry","exp","key","apikey","credential",
+                           "policy","keypairid","jwt","h","hash"}
+                or normalized.startswith(("xamz", "xgoog"))):
+            raise ValueError("private or signed video reference")
+    return parsed, host
+
+
+def canonical_external_key(raw):
+    parsed, host = _public_reference(raw)
     parts = parsed.path.strip("/").split("/")
     if host in {"youtube.com","m.youtube.com","music.youtube.com","youtu.be","youtube-nocookie.com"}:
         ident = (parts[0] if host == "youtu.be" and len(parts) == 1 else
@@ -59,12 +76,18 @@ def indexed_external_key(cur, raw):
 
     Store a digest rather than a URL/query string. Never fetch a client URL.
     """
-    from .video_search import public_url, document_page, video_navigation_url, identity
-    url = public_url(raw)
-    if not url or document_page(url) or video_navigation_url(url):
+    from .video_search import document_page, video_navigation_url, identity
+    from .video_discovery_urls import plain_page
+    parsed, host = _public_reference(raw)
+    url = urlunsplit(parsed)
+    # The shared watch-page boundary excludes arbitrary path syntax, direct
+    # media and player URLs. Allow a stable query identifier only when the
+    # exact canonical identity already exists in the serving index below.
+    path_only = urlunsplit((parsed.scheme, parsed.hostname, parsed.path, "", ""))
+    if (not plain_page(path_only) or document_page(url) or video_navigation_url(url)
+            or parsed.path.casefold().endswith((".m4v", ".m4s", ".ts", ".m3u", ".m4a", ".ogv", ".flv", ".3gp"))):
         raise ValueError("unsupported external video reference")
     # Known providers must use their canonical forms, not a second index thread.
-    host = (urlsplit(url).hostname or "").removeprefix("www.")
     if host in {"youtube.com","m.youtube.com","music.youtube.com","youtu.be","youtube-nocookie.com",
                 "instagram.com","m.instagram.com","x.com","twitter.com","mobile.twitter.com",
                 "mobile.x.com","facebook.com","m.facebook.com","web.facebook.com","fb.watch"}:
@@ -72,7 +95,12 @@ def indexed_external_key(cur, raw):
     key = identity(url)
     if len(key) > 2048:
         raise ValueError("invalid index identity")
-    cur.execute("""SELECT canonical_key FROM mobster_general_video_search_document
+    # Production SearchGateway serves public_index=True. Use that same
+    # admitted, fresh metadata view (not the general-audience certificate
+    # view) and retain explicit blocked/restricted and disabled-origin rules.
+    from .video_index import retrieval_source
+    source = retrieval_source(public_index=True)
+    cur.execute(f"""SELECT canonical_key FROM {source}
         WHERE canonical_key=%s AND admission_kind='primary_watch'
           AND observed_at >= now()-interval '30 days'""", (key,))
     row = cur.fetchone()
