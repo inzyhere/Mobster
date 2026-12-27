@@ -66,13 +66,49 @@ class WatchTests(unittest.TestCase):
                 self.assertEqual([p.name for p in providers(public_index=True)], defaults)
             os.environ['MOBSTER_WEB_STRICT_ADMISSION'] = 'true'
             self.assertEqual([p.name for p in providers(public_index=True)], defaults)
-        with patch.object(meta.subprocess, 'run', side_effect=TimeoutError) as run:
+        with patch.object(meta.subprocess, 'Popen', side_effect=TimeoutError) as run:
             self.assertEqual(meta.videos('my email address'), [])
             run.assert_not_called()
             for _ in range(2):
                 with self.assertRaises(TimeoutError):
                     meta.videos('ocean currents')
             self.assertEqual(run.call_count, 2)
+
+    def test_searxng_warms_without_a_query_and_discards_late_replies(self):
+        from backend.mobster import video_metasearch as meta
+        from unittest.mock import MagicMock, call
+        first, second = MagicMock(), MagicMock()
+        for child in (first, second):
+            child.poll.return_value = None
+            child.stdin.write.side_effect = len
+        self.addCleanup(meta.close)
+        with patch.object(meta.subprocess, 'Popen', side_effect=[first, second]) as launch, \
+             patch.object(meta, '_reply', side_effect=[b'[]', TimeoutError, b'[]']):
+            meta.warm()
+            meta.warm()
+            first.stdin.write.assert_not_called()
+            self.assertEqual(meta.videos('Ocean currents'), [])
+            with self.assertRaises(TimeoutError):
+                meta.videos('volcanoes')
+            first.kill.assert_called_once()
+            self.assertEqual(first.stdin.write.call_args_list,
+                             [call(b'ocean currents\n'), call(b'volcanoes\n')])
+            self.assertEqual(meta.videos('mountain trails'), [])
+            second.stdin.write.assert_called_once_with(b'mountain trails\n')
+            self.assertEqual(launch.call_count, 2)
+
+    def test_searxng_pipe_has_a_single_bounded_reply(self):
+        from backend.mobster import video_metasearch as meta
+        read_fd, write_fd = os.pipe()
+        with os.fdopen(read_fd, 'rb', buffering=0) as reader, os.fdopen(write_fd, 'wb', buffering=0) as writer:
+            writer.write(b'[]\n')
+            self.assertEqual(meta._reply(reader, time.monotonic()+1), b'[]')
+            writer.write(b'[]\n[]\n')
+            with self.assertRaises(ValueError):
+                meta._reply(reader, time.monotonic()+1)
+            writer.write(b'[')
+            with self.assertRaises(TimeoutError):
+                meta._reply(reader, time.monotonic()+0.05)
 
     def test_searxng_only_clean_video_links(self):
         from backend.mobster import video_metasearch as meta
@@ -1799,7 +1835,7 @@ class DurableTests(unittest.TestCase):
         with patch.dict(os.environ, {'MOBSTER_FREE_URL_DISCOVERY': 'searxng'}, clear=True), \
              patch.object(meta, 'installed', return_value=True), meta._SLOT, \
              patch('backend.mobster.video_provider_admission.publisher_video_registry', return_value=[]), \
-             patch.object(meta.subprocess, 'run') as run:
+             patch.object(meta.subprocess, 'Popen') as run:
             self.service.public_index = True
             source = next(p for p in providers(public_index=True) if p.name == 'searxng')
             self.assertGreater(source.lookup_seconds, 12)
@@ -1826,8 +1862,11 @@ class DurableTests(unittest.TestCase):
              patch.object(inputs, 'archive_page', return_value=([], False)), \
              patch.object(admission, 'publisher_video_registry', return_value=[]), \
              patch.object(admission, 'verify_peer', return_value=None) as peer, \
-             patch.object(meta.subprocess, 'run') as run:
-            run.return_value.stdout = json.dumps([
+             patch.object(meta.subprocess, 'Popen') as run, \
+             patch.object(meta, '_reply') as reply:
+            run.return_value.stdin.write.side_effect = len
+            run.return_value.poll.return_value = None
+            reply.return_value = json.dumps([
                 ['dailymotion', url, 'Ocean currents preview'],
                 ['sepiasearch', peer_url, 'Ocean currents on PeerTube'],
             ]).encode()
@@ -1842,11 +1881,11 @@ class DurableTests(unittest.TestCase):
                 self.assertEqual(self.search(kind='video')['results'], [])
                 self.service.workers.shutdown(wait=True)
                 run.assert_called_once()
-                self.assertEqual(run.call_args.kwargs['input'], b'ocean currents')
+                run.return_value.stdin.write.assert_called_once_with(b'ocean currents\n')
                 self.assertNotIn('DATABASE_URL', run.call_args.kwargs['env'])
                 self.assertNotIn('ocean currents', str(run.call_args.args))
                 self.assertEqual(run.call_args.kwargs['cwd'], os.path.abspath(os.sep))
-                self.assertEqual(run.call_args.kwargs['timeout'], meta.PROCESS_SECONDS)
+                reply.assert_called_once()
                 self.assertLess(meta.PROCESS_SECONDS, self.service.sources[0].lookup_seconds)
                 peer.assert_called_once()
                 self.assertEqual(peer.call_args.args[0]['provider_video_uuid'], uid)

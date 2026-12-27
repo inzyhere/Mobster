@@ -18,7 +18,7 @@ from .video_discovery_providers import Provider, WebShortlist, crawlable_hint, l
 from .video_frontier import (available_web_hints, enqueue, enqueue_indexed, nominate_metadata_only,
                              pending_metadata_fallback, promote_discovery_hints,
                              run_one, validation_delay, watch_origin_gate)
-from .video_metasearch import Busy as MetasearchBusy
+from . import video_metasearch
 from .video_search import episode, identity, rank, row, tokens, _EPISODE, topic_query
 from .video_watch import landing_target, target
 
@@ -190,6 +190,8 @@ class Discovery:
             if not self.worker or not self.worker.is_alive():
                 self.worker = threading.Thread(target=self.maintain, daemon=True, name='watch')
                 self.worker.start()
+                if any(p.name == 'searxng' for p in self.sources):
+                    video_metasearch.warm()
 
     def schedule_maintenance(self):
         """Wake the original durable worker from an authenticated external clock.
@@ -220,6 +222,8 @@ class Discovery:
         self.watch_pool.shutdown(wait=True, cancel_futures=True)
         self.network.shutdown(wait=True, cancel_futures=True)
         self.sitemaps.shutdown(wait=True, cancel_futures=True)
+        if any(p.name == 'searxng' for p in self.sources):
+            video_metasearch.close()
 
     def _fingerprint(self, normalized):
         return hmac.digest(self.secret, b'video-demand-v1\0'+normalized.encode(), sha256)
@@ -554,7 +558,7 @@ class Discovery:
                     else:
                         matches = discovery_candidates(query, hints,
                             expand=provider.web_hints and self.public_index and not strict)
-                except MetasearchBusy:
+                except video_metasearch.Busy:
                     # A concurrent search owns the only local CLI slot.
                     # Keep the ordinary shared pacing without failure backoff.
                     continue
