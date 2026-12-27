@@ -92,8 +92,12 @@ freshness without measured evidence.
 
 ## Current checkpoint, December 27, 2026
 
-The API runs [PR 241](https://github.com/inzyhere/Mobster/pull/241) at
-`9811fdc5`. A successful Home feed can resume the existing crawler
+The API runs [FreeSerp Global](#public-web-search-on-december-27) alongside
+Sepia Search and Internet Archive. Use available public search engines for
+discovery while Mobster verifies, indexes and ranks the original videos.
+
+With [PR 241](https://github.com/inzyhere/Mobster/pull/241) at
+`9811fdc5`, a successful Home feed can resume the existing crawler
 after a restart. See the [live check](#home-feed-recovery-on-december-27).
 
 [PR 239](https://github.com/inzyhere/Mobster/pull/239) shipped the queue
@@ -4579,3 +4583,58 @@ remain open. No cron, paid infrastructure, schema change, client update
 or provider permission change was introduced. The prior API revision is
 `b648258d`. Check for newer releases before rollback and repeat the
 health, feed and search controls if restoring the prior version.
+
+#### Public web search on December 27
+
+The existing [FreeSerp Global API](https://freeserp.ai/docs.php) adapter
+was missing its production grant. At 11:21:51 IST the free API service
+deployed `ff127af3` with `MOBSTER_FREE_URL_DISCOVERY=freeserp`. The
+previous API revision was `9811fdc5`. The only source difference was
+documentation. The API service setting controls this release. Mirror it
+in the API section of `render.yaml` for future deployments.
+
+Only eligible submitted phrases with insufficient local coverage reach
+the external search inputs. The heuristic privacy filter cannot catch
+every sensitive phrase. Omit personal details. The gateway sends no
+account, location or history. Suggestions and refreshes stay local.
+FreeSerp supplies candidate links. Publisher checks, withdrawals and the
+existing video ranker still govern which videos can appear. The adapter
+uses no credentials, rejects site-profile fallback and shares one
+reservation per five seconds across workers. No paid provider, migration,
+additional service or Android release was enabled.
+
+The guest site returned four cricket results in the same order at the
+top and kept the withdrawn interview absent. Both health routes returned
+200. New submissions reserved FreeSerp, Archive and Sepia together.
+Active watch origins rose from 15 to 23 after the Hindi Python request
+and to 31 after the SRK request. Eight of the first jobs matched hosts
+in an independent FreeSerp response. Pending checks are not results.
+
+| Guest submission | First response | Last read within 25 s | Later read at about 14:00 IST |
+| --- | --- | --- | --- |
+| python tutorial in hindi | 0 in 10.87 s | 0 at 24.34 s | 0 |
+| SRK interview | 0 in 7.73 s | 0 at 22.59 s | 0 |
+| ABBA | 0 in 6.99 s | 3 at 23.09 s | 4 across Archive and p.eertu.be |
+| how to tie a bow tie | 0 in 11.35 s | 2 at 23.91 s | 5 across Archive and YouTube |
+
+The combined public view grew from 379 records on nine domains before
+deployment to 509 on 17 domains at 13:58 IST. Other traffic, the crawler
+and the two original inputs were active. These totals cannot establish
+FreeSerp's individual contribution. The separate empty-index check for
+Hindi Python found 12 candidate hosts in 10.747 seconds, after the
+eight-second background cutoff. A separate ABBA check returned site
+profiles and the following SRK lookup respected backoff. All three
+isolated searches missed. Production logged two FreeSerp lookup deadlines
+and two adapter errors between deployment and 14:03 IST.
+
+The new PostgreSQL regression uses the production provider registry
+with controlled responses. It checks private input, suggestions, refresh,
+deduplication and the transition from hint to verified publisher title.
+1,267 backend and 179 search tool tests passed. The guest disclosure names
+the three query recipients. PHP lint, 18 gateway checks, four JS tests
+and Chromium checks at 360 and 1280 pixels passed locally.
+
+To roll back this grant, check for later configuration changes, remove
+only `freeserp` from the API setting and redeploy. Preserve other grants
+and repeat the health, withdrawal, known-video and submitted-search checks.
+Restoring the old commit alone leaves the service setting in place.

@@ -1,6 +1,14 @@
 # Mobster video search — staged replacement
 
-## Current development status, December 26, 2026
+## Current development status, December 27, 2026
+
+Use the existing public web search integration for broader discovery.
+The API now grants `freeserp` in `MOBSTER_FREE_URL_DISCOVERY`. The
+original publisher must still verify each video. See the [live search
+measurements](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#public-web-search-on-december-27)
+for limits, missing results and rollback.
+
+## December 26, 2026
 
 Follow the [parallel beta and improvement policy](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#release-policy)
 and [release checks](../search-engine/AUTONOMOUS_SEARCH_RELEASE.md#beta-release-checklist).
