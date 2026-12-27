@@ -2949,6 +2949,40 @@ def _audio_playback(info, page_url, request_headers):
     }
 
 
+def _playback_tls_failure(message):
+    """Distinguish trust failures from a peer's transient handshake alert.
+
+    Never weaken TLS, change the network identity, or switch transport/provider
+    to work around certificate, authentication or access failures.
+    """
+    text = str(message).lower()
+    if any(term in text for term in (
+        "certificate_verify_failed", "certificate verify failed", "certificate verification failed",
+        "hostname mismatch", "certificate has expired", "self signed certificate",
+        "self-signed certificate", "unable to get local issuer certificate",
+        "certificate_unknown", "unknown ca", "bad certificate",
+    )):
+        return "tls_certificate_invalid"
+    if any(term in text for term in (
+        "tlsv1_alert_internal_error", "tls alert internal error", "tls alert, internal error",
+        "ssl alert internal error", "sslv3_alert_handshake_failure", "tlsv1_alert_handshake_failure",
+        "ssl handshake", "tls handshake", "wrong_version_number", "unsupported protocol",
+        "tlsv1_alert_protocol_version", "unexpected_eof_while_reading",
+        "eof occurred in violation of protocol", "[ssl:",
+    )):
+        return "tls_handshake_failed"
+    return None
+
+
+def _retry_same_tls_handshake(message):
+    """Only an internal peer alert/abrupt TLS close warrants one identical retry."""
+    text = str(message).lower()
+    return _playback_tls_failure(text) == "tls_handshake_failed" and any(term in text for term in (
+        "tlsv1_alert_internal_error", "tls alert internal error", "tls alert, internal error",
+        "ssl alert internal error", "unexpected_eof_while_reading", "eof occurred in violation of protocol",
+    ))
+
+
 def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_video_codec=None,
                         max_video_height=None, audio_only=False):
     """Resolve permitted media, optionally limiting fallback to a lower progressive rendition."""
@@ -3032,8 +3066,8 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
             fallback_options["format"] = _playback_format_selector(height_limit, fallback=True)
         info = None
         last_error = None
-        attempt_options_list = (options,) if force_avc else (options, fallback_options)
-        for attempt_index, attempt_options in enumerate(attempt_options_list):
+        attempt_options = options
+        for attempt_index in range(1 if force_avc else 2):
             try:
                 with yt_dlp.YoutubeDL(attempt_options) as ydl:
                     info = ydl.extract_info(page_url, download=False)
@@ -3049,7 +3083,9 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
                     "automated queries", "unusual traffic", "not a robot", "sign in to",
                     "login required", "authentication required", "private video",
                     "captcha", "proof of origin", "po token", "potoken", "widevine",
-                    "playready", "fairplay", "drm"
+                    "playready", "fairplay", "drm", "restricted access", "age restricted",
+                    "age-restricted", "age verification", "geo-restricted", "geo restricted",
+                    "subscription required", "paywall", "members-only", "password-protected"
                 ))
                 recoverable = any(term in error_text for term in (
                     "timed out", "timeout", "connection reset", "connection aborted",
@@ -3058,7 +3094,15 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
                     "requested format is not available", "requested format not available",
                     "no video formats found", "requested formats are incompatible"
                 ))
-                if attempt_index == 0 and recoverable and not denied:
+                tls_failure = _playback_tls_failure(error_text)
+                if tls_failure:
+                    if attempt_index == 0 and not force_avc and not denied and _retry_same_tls_handshake(error_text):
+                        # A new connection with identical options and trust checks.
+                        # No format/client/protocol/identity changes after a TLS alert.
+                        continue
+                    raise
+                if attempt_index == 0 and recoverable and not denied and not force_avc:
+                    attempt_options = fallback_options
                     continue
                 raise
         if info is None:
@@ -3261,7 +3305,8 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
             "verify you're human", "captcha", "proof of origin", "po token",
             "widevine", "playready", "fairplay", "drm"
         ))
-        if not access_denied and not force_avc and _youtube_video_id(page_url):
+        tls_failure = _playback_tls_failure(lowered)
+        if not access_denied and not tls_failure and not force_avc and _youtube_video_id(page_url):
             piped_result = _piped_public_fallback(page_url)
             if piped_result:
                 return json.dumps(piped_result)
@@ -3298,6 +3343,12 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
         elif any(term in lowered for term in ("widevine", "playready", "fairplay", "drm")):
             detail = "This media is DRM-protected and is not supported by Mobster's public-media player."
             error_code = "drm_protected"
+        elif tls_failure == "tls_certificate_invalid":
+            detail = "The source's HTTPS certificate could not be verified. Playback stopped to protect your connection."
+            error_code = tls_failure
+        elif tls_failure == "tls_handshake_failed":
+            detail = "A secure connection to this source could not be established. Try again later or use another authorized source."
+            error_code = tls_failure
         elif force_avc and any(term in lowered for term in (
             "requested format is not available", "requested format not available",
             "no video formats found", "requested formats are incompatible"

@@ -1701,6 +1701,7 @@ private fun ShortInlinePlayer(
                         restricted -> "This video requires access through the original platform."
                         errorCode == "rate_limited" ->
                             "The provider is temporarily limiting requests. Try again later."
+                        errorCode in setOf("tls_certificate_invalid", "tls_handshake_failed") -> detail
                         else -> "This video couldn't be played right now. Retry or open the original source."
                     }
                 }

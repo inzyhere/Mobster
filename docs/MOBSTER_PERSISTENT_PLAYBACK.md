@@ -171,3 +171,23 @@ navigation; per-track Download audio and creator information remain. Queue
 Move up is hidden when Play next would move to the exact same position.
 Source-provided official YouTube controls, report actions, owner editing,
 music mini-player design and playback service behavior are unchanged.
+
+## Secure source connection recovery (28 Dec)
+
+A source-page TLS internal alert is a transport failure before playback, not a
+decoder or fullscreen problem. A transient peer alert or abrupt TLS close now
+gets at most one reconnect with identical extraction settings, normal TLS
+verification and the original URL. A persistent handshake problem or invalid
+certificate is a distinct terminal error with a concise user-facing message
+instead of a raw extractor URL/slug. Auth, paywall, bot verification, geographic,
+rate-limit and DRM restrictions are not a reason to retry or change identity.
+No insecure TLS downgrade or alternate-provider fallback follows a TLS failure.
+Only synthetic authorized-media fixtures were used to verify this behavior;
+a remote server can still refuse a secure connection, so an arbitrary site's
+actual playback cannot be guaranteed.
+
+The owner-authorized gated beta workflow runs offline resolver and source checks,
+all Android debug JVM tests and release lint before assembly. It verifies the
+release package, owner signing certificate, ZIP integrity and alignment, then
+stages the APK directly in a draft prerelease. It does not publish a public
+release, merge the source branch, or deploy migrations/backend.
