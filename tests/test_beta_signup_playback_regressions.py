@@ -50,7 +50,7 @@ class BetaSignupPlaybackRegressions(unittest.TestCase):
         self.assertLess(click.index("NativePlaybackAccess.playbackUnavailable(video.url)"),
                         click.index("suppressedAutoPlayUrl ="))
         self.assertIn("unavailable != null -> unavailable", src)
-        self.assertIn("if (!NativePlaybackAccess.requiresAuthorizedStream(video.url)) DropdownMenuItem", src)
+        self.assertIn("if (!video.isLive && !NativePlaybackAccess.requiresAuthorizedStream(video.url)) DropdownMenuItem", src)
 
     def test_expanded_watch_uses_new_viewport_without_stretching(self):
         motion = self.source("MobsterPlayerMotion.kt")

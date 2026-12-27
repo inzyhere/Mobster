@@ -358,13 +358,7 @@ internal fun MobsterAudioContent(service: MobsterPlaybackService.LocalBinder, in
             !NativePlaybackAccess.requiresAuthorizedStream(track.url) &&
             (track.url.startsWith("https://") || track.url.startsWith("http://"))) {
             { downloadTrack = track }
-        } else null,
-        onOpenDownloads = {
-            context.startActivity(Intent(context, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                .putExtra(MainActivity.EXTRA_OPEN_TAB, 3))
-            onMinimize()
-        }
+        } else null
     )
     val shareOwner=owner
     if (nativeShareOpen && shareOwner != null && nativeMusicId != null)

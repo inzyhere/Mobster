@@ -11,8 +11,10 @@ class PlaybackCreatorAvatarContract(unittest.TestCase):
         watch = self.read('NativeWatchScreen')
         self.assertIn('MobsterPlaybackCreatorAvatar(url, channelId, creatorAvatar, 40.dp, active = expansion >= .99f)', watch)
         self.assertNotIn('uploader.firstOrNull()?.uppercase() ?: "C"', watch)
-        for route in ['DiscoverySearchActivity', 'VideoDiscoverySection', 'ShortsFeedScreen', 'MobsterPlaybackMiniPlayer']:
+        for route in ['DiscoverySearchActivity', 'VideoDiscoverySection', 'MobsterShortsNavigation', 'MobsterPlaybackMiniPlayer']:
             self.assertIn('EXTRA_PLAYER_CREATOR_AVATAR', self.read(route))
+        self.assertIn('creatorAvatar = item.optString("creator_avatar")', self.read('ShortsSearchPlayerActivity'))
+        self.assertIn('MobsterPlaybackCreatorAvatar(video.url, video.channelId, video.creatorAvatar', self.read('ShortsFeedScreen'))
         self.assertIn('.put("creatorAvatar", validatedPlaybackAvatar(item.creatorAvatar))', watch)
         self.assertIn('creatorAvatar = validatedPlaybackAvatar(item.optString("creatorAvatar"))', watch)
 

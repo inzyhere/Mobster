@@ -1,7 +1,5 @@
 package com.inzyhere.universalvideoextractor
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.res.Configuration
 import android.content.Intent
@@ -1878,7 +1876,6 @@ fun VideoDiscoverySection(
                             putExtra(BrowserActivity.EXTRA_START_URL, video.url)
                         })
                     },
-                    onCopy = { copyFeedLink(context, video.url) },
                     nativeFooter = footer
                 )
             }
@@ -2046,7 +2043,7 @@ private fun NativePost.asFeedVideo() = FeedVideo(id, title, reference, "", creat
 @Composable
 internal fun NativeFeedVideo(post: NativePost, play: () -> Unit, like: () -> Unit, footer: @Composable () -> Unit) {
     val video = post.asFeedVideo()
-    FeedVideoCard(video, false, false, { _, _ -> play() }, {}, play, like, {}, {}, {}, play, {}, footer)
+    FeedVideoCard(video, false, false, { _, _ -> play() }, {}, play, like, {}, {}, {}, play, footer)
 }
 
 @Composable
@@ -2062,7 +2059,6 @@ private fun FeedVideoCard(
     onSave: () -> Unit,
     onDownload: () -> Unit,
     onOpen: () -> Unit,
-    onCopy: () -> Unit,
     nativeFooter: (@Composable () -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -2327,11 +2323,10 @@ private fun FeedVideoCard(
                     }
                     FeedVideoOverflowMenu(
                         expanded = moreExpanded, onExpandedChange = { moreExpanded = it }, video = video,
-                        liked = liked, disliked = disliked, saved = saved, creatorFollowed = creatorFollowed,
+                        disliked = disliked, creatorFollowed = creatorFollowed,
                         creatorActionBusy = creatorActionBusy, onToggleCreatorFollow = ::toggleCreatorSubscription,
-                        onToggleLike = { setLiked(!liked) }, onToggleDislike = ::toggleDislike,
-                        onToggleSave = ::toggleSaved, onDownload = onDownload, onShare = { shareFeedVideo(context, video) },
-                        onOpen = onOpen, onCopy = onCopy, iconTint = MaterialTheme.colorScheme.onSurface
+                        onToggleDislike = ::toggleDislike, onDownload = onDownload,
+                        onOpen = onOpen, iconTint = MaterialTheme.colorScheme.onSurface
                     )
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
@@ -2358,19 +2353,13 @@ private fun FeedVideoOverflowMenu(
     expanded: Boolean,
     onExpandedChange: (Boolean) -> Unit,
     video: FeedVideo,
-    liked: Boolean,
     disliked: Boolean,
-    saved: Boolean,
     creatorFollowed: Boolean,
     creatorActionBusy: Boolean,
     onToggleCreatorFollow: () -> Unit,
-    onToggleLike: () -> Unit,
     onToggleDislike: () -> Unit,
-    onToggleSave: () -> Unit,
     onDownload: () -> Unit,
-    onShare: () -> Unit,
     onOpen: () -> Unit,
-    onCopy: () -> Unit,
     modifier: Modifier = Modifier,
     iconTint: Color = Color.White
 ) {
@@ -2390,7 +2379,7 @@ private fun FeedVideoOverflowMenu(
         DropdownMenu(expanded = expanded, onDismissRequest = { onExpandedChange(false) }) {
             if (!video.isLive) {
                 DropdownMenuItem(
-                    text = { Text(if (disliked) "Remove dislike" else "Not for me") },
+                    text = { Text(if (disliked) "Remove dislike" else "Dislike") },
                     leadingIcon = { Icon(Icons.Outlined.ThumbDown, contentDescription = null) },
                     onClick = { onExpandedChange(false); onToggleDislike() }
                 )
@@ -2400,48 +2389,39 @@ private fun FeedVideoOverflowMenu(
                     text={Text(if(creatorFollowed) "Unfollow" else if(video.platform.contains("youtube",true)) "Subscribe" else "Follow")},
                     onClick={onExpandedChange(false); onToggleCreatorFollow()})
             }
-            DropdownMenuItem(
-                text = { Text(if (saved) "Remove from saved" else "Save") },
-                leadingIcon = { Icon(Icons.Outlined.BookmarkBorder, contentDescription = null) },
-                onClick = { onExpandedChange(false); onToggleSave() }
-            )
-            DropdownMenuItem(
-                text = { Text("Share") },
-                leadingIcon = { Icon(Icons.Outlined.Share, contentDescription = null) },
-                onClick = { onExpandedChange(false); onShare() }
-            )
-            if (!NativePlaybackAccess.requiresAuthorizedStream(video.url)) DropdownMenuItem(
+            if (!video.isLive && !NativePlaybackAccess.requiresAuthorizedStream(video.url)) DropdownMenuItem(
                 text = { Text("Download") },
                 leadingIcon = { Icon(Icons.Outlined.Download, null) },
                 onClick = { onExpandedChange(false); onDownload() }
             )
-            DropdownMenuItem(
+            if (!MobsterCommunityMedia.isReference(video.url)) DropdownMenuItem(
                 text = { Text("Open original") },
                 leadingIcon = { Icon(Icons.Outlined.OpenInNew, null) },
                 onClick = { onExpandedChange(false); onOpen() }
             )
-            DropdownMenuItem(
-                text = { Text("Video details") },
+            if (video.license.isNotBlank() || video.licenseUrl.isNotBlank() ||
+                (video.sourceUrl.isNotBlank() && video.sourceUrl != video.url)) DropdownMenuItem(
+                text = { Text("Source & license") },
                 onClick = { onExpandedChange(false); detailsExpanded = true }
             )
         }
         if (detailsExpanded) {
             AlertDialog(
                 onDismissRequest = { detailsExpanded = false },
-                title = { Text("Video details") },
+                title = { Text("Source & license") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
                         Text(video.title, style = MaterialTheme.typography.titleMedium)
                         if (video.uploader.isNotBlank()) Text("Creator · ${video.uploader}")
                         Text("Platform · ${video.platform}")
-                        if (video.sourceUrl.isNotBlank()) TextButton(onClick = { openMetadataUrl(video.sourceUrl) }) {
+                        if (video.sourceUrl.isNotBlank() && video.sourceUrl != video.url) TextButton(onClick = { openMetadataUrl(video.sourceUrl) }) {
                             Text("Open source")
                         }
                         if (video.license.isNotBlank()) {
                             Text("License · ${video.license}")
-                            if (video.licenseUrl.isNotBlank()) TextButton(onClick = { openMetadataUrl(video.licenseUrl) }) {
-                                Text("Open license")
-                            }
+                        }
+                        if (video.licenseUrl.isNotBlank()) TextButton(onClick = { openMetadataUrl(video.licenseUrl) }) {
+                            Text("Open license")
                         }
                     }
                 },
@@ -2467,13 +2447,6 @@ private fun shareFeedVideo(context: Context, video: FeedVideo) {
     runCatching { context.startActivity(Intent.createChooser(send, "Share video")) }
         .onFailure { Toast.makeText(context, "Unable to share this video.", Toast.LENGTH_SHORT).show() }
 }
-
-private fun copyFeedLink(context: Context, url: String) {
-    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-    clipboard.setPrimaryClip(ClipData.newPlainText("Video link", url))
-    Toast.makeText(context, "Video link copied", Toast.LENGTH_SHORT).show()
-}
-
 
 @Composable
 private fun FeedSkeletonCard() {

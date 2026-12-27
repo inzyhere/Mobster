@@ -154,3 +154,20 @@ action remains inside Shorts. The music mini-player is unchanged.
 Device coverage still required: owner and other profiles, shared posts,
 saved/liked/history, search results, Home and downloads, Back navigation,
 rotation, switching between long/Short/music, and ordered local playlists.
+
+## Contextual player menus (28 Dec)
+
+A menu is a secondary action surface, not another copy of the visible action
+row. Home cards retain direct Like, Comment, Share and Save; overflow offers
+Dislike/Follow, eligible downloads and genuine external source access, with
+source/license details only when unique metadata exists. Shorts consolidate
+caption toggling and language selection into one available-track selector
+(including Off); duplicate recommendation feedback and the full-player
+shortcut are removed. The Watch settings keep actual quality, speed, aspect,
+mute and applicable subtitle choices, with the direct CC toggle covering
+single-track playback. Fullscreen-only actions remain accessible. Music
+removes the duplicate Creator/Track details destination and unrelated Downloads
+navigation; per-track Download audio and creator information remain. Queue
+Move up is hidden when Play next would move to the exact same position.
+Source-provided official YouTube controls, report actions, owner editing,
+music mini-player design and playback service behavior are unchanged.

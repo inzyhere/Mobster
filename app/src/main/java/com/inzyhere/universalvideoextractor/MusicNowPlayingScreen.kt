@@ -83,7 +83,6 @@ internal fun MusicNowPlayingScreen(
     volume: Float = 1f,
     onVolumeChange: ((Float) -> Unit)? = null,
     onDownload: (() -> Unit)? = null,
-    onOpenDownloads: (() -> Unit)? = null,
     album: String = "",
     sourceLabel: String = "",
     localArtwork: android.graphics.Bitmap? = null,
@@ -201,9 +200,6 @@ internal fun MusicNowPlayingScreen(
                             onClick = { showMenu = false; onDislike() })
                         if (onDownload != null) DropdownMenuItem(text = { Text("Download audio") },
                             onClick = { showMenu = false; onDownload() })
-                        if (onOpenDownloads != null) DropdownMenuItem(text = { Text("Downloads") },
-                            onClick = { showMenu = false; onOpenDownloads() })
-                        if (creatorAction != null) DropdownMenuItem(text = { Text("Creator") }, onClick = { showMenu = false; showInfo = true })
                         DropdownMenuItem(text = { Text("Track details") }, onClick = { showMenu = false; showInfo = true })
                     }
                 }
@@ -589,7 +585,7 @@ private fun MusicQueuePanel(
                             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                                 if (index > 0) {
                                     DropdownMenuItem(text = { Text("Play next") }, onClick = { menu = false; onMove(entry.id, 0) })
-                                    DropdownMenuItem(text = { Text("Move up") }, onClick = { menu = false; onMove(entry.id, index - 1) })
+                                    if (index > 1) DropdownMenuItem(text = { Text("Move up") }, onClick = { menu = false; onMove(entry.id, index - 1) })
                                 }
                                 if (index < entries.lastIndex)
                                     DropdownMenuItem(text = { Text("Move down") }, onClick = { menu = false; onMove(entry.id, index + 1) })

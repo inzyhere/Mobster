@@ -1011,16 +1011,15 @@ private fun ShortVideoPage(
         disliked = cloudDisliked.any { it.url == video.url }
         saved = cloudSaved.any { it.url == video.url }
     }
-    var satisfaction by remember(video.url) { mutableStateOf(FeedEngagement.satisfaction(context, video.url, "shorts")) }
-    var showSatisfactionDialog by remember(video.url) { mutableStateOf(false) }
     var muted by remember(video.url) { mutableStateOf(false) }
-    var subtitlesEnabled by remember(video.url) { mutableStateOf(false) }
+    var hasSubtitleTracks by remember(video.url) { mutableStateOf(false) }
     var manuallyPaused by remember(video.url) { mutableStateOf(false) }
     var moreExpanded by remember(video.url) { mutableStateOf(false) }
     var qualityOpen by remember(video.url) { mutableStateOf(false) }
     var subtitleDialog by remember(video.url) { mutableStateOf<android.app.Dialog?>(null) }
     LaunchedEffect(isActive, playbackCoordinator.activeMediaId, playbackCoordinator.routeEpoch) {
         if (!isActive || playbackCoordinator.activeMediaId != video.url) {
+            moreExpanded = false
             qualityOpen = false
             subtitleDialog?.dismiss()
             subtitleDialog = null
@@ -1046,8 +1045,8 @@ private fun ShortVideoPage(
         val player = playbackCoordinator.player
         val listener = object : Player.Listener {
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
-                subtitlesEnabled = tracks.groups.any {
-                    it.type == androidx.media3.common.C.TRACK_TYPE_TEXT && it.isSelected
+                hasSubtitleTracks = tracks.groups.any {
+                    it.type == androidx.media3.common.C.TRACK_TYPE_TEXT && it.isSupported && it.length > 0
                 }
             }
         }
@@ -1056,9 +1055,9 @@ private fun ShortVideoPage(
             player.addListener(listener)
             true
         }.getOrDefault(false)
-        subtitlesEnabled = ownsPlayer && runCatching {
+        hasSubtitleTracks = ownsPlayer && runCatching {
             player.currentTracks.groups.any {
-                it.type == androidx.media3.common.C.TRACK_TYPE_TEXT && it.isSelected
+                it.type == androidx.media3.common.C.TRACK_TYPE_TEXT && it.isSupported && it.length > 0
             }
         }.getOrDefault(false)
         onDispose {
@@ -1402,35 +1401,6 @@ private fun ShortVideoPage(
                 ) {
                     if (!nativeUnavailable) DropdownMenuItem(text = { Text("Clear screen") }, onClick = { moreExpanded = false; clearScreen = true })
                     if (!nativeUnavailable) DropdownMenuItem(
-                        text = { Text(if (subtitlesEnabled) "Turn subtitles off" else "Turn subtitles on") },
-                        leadingIcon = { Icon(Icons.Outlined.ClosedCaption, null) },
-                        onClick = {
-                            moreExpanded = false
-                val player = playbackCoordinator.player
-                val hasTextTracks = runCatching {
-                    player.currentTracks.groups.any { group ->
-                        group.type == androidx.media3.common.C.TRACK_TYPE_TEXT &&
-                            group.isSupported && group.length > 0
-                    }
-                }.getOrDefault(false)
-                if (!hasTextTracks) {
-                    Toast.makeText(context, "No subtitles available for this video.", Toast.LENGTH_SHORT).show()
-                } else {
-                    runCatching {
-                        val nextEnabled = !subtitlesEnabled
-                        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                            .setTrackTypeDisabled(
-                                androidx.media3.common.C.TRACK_TYPE_TEXT,
-                                !nextEnabled
-                            ).build()
-                        subtitlesEnabled = nextEnabled
-                    }.onFailure {
-                        android.util.Log.w("MobsterShorts", "Could not toggle subtitles on the active player type=${it.javaClass.simpleName}")
-                        Toast.makeText(context, "Subtitle controls are temporarily unavailable.", Toast.LENGTH_SHORT).show()
-                    }
-                }
-                        })
-                    if (!nativeUnavailable) DropdownMenuItem(
                         text = { Text(if (muted) "Unmute" else "Mute") },
                         leadingIcon = { Icon(if (muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp, null) },
                         onClick = { moreExpanded = false; muted = !muted }
@@ -1442,8 +1412,8 @@ private fun ShortVideoPage(
                             onClick = { moreExpanded = false; qualityOpen = true }
                         )
                     }
-                    if (!nativeUnavailable) DropdownMenuItem(
-                        text = { Text("Choose subtitle language") },
+                    if (!nativeUnavailable && hasSubtitleTracks) DropdownMenuItem(
+                        text = { Text("Subtitles") },
                         leadingIcon = { Icon(Icons.Outlined.ClosedCaption, null) },
                         onClick = {
                             moreExpanded = false
@@ -1454,8 +1424,6 @@ private fun ShortVideoPage(
                                 subtitleDialog = showShortsSubtitleSelectionDialog(context, player) {
                                     playbackCoordinator.ownsEpoch(epoch) && ownsShort(player)
                                 }
-                                subtitlesEnabled = androidx.media3.common.C.TRACK_TYPE_TEXT !in
-                                    player.trackSelectionParameters.disabledTrackTypes
                             }
                         }
                     )
@@ -1483,11 +1451,6 @@ private fun ShortVideoPage(
                         }
                     )
                     DropdownMenuItem(
-                        text = { Text(if (satisfaction.isBlank()) "Feedback" else "Feedback saved") },
-                        leadingIcon = { Icon(Icons.Outlined.ThumbUp, null) },
-                        onClick = { moreExpanded = false; showSatisfactionDialog = true }
-                    )
-                    DropdownMenuItem(
                         text = { Text("Not interested") },
                         leadingIcon = { Icon(Icons.Outlined.Block, null) },
                         onClick = { moreExpanded = false; onNotInterested() }
@@ -1500,46 +1463,7 @@ private fun ShortVideoPage(
                 }
             }
         }
-        if (showSatisfactionDialog) {
-            AlertDialog(
-                onDismissRequest = { showSatisfactionDialog = false },
-                title = { Text("Was this video useful?") },
-                text = { Text("Your answer helps improve your recommendations. You can change it later.") },
-                confirmButton = {
-                    TextButton(onClick = {
-                        satisfaction = FeedEngagement.setSatisfaction(
-                            context, video.url, video.title, video.uploader, video.platform,
-                            surface = "shorts", duration = video.duration.toLong(),
-                            position = index, thumbnail = video.thumbnail, positive = true
-                        )
-                        showSatisfactionDialog = false
-                    }) { Text("Helpful") }
-                },
-                dismissButton = {
-                    Row {
-                        if (satisfaction.isNotBlank()) {
-                            TextButton(onClick = {
-                                satisfaction = FeedEngagement.setSatisfaction(
-                                    context, video.url, video.title, video.uploader, video.platform,
-                                    surface = "shorts", duration = video.duration.toLong(),
-                                    position = index, thumbnail = video.thumbnail,
-                                    positive = satisfaction == "positive"
-                                )
-                                showSatisfactionDialog = false
-                            }) { Text("Undo") }
-                        }
-                        TextButton(onClick = {
-                            satisfaction = FeedEngagement.setSatisfaction(
-                                context, video.url, video.title, video.uploader, video.platform,
-                                surface = "shorts", duration = video.duration.toLong(),
-                                position = index, thumbnail = video.thumbnail, positive = false
-                            )
-                            showSatisfactionDialog = false
-                        }) { Text("Not helpful") }
-                    }
-                }
-            )
-        }
+
     }
 }
 
@@ -1567,7 +1491,7 @@ private fun showShortsSubtitleSelectionDialog(context: Context, player: Player,
         }
         androidx.media3.ui.TrackSelectionDialogBuilder(
             context, "Subtitles", guarded, androidx.media3.common.C.TRACK_TYPE_TEXT
-        ).build().also { it.show() }
+        ).setShowDisableOption(true).build().also { it.show() }
     }.getOrElse {
         android.util.Log.e("MobsterShorts", "Could not open subtitle selector type=${it.javaClass.simpleName}")
         Toast.makeText(context, "Subtitle controls are temporarily unavailable.", Toast.LENGTH_SHORT).show()

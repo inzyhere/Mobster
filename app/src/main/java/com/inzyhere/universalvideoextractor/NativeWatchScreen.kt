@@ -1980,6 +1980,10 @@ internal fun ResolvedMediaPlayer(
         var muted by remember(pageUrl) { mutableStateOf(autoplayMuted) }
         var ownsCurrentMedia by remember(player, pageUrl) { mutableStateOf(ownsPlayback()) }
         var subtitlesEnabled by remember(player, pageUrl) { mutableStateOf(player.currentTracks.groups.any { it.type == C.TRACK_TYPE_TEXT && it.isSelected }) }
+        fun supportedTracks(type: Int): Int = player.currentTracks.groups.filter { it.type == type }
+            .sumOf { group -> (0 until group.length).count { group.isTrackSupported(it) } }
+        var supportedSubtitleTracks by remember(player, pageUrl) { mutableIntStateOf(supportedTracks(C.TRACK_TYPE_TEXT)) }
+        var supportedVideoTracks by remember(player, pageUrl) { mutableIntStateOf(supportedTracks(C.TRACK_TYPE_VIDEO)) }
         var showQualityDialog by remember(pageUrl) { mutableStateOf(false) }
         var showSubtitleSheet by remember(pageUrl) { mutableStateOf(false) }
         DisposableEffect(player, pageUrl, contentContext) {
@@ -1988,7 +1992,12 @@ internal fun ResolvedMediaPlayer(
                     ownsCurrentMedia = ownsPlayback()
                     if (ownsCurrentMedia) {
                         subtitlesEnabled = player.currentTracks.groups.any { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
+                        supportedSubtitleTracks = supportedTracks(C.TRACK_TYPE_TEXT)
+                        supportedVideoTracks = supportedTracks(C.TRACK_TYPE_VIDEO)
                         muted = player.volume == 0f
+                    } else {
+                        supportedSubtitleTracks = 0
+                        supportedVideoTracks = 0
                     }
                 }
             }
@@ -2221,7 +2230,7 @@ internal fun ResolvedMediaPlayer(
                     controlsVisible = fullscreenControlsVisible,
                     captionsEnabled = subtitlesEnabled,
                     showPlayerMenu = ownsCurrentMedia && showPlayerMenu && (isFullscreen || presentationMotion != null),
-                    showCaptions = ownsCurrentMedia && isWatchSurface,
+                    showCaptions = ownsCurrentMedia && isWatchSurface && supportedSubtitleTracks > 0,
                     onToggleCaptions = {
                         revealFullscreenControls()
                         runCatching {
@@ -2246,15 +2255,15 @@ internal fun ResolvedMediaPlayer(
                     menuContent = { closeMenu ->
                         Text("Player options", Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                             style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                        DropdownMenuItem(
+                        if (isValidPlayerUrl(pageUrl) || supportedVideoTracks > 1) DropdownMenuItem(
                             text = { Text("Video quality") },
                             onClick = {
                                 closeMenu()
                                 if (ownsPlayback()) showQualityDialog = true
                             }
                         )
-                        DropdownMenuItem(
-                            text = { Text("Choose subtitle track") },
+                        if (supportedSubtitleTracks > (if (isWatchSurface) 1 else 0)) DropdownMenuItem(
+                            text = { Text("Subtitles") },
                             leadingIcon = { Icon(Icons.Outlined.ClosedCaption, null) },
                             onClick = {
                                 closeMenu()
