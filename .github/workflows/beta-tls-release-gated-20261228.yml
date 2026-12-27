@@ -1,6 +1,6 @@
 name: Mobster combined beta CI and verified signed APK
 
-# Owner-approved corrected post-routing beta candidate. Compile, test and lint must all pass before assembly/signing.
+# Owner-approved Shorts latency beta candidate. Compile, test and lint must all pass before assembly/signing.
 
 on:
   push:
@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   build:
-    if: ${{ github.event.repository.id == 1462986075 && startsWith(github.event.head_commit.message, '[beta-post-routing-ci-build-once-20261228]') }}
+    if: ${{ github.event.repository.id == 1462986075 && startsWith(github.event.head_commit.message, '[beta-shorts-latency-ci-build-once-20261228]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 50
     permissions:
