@@ -86,6 +86,8 @@ class Provider:
     interval: int
     # Generic independent web indices supply hints for any public publisher.
     web_hints: bool = False
+    # Total time for a background lookup, separate from request and pacing limits.
+    lookup_seconds: int = 8
 
 
 def _client():
@@ -343,12 +345,12 @@ def freeserp(word):
     Never request the site's cached full text, profile summaries, or scores.
     """
     # Search the documented first-page pool in one request. The existing
-    # byte ceiling, timeout, 12 accepted URLs and validation caps stay fixed.
+    # byte ceiling, 12 accepted URLs and validation caps stay fixed.
     page_limit=100
     params = urlencode({'index': 'web', 'q': word+' video', 'size': page_limit})
     data = _request('https://freeserp.ai/api.php?'+params,
                     {'User-Agent':'MobsterVideoBot/1.0',
-                     'X-Agent':'MobsterVideoBot/1.0'}, timeout=7)
+                     'X-Agent':'MobsterVideoBot/1.0'}, timeout=10)
     if isinstance(data, dict) and data.get('engine_fallback'):
         raise ValueError('profile fallback')
     if (not isinstance(data, dict) or data.get('ok') is not True or
@@ -432,6 +434,6 @@ def providers(*, video_paths=False):
     if 'freeserp' in grants:
         # Public docs request reasonable traffic (a few calls/second).
         # One global reservation per five seconds is deliberately conservative.
-        yield Provider('freeserp', freeserp, 5, web_hints=True)
+        yield Provider('freeserp', freeserp, 5, web_hints=True, lookup_seconds=12)
     if 'tavily' in grants and tavily_key():
         yield Provider('tavily', tavily, 3600, web_hints=True)

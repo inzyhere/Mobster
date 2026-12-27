@@ -118,23 +118,29 @@ def discovery_candidates(query, rows, *, expand=False):
     return result + [hit for _,(_,hit) in selected[:4]]
 
 
-def ready_lookups(tasks, timeout=8):
+def ready_lookups(tasks, timeout=None):
     """Stream completed lookups immediately, giving ties to web nominations.
 
-    A single deadline covers every lookup. A socket that outlives it keeps
-    its worker slot until completion and cannot publish a late response.
+    Count every lookup from the same start. A slower web index can finish
+    after the catalogue deadline without extending any other lookup.
+    A socket that outlives its deadline keeps its slot until completion.
     """
-    deadline = time.monotonic() + timeout
+    started = time.monotonic()
+    deadlines = {task: started + (provider.lookup_seconds if timeout is None else timeout)
+                 for task, provider in tasks.items()}
     pending = set(tasks)
     while pending:
+        deadline = min(deadlines[task] for task in pending)
         done, pending = wait(pending, timeout=max(0, deadline-time.monotonic()),
                              return_when=FIRST_COMPLETED)
         if not done:
-            break
+            expired = {task for task in pending if deadlines[task] <= deadline}
+            for task in expired:
+                task.cancel()
+                logging.warning('Video discovery provider=%s lookup deadline', tasks[task].name)
+            pending -= expired
+            continue
         yield from sorted(done, key=lambda f: (not tasks[f].web_hints, tasks[f].name))
-    for task in pending:
-        task.cancel()
-        logging.warning('Video discovery provider=%s lookup deadline', tasks[task].name)
 
 
 def reserve(db, provider):
