@@ -22,10 +22,11 @@ private const val POSTER_MAX_REQUESTS = 24
 /** Bounded random access for both front-indexed and tail-indexed videos.
  * Grant URLs are never cached on disk and redirects are not followed.
  */
-internal class PosterSource(private val url: URL) : MediaDataSource() {
+internal class PosterSource(private val url: URL, budgetMs: Long = 20_000L,
+                            maxRequests: Int = POSTER_MAX_REQUESTS) : MediaDataSource() {
     private var length = -1L
-    private var remaining = POSTER_MAX_REQUESTS
-    private val deadline = SystemClock.elapsedRealtime() + 20_000L
+    private var remaining = maxRequests
+    private val deadline = SystemClock.elapsedRealtime() + budgetMs
     private var closed = false
     private val blocks = object : LinkedHashMap<Long, ByteArray>(4, .75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, ByteArray>?): Boolean = size > 4
@@ -40,8 +41,9 @@ internal class PosterSource(private val url: URL) : MediaDataSource() {
         val http = url.openConnection() as HttpsURLConnection
         try {
             http.instanceFollowRedirects = false
-            http.connectTimeout = 5000
-            http.readTimeout = 5000
+            val remainingMs = (deadline - SystemClock.elapsedRealtime()).coerceIn(1L, 5_000L).toInt()
+            http.connectTimeout = remainingMs
+            http.readTimeout = remainingMs
             http.setRequestProperty("Accept-Encoding", "identity")
             http.setRequestProperty("Range", "bytes=$offset-$end")
             val code = http.responseCode
@@ -64,7 +66,15 @@ internal class PosterSource(private val url: URL) : MediaDataSource() {
             check(expected in 1L..POSTER_BLOCK_BYTES.toLong())
             check(http.contentLengthLong < 0 || http.contentLengthLong == expected)
             return ByteArray(expected.toInt()).also { bytes ->
-                java.io.DataInputStream(http.inputStream).use { it.readFully(bytes) }
+                http.inputStream.use { input ->
+                    var read = 0
+                    while (read < bytes.size) {
+                        check(SystemClock.elapsedRealtime() < deadline)
+                        val count = input.read(bytes, read, bytes.size - read)
+                        check(count > 0)
+                        read += count
+                    }
+                }
                 blocks[offset] = bytes
             }
         } finally { http.disconnect() }
@@ -129,26 +139,44 @@ private object NativePosterMemory {
     private val cache = object : LruCache<String, Entry>(8 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Entry): Int = value.frame.allocationByteCount
     }
+    private val metadata = LruCache<String, Pair<PlaybackVideoMetadata, Long>>(128)
     val slots = Semaphore(2)
+    fun metadata(key: String): PlaybackVideoMetadata? =
+        metadata.get(key)?.takeIf { it.second > SystemClock.elapsedRealtime() }?.first
+    fun putMetadata(key: String, value: PlaybackVideoMetadata) {
+        metadata.put(key, value to (SystemClock.elapsedRealtime() + 60_000L))
+    }
     fun get(key: String): Bitmap? = cache.get(key)?.takeIf { it.expiresAt > SystemClock.elapsedRealtime() }?.frame
     fun put(key: String, frame: Bitmap) {
         cache.put(key, Entry(frame, SystemClock.elapsedRealtime() + 60_000L))
     }
 }
 
+/** Metadata comes only from a previous authorized video read, never a poster aspect ratio. */
+internal fun cachedNativePlaybackMetadata(owner: String, reference: String): PlaybackVideoMetadata? =
+    NativePosterMemory.metadata("$owner:${MobsterSession.sessionGeneration.value}:$reference")
+        .takeIf { MobsterSession.accountId.value == owner }
+
+internal fun cacheNativePlaybackMetadata(owner: String, generation: Long, reference: String, value: PlaybackVideoMetadata) {
+    if (MobsterSession.accountId.value == owner && MobsterSession.sessionGeneration.value == generation)
+        NativePosterMemory.putMetadata("$owner:$generation:$reference", value)
+}
+
 @Composable
 internal fun nativePoster(reference: String): Bitmap? {
     val owner by MobsterSession.accountId.collectAsState()
-    val poster by produceState<Bitmap?>(null, owner, reference) {
+    val generation by MobsterSession.sessionGeneration.collectAsState()
+    val poster by produceState<Bitmap?>(null, owner, generation, reference) {
         value = null
         val user = owner ?: return@produceState
+        val accountGeneration = generation
         if (!MobsterCommunityMedia.isReference(reference)) return@produceState
         try {
             // Reauthorize every newly mounted card before using an in-memory frame.
             val grant = MobsterCommunityMedia.grant(user, reference.substringAfterLast('/'),
                 "/assets/" in reference, includeThumbnail = true)
             if (grant.optString("mediaType") != "video") return@produceState
-            val cacheKey = "$user:$reference"
+            val cacheKey = "$user:$accountGeneration:$reference"
             val frame = NativePosterMemory.get(cacheKey) ?: withContext(Dispatchers.IO) {
                 NativePosterMemory.slots.withPermit {
                     NativePosterMemory.get(cacheKey) ?: run {
@@ -165,6 +193,9 @@ internal fun nativePoster(reference: String): Bitmap? {
                         val source = PosterSource(URL(grant.getString("url")))
                         try {
                             reader.setDataSource(source)
+                            runCatching { readPlaybackVideoMetadata(reader) }.getOrNull()?.let {
+                                cacheNativePlaybackMetadata(user, accountGeneration, reference, it)
+                            }
                             reader.getScaledFrameAtTime(500_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 640, 640)
                                 ?: reader.getScaledFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 640, 640)
                         } finally {
@@ -173,7 +204,7 @@ internal fun nativePoster(reference: String): Bitmap? {
                     }?.also { NativePosterMemory.put(cacheKey, it) }
                 }
             }
-            if (MobsterSession.accountId.value == user) value = frame
+            if (MobsterSession.accountId.value == user && MobsterSession.sessionGeneration.value == accountGeneration) value = frame
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { /* A source without usable range access retains the play affordance. */ }
     }

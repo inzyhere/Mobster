@@ -151,5 +151,37 @@ class ShortRoutingRegression(unittest.TestCase):
         self.assertIn("DefaultMediaSourceFactory(context).createMediaSource(item)", shorts)
         self.assertIn("if(!shouldPlay || local) return@LaunchedEffect", shorts)
 
+    def test_first_native_short_page_does_not_wait_for_external_discovery(self):
+        shorts = (ROOT / "ShortsFeedScreen.kt").read_text()
+        seed = shorts.index("nativeSeedJob = scope.launch")
+        publish = shorts.index("videos = ready", seed)
+        external = shorts.index("val raw = withContext(Dispatchers.IO)", seed)
+        self.assertLess(publish, external)
+        self.assertIn("currentRequest() && screenResumed && videos.isEmpty()", shorts)
+        self.assertIn("if (append || nativeSeeded || eligible.isEmpty()) videos", shorts)
+        self.assertIn("nativeSeedJob?.cancel()", shorts)
+
+    def test_video_metadata_reused_without_slow_duplicate_probe(self):
+        gateway = (ROOT / "VideoPresentation.kt").read_text()
+        poster = (ROOT / "NativePoster.kt").read_text()
+        navigation = (ROOT / "MobsterShortsNavigation.kt").read_text()
+        self.assertLess(gateway.index("cachedNativePlaybackMetadata(account, url)"),
+                        gateway.index('"/community/posts/$nativeId"'))
+        self.assertIn("EXTRA_NATIVE_SINGLE_VIDEO", gateway)
+        self.assertIn("withTimeoutOrNull(1_500L)", gateway)
+        self.assertIn("withTimeoutOrNull(1_500L)", navigation)
+        self.assertIn("budgetMs = 1_500L, maxRequests = 4", navigation)
+        self.assertIn("cacheNativePlaybackMetadata(user, accountGeneration", poster)
+        self.assertIn("MobsterSession.sessionGeneration.value == generation", poster)
+        self.assertIn("!captured.getBooleanExtra(VideoRequest.EXTRA_ATTACH_ACTIVE_VIDEO", gateway)
+
+    def test_short_download_uses_owner_grant_not_external_sheet(self):
+        shorts = (ROOT / "ShortsFeedScreen.kt").read_text()
+        self.assertIn("owner == video.channelId && MobsterSession.accountId.value == owner", shorts)
+        self.assertIn("NativeMusicDownload.enqueueWithFeedback(context,", shorts)
+        self.assertIn("officialYouTubeId(video.url) == null", shorts)
+        self.assertIn("!NativePlaybackAccess.requiresAuthorizedStream(video.url)", shorts)
+        self.assertIn("nativeLibraryOwner == video.channelId", shorts)
+
 if __name__ == "__main__":
     unittest.main()

@@ -74,14 +74,17 @@ internal fun localShortDuration(context: Context, raw: String): Int? {
 /** Existing account-bound media grant, never a site extractor. Probe only video metadata. */
 internal suspend fun nativePlaybackMetadata(owner: String, reference: String): PlaybackVideoMetadata? {
     if (!MobsterCommunityMedia.isReference(reference) || MobsterSession.accountId.value != owner) return null
+    cachedNativePlaybackMetadata(owner, reference)?.let { return it }
     val generation = MobsterSession.sessionGeneration.value
     return try {
-        val grant = MobsterCommunityMedia.grant(owner, reference.substringAfterLast('/'), "/assets/" in reference)
+        val grant = kotlinx.coroutines.withTimeoutOrNull(1_500L) {
+            MobsterCommunityMedia.grant(owner, reference.substringAfterLast('/'), "/assets/" in reference)
+        } ?: return null
         if (grant.optString("mediaType") != "video" || MobsterSession.accountId.value != owner ||
             MobsterSession.sessionGeneration.value != generation) return null
         val metadata = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val reader = MediaMetadataRetriever()
-            val source = PosterSource(java.net.URL(grant.getString("url")))
+            val source = PosterSource(java.net.URL(grant.getString("url")), budgetMs = 1_500L, maxRequests = 4)
             try {
                 reader.setDataSource(source)
                 readPlaybackVideoMetadata(reader)
@@ -90,6 +93,7 @@ internal suspend fun nativePlaybackMetadata(owner: String, reference: String): P
             }
         }
         metadata.takeIf { MobsterSession.accountId.value == owner && MobsterSession.sessionGeneration.value == generation }
+            ?.also { cacheNativePlaybackMetadata(owner, generation, reference, it) }
     } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
     catch (_: Exception) { null }
 }

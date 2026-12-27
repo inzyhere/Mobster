@@ -110,6 +110,7 @@ internal fun nativePostVideoIntent(post: NativePost): Intent = Intent(VideoReque
     .putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, "Mobster")
     .apply { if (post.isKnownShort) putExtra(VideoRequest.EXTRA_PLAYER_IS_SHORT, true) }
     .putExtra(VideoRequest.EXTRA_PLAYER_DURATION_SECONDS, post.duration)
+    .putExtra(VideoRequest.EXTRA_NATIVE_SINGLE_VIDEO, post.kind == "video" && !post.carousel)
     .putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_ID, post.creatorId)
     .putExtra(VideoRequest.EXTRA_PLAYER_SURFACE, "home")
 

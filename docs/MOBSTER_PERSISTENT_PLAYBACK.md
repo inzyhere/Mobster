@@ -214,3 +214,21 @@ Watch action row: Download is rendered only when an authorized source can
 provide a download. The official YouTube embed has no download-file interface;
 Mobster no longer renders a grey Download button or redundant explanation for
 that provider. Its required embedded controls and branding remain intact.
+
+## Shorts startup recovery (28 Dec)
+
+A cold Shorts discovery page no longer waits for the external Python lane
+before displaying a ready authenticated native Shorts page. The displayed
+prefix stays in its original order when the other lanes arrive, and the
+existing account/generation and session fences apply. Known classified clips
+still enter the existing persistent Shorts player immediately.
+
+For explicitly selected Mobster single videos, already-read, rotated video
+metadata is reused only within the matching account/session generation. The
+entry no longer refetches the post already validated by its caller. Legacy
+metadata inspection is bounded; it never derives aspect ratio from a custom
+thumbnail, and if unavailable the normal playback route remains usable.
+Owner-native Shorts downloads use the same authenticated asset download
+queue as Watch, not the generic external resolver. No music player source,
+controls, session or mini-player changed. Actual device startup timing
+remains to be measured.

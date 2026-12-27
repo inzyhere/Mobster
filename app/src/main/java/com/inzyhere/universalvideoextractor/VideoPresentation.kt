@@ -114,12 +114,29 @@ internal object VideoPresentation {
             !captured.getBooleanExtra(VideoRequest.EXTRA_RETURN_TO_PLAYLIST, false)) {
             val account = MobsterSession.accountId.value
             if (account != null) {
+                val knownDuration = captured.getIntExtra(VideoRequest.EXTRA_PLAYER_DURATION_SECONDS, 0)
+                val cachedMetadata = if (captured.getBooleanExtra(VideoRequest.EXTRA_NATIVE_SINGLE_VIDEO, false))
+                    cachedNativePlaybackMetadata(account, url) else null
+                // Known regular video or cached measured dimensions do not need a second HTTP lookup.
+                if (knownDuration > 180 || cachedMetadata?.short == false) {
+                    openWatch(context, captured)
+                    return
+                }
+                if (cachedMetadata?.short == true) {
+                    captured.putExtra(VideoRequest.EXTRA_PLAYER_IS_SHORT, true)
+                    captured.putExtra(VideoRequest.EXTRA_PLAYER_DURATION_SECONDS, cachedMetadata.durationSeconds)
+                    launchShortPlaybackIntent(context, captured)
+                    return
+                }
                 activity.lifecycleScope.launch {
                     // An older API can omit isShort entirely. Its metadata is a hint,
                     // not a playback permission check; the media grant still authorizes playback.
-                    val post = try {
-                        val row = MobsterSession.authenticated("GET", "/community/posts/$nativeId", expectedId = account)
-                        if (row.optString("contentId") == nativeId) NativePost(row) else null
+                    val post = if (captured.getBooleanExtra(VideoRequest.EXTRA_NATIVE_SINGLE_VIDEO, false)) null
+                    else try {
+                        val row = kotlinx.coroutines.withTimeoutOrNull(1_500L) {
+                            MobsterSession.authenticated("GET", "/community/posts/$nativeId", expectedId = account)
+                        }
+                        if (row != null && row.optString("contentId") == nativeId) NativePost(row) else null
                     } catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { null }
                     if (!currentRequest()) return@launch

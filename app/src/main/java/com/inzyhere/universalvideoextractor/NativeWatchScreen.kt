@@ -143,6 +143,7 @@ internal object VideoRequest {
     const val EXTRA_PLAYER_CREATOR_AVATAR = "com.inzyhere.mobster.PLAYER_CREATOR_AVATAR"
     const val EXTRA_PLAYER_IS_SHORT = "com.inzyhere.mobster.PLAYER_IS_SHORT"
     const val EXTRA_PLAYER_DURATION_SECONDS = "com.inzyhere.mobster.PLAYER_DURATION_SECONDS"
+    const val EXTRA_NATIVE_SINGLE_VIDEO = "com.inzyhere.mobster.NATIVE_SINGLE_VIDEO"
     const val EXTRA_PLAYER_HEADERS = "com.inzyhere.mobster.PLAYER_HEADERS"
     const val EXTRA_PLAYER_SURFACE = "com.inzyhere.mobster.PLAYER_SURFACE"
     const val EXTRA_PLAYER_QUEUE_JSON = "com.inzyhere.mobster.PLAYER_QUEUE_JSON"

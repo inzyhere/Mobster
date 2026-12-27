@@ -377,6 +377,8 @@ internal fun ShortsFeedScreen(
         val metricStart = MobsterFeedMetrics.now()
         val metricSurface = MobsterFeedMetrics.Surface.SHORTS
         val laneState = providerContinuation
+        var nativeSeedJob: kotlinx.coroutines.Job? = null
+        var nativeSeeded = false
         var imageRequest: kotlinx.coroutines.Deferred<NativePage?>? = null
         var liveRequest: kotlinx.coroutines.Deferred<MobsterNativeLiveApi.Page?>? = null
         try {
@@ -413,6 +415,27 @@ internal fun ShortsFeedScreen(
                     try { kotlinx.coroutines.withTimeoutOrNull(4500) { nativePage(owner, "shorts", previous) } }
                     catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                     catch (_: Exception) { null }
+                }
+            }
+            fun nativeClips(native: NativePage?): List<ShortFeedVideo> = native?.posts.orEmpty()
+                .filter { it.isKnownShort &&
+                    !isCreatorSuppressed(FeedEngagement.hiddenCreators(context), "Mobster", it.creator, it.creatorId) }
+                .map { ShortFeedVideo(it.reference, it.title, "", it.creator, "Mobster", it.duration,
+                    channelId = it.creatorId, likeCount = it.row.optLong("likeCount")) }
+            // A ready native first page must not wait on the slower external
+            // discovery, image and live lanes. Preserve this visible prefix.
+            if (!append && videos.isEmpty() && nativeRequest != null) {
+                nativeSeedJob = scope.launch {
+                    val ready = nativeClips(nativeRequest.await()).distinctBy(::shortsDedupKey)
+                    if (currentRequest() && screenResumed && videos.isEmpty() && ready.isNotEmpty()) {
+                        if (feedBaseIndex != 0) {
+                            playbackCoordinator.resetFeed()
+                            feedBaseIndex = 0
+                            lastPage = -1
+                        }
+                        videos = ready
+                        nativeSeeded = true
+                    }
                 }
             }
             // Independent bounded candidate lanes; no new user-facing feed.
@@ -470,10 +493,9 @@ internal fun ShortsFeedScreen(
             val native = nativeRequest?.await()
             if (!currentRequest()) return
             if (native != null) nativeCursor = native
-            val clips = native?.posts.orEmpty().filter { it.isKnownShort &&
-                !isCreatorSuppressed(FeedEngagement.hiddenCreators(context), "Mobster", it.creator, it.creatorId)
-            }.map { ShortFeedVideo(it.reference, it.title, "", it.creator, "Mobster", it.duration,
-                channelId = it.creatorId, likeCount = it.row.optLong("likeCount")) }
+            nativeSeedJob?.join()
+            if (!currentRequest()) return
+            val clips = nativeClips(native)
             val imagePage = imageRequest?.await()
             val livePage = liveRequest?.await()
             if (!currentRequest()) return
@@ -532,7 +554,7 @@ internal fun ShortsFeedScreen(
                 if (!currentRequest()) return
                 // A failed refresh must not discard a valid cached feed.
                 val eligible = if (append) incoming.filterNot { shortsDedupKey(it) in retiredPages } else incoming
-                val merged = MobsterFeedIdentity.merge(if (append || eligible.isEmpty()) videos else emptyList(),
+                val merged = MobsterFeedIdentity.merge(if (append || nativeSeeded || eligible.isEmpty()) videos else emptyList(),
                     eligible, ::shortsDedupKey)
                 val enrichmentToken = accountToken
                 val youtubeItems = incoming.filter { it.platform.contains("youtube", true) }
@@ -625,6 +647,7 @@ internal fun ShortsFeedScreen(
             }
             android.util.Log.e("MobsterShorts", "Short feed failed type=${t.javaClass.simpleName}")
         } finally {
+            nativeSeedJob?.cancel()
             imageRequest?.cancel()
             liveRequest?.cancel()
             if (currentRequest()) {
@@ -868,7 +891,15 @@ internal fun ShortsFeedScreen(
                         surface = "shorts", duration = video.duration.toLong(), thumbnail = video.thumbnail) },
                     onNotInterested = { FeedEngagement.record(context, "not_interested", video.url, video.title, video.uploader, video.platform,
                         duration = video.duration.toLong(), surface = "shorts", thumbnail = video.thumbnail) },
-                    onDownload = { downloadTarget = video }
+                    onDownload = {
+                        val owner = nativeAccount
+                        if (MobsterCommunityMedia.isReference(video.url)) {
+                            if (owner != null && owner == video.channelId && MobsterSession.accountId.value == owner)
+                                scope.launch { NativeMusicDownload.enqueueWithFeedback(context,
+                                    PlayerQueueItem(video.url, video.title), owner) }
+                        } else if (officialYouTubeId(video.url) == null &&
+                            !NativePlaybackAccess.requiresAuthorizedStream(video.url)) downloadTarget = video
+                    }
                 )
             }
         } else {
@@ -1455,7 +1486,8 @@ private fun ShortVideoPage(
                         leadingIcon = { Icon(Icons.Outlined.Block, null) },
                         onClick = { moreExpanded = false; onNotInterested() }
                     )
-                    if (!nativeUnavailable) DropdownMenuItem(
+                    if (!nativeUnavailable && (!MobsterCommunityMedia.isReference(video.url) ||
+                            (nativeLibraryOwner != null && nativeLibraryOwner == video.channelId))) DropdownMenuItem(
                         text = { Text("Download") },
                         leadingIcon = { Icon(Icons.Outlined.Download, null) },
                         onClick = { moreExpanded = false; onDownload() }
