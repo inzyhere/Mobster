@@ -209,3 +209,8 @@ inspection; unavailable metadata falls back to Watch, whose ordinary media
 grant and playback error handling remain authoritative. No external stream
 extraction, account bypass, or new player is introduced. Physical-device
 confirmation of the reported post and legacy media range support is still due.
+
+Watch action row: Download is rendered only when an authorized source can
+provide a download. The official YouTube embed has no download-file interface;
+Mobster no longer renders a grey Download button or redundant explanation for
+that provider. Its required embedded controls and branding remain intact.

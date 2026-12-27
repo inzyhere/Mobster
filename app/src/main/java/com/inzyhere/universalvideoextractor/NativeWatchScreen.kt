@@ -1098,14 +1098,17 @@ private fun PlayerScreen(
                             MobsterWatchAction(Icons.Outlined.ThumbDown, if (disliked) "Disliked" else "Dislike",
                                 selected = disliked, onClick = toggleDislike)
                         }
-                        if (liveStreamId.isNullOrBlank()) MobsterWatchAction(Icons.Outlined.Download, "Download",
-                            enabled = downloadUnavailableReason == null, onClick = { requestVideoDownload() })
+                        // Show the action only when Mobster can actually offer an authorized download.
+                        if (downloadUnavailableReason == null) MobsterWatchAction(Icons.Outlined.Download, "Download",
+                            onClick = { requestVideoDownload() })
                         MobsterWatchAction(Icons.Outlined.Share, "Share", onClick = shareVideo)
                         MobsterWatchAction(Icons.Outlined.BookmarkBorder, if (saved) "Saved" else "Save",
                             selected = saved, onClick = toggleSave)
                         WatchFeedback(url)
                     }
-                    if (liveStreamId.isNullOrBlank() && downloadUnavailableReason != null) {
+                    // Official playback has no downloadable stream; do not add a disabled
+                    // action or repetitive explanation beneath the provider's visible UI.
+                    if (youtubeId == null && liveStreamId.isNullOrBlank() && downloadUnavailableReason != null) {
                         Text(downloadUnavailableReason, style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }

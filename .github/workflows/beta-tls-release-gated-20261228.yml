@@ -1,6 +1,6 @@
 name: Mobster combined beta CI and verified signed APK
 
-# Owner-approved one-shot beta candidate. Compile, test and lint must all pass before assembly/signing.
+# Owner-approved corrected post-routing beta candidate. Compile, test and lint must all pass before assembly/signing.
 
 on:
   push:
@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   build:
-    if: ${{ github.event.repository.id == 1462986075 && startsWith(github.event.head_commit.message, '[beta-tls-ci-build-once-20261228]') }}
+    if: ${{ github.event.repository.id == 1462986075 && startsWith(github.event.head_commit.message, '[beta-post-routing-ci-build-once-20261228]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 50
     permissions:
@@ -103,7 +103,7 @@ jobs:
           suites = [ET.parse(p).getroot() for p in glob.glob('app/build/test-results/testDebugUnitTest/TEST-*.xml')]
           totals = {key: sum(int(s.attrib.get(key, '0')) for s in suites) for key in ('tests', 'failures', 'errors', 'skipped')}
           print("Android unit test totals:", totals)
-          assert totals['tests'] >= 349 and not any(totals[k] for k in ('failures', 'errors', 'skipped')), totals
+          assert totals['tests'] >= 375 and not any(totals[k] for k in ('failures', 'errors', 'skipped')), totals
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
               out.write(f"\nAndroid JVM regressions: {totals['tests']} executed, all passed.\n")
           PY

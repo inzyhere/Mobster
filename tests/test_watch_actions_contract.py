@@ -15,10 +15,13 @@ class WatchActionsContract(unittest.TestCase):
         self.assertIn("Not interested",feed)
         self.assertIn("Don’t recommend this creator",feed)
 
-    def test_download_action_uses_existing_queue_and_visible_unavailable_reason(self):
+    def test_download_action_only_shown_for_available_download(self):
         source=(ROOT/"NativeWatchScreen.kt").read_text()
         self.assertIn('Icons.Outlined.Download, "Download"',source)
-        self.assertIn("enabled = downloadUnavailableReason == null",source)
+        self.assertIn('if (downloadUnavailableReason == null) MobsterWatchAction(Icons.Outlined.Download, "Download"',source)
+        self.assertNotIn("enabled = downloadUnavailableReason == null",source)
+        self.assertIn('youtubeId != null -> "Download unavailable for embedded YouTube video."',source)
+        self.assertIn('if (youtubeId == null && liveStreamId.isNullOrBlank() && downloadUnavailableReason != null)',source)
         self.assertIn("Text(downloadUnavailableReason",source)
         self.assertIn("if (downloadUnavailableReason != null)",source)
         self.assertIn("NativeMusicDownload.enqueueWithFeedback",source)
