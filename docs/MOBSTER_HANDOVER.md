@@ -2,10 +2,12 @@
 
 ## Video search handover, December 27, 2026
 
-The [queue release](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#publisher-queue-release-on-december-27)
-is live on the API at `b648258d`. Verify the current revision before
-deploying. Track maintenance deferrals and background progress under
-load alongside the time to the first relevant video.
+The [Home recovery release](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#home-feed-recovery-on-december-27)
+is live on the API at `9811fdc5`. It includes the
+[queue release](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#publisher-queue-release-on-december-27).
+Check the current revision before deploying. Separate shutdown warnings
+from active-worker deferrals. Compare useful new results with withdrawals
+and track the time to the first relevant video.
 
 The [web beta](https://search.mobster.online/) is live. Start with the
 [deployment layout and checks](../web/search/README.md) and the
