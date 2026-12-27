@@ -64,6 +64,7 @@ import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SmartDisplay
@@ -518,11 +519,13 @@ private fun DiscoverySearchScreen(
         val index = source.indexOfFirst { it.url == item.url }
         return if (index < 0 || item.isLive) emptyList() else source.drop(index + 1)
             .filter { !it.isLive && !isShortSearchResult(it) &&
+                !NativePlaybackAccess.requiresAuthorizedStream(it.url) &&
                 (selectedProvider == "All providers" || it.platform.equals(selectedProvider, true)) }
             .take(20).map(::searchVideoItem)
     }
 
     fun previewVideo(item: DiscoverySearchResult) {
+        if (NativePlaybackAccess.requiresAuthorizedStream(item.url)) return
         if (item.isLive || selectedTab == "Shorts" || selectedTab == "Music") {
             // Special-purpose surfaces are handled by the existing route below.
             return
@@ -534,6 +537,10 @@ private fun DiscoverySearchScreen(
     }
 
     fun openMedia(item: DiscoverySearchResult, attach: Boolean = false, fullscreen: Boolean = false) {
+        if (selectedTab != "Music" && NativePlaybackAccess.requiresAuthorizedStream(item.url)) {
+            android.widget.Toast.makeText(context, NativePlaybackAccess.MESSAGE, android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
         if (selectedTab == "Music" && MobsterPlaybackRouter.youtubeVideoId(item.url) != null) {
             android.widget.Toast.makeText(context, "This source provides video playback only. Choose an audio track.", android.widget.Toast.LENGTH_SHORT).show()
             return
@@ -546,6 +553,7 @@ private fun DiscoverySearchScreen(
         if (shortSelection) {
             val eligible = searchRows().filter {
                 !it.isLive && isShortSearchResult(it) &&
+                    !NativePlaybackAccess.requiresAuthorizedStream(it.url) &&
                     (selectedProvider == "All providers" || it.platform.equals(selectedProvider, ignoreCase = true))
             }
             // Keep the selected result even if it came from a directory or an earlier
@@ -631,6 +639,10 @@ private fun DiscoverySearchScreen(
     var downloadTarget by remember { mutableStateOf<DiscoverySearchResult?>(null) }
 
     fun downloadMedia(item: DiscoverySearchResult) {
+        if (NativePlaybackAccess.requiresAuthorizedStream(item.url)) {
+            android.widget.Toast.makeText(context, NativePlaybackAccess.MESSAGE, android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
         downloadTarget = item
     }
 
@@ -1837,12 +1849,19 @@ private fun ShortsSearchGridCard(
 ) {
     var actionsOpen by remember(item.url) { mutableStateOf(false) }
     var discussionOpen by remember(item.url) { mutableStateOf(false) }
+    val unavailable = NativePlaybackAccess.discoveryLabel(item.url)
     Box(Modifier.fillMaxWidth().aspectRatio(.58f).clip(RoundedCornerShape(8.dp))
         .background(MaterialTheme.colorScheme.surfaceVariant).clickable(onClick = onPlay)) {
         MobsterVideoPoster(item.url, item.thumbnail, contentDescription = item.title,
             modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop) {
-            Icon(Icons.Outlined.PlayArrow, item.title, Modifier.size(32.dp),
+            Icon(if (unavailable == null) Icons.Outlined.PlayArrow else Icons.Outlined.Info,
+                unavailable ?: item.title, Modifier.size(32.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (unavailable != null) Surface(Modifier.align(Alignment.BottomStart).padding(6.dp),
+            shape = RoundedCornerShape(4.dp), color = Color.Black.copy(alpha = .78f)) {
+            Text(unavailable, Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                color = Color.White, style = MaterialTheme.typography.labelSmall)
         }
         Box(Modifier.align(Alignment.TopEnd)) {
             IconButton(onClick = { actionsOpen = true }) {
@@ -1862,7 +1881,7 @@ private fun ShortsSearchGridCard(
                 DropdownMenuItem(text = { Text("Comments") },
                     leadingIcon = { Icon(Icons.Outlined.ChatBubbleOutline, null) },
                     onClick = { actionsOpen = false; discussionOpen = true })
-                DropdownMenuItem(text = { Text("Download") },
+                if (unavailable == null) DropdownMenuItem(text = { Text("Download") },
                     leadingIcon = { Icon(Icons.Outlined.Download, null) },
                     onClick = { actionsOpen = false; onDownload() })
             }
@@ -1892,6 +1911,7 @@ private fun SearchResultCard(
     if (!active) {
         var menuOpen by remember(item.url) { mutableStateOf(false) }
         var discussionOpen by remember(item.url) { mutableStateOf(false) }
+        val unavailable = NativePlaybackAccess.discoveryLabel(item.url)
         val metadata = buildList {
             add(item.uploader.ifBlank { item.platform })
             if (item.isLive) add("LIVE")
@@ -1906,7 +1926,8 @@ private fun SearchResultCard(
                 .clickable(onClick = onPlay)) {
                 MobsterVideoPoster(item.url, item.thumbnail, contentDescription = item.title,
                     modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop) {
-                    Icon(Icons.Outlined.PlayArrow, null, Modifier.size(28.dp))
+                    Icon(if (unavailable == null) Icons.Outlined.PlayArrow else Icons.Outlined.Info,
+                        unavailable, Modifier.size(28.dp))
                 }
                 if (item.isLive) Surface(Modifier.align(Alignment.BottomStart).padding(4.dp),
                     shape = RoundedCornerShape(4.dp), color = MaterialTheme.colorScheme.primary) {
@@ -1921,6 +1942,8 @@ private fun SearchResultCard(
                 Text(metadata, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2,
                     overflow = TextOverflow.Ellipsis)
+                if (unavailable != null) Text(unavailable, style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (showActions) Box {
                 IconButton(onClick = { menuOpen = true }) { Icon(Icons.Outlined.MoreVert, "Video actions") }
@@ -1929,7 +1952,7 @@ private fun SearchResultCard(
                     if (!item.isLive) DropdownMenuItem(text = { Text("Comments") },
                         leadingIcon = { Icon(Icons.Outlined.ChatBubbleOutline, null) },
                         onClick = { menuOpen = false; discussionOpen = true })
-                    if (onDownload != null) DropdownMenuItem(text = { Text("Download") },
+                    if (onDownload != null && unavailable == null) DropdownMenuItem(text = { Text("Download") },
                         leadingIcon = { Icon(Icons.Outlined.Download, null) },
                         onClick = { menuOpen = false; onDownload() })
                 }

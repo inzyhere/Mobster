@@ -854,7 +854,8 @@ internal fun ShortsFeedScreen(
                     index = absoluteIndex,
                     playbackCoordinator = playbackCoordinator,
                     isActive = active,
-                    shouldPrepare = shouldPrepare && !musicBlocksShorts && !VideoPresentation.active,
+                    shouldPrepare = shouldPrepare && !NativePlaybackAccess.requiresAuthorizedStream(video.url) &&
+                        !musicBlocksShorts && !VideoPresentation.active,
                     navTailClearance = navTailClearance,
                     onLike = { FeedEngagement.toggleReaction(context, "like", video.url, video.title, video.uploader, video.platform,
                         surface = "shorts", duration = video.duration.toLong(), thumbnail = video.thumbnail) },

@@ -33,8 +33,8 @@ internal fun MobsterSignupWizard(
 ) {
     val scope = rememberCoroutineScope()
     var email by remember { mutableStateOf("") }
-    var requestId by remember { mutableStateOf("") }
-    var sent by remember { mutableStateOf(false) }
+    var delivery by remember { mutableStateOf(SignupEmailDelivery()) }
+    val sent = delivery.hasChallenge
     var otp by remember { mutableStateOf("") }
     var ticket by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }
@@ -60,13 +60,24 @@ internal fun MobsterSignupWizard(
         }
     }
     fun sendCode() = act {
-        requestId = UUID.randomUUID().toString()
-        otp = ""; sent = false
-        client.requestSignupEmailCode(email.trim(), requestId)
-        sent = true; cooldown = 60
+        val candidate = UUID.randomUUID().toString()
+        try {
+            delivery = delivery.attempt(candidate) { request ->
+                client.requestSignupEmailCode(email.trim(), request)
+            }
+            otp = ""
+            cooldown = SignupEmailDelivery.RESEND_SECONDS
+            if (!delivery.confirmed) {
+                message = "Delivery could not be confirmed. Check your email, or resend when available."
+            }
+        } catch (error: AccountError) {
+            // A rejected resend must not discard the previously usable code.
+            if (error.status == 429) cooldown = SignupEmailDelivery.RESEND_SECONDS
+            throw error
+        }
     }
     fun verify(code: String) = act {
-        ticket = client.verifySignupEmailCode(requestId, code)
+        ticket = client.verifySignupEmailCode(delivery.requestId, code)
         otp = ""
     }
 
@@ -82,10 +93,16 @@ internal fun MobsterSignupWizard(
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth())
             Button(onClick = { sendCode() }, enabled = configured && !busy && cooldown == 0 &&
                 android.util.Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches(), modifier = Modifier.fillMaxWidth()) {
-                Text(if (cooldown > 0) "Resend in ${cooldown}s" else if (sent) "Resend code" else "Send verification email")
+                Text(when {
+                    busy -> "Please wait…"
+                    cooldown > 0 -> "Resend in ${cooldown}s"
+                    sent -> "Resend code"
+                    else -> "Send verification email"
+                })
             }
             if (sent) {
-                Text("Enter the 6-digit code from your email.")
+                Text(if (delivery.confirmed) "Enter the 6-digit code from your email."
+                    else "If an email arrived, enter its 6-digit code.")
                 OutlinedTextField(otp, { otp = it.filter(Char::isDigit).take(6) }, enabled = !busy,
                     label = { Text("Verification code") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
@@ -93,7 +110,7 @@ internal fun MobsterSignupWizard(
                 Button(onClick = { verify(otp) }, enabled = !busy && otp.matches(Regex("[0-9]{6}")),
                     modifier = Modifier.fillMaxWidth()) { Text("Verify email") }
                 TextButton(enabled = !busy, onClick = {
-                    sent = false; requestId = ""; otp = ""
+                    delivery = SignupEmailDelivery(); otp = ""; message = ""
                 }) { Text("Change email") }
             }
         }
@@ -153,7 +170,7 @@ internal fun MobsterSignupWizard(
     if (message.isNotBlank()) Text(message, color = MaterialTheme.colorScheme.error)
     if (message.isNotBlank() && ticket.isNotEmpty() && !busy) {
         TextButton(onClick = {
-            ticket = ""; usernameConfirmed = false; sent = false; otp = ""; requestId = ""
+            ticket = ""; usernameConfirmed = false; delivery = SignupEmailDelivery(); otp = ""
         }) { Text("Verify email again") }
     }
 }

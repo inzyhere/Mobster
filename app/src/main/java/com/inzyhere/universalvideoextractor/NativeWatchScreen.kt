@@ -368,7 +368,8 @@ private fun PlayerScreen(
     val suppressionOwner by MobsterSession.accountId.collectAsState()
     var hiddenCreators by remember(url, suppressionOwner) { mutableStateOf(FeedEngagement.hiddenCreators(context)) }
     var recommendationItems by remember(url, suppressionOwner, returnToPlaylist) { mutableStateOf(upNext.filter {
-        isValidPlayerUrl(it.url) && (returnToPlaylist || !isCreatorSuppressed(hiddenCreators, it.platform, it.uploader, it.channelId)) && MobsterFeedIdentity.key(it.url) != MobsterFeedIdentity.key(url)
+        isValidPlayerUrl(it.url) && !NativePlaybackAccess.requiresAuthorizedStream(it.url) &&
+            (returnToPlaylist || !isCreatorSuppressed(hiddenCreators, it.platform, it.uploader, it.channelId)) && MobsterFeedIdentity.key(it.url) != MobsterFeedIdentity.key(url)
     }.distinctBy { MobsterFeedIdentity.key(it.url) }) }
     val suppressionRevision by MobsterCreatorSuppression.changes.collectAsState()
     LaunchedEffect(url, suppressionOwner) {
@@ -455,7 +456,7 @@ private fun PlayerScreen(
         }
     }
     fun launchQueuedVideo(item: PlayerQueueItem, remaining: List<PlayerQueueItem>) {
-        if (nextNavigationStarted) return
+        if (nextNavigationStarted || NativePlaybackAccess.requiresAuthorizedStream(item.url)) return
         val hidden = FeedEngagement.hiddenCreators(context)
         if (!returnToPlaylist && isCreatorSuppressed(hidden, item.platform, item.uploader, item.channelId)) return
         nextNavigationStarted = true
@@ -531,7 +532,8 @@ private fun PlayerScreen(
             val currentKey = MobsterFeedIdentity.key(url)
             val currentHiddenCreators = FeedEngagement.hiddenCreators(context)
             val eligible = items.filter {
-                isValidPlayerUrl(it.url) && !isCreatorSuppressed(currentHiddenCreators, it.platform, it.uploader, it.channelId) && MobsterFeedIdentity.key(it.url) != currentKey &&
+                isValidPlayerUrl(it.url) && !NativePlaybackAccess.requiresAuthorizedStream(it.url) &&
+                    !isCreatorSuppressed(currentHiddenCreators, it.platform, it.uploader, it.channelId) && MobsterFeedIdentity.key(it.url) != currentKey &&
                     MobsterFeedIdentity.key(it.url) !in blockedKeys
             }.distinctBy { MobsterFeedIdentity.key(it.url) }
             val byUrl = eligible.associateBy { it.url }

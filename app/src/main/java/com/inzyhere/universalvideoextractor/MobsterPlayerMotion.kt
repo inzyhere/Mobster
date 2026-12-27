@@ -195,7 +195,7 @@ internal fun mobsterWatchGeometry(width: Float, height: Float, aspect: Float, he
     val h = height.coerceAtLeast(0f)
     val ratio = aspect.takeIf { it.isFinite() && it > 0f }?.coerceIn(9f / 16f, 21f / 9f) ?: (16f / 9f)
     val end = minOf(12f, w * .04f)
-    val expanded = minOf(w / ratio, h * .62f, (h - header.coerceAtLeast(0f)).coerceAtLeast(0f))
+    val expanded = mobsterExpandedWatchHeight(w, h, ratio, header)
     val compactHeightLimit = minOf(48f, h * .32f, expanded)
     val compactWidth = minOf(w * .30f, 110f, (w - 2f * end).coerceAtLeast(0f), compactHeightLimit * ratio)
     val compactHeight = compactWidth / ratio
