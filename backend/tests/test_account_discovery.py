@@ -33,7 +33,10 @@ class AccountDiscoveryTests(unittest.TestCase):
         self.assertIn("sp.creator_account_id = %s", sql)
         self.assertIn("ci.moderation_state = 'approved'", sql)
         self.assertIn("account_block", sql)
-        self.assertEqual(args, [OWNER,OWNER,OWNER,OWNER,TARGET,21])
+        # Public like counts also apply the viewer's bidirectional block filter.
+        self.assertIn("feed_item_feedback", sql)
+        self.assertEqual(sql.count("%s"), len(args))
+        self.assertEqual(args, [OWNER,OWNER,OWNER,OWNER,OWNER,OWNER,TARGET,21])
 
     def test_creator_filter_cannot_select_private_owner_posts(self):
         with self.assertRaises(ValueError):
