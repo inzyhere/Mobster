@@ -220,6 +220,13 @@ class VideoIndexTests(unittest.TestCase):
                         return (key,url,url,"example.org",title,"https://example.org/cover.jpg",
                                 60,None,None,None,description,observed)
                     import_snapshot(db,[
+                        record("lesson","Kotlin tutorial in Hindi",None),
+                        record("course","Kotlin Full Course in Hindi",None),
+                        record("language","Kotlin Full Course in Urdu",None),
+                        record("different","Java Full Course in Hindi",None),
+                        record("partial","Kotlin course in Hindi","Full course in Hindi"),
+                        record("split","Kotlin full semester course in Hindi",None),
+                        record("description","Kotlin Full Course","In Hindi"),
                         record("tagged","Rust for beginners #RustTutorial #RustinHindi",None),
                         record("other","PHP Tutorial in Hindi",None),
                         record("exact","Ocean currents",None),
@@ -228,6 +235,14 @@ class VideoIndexTests(unittest.TestCase):
                         record("stale","Marine documentary","Ocean currents",stamp-timedelta(days=31)),
                         record("withdrawn","Water documentary","Ocean currents")])
                     db.execute("UPDATE mobster_video_search_document SET admission_kind='legacy' WHERE canonical_key='withdrawn'")
+                    for query in ("kotlin tutorial in hindi","kotlin ट्यूटोरियल हिंदी"):
+                        first,more=search_index(db,query,0,1,public_index=True)
+                        self.assertTrue(more)
+                        second,more=search_index(db,query,1,1,public_index=True)
+                        self.assertFalse(more)
+                        expected=["Kotlin tutorial in Hindi","Kotlin Full Course in Hindi"]
+                        self.assertEqual([r["title"] for r in first+second],expected)
+                        self.assertEqual([r["title"] for r in rank(query,second+first)],expected)
                     for query in ("rust tutorial in hindi","rust ट्यूटोरियल हिंदी"):
                         tagged,more=search_index(db,query,0,10,public_index=True)
                         self.assertFalse(more)

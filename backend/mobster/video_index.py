@@ -15,7 +15,7 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 from urllib.parse import urlsplit
 from .video_search import public_url,document_page,row,identity,episode,tokens,_EPISODE,watch_page,specific_video_metadata,cjk_query_parts,suggestion_terms,season_intent,entity_terms,contextual_query,topic_query
-from .video_query_expansion import concept_groups, spelling_tsquery, hashtag_groups
+from .video_query_expansion import concept_groups, spelling_tsquery, hashtag_groups, tutorial_subjects
 
 MAX_XML=10*1024*1024
 MAX_ROWS=5000
@@ -263,13 +263,20 @@ def search_index(connection,query,page,count,*,safe_only=False,public_index=Fals
                     for aliases,joined in zip(groups,tags))
                 tag_clause=f" OR (strpos(title,'#')>0 AND title_tokens @@ ({expr}))"
                 tag_params=tuple(w for aliases,joined in zip(groups,tags) for w in (*aliases,*joined))
+            # Keep the phrase and every other concept in the title. This
+            # fallback stays below title_match before LIMIT and OFFSET.
+            course_clause=''
+            course_params=()
+            if subjects:=tutorial_subjects(groups):
+                subject_sql,course_params=concept_predicate(subjects)
+                course_clause=f" OR title_tokens @@ (phraseto_tsquery('simple','full course') && ({subject_sql}))"
             # Keep this expression identical to the migration's GIN expression.
             context_vector = "(title_tokens || to_tsvector('simple'::regconfig,coalesce(video_description,'')))"
             cur.execute(f"""SELECT title,watch_url,thumbnail_url,duration_seconds,published_at,video_description
                 FROM {source}
                 WHERE admission_kind='primary_watch'
                   AND observed_at >= now()-interval '30 days'
-                  AND ({title_match}{tag_clause}
+                  AND ({title_match}{tag_clause}{course_clause}
                        OR (video_description IS NOT NULL AND
                            ({context_vector} @@ plainto_tsquery('simple',%s)
                             OR {context_vector} @@ ({conditions}))))
@@ -281,7 +288,7 @@ def search_index(connection,query,page,count,*,safe_only=False,public_index=Fals
                     ts_rank_cd(title_tokens,plainto_tsquery('simple',%s)) DESC,
                     ts_rank_cd({context_vector},plainto_tsquery('simple',%s)) DESC,
                     published_at DESC NULLS LAST,canonical_key
-                LIMIT %s OFFSET %s""",(*alias_params,*fuzzy_params,raw_query,*tag_params,term,*alias_params,
+                LIMIT %s OFFSET %s""",(*alias_params,*fuzzy_params,raw_query,*tag_params,*course_params,term,*alias_params,
                     *alias_params,*fuzzy_params,raw_query,normalized,term,*alias_params,
                     term,term,term,count+1,page*count))
         elif alternatives or spelling:

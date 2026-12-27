@@ -4683,3 +4683,30 @@ the result was absent. Keep this matching issue separate from provider
 availability. At 14:11 IST the public view contained 515 videos from 18
 domains. The 126 active watch origins include sites with no eligible
 videos. Broader reliable coverage remains open.
+
+## Tutorial search on December 27
+
+At 14:27 IST, the public index had 553 videos from 19 domains. The
+FreeSerp failure count had returned to zero. A football highlights
+search had two results after 11.52 seconds and seven on a later read
+across Archive, PeerTube and YouTube. The provider counters do not
+identify which provider discovered a particular result.
+
+The guest search for “Python in Hindi” found one verified YouTube video.
+Adding “tutorial” returned zero. A read-only check of the public index
+confirmed that the title said “Full Course” and neither the title nor
+publisher description contained “tutorial”.
+
+For ordinary tutorial searches, also retrieve titles containing the
+phrase “full course” and every other requested concept, including any
+language. Keep literal tutorial titles and known aliases ahead of this
+fallback before pagination and in the final ranking. A course match
+alone remains below the threshold for satisfying discovery demand.
+Suggestions, numbered requests, outbound query text, publisher rules
+and the public index schema are unchanged.
+
+The previous version failed both the ranking and PostgreSQL regressions.
+The fixtures use other subjects and include a different language,
+nonadjacent words, description-only evidence and single-result pages.
+Use the guest search to compare the same queries after deployment.
+The previous API revision is `7be2e996`.

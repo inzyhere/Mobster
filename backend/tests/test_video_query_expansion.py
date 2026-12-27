@@ -6,6 +6,19 @@ from backend.mobster.video_index import search_index
 
 
 class VideoQueryExpansionTests(unittest.TestCase):
+    def test_full_course_is_a_weak_directional_tutorial_match(self):
+        from backend.mobster.video_demand import insufficient
+        course=row("Guitar Full Course","https://example.org/watch/course",provider="Index")
+        lesson=row("Guitar tutorial","https://example.org/watch/lesson",provider="Index")
+        query="guitar tutorial"
+        self.assertEqual([r["url"] for r in rank(query,[course,lesson])],
+                         [lesson["url"],course["url"]])
+        self.assertTrue(insufficient(query,[course]))
+        self.assertEqual(rank("guitar full course",[lesson]),[])
+        self.assertEqual(rank(query,[course],suggestions=True),[])
+        for strict in ("tutorial","guitar tutorial 2","guitar tutorial in Hindi","piano tutorial"):
+            self.assertEqual(rank(strict,[course]),[])
+
     def test_complete_concept_and_name_preservation(self):
         self.assertTrue(expanded_match(["cricket","india"],["क्रिकेट","india"]))
         self.assertFalse(expanded_match(["cricket","india"],["क्रिकेट","pakistan"]))
