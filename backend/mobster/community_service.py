@@ -189,7 +189,7 @@ native_catalogue_filter = """
 def annotate_posts(connection, account_id, items):
     """Batch viewer state for a ranked page. Return stable IDs only."""
     from .creator_assets import ASSET_GATE, AVATAR_GATE
-    from .comment_service import public_comment_count_sql
+    from .comment_service import public_comment_count_sql, owner_pending_comment_count_sql
     from .community_reactions import public_post_like_count_sql
     by_id = {item.get("contentId") or item.get("postId") or item.get("assetId"): item for item in items}
     if not by_id:
@@ -199,7 +199,7 @@ def annotate_posts(connection, account_id, items):
             SELECT i.content_id, a.username, a.display_name, i.duration_ms,
                 (SELECT c.content_id FROM mobster_profile_avatar av JOIN content_item c
                  ON c.content_id=av.asset_id AND c.creator_account_id=av.account_id
-                 WHERE av.account_id=a.account_id AND """ + ASSET_GATE + " AND " + AVATAR_GATE + """),
+                 WHERE av.account_id=a.account_id AND """ + AVATAR_GATE + """),
                 ARRAY(SELECT ARRAY[c.content_id::text,c.media_type] FROM
                      unnest(array_prepend(p.attachment_content_id,p.extra_image_ids))
                      WITH ORDINALITY AS entry(id,idx) JOIN content_item c ON c.content_id=entry.id
@@ -207,11 +207,14 @@ def annotate_posts(connection, account_id, items):
                 """ + public_post_like_count_sql("i.content_id") + """,
                 ARRAY(SELECT f.feedback_type FROM feed_item_feedback f WHERE f.content_id=i.content_id
                     AND f.account_id=%s AND f.is_active),
-                p.visibility, """ + public_comment_count_sql("i.content_id") + """
+                p.visibility, """ + public_comment_count_sql("i.content_id") + """,
+                """ + owner_pending_comment_count_sql("i.content_id") + """
             FROM content_item i JOIN fluxhub_account a ON a.account_id=i.creator_account_id
             LEFT JOIN social_post p ON p.post_id=i.content_id WHERE i.content_id=ANY(%s::uuid[])
-        """, (account_id, account_id, account_id, account_id, account_id, account_id, account_id, list(by_id)))
-        for cid, username, name, duration, avatar, extra, likes, flags, visibility, comments in cur.fetchall():
+        """, (account_id, account_id, account_id,
+               account_id, account_id, account_id, account_id,
+               account_id, account_id, account_id, account_id, account_id, list(by_id)))
+        for cid, username, name, duration, avatar, extra, likes, flags, visibility, comments, pending in cur.fetchall():
             item = by_id[str(cid)]
             # Fetch IDs and kinds in one ordered projection, including the cover.
             item.update(username="" if username.startswith("m_") else username,
@@ -219,7 +222,7 @@ def annotate_posts(connection, account_id, items):
                         avatarAssetId=str(avatar) if avatar else None, durationMs=duration,
                         attachmentContentIds=[entry[0] for entry in extra],
                         attachmentMediaTypes=[entry[1] for entry in extra],
-                        likeCount=likes, commentCount=int(comments), liked="like" in flags, disliked="dislike" in flags,
+                        likeCount=likes, commentCount=int(comments), pendingCommentCount=int(pending), liked="like" in flags, disliked="dislike" in flags,
                         notInterested="not_interested" in flags, visibility=visibility or item.get("visibility", "public"))
 
 

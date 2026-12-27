@@ -854,7 +854,8 @@ internal fun ShortsFeedScreen(
                     index = absoluteIndex,
                     playbackCoordinator = playbackCoordinator,
                     isActive = active,
-                    shouldPrepare = shouldPrepare && !musicBlocksShorts && !VideoPresentation.active,
+                    shouldPrepare = shouldPrepare && !NativePlaybackAccess.requiresAuthorizedStream(video.url) &&
+                        !musicBlocksShorts && !VideoPresentation.active,
                     navTailClearance = navTailClearance,
                     onLike = { FeedEngagement.toggleReaction(context, "like", video.url, video.title, video.uploader, video.platform,
                         surface = "shorts", duration = video.duration.toLong(), thumbnail = video.thumbnail) },
@@ -1277,7 +1278,7 @@ private fun ShortVideoPage(
                 }
             }
             engagement?.likes?.let { count ->
-                Text(formatShortCount(count) + " Mobster", color = Color.White,
+                Text(formatShortCount(count), color = Color.White,
                     style = MaterialTheme.typography.labelSmall)
             }
             if (isActive) MobsterDiscussionAction(video.url, tint = Color.White,

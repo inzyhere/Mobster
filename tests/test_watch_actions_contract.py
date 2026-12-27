@@ -36,3 +36,15 @@ class WatchActionsContract(unittest.TestCase):
         self.assertIn('if (kind in setOf("liked", "disliked")) publicReactionRevision.value++',client)
         shorts=(ROOT/"ShortsFeedScreen.kt").read_text()
         self.assertIn("rememberVideoEngagementCounts(video.url, isActive",shorts)
+
+    def test_owner_pending_is_separate_and_watch_actions_are_outline_only(self):
+        source=(ROOT/"MobsterDiscussionAction.kt").read_text()
+        self.assertIn('result.optLong("pendingCommentCount", -1)',source)
+        self.assertIn('MobsterRealtimeScope("engagement", it)',source)
+        self.assertIn('MobsterRealtimeScope("external_engagement", it)',source)
+        watch=(ROOT/"NativeWatchScreen.kt").read_text()
+        self.assertIn('onCount = { watchDiscussionCount = it }',watch)
+        self.assertNotIn(' · $it Mobster',watch)
+        design=(ROOT/"MobsterDesignSystem.kt").read_text().split("internal fun MobsterWatchAction(",1)[1].split("internal fun MobsterChoiceMark(",1)[0]
+        self.assertNotIn(".background(",design)
+        self.assertIn("minWidth = 48.dp, minHeight = 48.dp",design)

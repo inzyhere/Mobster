@@ -33,6 +33,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.toArgb
 import androidx.activity.compose.BackHandler
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -308,20 +310,11 @@ private fun ExtractorApp(
     // Migrate older explicit dark_mode choices without changing the user's appearance.
     var themeMode by remember {
         mutableStateOf(
-            themePreferences.getString("theme_mode", null)
-                ?.takeIf { it in setOf("system", "light", "dark") }
-                ?: if (themePreferences.contains("dark_mode")) {
-                    if (themePreferences.getBoolean("dark_mode", systemDarkMode)) "dark" else "light"
-                } else {
-                    "system"
-                }
+            MobsterAppearancePolicy.mode(themePreferences.getString("theme_mode", null),
+                if (themePreferences.contains("dark_mode")) themePreferences.getBoolean("dark_mode", systemDarkMode) else null)
         )
     }
-    val darkMode = when (themeMode) {
-        "dark" -> true
-        "light" -> false
-        else -> systemDarkMode
-    }
+    val darkMode = MobsterAppearancePolicy.isDark(themeMode, systemDarkMode)
     fun updateThemeMode(mode: String) {
         if (mode !in setOf("system", "light", "dark")) return
         themeMode = mode
@@ -336,6 +329,11 @@ private fun ExtractorApp(
         mutableStateOf(!setupPrefs.getBoolean("permission_setup_seen", false))
     }
     VidzapTheme(darkMode) {
+        val windowBackground = MaterialTheme.colorScheme.background.toArgb()
+        DisposableEffect(context, windowBackground) {
+            (context as? Activity)?.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(windowBackground))
+            onDispose { }
+        }
         SideEffect {
             val activity = context as? Activity
             activity?.window?.let { window ->
@@ -345,7 +343,7 @@ private fun ExtractorApp(
                 }
             }
         }
-        Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             ExtractorScreen(
                 themeMode = themeMode,
                 onThemeModeChange = ::updateThemeMode,

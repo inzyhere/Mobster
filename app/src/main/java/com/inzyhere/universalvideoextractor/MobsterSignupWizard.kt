@@ -11,6 +11,8 @@ import androidx.credentials.exceptions.CreateCredentialCancellationException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.util.Locale
 import java.util.UUID
@@ -33,8 +35,8 @@ internal fun MobsterSignupWizard(
 ) {
     val scope = rememberCoroutineScope()
     var email by remember { mutableStateOf("") }
-    var requestId by remember { mutableStateOf("") }
-    var sent by remember { mutableStateOf(false) }
+    var delivery by remember { mutableStateOf(SignupEmailDelivery()) }
+    val sent = delivery.hasChallenge
     var otp by remember { mutableStateOf("") }
     var ticket by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }
@@ -46,6 +48,7 @@ internal fun MobsterSignupWizard(
     var message by remember { mutableStateOf("") }
     var cooldown by remember { mutableIntStateOf(0) }
     var avatar by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var avatarAttested by remember { mutableStateOf(false) }
 
     fun act(action: suspend () -> Unit) {
         if (busy || !configured) return
@@ -60,13 +63,24 @@ internal fun MobsterSignupWizard(
         }
     }
     fun sendCode() = act {
-        requestId = UUID.randomUUID().toString()
-        otp = ""; sent = false
-        client.requestSignupEmailCode(email.trim(), requestId)
-        sent = true; cooldown = 60
+        val candidate = UUID.randomUUID().toString()
+        try {
+            delivery = delivery.attempt(candidate) { request ->
+                client.requestSignupEmailCode(email.trim(), request)
+            }
+            otp = ""
+            cooldown = SignupEmailDelivery.RESEND_SECONDS
+            if (!delivery.confirmed) {
+                message = "Delivery could not be confirmed. Check your email, or resend when available."
+            }
+        } catch (error: AccountError) {
+            // A rejected resend must not discard the previously usable code.
+            if (error.status == 429) cooldown = SignupEmailDelivery.RESEND_SECONDS
+            throw error
+        }
     }
     fun verify(code: String) = act {
-        ticket = client.verifySignupEmailCode(requestId, code)
+        ticket = client.verifySignupEmailCode(delivery.requestId, code)
         otp = ""
     }
 
@@ -82,10 +96,16 @@ internal fun MobsterSignupWizard(
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth())
             Button(onClick = { sendCode() }, enabled = configured && !busy && cooldown == 0 &&
                 android.util.Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches(), modifier = Modifier.fillMaxWidth()) {
-                Text(if (cooldown > 0) "Resend in ${cooldown}s" else if (sent) "Resend code" else "Send verification email")
+                Text(when {
+                    busy -> "Please wait…"
+                    cooldown > 0 -> "Resend in ${cooldown}s"
+                    sent -> "Resend code"
+                    else -> "Send verification email"
+                })
             }
             if (sent) {
-                Text("Enter the 6-digit code from your email.")
+                Text(if (delivery.confirmed) "Enter the 6-digit code from your email."
+                    else "If an email arrived, enter its 6-digit code.")
                 OutlinedTextField(otp, { otp = it.filter(Char::isDigit).take(6) }, enabled = !busy,
                     label = { Text("Verification code") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
@@ -93,7 +113,7 @@ internal fun MobsterSignupWizard(
                 Button(onClick = { verify(otp) }, enabled = !busy && otp.matches(Regex("[0-9]{6}")),
                     modifier = Modifier.fillMaxWidth()) { Text("Verify email") }
                 TextButton(enabled = !busy, onClick = {
-                    sent = false; requestId = ""; otp = ""
+                    delivery = SignupEmailDelivery(); otp = ""; message = ""
                 }) { Text("Change email") }
             }
         }
@@ -113,8 +133,11 @@ internal fun MobsterSignupWizard(
         else -> {
             Text("3 of 3 · Finish your account", style = MaterialTheme.typography.titleLarge)
             Text("@$username", style = MaterialTheme.typography.titleMedium)
-            MobsterSignupPhotoPicker(avatar, { avatar = it }, busy)
-            Text("Profile photo is optional. If selected, we will upload it privately after account creation. It will not appear publicly until an approved photo can be attached.")
+            MobsterSignupPhotoPicker(avatar, { avatar = it; avatarAttested = false }, busy)
+            if (avatar != null) Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Checkbox(checked = avatarAttested, onCheckedChange = { avatarAttested = it }, enabled = !busy)
+                Text("I own this image or have permission to use it as my public profile photo.")
+            }
             if (passwordMode) {
                 OutlinedTextField(password, { password = it }, label = { Text("Password") }, singleLine = true,
                     visualTransformation = PasswordVisualTransformation(), enabled = !busy,
@@ -123,25 +146,34 @@ internal fun MobsterSignupWizard(
                     visualTransformation = PasswordVisualTransformation(), enabled = !busy,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth())
             }
-            Button(enabled = !busy && (!passwordMode || (password == confirm && password.toByteArray().size in 12..1024)),
+            Button(enabled = !busy && (avatar == null || avatarAttested) &&
+                (!passwordMode || (password == confirm && password.toByteArray().size in 12..1024)),
                 modifier = Modifier.fillMaxWidth(), onClick = { act {
+                    val photo = avatar?.takeIf { avatarAttested }
                     val session = if (passwordMode) client.passwordSignUp(username, password, ticket)
                     else client.signUp(username, ticket)
                     ticket = ""; password = ""; confirm = ""
-                    avatar?.let { photo ->
+                    // Persist the committed account before uploading its optional
+                    // photo. The activity can close as the owner changes; do not
+                    // retry account creation or implicitly publish an unchosen image.
+                    withContext(NonCancellable) {
                         val id = session.getString("accountId")
-                        // Signup is already committed: a photo failure must never retry account creation.
-                        val retained = retainSignupPhoto(activity, id, photo)
-                        try {
-                            val result = MobsterSession.call("POST", "/me/avatar/draft", signupPhotoPayload(photo),
-                                session.getString("accessToken"))
-                            if (result.optString("status") == "private_draft" && retained) discardSignupPhoto(activity, id)
-                        } catch (cancelled: CancellationException) { throw cancelled }
-                        catch (_: Exception) {
-                            // Device draft can be retried from the existing signed-in profile.
+                        val context = activity.applicationContext
+                        val retained = photo?.let { retainSignupPhoto(context, id, it) } == true
+                        onCreated(session)
+                        if (photo != null && MobsterSession.accountId.value == id) {
+                            val generation = MobsterSession.sessionGeneration.value
+                            val current = { MobsterSession.accountId.value == id &&
+                                MobsterSession.sessionGeneration.value == generation }
+                            try {
+                                MobsterAvatarPublication.publish(context, id, photo, current)
+                                if (retained && current()) discardSignupPhoto(context, id)
+                            } catch (_: Exception) {
+                                // Signup succeeded. A retained photo can be retried
+                                // from Edit profile without creating another account.
+                            }
                         }
                     }
-                    onCreated(session)
                 } }) { Text(if (passwordMode) "Create account" else "Create passkey and account") }
             TextButton(enabled = !busy, onClick = { passwordMode = !passwordMode; password = ""; confirm = "" }) {
                 Text(if (passwordMode) "Use a passkey instead" else "Use a password instead")
@@ -153,7 +185,7 @@ internal fun MobsterSignupWizard(
     if (message.isNotBlank()) Text(message, color = MaterialTheme.colorScheme.error)
     if (message.isNotBlank() && ticket.isNotEmpty() && !busy) {
         TextButton(onClick = {
-            ticket = ""; usernameConfirmed = false; sent = false; otp = ""; requestId = ""
+            ticket = ""; usernameConfirmed = false; delivery = SignupEmailDelivery(); otp = ""
         }) { Text("Verify email again") }
     }
 }

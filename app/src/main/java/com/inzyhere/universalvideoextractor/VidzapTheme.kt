@@ -1,6 +1,17 @@
 package com.inzyhere.universalvideoextractor
 
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
+import android.content.SharedPreferences
+import android.graphics.drawable.ColorDrawable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.CompositionLocalProvider
@@ -132,24 +143,32 @@ fun VidzapTheme(darkMode: Boolean, content: @Composable () -> Unit) {
  * bar icon contrast in sync with the resolved appearance.
  */
 @Composable
-fun MobsterAppTheme(content: @Composable () -> Unit) {
+fun MobsterAppTheme(opaqueWindow: Boolean = true, content: @Composable () -> Unit) {
     val context = LocalContext.current
     val systemDarkMode = isSystemInDarkTheme()
     val preferences = remember(context) {
         context.getSharedPreferences("vidzap_settings", android.content.Context.MODE_PRIVATE)
     }
-    val storedMode = preferences.getString("theme_mode", null)
-    val darkMode = when (storedMode) {
-        "dark" -> true
-        "light" -> false
-        "system" -> systemDarkMode
-        else -> if (preferences.contains("dark_mode")) {
-            preferences.getBoolean("dark_mode", systemDarkMode)
-        } else {
-            systemDarkMode
+    // Secondary activities can be retained while the main appearance setting
+    // changes. Observe the same preference rather than using a stale snapshot.
+    var preferenceRevision by remember(preferences) { mutableIntStateOf(0) }
+    DisposableEffect(preferences) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == "theme_mode" || key == "dark_mode" || key == null) preferenceRevision++
         }
+        preferences.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
     }
-
+    val mode = remember(preferences, preferenceRevision, systemDarkMode) {
+        MobsterAppearancePolicy.mode(preferences.getString("theme_mode", null),
+            if (preferences.contains("dark_mode")) preferences.getBoolean("dark_mode", systemDarkMode) else null)
+    }
+    val darkMode = MobsterAppearancePolicy.isDark(mode, systemDarkMode)
+    val background = if (darkMode) MobsterPalette.DarkBackground else MobsterPalette.LightBackground
+    DisposableEffect(context, opaqueWindow, background) {
+        if (opaqueWindow) (context as? Activity)?.window?.setBackgroundDrawable(ColorDrawable(background.toArgb()))
+        onDispose { }
+    }
     SideEffect {
         (context as? Activity)?.window?.let { window ->
             WindowInsetsControllerCompat(window, window.decorView).apply {
@@ -159,5 +178,13 @@ fun MobsterAppTheme(content: @Composable () -> Unit) {
         }
     }
 
-    VidzapTheme(darkMode, content)
+    VidzapTheme(darkMode) {
+        // MaterialTheme sets colors but does not paint a canvas. Without an
+        // opaque full-size root, visitor profiles used the system window
+        // background (white) with Mobster's dark-mode foreground (white).
+        // The retained video overlay is deliberately transparent instead.
+        if (opaqueWindow) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            content()
+        } else content()
+    }
 }

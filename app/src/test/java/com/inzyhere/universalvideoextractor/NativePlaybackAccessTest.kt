@@ -31,4 +31,11 @@ class NativePlaybackAccessTest {
             "mobster://media/video/42"
         ).forEach { assertFalse(it, NativePlaybackAccess.requiresAuthorizedStream(it)) }
     }
+    @Test fun discoveryLabelOnlyMarksKnownMetadataOnlySources() {
+        assertEquals("Playback unavailable", NativePlaybackAccess.discoveryLabel("https://www.youtube.com/watch?v=test"))
+        assertEquals("Playback unavailable", NativePlaybackAccess.discoveryLabel("https://rr.example.googlevideo.com/video"))
+        assertNull(NativePlaybackAccess.discoveryLabel("https://cdn.example.org/video.mp4"))
+        assertNull(NativePlaybackAccess.discoveryLabel("content://media/external/video/media/42"))
+        assertNull(NativePlaybackAccess.discoveryLabel("mobster://media/video/42"))
+    }
 }

@@ -233,12 +233,18 @@ internal object MobsterBackgroundUploads {
                     idempotencyKey=item.id+"-rights",requestGuard=shouldContinue)
                 status=MobsterSession.authenticated("GET",route,expectedId=item.owner,requestGuard=shouldContinue)
             }
-            if(status.optBoolean("publishable")) return MobsterSession.authenticated("POST","$route/publish",
-                expectedId=item.owner,idempotencyKey=item.id,requestGuard=shouldContinue)
+            if(status.optBoolean("publishable")) {
+                MobsterSession.authenticated("POST","$route/publish",
+                    expectedId=item.owner,idempotencyKey=item.id,requestGuard=shouldContinue)
+                return MobsterSession.authenticated("GET",route,expectedId=item.owner,requestGuard=shouldContinue)
+            }
             if(status.optString("publicationState")=="removed" || status.optString("rightsState")=="restricted" ||
                 status.optString("safetyState")=="quarantined" || status.optString("moderationState")=="removed")
                 return JSONObject().put("state","rejected")
-            return status.put("state","pending_approval")
+            // Older uploads were submitted before direct publication. Do not
+            // imply that a timer or another retry can clear a manual rights gate.
+            return status.put("state", if (status.optString("rightsState") == "pending" ||
+                status.optString("moderationState") == "pending") "legacy_review_required" else "processing_required")
         }
         if(item.kind=="creatorRecovery") return MobsterCreatorUploadRecovery.resumeAndPublish(
             context,item.owner,item.id,shouldContinue,onProgress,retainRecovery=true)
@@ -319,12 +325,17 @@ class MobsterBackgroundUploadWorker(context:Context,params:WorkerParameters):Cor
                     }
                     Result.success()
                 }
-                result.optString("state")=="pending_approval" && runAttemptCount<8 -> {
-                    MobsterBackgroundUploads.finish(applicationContext,item,"retrying","Waiting for publication approval.",attempt)
+                result.optString("state")=="legacy_review_required" -> {
+                    MobsterBackgroundUploads.finish(applicationContext,item,"failed",
+                        "Earlier upload still has unresolved rights or safety requirements. Check My uploads. New verified uploads publish directly.",attempt)
+                    Result.success()
+                }
+                result.optString("state")=="processing_required" && runAttemptCount<8 -> {
+                    MobsterBackgroundUploads.finish(applicationContext,item,"retrying","Waiting for storage or safety verification.",attempt)
                     Result.retry()
                 }
-                result.optString("state")=="pending_approval" -> {
-                    MobsterBackgroundUploads.finish(applicationContext,item,"failed","Approval still pending. Retry from My uploads when ready.",attempt)
+                result.optString("state")=="processing_required" -> {
+                    MobsterBackgroundUploads.finish(applicationContext,item,"failed","Storage or safety verification incomplete. Check My uploads.",attempt)
                     Result.success()
                 }
                 result.optString("state")=="rejected" -> {

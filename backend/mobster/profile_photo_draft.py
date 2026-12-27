@@ -45,10 +45,13 @@ def handle_photo_draft(connection, account_id, payload):
             cur.execute("DELETE FROM mobster_profile_photo_draft WHERE account_id = %s", (account_id,))
             return {"status": "none"}
         if action == "upload" and set(payload) == {"action", "jpeg"}:
-            # Constrain storage abuse to mobile-verified signup accounts.
-            cur.execute("SELECT 1 FROM mobster_verified_account_phone WHERE account_id = %s", (account_id,))
+            # Constrain storage abuse to verified signup accounts. The temporary
+            # email registration route and existing mobile verification are both valid.
+            cur.execute("""SELECT 1 FROM mobster_verified_account_phone WHERE account_id = %s
+                UNION ALL SELECT 1 FROM mobster_verified_account_email WHERE account_id = %s LIMIT 1""",
+                (account_id, account_id))
             if not cur.fetchone():
-                raise PermissionError("mobile-verified account required")
+                raise PermissionError("verified signup account required")
             data = sanitize_photo(payload["jpeg"])
             cur.execute("DELETE FROM mobster_profile_photo_draft WHERE expires_at <= now()")
             cur.execute("""INSERT INTO mobster_profile_photo_draft(account_id, jpeg) VALUES (%s,%s)

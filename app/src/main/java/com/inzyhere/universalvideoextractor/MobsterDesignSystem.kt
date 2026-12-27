@@ -421,8 +421,7 @@ internal fun MobsterFeedAction(
 @Composable
 internal fun MobsterWatchAction(icon: ImageVector, label: String, selected: Boolean = false,
                                 enabled: Boolean = true, onClick: () -> Unit) {
-    Row(Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(28.dp))
-        .background(MaterialTheme.colorScheme.surfaceVariant)
+    Row(Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp).clip(RoundedCornerShape(28.dp))
         .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
         .padding(horizontal = 14.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(7.dp),

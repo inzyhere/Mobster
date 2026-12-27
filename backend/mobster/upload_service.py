@@ -235,7 +235,10 @@ class PostgresUploadCoordinator:
         }
 
     def finalize(self, creator_account_id, upload_id, *, idempotency_key, sha256,
-                 immediate=None, attestation=None, repository=None, video_hints=None, custom_thumbnail=None, post_job=None):
+                 immediate=None, attestation=None, repository=None, video_hints=None, custom_thumbnail=None, post_job=None, profile_avatar=False):
+        if profile_avatar and (immediate is None or attestation is not True or
+                post_job is not None or custom_thumbnail is not None or video_hints is not None):
+            raise ValueError("invalid profile photo publication")
         if post_job is not None:
             post_job = _canonical_uuid(post_job, "post job")
             if immediate is None or custom_thumbnail is not None:
@@ -263,6 +266,9 @@ class PostgresUploadCoordinator:
                 raise UploadNotFound("upload session was not found")
             (display_name, declared_mime, expected_size, visibility, storage_upload_id,
              object_key, row_provider, state, prior_key, content_id, expires_at, failure_code) = row
+            if profile_avatar and (visibility != "private" or declared_mime != "image/jpeg" or
+                    not 1 <= expected_size <= 45 * 1024):
+                raise ValueError("profile photo requires a private bounded JPEG upload")
             if custom_thumbnail is not None:
                 if immediate is None or not declared_mime.startswith(("video/", "audio/")):
                     raise ValueError("custom artwork requires public audio or video")
@@ -361,7 +367,7 @@ class PostgresUploadCoordinator:
                         updated_at=now() WHERE upload_id=%s""", (idempotency_key, reason, upload_id))
                     return {"uploadId": upload_id, "state": "rejected", "reason": reason,
                             "publicationState": "removed", "replayed": False}
-                if (visibility != "public" or actual_size > min(self.max_size_bytes, processing_limit()) or
+                if (visibility != ("private" if profile_avatar else "public") or actual_size > min(self.max_size_bytes, processing_limit()) or
                         detected_mime.lower() not in MEDIA or media_type not in {"image","video","audio"}):
                     return reject("unsupported_public_media")
                 if detected_mime.lower() != ("audio/mpeg" if declared_mime == "audio/mp3" else declared_mime):
@@ -372,6 +378,16 @@ class PostgresUploadCoordinator:
                 if custom_thumbnail is not None:
                     from .custom_video_thumbnail import reserve_capacity
                     reserve_capacity(cur, creator_id, custom_thumbnail)
+                if profile_avatar:
+                    verify_avatar = getattr(self.storage, "verify_profile_avatar", None)
+                    if not callable(verify_avatar):
+                        raise UploadStorageUnavailable("profile photo verification unavailable")
+                    try:
+                        valid_avatar = verify_avatar(object_key, actual_hash.lower(), actual_size, object_version)
+                    except Exception:
+                        raise UploadStorageUnavailable("profile photo verification unavailable") from None
+                    if valid_avatar is not True:
+                        return reject("invalid_profile_photo")
                 try:
                     immutable, version = promote_direct(
                         self.storage, object_key, content_id, actual_hash.lower(),
@@ -382,9 +398,9 @@ class PostgresUploadCoordinator:
                     (content_id,creator_account_id,source_type,media_type,mime_type,title,
                      visibility,publication_state,rights_state,moderation_state,safety_state,
                      availability_state,duration_ms)
-                    VALUES (%s,%s,'catalogue_asset',%s,%s,%s,'public','draft',
+                    VALUES (%s,%s,'catalogue_asset',%s,%s,%s,%s,'draft',
                             'pending','pending','unscanned','available',0)""",
-                    (content_id,creator_id,media_type,detected_mime.lower(),display_name))
+                    (content_id,creator_id,media_type,detected_mime.lower(),display_name,visibility))
                 if video_hints and media_type == "video":
                     cur.execute("UPDATE content_item SET duration_ms=%s,is_short=%s WHERE content_id=%s",
                                 (*video_hints, content_id))
@@ -401,10 +417,10 @@ class PostgresUploadCoordinator:
                 from .storage_location_service import register_verified_upload_origin
                 register_verified_upload_origin(self.connection,upload_id,content_id,immutable,actual_hash.lower(),
                                                 allow_unscanned=True)
-                from .public_media_policy import STATEMENT
+                from .public_media_policy import STATEMENT, AVATAR_STATEMENT
                 declaration = repository.submit_asset_rights_declaration(
                     creator_id,content_id,idempotency_key="self:" + upload_id,
-                    rights_basis="authorized",statement_version=STATEMENT,attested=True)
+                    rights_basis="authorized",statement_version=AVATAR_STATEMENT if profile_avatar else STATEMENT,attested=True)
                 # Explicit product policy, not a fabricated human review.
                 cur.execute("""UPDATE content_asset_rights_declaration
                     SET review_state='self_attested'

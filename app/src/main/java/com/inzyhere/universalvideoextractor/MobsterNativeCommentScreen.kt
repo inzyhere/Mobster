@@ -46,16 +46,13 @@ import java.util.UUID
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommentId:String?=null,
-                                         onCount: (Long) -> Unit = {}, onBack: () -> Unit) {
+                                         onCount: (DiscussionCommentCounts) -> Unit = {}, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     var reportComment by remember(owner,post) { mutableStateOf<Pair<String,JSONObject?>?>(null) }
     var rows by remember(owner, post) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var cursor by remember(owner, post) { mutableStateOf<String?>(null) }
-    var commentCount by remember(owner, post) { mutableStateOf<Long?>(null) }
+    var commentCount by remember(owner, post) { mutableStateOf<DiscussionCommentCounts?>(null) }
     val countChanged by rememberUpdatedState(onCount)
-    LaunchedEffect(owner, post, commentCount) {
-        if (MobsterSession.accountId.value == owner) commentCount?.let(countChanged)
-    }
     var busy by remember(owner, post) { mutableStateOf(true) }
     var message by remember(owner, post) { mutableStateOf("") }
     var draft by remember(owner, post) { mutableStateOf("") }
@@ -98,12 +95,11 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
         }
     }
     fun applyCounts(result: JSONObject) {
-        if (result.has("commentCount") && !result.isNull("commentCount")) {
-            commentCount = result.getLong("commentCount").coerceAtLeast(0)
-        }
+        if (MobsterSession.accountId.value != owner) return
+        DiscussionCommentCounts.from(result)?.let { commentCount = it; countChanged(it) }
         if (result.has("replyCount") && !result.isNull("replyCount")) parent?.let { root ->
             val id = root.getString("commentId")
-            val updated = JSONObject(root.toString()).put("replyCount", result.getLong("replyCount").coerceAtLeast(0))
+            val updated = JSONObject(root.toString()).put("replyCount", result.getLong("replyCount").coerceAtLeast(0)).put("pendingReplyCount", result.optLong("pendingReplyCount", 0).coerceAtLeast(0))
             parent = updated
             rows = rows.map { if (it.optString("commentId") == id) updated else it }
         }
@@ -117,29 +113,6 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
     val realtime by MobsterRealtime.view.collectAsState()
     val pushed=realtime.snapshots[subscription].takeIf { realtime.owner==owner && realtime.online }
     var applied by remember(owner,subscription) { mutableStateOf<String?>(null) }
-    LaunchedEffect(owner,subscription,pushed,busy) {
-        if(busy || pushed==null || pushed==applied || MobsterSession.accountId.value!=owner) return@LaunchedEffect
-        try {
-            if(pushed.isEmpty()) {
-                rows=emptyList(); replies=emptyList(); cursor=null; replyCursor=null
-                parent=null; replyTarget=null; commentCount=null
-                message="Discussion unavailable."
-            } else {
-                val result=JSONObject(pushed)
-                val array=result.getJSONArray("items")
-                require(array.length()<=20)
-                val page=List(array.length()) { array.getJSONObject(it) }
-                val next=result.optString("nextCursor").takeIf { !result.isNull("nextCursor") && it.isNotBlank() }
-                if(subscription.parentId!=null) { replies=page; replyCursor=next }
-                else { rows=page; cursor=next }
-                applyCounts(result)
-                if(message=="Discussion unavailable.") message=""
-            }
-            applied=pushed
-        } catch(_:Exception) { message="Could not synchronize comments." }
-    }
-
-
     suspend fun load(next: String? = null, thread: JSONObject? = null) {
         val path = "/community/comments?postId=" + Uri.encode(post) +
             (thread?.let { "&parentId=" + Uri.encode(it.getString("commentId")) } ?: "") +
@@ -180,6 +153,25 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
             parent = null; replyTarget = null; replies = emptyList(); replyCursor = null
             throw error
         }
+    }
+
+    LaunchedEffect(owner,subscription,pushed,busy) {
+        if(busy || pushed==null || pushed==applied || MobsterSession.accountId.value!=owner) return@LaunchedEffect
+        try {
+            if(pushed.isEmpty()) {
+                rows=emptyList(); replies=emptyList(); cursor=null; replyCursor=null
+                parent=null; replyTarget=null; commentCount=null
+                message="Discussion unavailable."
+            } else {
+                // The cached websocket frame is an invalidation, not authority over
+                // a newer committed local mutation or fresh HTTP response.
+                val thread = parent
+                if (thread == null) load() else refreshReplyThread(thread)
+                if(message=="Discussion unavailable.") message=""
+            }
+            applied=pushed
+        } catch(cancelled: CancellationException) { throw cancelled }
+        catch(_:Exception) { message="Could not synchronize comments." }
     }
 
     fun run(action: suspend () -> Unit) {
@@ -296,7 +288,7 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
                         useOwnerRecent = row.optString("authorId") == owner)
                 }
                 if (row.optString("state") == "pending") Text(
-                    "Awaiting review · not public yet. Likes and replies become available after approval.",
+                    "Pending verification · only visible to you and moderators.",
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 val target = MobsterCommentReplyTarget.select(id,
                     row.optString("parentId").takeUnless { row.isNull("parentId") },
@@ -317,7 +309,7 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
                                 replies = emptyList()
                                 replyCursor = null
                             } else run { load(thread = row); replyTarget = null }
-                        }) { Text(if (isOpenThread(row)) "Hide replies" else if (count == 1) "1 reply" else "$count replies") }
+                        }) { Text(if (isOpenThread(row)) "Hide replies" else (if (count == 1) "1 reply" else "$count replies") + row.optInt("pendingReplyCount").takeIf { it > 0 }?.let { " · $it pending" }.orEmpty()) }
                     }
                 }
             }
@@ -369,7 +361,7 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
         .imePadding().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            Text(commentCount?.let { "Comments · $it" } ?: "Comments",
+            Text(commentCount?.let { "Comments · ${it.compactLabel}" } ?: "Comments",
                 Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
             IconButton(enabled = !busy, onClick = { run { parent = null; replyTarget = null; replies = emptyList(); replyCursor = null; load() } }) {
                 Icon(Icons.Outlined.Refresh, "Refresh comments")
@@ -509,7 +501,7 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
                         replyTarget = null
                         val noun = if (thread != null) "Reply" else "Comment"
                         message = if (response.optString("state") == "approved") "$noun posted."
-                            else "$noun submitted for review."
+                            else "$noun pending verification."
                         try { if (thread != null) refreshReplyThread(thread) else load() }
                         catch (cancelled: CancellationException) { throw cancelled }
                         catch (_: Exception) { message = "$noun submitted. Refresh to see it." }

@@ -51,6 +51,7 @@ import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Groups
@@ -1706,7 +1707,8 @@ fun VideoDiscoverySection(
             fun VideoRow(footer: (@Composable () -> Unit)? = null, nativeLike: (() -> Unit)? = null) {
                 val video = external ?: return
                 fun handoffQueue() = playbackRows.dropWhile { it.url != video.url }.drop(1)
-                    .filter { !it.isLive && !it.isShort && (!it.isMusic || MobsterPlaybackRouter.youtubeVideoId(it.url) != null) }
+                    .filter { !it.isLive && !it.isShort && !NativePlaybackAccess.requiresAuthorizedStream(it.url) &&
+                        (!it.isMusic || MobsterPlaybackRouter.youtubeVideoId(it.url) != null) }
                     .take(20).map { PlayerQueueItem(url = it.url, title = it.title, thumbnail = it.thumbnail,
                         uploader = it.uploader, platform = it.platform, channelId = it.channelId, channelUrl = it.channelUrl) }
                 FeedVideoCard(
@@ -1774,6 +1776,10 @@ fun VideoDiscoverySection(
                         Toast.makeText(context, if (saved) "Saved to your collection" else "Removed from saved videos", Toast.LENGTH_SHORT).show()
                     },
                     onPlay = play@{
+                        if (NativePlaybackAccess.requiresAuthorizedStream(video.url)) {
+                            Toast.makeText(context, NativePlaybackAccess.MESSAGE, Toast.LENGTH_SHORT).show()
+                            return@play
+                        }
                         if (liveSurface && video.isLive) {
                             leaveVideoSurface()
                             openCommunityViewer(rowKey)
@@ -1807,6 +1813,7 @@ fun VideoDiscoverySection(
                             // provider permissions, with a bounded local selection window.
                             activePlayer = null
                             val eligible = playbackRows.filter { it.isShort && !it.isLive && !it.isMusic &&
+                                !NativePlaybackAccess.requiresAuthorizedStream(it.url) &&
                                 (it.url.startsWith("https://") || it.url.startsWith("http://")) }
                             val ordered = (eligible + video).distinctBy { it.url }
                             val selected = ordered.indexOfFirst { it.url == video.url }.coerceAtLeast(0)
@@ -1851,7 +1858,10 @@ fun VideoDiscoverySection(
                             })
                         }
                     },
-                    onDownload = { downloadTarget = video },
+                    onDownload = {
+                        if (!NativePlaybackAccess.requiresAuthorizedStream(video.url)) downloadTarget = video
+                        else Toast.makeText(context, NativePlaybackAccess.MESSAGE, Toast.LENGTH_SHORT).show()
+                    },
                     onOpen = {
                         // Transfer playback ownership to Browser: stop the Home service
                         // before launching the original source and suppress this card's
@@ -2050,6 +2060,7 @@ private fun FeedVideoCard(
     nativeFooter: (@Composable () -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val unavailable = NativePlaybackAccess.discoveryLabel(video.url)
     val accountToken by YouTubeAccountSession.accessToken.collectAsState()
     val accountProfileRevision by YouTubeAccountSession.profileRevision.collectAsState()
     val actionScope = rememberCoroutineScope()
@@ -2233,12 +2244,14 @@ private fun FeedVideoCard(
                         MobsterVideoPoster(video.url, video.thumbnail, contentDescription = video.title,
                             modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit) {
                             IconButton(onClick = onPlay, modifier = Modifier.size(48.dp)) {
-                                Icon(Icons.Outlined.PlayArrow, "Play video", Modifier.size(32.dp),
+                                Icon(if (unavailable == null) Icons.Outlined.PlayArrow else Icons.Outlined.Info,
+                                    unavailable ?: "Play video", Modifier.size(32.dp),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }
                     val streamBadge = when {
+                        unavailable != null -> unavailable
                         video.isLive -> "LIVE"
                         video.liveStatus == "is_upcoming" -> "UPCOMING"
                         video.liveStatus == "was_live" -> "ENDED"
@@ -2320,7 +2333,7 @@ private fun FeedVideoCard(
                     if (!video.isLive) {
                         MobsterFeedAction(if (liked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
                             if (liked) "Unlike" else "Like", { setLiked(!liked) },
-                            label = engagement?.likes?.let { formatFeedCount(it) + " Mobster" }, selected = liked)
+                            label = engagement?.likes?.let { formatFeedCount(it) }, selected = liked)
                         MobsterDiscussionAction(video.url, tint = MaterialTheme.colorScheme.onSurface,
                             knownCount = engagement?.comments, onOpenChanged = { discussionShowing = it })
                     }
@@ -2391,7 +2404,7 @@ private fun FeedVideoOverflowMenu(
                 leadingIcon = { Icon(Icons.Outlined.Share, contentDescription = null) },
                 onClick = { onExpandedChange(false); onShare() }
             )
-            DropdownMenuItem(
+            if (!NativePlaybackAccess.requiresAuthorizedStream(video.url)) DropdownMenuItem(
                 text = { Text("Download") },
                 leadingIcon = { Icon(Icons.Outlined.Download, null) },
                 onClick = { onExpandedChange(false); onDownload() }

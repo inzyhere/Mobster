@@ -7,6 +7,11 @@ import java.util.Locale
 internal object NativePlaybackAccess {
     const val ERROR_CODE = "native_stream_unavailable"
     const val MESSAGE = "No authorized native stream is available for this source."
+    const val DISCOVERY_LABEL = "Playback unavailable"
+
+    /** Known metadata-only provider pages should not claim to be playable. */
+    fun discoveryLabel(url: String): String? =
+        DISCOVERY_LABEL.takeIf { requiresAuthorizedStream(url) }
 
     fun requiresAuthorizedStream(url: String): Boolean {
         val uri = runCatching { URI(url) }.getOrNull() ?: return false

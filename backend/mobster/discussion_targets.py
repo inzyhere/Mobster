@@ -2,7 +2,7 @@
 import hashlib
 import re
 import uuid
-from urllib.parse import urlsplit, parse_qs
+from urllib.parse import urlsplit, urlunsplit, parse_qs, parse_qsl
 from .notification_service import _id
 
 YT = re.compile(r"[A-Za-z0-9_-]{11}")
@@ -10,14 +10,31 @@ TOKEN = re.compile(r"[A-Za-z0-9_-]{1,128}")
 HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}")
 
 
-def canonical_external_key(raw):
-    if not isinstance(raw, str) or not 1 <= len(raw) <= 2048 or any(ord(c) <= 32 for c in raw):
-        raise ValueError("invalid video reference")
-    parsed = urlsplit(raw)
-    host = (parsed.hostname or "").lower().removeprefix("www.")
-    if (parsed.scheme != "https" or parsed.username is not None or parsed.password is not None
-            or parsed.port not in (None,443) or not HOST.fullmatch(host)):
+def _public_reference(raw):
+    """Validate URL shape without ever resolving, following or requesting it."""
+    from .video_search import public_url
+    url = public_url(raw)
+    if not url:
         raise ValueError("invalid public video reference")
+    parsed = urlsplit(url)
+    host = (parsed.hostname or "").lower().removeprefix("www.")
+    if not HOST.fullmatch(host):
+        raise ValueError("invalid public video reference")
+    # Signed delivery URLs and client credentials are not stable public
+    # discussion identities, even when a provider alias could ignore them.
+    for name, _ in parse_qsl(parsed.query, keep_blank_values=True, max_num_fields=64):
+        normalized = re.sub(r"[^a-z0-9]", "", name.casefold())
+        if (normalized in {"token","accesstoken","authtoken","session","sessionid",
+                           "sid","auth","authorization","password","secret","signature",
+                           "sig","expires","expiry","exp","key","apikey","credential",
+                           "policy","keypairid","jwt","h","hash"}
+                or normalized.startswith(("xamz", "xgoog"))):
+            raise ValueError("private or signed video reference")
+    return parsed, host
+
+
+def canonical_external_key(raw):
+    parsed, host = _public_reference(raw)
     parts = parsed.path.strip("/").split("/")
     if host in {"youtube.com","m.youtube.com","music.youtube.com","youtu.be","youtube-nocookie.com"}:
         ident = (parts[0] if host == "youtu.be" and len(parts) == 1 else
@@ -59,12 +76,18 @@ def indexed_external_key(cur, raw):
 
     Store a digest rather than a URL/query string. Never fetch a client URL.
     """
-    from .video_search import public_url, document_page, video_navigation_url, identity
-    url = public_url(raw)
-    if not url or document_page(url) or video_navigation_url(url):
+    from .video_search import document_page, video_navigation_url, identity
+    from .video_discovery_urls import plain_page
+    parsed, host = _public_reference(raw)
+    url = urlunsplit(parsed)
+    # The shared watch-page boundary excludes arbitrary path syntax, direct
+    # media and player URLs. Allow a stable query identifier only when the
+    # exact canonical identity already exists in the serving index below.
+    path_only = urlunsplit((parsed.scheme, parsed.hostname, parsed.path, "", ""))
+    if (not plain_page(path_only) or document_page(url) or video_navigation_url(url)
+            or parsed.path.casefold().endswith((".m4v", ".m4s", ".ts", ".m3u", ".m4a", ".ogv", ".flv", ".3gp"))):
         raise ValueError("unsupported external video reference")
     # Known providers must use their canonical forms, not a second index thread.
-    host = (urlsplit(url).hostname or "").removeprefix("www.")
     if host in {"youtube.com","m.youtube.com","music.youtube.com","youtu.be","youtube-nocookie.com",
                 "instagram.com","m.instagram.com","x.com","twitter.com","mobile.twitter.com",
                 "mobile.x.com","facebook.com","m.facebook.com","web.facebook.com","fb.watch"}:
@@ -72,7 +95,12 @@ def indexed_external_key(cur, raw):
     key = identity(url)
     if len(key) > 2048:
         raise ValueError("invalid index identity")
-    cur.execute("""SELECT canonical_key FROM mobster_general_video_search_document
+    # Production SearchGateway serves public_index=True. Use that same
+    # admitted, fresh metadata view (not the general-audience certificate
+    # view) and retain explicit blocked/restricted and disabled-origin rules.
+    from .video_index import retrieval_source
+    source = retrieval_source(public_index=True)
+    cur.execute(f"""SELECT canonical_key FROM {source}
         WHERE canonical_key=%s AND admission_kind='primary_watch'
           AND observed_at >= now()-interval '30 days'""", (key,))
     row = cur.fetchone()
@@ -104,13 +132,64 @@ def resolve_discussion(connection, account_id, payload):
     return {"postId":str(target[0]), "source":"external", "scope":"mobster"}
 
 
-def discussion_count(connection, account_id, payload):
-    """Read the existing Mobster discussion count without creating a target.
+def valid_scope_external_key(key):
+    """Validate only canonical known-provider public media IDs in the realtime scope."""
+    if not isinstance(key, str) or not 1 <= len(key) <= 512:
+        return False
+    kind, separator, value = key.partition(":")
+    if not separator:
+        return False
+    if kind == "youtube":
+        url = "https://youtu.be/" + value
+    elif kind == "instagram":
+        url = "https://instagram.com/p/" + value
+    elif kind == "x":
+        ident, sep, clip = value.partition(":")
+        url = "https://x.com/i/web/status/" + ident + ("/video/" + clip if sep else "")
+    elif kind == "facebook":
+        url = "https://facebook.com/reel/" + value
+    elif kind == "archive":
+        url = "https://archive.org/details/" + value
+    elif kind == "peertube":
+        host, _, ident = value.partition(":")
+        url = "https://" + host + "/videos/watch/" + ident
+    else:
+        return False
+    try:
+        return canonical_external_key(url) == key
+    except ValueError:
+        return False
 
-    Known public provider aliases share the same identity; unsupported or
-    no-longer-admitted URLs fail closed. No provider fetches or writes.
-    """
-    from .comment_service import _eligible, public_comment_count
+
+def _external_counts(cur, owner, key):
+    from .comment_service import discussion_comment_counts
+    from .library_service import public_video_like_count
+    likes = public_video_like_count(cur, owner, key)
+    cur.execute("SELECT target_id FROM mobster_discussion_target WHERE external_key=%s", (key,))
+    row = cur.fetchone()
+    post = str(row[0]) if row else None
+    counts = discussion_comment_counts(cur, owner, post) if post else {
+        "commentCount": 0, "pendingCommentCount": 0}
+    result = {**counts, "likeCount": likes, "discussionId": post}
+    if valid_scope_external_key(key):
+        result["externalKey"] = key
+    return result
+
+
+def external_engagement_scope(connection, account_id, key):
+    owner = _id(account_id)
+    if not valid_scope_external_key(key):
+        raise ValueError("invalid public video identity")
+    with connection.cursor() as cur:
+        cur.execute("SELECT 1 FROM fluxhub_account WHERE account_id=%s AND account_status='active'",(owner,))
+        if not cur.fetchone():
+            raise PermissionError("active account required")
+        return _external_counts(cur, owner, key)
+
+
+def discussion_count(connection, account_id, payload):
+    """Read viewer-authorized counts; never create a discussion or fetch a provider."""
+    from .comment_service import _eligible, discussion_comment_counts
     from .community_reactions import public_post_like_count
     from .library_service import public_video_like_count
     owner = _id(account_id)
@@ -119,18 +198,20 @@ def discussion_count(connection, account_id, payload):
     with connection.cursor() as cur:
         if "postId" in payload:
             post = _id(payload["postId"])
-            _eligible(cur, owner, post)
-            return {"commentCount": public_comment_count(cur, owner, post),
-                    "likeCount": public_post_like_count(cur, owner, post)}
-        else:
-            cur.execute("SELECT 1 FROM fluxhub_account WHERE account_id=%s AND account_status='active'", (owner,))
-            if not cur.fetchone():
-                raise PermissionError("active account required")
-            key = external_discussion_key(cur, payload["url"])
-            likes = public_video_like_count(cur, owner, key)
-            cur.execute("SELECT target_id FROM mobster_discussion_target WHERE external_key=%s", (key,))
-            row = cur.fetchone()
-            if row is None:
-                return {"commentCount": 0, "likeCount": likes}
-            post = str(row[0])
-        return {"commentCount": public_comment_count(cur, owner, post), "likeCount": likes}
+            creator = _eligible(cur, owner, post)
+            counts = discussion_comment_counts(cur, owner, post)
+            if creator is None:
+                cur.execute("SELECT external_key FROM mobster_discussion_target WHERE target_id=%s", (post,))
+                row = cur.fetchone()
+                if not row:
+                    raise ValueError("discussion unavailable")
+                key = row[0]
+                likes = public_video_like_count(cur, owner, key)
+            else:
+                likes = public_post_like_count(cur, owner, post)
+            return {**counts, "likeCount": likes, "discussionId": post}
+        cur.execute("SELECT 1 FROM fluxhub_account WHERE account_id=%s AND account_status='active'", (owner,))
+        if not cur.fetchone():
+            raise PermissionError("active account required")
+        key = external_discussion_key(cur, payload["url"])
+        return _external_counts(cur, owner, key)

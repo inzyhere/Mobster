@@ -20,6 +20,9 @@ class MobsterBackgroundJobPolicyTest {
     @Test fun completeRequiresRealServerPublicationAndPostApproval() {
         assertFalse(MobsterBackgroundJobPolicy.confirmed("media","draft","approved"))
         assertFalse(MobsterBackgroundJobPolicy.confirmed("post","published","pending"))
+        assertFalse(MobsterBackgroundJobPolicy.confirmed("media","published","pending"))
+        assertFalse(MobsterBackgroundJobPolicy.confirmed("assetPublish","published","rejected"))
+        assertTrue(MobsterBackgroundJobPolicy.confirmed("assetPublish","published","approved"))
         assertTrue(MobsterBackgroundJobPolicy.confirmed("post","published","approved"))
         assertTrue(MobsterBackgroundJobPolicy.confirmed("media","published","approved"))
     }

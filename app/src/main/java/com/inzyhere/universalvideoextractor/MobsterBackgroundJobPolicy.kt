@@ -9,5 +9,6 @@ internal object MobsterBackgroundJobPolicy {
     fun mayFinish(state: String?, attempt: String?, currentAttempt: String?, nextState: String): Boolean =
         (attempt == null || attempt == currentAttempt) && (active(state) || nextState == "published")
     fun confirmed(kind: String, publication: String, moderation: String): Boolean =
-        publication == "published" && (kind != "post" || moderation == "approved")
+        kind in setOf("media","post","creatorRecovery","assetPublish") &&
+            publication == "published" && moderation == "approved"
 }

@@ -332,7 +332,7 @@ class Gateway:
                     cursor=acknowledged
                     if batch["reset"] or any(e["topic"] in {"library","relationships","content","comments"} for e in batch["events"]):
                         for sub,state in scope_state.items():
-                            if sub[0]=="reactions":
+                            if sub[0] in {"reactions","discussion","engagement","external_engagement"}:
                                 state["dirty"].set()
                 clock=asyncio.get_running_loop().time
                 for sub,state in scope_state.items():

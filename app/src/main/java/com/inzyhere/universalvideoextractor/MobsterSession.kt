@@ -144,6 +144,14 @@ internal object MobsterSession {
             .writeTimeout(20, TimeUnit.SECONDS)
             .build()
     }
+    // Free API instances can take longer than the ordinary account read timeout
+    // to wake. Keep the longer budget scoped to signup without enabling retries.
+    private val signupClient by lazy {
+        httpClient.newBuilder()
+            .readTimeout(SignupEmailDelivery.READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .callTimeout(SignupEmailDelivery.CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .build()
+    }
     private val storageClient by lazy {
         httpClient.newBuilder().readTimeout(60, TimeUnit.SECONDS)
             .writeTimeout(60, TimeUnit.SECONDS).build()
@@ -172,6 +180,7 @@ internal object MobsterSession {
                 path == "/community/comment-media" || chunk != null || (path.startsWith("/me/storage/uploads/") && path.endsWith("/publish")) -> uploadClient
                 method == "POST" && path.startsWith("/uploads/") && path.endsWith("/finalize") -> uploadClient
                 path.startsWith("/me/storage/") || path == "/me/uploads/policy" -> storageClient
+                SignupEmailDelivery.usesColdStartBudget(method, path) -> signupClient
                 else -> httpClient
             }
             val request = Request.Builder().url(origin + "/v1" + path)

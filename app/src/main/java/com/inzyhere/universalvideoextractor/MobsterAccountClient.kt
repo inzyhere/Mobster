@@ -185,8 +185,17 @@ internal class MobsterAccountClient(private val activity: Activity) {
     }
 
     suspend fun requestSignupEmailCode(email: String, requestId: String) {
-        MobsterSession.call("POST", "/auth/signup/email/send",
-            JSONObject().put("email", email).put("requestId", requestId))
+        val response = try {
+            MobsterSession.call("POST", "/auth/signup/email/send",
+                JSONObject().put("email", email).put("requestId", requestId))
+        } catch (error: org.json.JSONException) {
+            // A malformed success response can arrive after delivery; do not
+            // automatically send a second OTP or discard the request identity.
+            throw java.io.IOException("Unconfirmed signup email response", error)
+        }
+        if (!response.optBoolean("accepted")) {
+            throw java.io.IOException("Unconfirmed signup email response")
+        }
     }
 
     suspend fun verifySignupEmailCode(requestId: String, code: String): String =

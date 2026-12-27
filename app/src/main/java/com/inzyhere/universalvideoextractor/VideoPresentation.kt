@@ -135,7 +135,7 @@ internal object VideoPresentation {
                     close()
                 }
             }
-            MobsterAppTheme {
+            MobsterAppTheme(opaqueWindow = false) {
                 VideoRequest.Render(session.requestState.value) {
                     if (current === session) {
                         close()

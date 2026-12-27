@@ -348,7 +348,8 @@ class NativePosts(PostDatabase):
             parent = uid()
             def create(**extra):
                 return change_comment(self.db,self.viewer,dict(action="create",postId=post,body="Hello",**extra))
-            create(commentId=parent)
+            self.assertEqual(create(commentId=parent)["state"],"approved")
+            self.db.execute("UPDATE mobster_post_comment SET state='pending' WHERE comment_id=%s",(parent,))
             reply = dict(commentId=uid(),parentId=parent)
             with self.assertRaises(ValueError):
                 create(**reply)
@@ -356,9 +357,9 @@ class NativePosts(PostDatabase):
             create(**reply)
             create(**reply)
             self.assertEqual(list_comments(self.db,self.viewer,post)["items"][0]["replyCount"],1)
-            self.assertEqual(list_comments(self.db,self.author,post)["items"][0]["replyCount"],0)
+            self.assertEqual(list_comments(self.db,self.author,post)["items"][0]["replyCount"],1)
             self.assertEqual(len(list_comments(self.db,self.viewer,post,parent_id=parent)["items"]),1)
-            self.assertFalse(list_comments(self.db,self.author,post,parent_id=parent)["items"])
+            self.assertEqual(len(list_comments(self.db,self.author,post,parent_id=parent)["items"]),1)
             change_comment(self.db,self.viewer,dict(action="remove",commentId=parent))
             with self.assertRaises(ValueError):
                 list_comments(self.db,self.viewer,post,parent_id=parent)
@@ -373,16 +374,17 @@ class NativePosts(PostDatabase):
                 commentId=identifier, body="Reply", **extra))
         create(self.author, root)
         self.db.execute("UPDATE mobster_post_comment SET state='approved' WHERE comment_id=%s", (root,))
-        create(self.viewer, child, parentId=root)
+        self.assertEqual(create(self.viewer, child, parentId=root)["state"],"approved")
+        self.db.execute("UPDATE mobster_post_comment SET state='pending' WHERE comment_id=%s",(child,))
         with self.assertRaisesRegex(ValueError, "reply target unavailable"):
             create(self.author, addressed, parentId=root, replyToId=child)
         self.db.execute("UPDATE mobster_post_comment SET state='approved' WHERE comment_id=%s", (child,))
-        self.assertEqual(create(self.author, addressed, parentId=root, replyToId=child)["state"], "pending")
+        self.assertEqual(create(self.author, addressed, parentId=root, replyToId=child)["state"], "approved")
         own = list_comments(self.db, self.author, post, parent_id=root)["items"]
         self.assertEqual({item["commentId"] for item in own}, {child, addressed})
         self.assertTrue(all(item["parentId"] == root for item in own))
-        self.assertEqual([item["commentId"] for item in list_comments(self.db, self.viewer, post,
-            parent_id=root)["items"]], [child])
+        self.assertEqual({item["commentId"] for item in list_comments(self.db, self.viewer, post,
+            parent_id=root)["items"]}, {child,addressed})
         self.db.execute("INSERT INTO account_block(blocker_account_id,blocked_account_id) VALUES(%s,%s)",
             (self.author, self.viewer))
         with self.assertRaisesRegex(ValueError, "reply target unavailable"):
@@ -462,7 +464,7 @@ class NativePosts(PostDatabase):
             gate.assert_called_with(unittest.mock.ANY, self.viewer, asset)
         self.assertEqual(self.db.execute(
             "SELECT body, state, attachment_content_id::text FROM mobster_post_comment WHERE comment_id=%s",
-            (comment,)).fetchone(), ("", "pending", asset))
+            (comment,)).fetchone(), ("", "approved", asset))
         with self.assertRaises(CheckViolation), self.db.transaction():
             self.db.execute("""INSERT INTO mobster_post_comment(comment_id,post_id,author_id,body)
                 VALUES (%s,%s,%s,'')""", (uid(),post,self.viewer))
@@ -507,7 +509,7 @@ class NativePosts(PostDatabase):
         with self.assertRaises(ValueError):
             change_comment(self.db,self.viewer,request)
         self.db.execute("UPDATE mobster_creator_multipart_session SET completed_version_id='v1' WHERE upload_id=%s",(upload_id,))
-        self.assertEqual(change_comment(self.db,self.viewer,request)["state"],"pending")
+        self.assertEqual(change_comment(self.db,self.viewer,request)["state"],"approved")
         self.assertEqual(list_comments(self.db,self.viewer,post)["items"][0]["attachment"]["assetId"],asset)
         self.db.execute("""UPDATE mobster_creator_cloud_connection SET state='revoked',
             sealed_credentials=NULL WHERE connection_id=%s""",(connection_id,))
@@ -520,6 +522,7 @@ class NativePosts(PostDatabase):
         other = self.asset("video")
         parent = uid()
         change_comment(self.db, self.author, dict(action="create",postId=post,commentId=parent,body="Hello"))
+        self.db.execute("UPDATE mobster_post_comment SET state='pending' WHERE comment_id=%s",(parent,))
         def react(user, liked=True, target=post, comment=parent):
             return change_comment(self.db,user,dict(action="like",postId=target,commentId=comment,liked=liked))
         with self.assertRaises(ValueError):

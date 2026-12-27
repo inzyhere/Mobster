@@ -16,25 +16,25 @@ class CommentTests(unittest.TestCase):
         self.conn = MagicMock()
         self.cur = self.conn.cursor.return_value.__enter__.return_value
 
-    def test_create_is_pending_and_owner_scoped(self):
-        self.cur.fetchone.side_effect = [(AUTHOR,), None, ("pending",)]
+    def test_create_is_approved_and_owner_scoped(self):
+        self.cur.fetchone.side_effect = [(AUTHOR,), None, ("approved",)]
         result = change_comment(self.conn, OWNER, {"action":"create","postId":POST,
             "commentId":COMMENT,"body":" Hello "})
-        self.assertEqual(result["state"], "pending")
+        self.assertEqual(result["state"], "approved")
         calls = self.cur.execute.call_args_list
         collision = next(call for call in calls if "SELECT 1 FROM mobster_comment_media" in call.args[0])
         insert = next(call for call in calls if "INSERT INTO mobster_post_comment" in call.args[0])
         readback = next(call for call in calls if "SELECT state FROM mobster_post_comment" in call.args[0])
         self.assertEqual(collision.args[1], (COMMENT,))
-        self.assertEqual(insert.args[1], (COMMENT, POST, OWNER, "Hello", None, None, None, None, None, None))
+        self.assertEqual(insert.args[1], (COMMENT, POST, OWNER, "Hello", None, None, None, None, None, None, "approved"))
         self.assertEqual(readback.args[1], (COMMENT, OWNER, POST, "Hello", None, None, None, None, None, None))
         self.assertLess(calls.index(collision), calls.index(insert))
 
     def test_reply_to_approved_comment_uses_existing_parent(self):
-        self.cur.fetchone.side_effect = [(AUTHOR,), None, (ROOT,), ("pending",)]
+        self.cur.fetchone.side_effect = [(AUTHOR,), None, (ROOT,), ("approved",)]
         result = change_comment(self.conn, OWNER, {"action": "create", "postId": POST,
             "commentId": COMMENT, "body": "Thanks", "parentId": ROOT})
-        self.assertEqual(result["state"], "pending")
+        self.assertEqual(result["state"], "approved")
         calls = self.cur.execute.call_args_list
         insert = next(call for call in calls if "INSERT INTO mobster_post_comment" in call.args[0])
         self.assertEqual(insert.args[1][:5], (COMMENT, POST, OWNER, "Thanks", ROOT))
@@ -42,10 +42,10 @@ class CommentTests(unittest.TestCase):
                             for call in calls))
 
     def test_reply_to_visible_child_remains_in_root_thread(self):
-        self.cur.fetchone.side_effect = [(AUTHOR,), None, (ROOT,), (CHILD,), ("pending",)]
+        self.cur.fetchone.side_effect = [(AUTHOR,), None, (ROOT,), (CHILD,), ("approved",)]
         result = change_comment(self.conn, OWNER, {"action": "create", "postId": POST,
             "commentId": COMMENT, "body": "@other Thanks", "parentId": ROOT, "replyToId": CHILD})
-        self.assertEqual(result["state"], "pending")
+        self.assertEqual(result["state"], "approved")
         calls = self.cur.execute.call_args_list
         target = next(call for call in calls if "c.parent_id=%s" in call.args[0])
         insert = next(call for call in calls if "INSERT INTO mobster_post_comment" in call.args[0])
@@ -82,7 +82,7 @@ class CommentTests(unittest.TestCase):
         self.assertEqual(change_comment(self.conn, OWNER, request)["state"], "pending")
         lookup.assert_not_called()
         insert = next(call for call in self.cur.execute.call_args_list if "INSERT INTO mobster_post_comment" in call.args[0])
-        self.assertEqual(insert.args[1], (COMMENT, POST, OWNER, "", None, None, None, "klipy", "clap", None))
+        self.assertEqual(insert.args[1], (COMMENT, POST, OWNER, "", None, None, None, "klipy", "clap", None, "pending"))
         self.cur.reset_mock(side_effect=True)
         self.cur.fetchone.side_effect = [(AUTHOR,), None, ("pending",)]
         self.assertEqual(change_comment(self.conn, OWNER, request)["state"], "pending")
@@ -115,7 +115,7 @@ class CommentTests(unittest.TestCase):
         self.cur.fetchone.side_effect = [(AUTHOR,), None, None, ("pending",)]
         self.assertEqual(change_comment(self.conn, OWNER, request)["state"], "pending")
         insert = next(call for call in self.cur.execute.call_args_list if "INSERT INTO mobster_post_comment" in call.args[0])
-        self.assertEqual(json.loads(insert.args[1][-1]), delivery)
+        self.assertEqual(json.loads(insert.args[1][-2]), delivery)
         self.cur.reset_mock(side_effect=True)
         gif["delivery"] = dict(delivery, url="https://static.klipy.com.evil.test/a.gif")
         with self.assertRaisesRegex(ValueError, "invalid GIF delivery URL"):
@@ -197,7 +197,7 @@ class CommentTests(unittest.TestCase):
                              for call in self.cur.execute.call_args_list))
 
     def test_read_hides_other_pending_comments(self):
-        self.cur.fetchone.side_effect = [(AUTHOR,), (0,)]
+        self.cur.fetchone.side_effect = [(AUTHOR,), (0,0)]
         self.cur.fetchall.return_value = []
         result = list_comments(self.conn, OWNER, POST)
         self.assertEqual(result["commentCount"], 0)
