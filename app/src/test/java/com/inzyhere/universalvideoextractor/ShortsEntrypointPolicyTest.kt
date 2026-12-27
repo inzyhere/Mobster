@@ -26,7 +26,10 @@ class ShortsEntrypointPolicyTest {
     @Test fun authoritativeClassificationWinsOverDurationAndHistory() {
         assertTrue(ShortsEntrypointPolicy.routeShort(url,true,0,false,false,false))
         assertFalse(ShortsEntrypointPolicy.routeShort(url,false,43,true,false,false))
-        assertTrue(ShortsEntrypointPolicy.routeShort(url,null,43,false,false,false))
+        assertFalse(ShortsEntrypointPolicy.routeShort(url,null,43,false,false,false))
+        assertTrue(ShortsEntrypointPolicy.routeShort(url,null,43,false,false,false,1080,1920))
+        assertFalse(ShortsEntrypointPolicy.routeShort(url,true,43,true,false,false,1920,1080))
+        assertTrue(ShortsEntrypointPolicy.routeShort(url,false,43,false,false,false,1080,1920))
         assertFalse(ShortsEntrypointPolicy.routeShort(url,null,181,true,false,false))
         assertFalse(ShortsEntrypointPolicy.routeShort(url,true,43,true,true,false))
         assertFalse(ShortsEntrypointPolicy.routeShort(url,true,43,true,false,true))

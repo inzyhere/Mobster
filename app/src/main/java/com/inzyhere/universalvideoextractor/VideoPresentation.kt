@@ -107,26 +107,40 @@ internal object VideoPresentation {
         val nativeId=url.takeIf(MobsterCommunityMedia::isReference)?.substringAfterLast('/')
         val explicit=captured.hasExtra(VideoRequest.EXTRA_PLAYER_IS_SHORT)
         val surface=captured.getStringExtra(VideoRequest.EXTRA_PLAYER_SURFACE)
-        if(nativeId!=null && !explicit && surface !in setOf("live","music") &&
-            captured.getStringExtra(VideoRequest.EXTRA_MOBSTER_LIVE_STREAM_ID).isNullOrBlank()) {
-            val account=MobsterSession.accountId.value
-            if(account!=null) {
+        if (nativeId != null && surface !in setOf("live", "music") &&
+            captured.getStringExtra(VideoRequest.EXTRA_MOBSTER_LIVE_STREAM_ID).isNullOrBlank() &&
+            !captured.getBooleanExtra(VideoRequest.EXTRA_ATTACH_ACTIVE_VIDEO, false) &&
+            !captured.hasExtra(VideoRequest.EXTRA_OFFLINE_PLAYLIST_ID) &&
+            !captured.getBooleanExtra(VideoRequest.EXTRA_RETURN_TO_PLAYLIST, false)) {
+            val account = MobsterSession.accountId.value
+            if (account != null) {
                 activity.lifecycleScope.launch {
-                    try {
-                        val row=MobsterSession.authenticated("GET","/community/posts/$nativeId",expectedId=account)
-                        if(!currentRequest()) return@launch
-                        check(row.optString("contentId")==nativeId)
-                        val post=NativePost(row)
-                        check(row.has("isShort") || post.kind != "video" || post.carousel)
-                        if(post.isKnownShort) {
-                            captured.putExtra(VideoRequest.EXTRA_PLAYER_IS_SHORT,true)
-                            captured.putExtra(VideoRequest.EXTRA_PLAYER_DURATION_SECONDS,post.duration)
-                            captured.putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_ID,post.creatorId)
-                            launchShortPlaybackIntent(context,captured)
-                        } else openWatch(context,captured)
-                    } catch(cancelled:CancellationException) { throw cancelled }
-                    catch(_:Exception) {
-                        if(currentRequest()) android.widget.Toast.makeText(context,"Could not verify this video's playback type.",android.widget.Toast.LENGTH_SHORT).show()
+                    // An older API can omit isShort entirely. Its metadata is a hint,
+                    // not a playback permission check; the media grant still authorizes playback.
+                    val post = try {
+                        val row = MobsterSession.authenticated("GET", "/community/posts/$nativeId", expectedId = account)
+                        if (row.optString("contentId") == nativeId) NativePost(row) else null
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { null }
+                    if (!currentRequest()) return@launch
+                    if (post?.carousel == true || (post != null && post.kind != "video")) {
+                        openWatch(context, captured)
+                        return@launch
+                    }
+                    val duration = post?.duration ?: captured.getIntExtra(VideoRequest.EXTRA_PLAYER_DURATION_SECONDS, 0)
+                    val metadata = if (post?.isKnownShort != true && duration <= 180)
+                        nativePlaybackMetadata(account, url) else null
+                    if (!currentRequest()) return@launch
+                    val short = MobsterMediaSurfacePolicy.nativeShort(metadata?.short, post?.isKnownShort, metadata?.durationMs ?: post?.row?.optLong("durationMs") ?: duration.toLong() * 1000L)
+                    if (short) {
+                        captured.putExtra(VideoRequest.EXTRA_PLAYER_IS_SHORT, true)
+                        captured.putExtra(VideoRequest.EXTRA_PLAYER_DURATION_SECONDS, metadata?.durationSeconds ?: duration)
+                        post?.creatorId?.let { captured.putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_ID, it) }
+                        launchShortPlaybackIntent(context, captured)
+                    } else {
+                        // Unmeasurable legacy videos still open in the regular player.
+                        // Authorization and playback failures are handled by the normal resolver.
+                        openWatch(context, captured)
                     }
                 }
                 return

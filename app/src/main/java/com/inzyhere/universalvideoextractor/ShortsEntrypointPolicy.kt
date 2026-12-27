@@ -35,14 +35,18 @@ internal object ShortsEntrypointPolicy {
             "youtube.com", "m.youtube.com" -> path.matches(Regex("/shorts/[A-Za-z0-9_-]{11}/?"))
             "instagram.com", "m.instagram.com" -> path.matches(Regex("/reels?/[A-Za-z0-9_-]+/?"))
             "facebook.com", "m.facebook.com", "web.facebook.com" -> path.matches(Regex("/reel/[0-9]+/?"))
+            "tiktok.com", "m.tiktok.com" -> path.matches(Regex("/@[^/]+/video/[0-9]+/?"))
+            "twitch.tv", "m.twitch.tv" -> path.contains("/clip/")
+            "clips.twitch.tv" -> path.length > 1
+            "kick.com" -> path.contains("/clip/") || path.contains("/clips/")
             else -> false
         }
     }
 
-    fun routeShort(url: String, explicit: Boolean?, duration: Int, observed: Boolean, live: Boolean, audio: Boolean): Boolean {
+    fun routeShort(url: String, explicit: Boolean?, duration: Int, observed: Boolean, live: Boolean, audio: Boolean, width: Int = 0, height: Int = 0): Boolean {
         if (live || audio || !safeUrl(url)) return false
+        MobsterMediaSurfacePolicy.measuredShort(duration.toLong() * 1000L, width, height)?.let { return it }
         if (explicit != null) return explicit
-        if (duration > 0) return duration <= 180
         return canonicalShort(url) || observed
     }
 

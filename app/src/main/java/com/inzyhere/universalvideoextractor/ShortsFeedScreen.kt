@@ -470,7 +470,7 @@ internal fun ShortsFeedScreen(
             val native = nativeRequest?.await()
             if (!currentRequest()) return
             if (native != null) nativeCursor = native
-            val clips = native?.posts.orEmpty().filter { it.kind == "video" && it.row.optBoolean("isShort") &&
+            val clips = native?.posts.orEmpty().filter { it.isKnownShort &&
                 !isCreatorSuppressed(FeedEngagement.hiddenCreators(context), "Mobster", it.creator, it.creatorId)
             }.map { ShortFeedVideo(it.reference, it.title, "", it.creator, "Mobster", it.duration,
                 channelId = it.creatorId, likeCount = it.row.optLong("likeCount")) }

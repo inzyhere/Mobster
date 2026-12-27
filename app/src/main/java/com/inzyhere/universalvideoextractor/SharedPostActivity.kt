@@ -48,6 +48,10 @@ class SharedPostActivity : ComponentActivity() {
                         user != null && user == MobsterSession.accountId.value && post.public && post.isKnownShort) {
                         if (launchSingleShort(this@SharedPostActivity, post.reference, post.title, post.creator,
                                 "Mobster", duration = post.duration, channelId = post.creatorId)) finish()
+                    } else if (intent.getBooleanExtra("play_short_if_known", false) &&
+                        user != null && user == MobsterSession.accountId.value && post.public &&
+                        post.kind == "video" && !post.carousel) {
+                        launchMobsterAudioOrActivity(this@SharedPostActivity, nativePostVideoIntent(post))
                     }
                 }
                 if (comments && user != null && item != null && !failed) {

@@ -50,16 +50,46 @@ internal fun launchShortPlaybackIntent(context: Context, request: Intent, local:
     return launchShortsSession(context,queue,0, allowLocal=local)
 }
 
+/** Read actual display dimensions, honoring recorded rotation. */
+internal fun readPlaybackVideoMetadata(reader: MediaMetadataRetriever): PlaybackVideoMetadata? {
+    val duration = reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: return null
+    val width = reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: return null
+    val height = reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: return null
+    if (duration !in 1L..604800000L || width !in 1..16384 || height !in 1..16384) return null
+    val rotation = reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull()
+    return PlaybackVideoMetadata.fromEncodedDimensions(duration, width, height, rotation)
+}
+
 /** Inspect an explicitly selected local clip only; no provider or cloud request. */
 internal fun localShortDuration(context: Context, raw: String): Int? {
     if (!ShortsEntrypointPolicy.localUri(raw)) return null
-    val retriever=MediaMetadataRetriever()
+    val retriever = MediaMetadataRetriever()
     return try {
-        retriever.setDataSource(context,Uri.parse(raw))
-        val milliseconds=retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: return null
-        val hasVideo=retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO)=="yes" ||
-            (retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0)>0
-        if (hasVideo && milliseconds in 1..180_000L) ((milliseconds+999)/1000).toInt() else null
+        retriever.setDataSource(context, Uri.parse(raw))
+        readPlaybackVideoMetadata(retriever)?.takeIf { it.short == true }?.durationSeconds
     } catch (_: Exception) { null }
     finally { runCatching { retriever.release() } }
+}
+
+/** Existing account-bound media grant, never a site extractor. Probe only video metadata. */
+internal suspend fun nativePlaybackMetadata(owner: String, reference: String): PlaybackVideoMetadata? {
+    if (!MobsterCommunityMedia.isReference(reference) || MobsterSession.accountId.value != owner) return null
+    val generation = MobsterSession.sessionGeneration.value
+    return try {
+        val grant = MobsterCommunityMedia.grant(owner, reference.substringAfterLast('/'), "/assets/" in reference)
+        if (grant.optString("mediaType") != "video" || MobsterSession.accountId.value != owner ||
+            MobsterSession.sessionGeneration.value != generation) return null
+        val metadata = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val reader = MediaMetadataRetriever()
+            val source = PosterSource(java.net.URL(grant.getString("url")))
+            try {
+                reader.setDataSource(source)
+                readPlaybackVideoMetadata(reader)
+            } finally {
+                try { reader.release() } finally { source.close() }
+            }
+        }
+        metadata.takeIf { MobsterSession.accountId.value == owner && MobsterSession.sessionGeneration.value == generation }
+    } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+    catch (_: Exception) { null }
 }

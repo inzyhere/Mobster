@@ -640,7 +640,7 @@ private fun PlayerScreen(
                         thumbnail = row.optString("thumbnail"), uploader = row.optString("uploader"),
                         platform = row.optString("platform"), channelId = row.optString("channel_id"),
                         channelUrl = row.optString("channel_url"), creatorAvatar = validatedPlaybackAvatar(row.optString("creator_avatar")),
-                        isShort = (row.opt("is_short") as? Boolean) ?: (row.opt("isShort") as? Boolean), durationSeconds = row.optInt("duration").coerceAtLeast(0)))
+                        isShort = MobsterMediaSurfacePolicy.shortCandidate(candidate, row.optInt("duration"), row.optInt("width"), row.optInt("height")), durationSeconds = row.optInt("duration").coerceAtLeast(0)))
                 }
             }
             val ranked = rankPlayerRecommendations(candidates)

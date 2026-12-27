@@ -22,7 +22,7 @@ private const val POSTER_MAX_REQUESTS = 24
 /** Bounded random access for both front-indexed and tail-indexed videos.
  * Grant URLs are never cached on disk and redirects are not followed.
  */
-private class PosterSource(private val url: URL) : MediaDataSource() {
+internal class PosterSource(private val url: URL) : MediaDataSource() {
     private var length = -1L
     private var remaining = POSTER_MAX_REQUESTS
     private val deadline = SystemClock.elapsedRealtime() + 20_000L

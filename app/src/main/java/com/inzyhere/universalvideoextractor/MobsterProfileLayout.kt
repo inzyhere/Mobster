@@ -72,6 +72,9 @@ internal fun MobsterProfileMediaGrid(
             Box(Modifier.aspectRatio(1f).clickable {
                 if (post.public && post.isKnownShort && MobsterSession.accountId.value == viewer) {
                     launchNativeProfileShorts(context, posts, post)
+                } else if (post.public && post.kind == "video" && !post.carousel &&
+                    MobsterSession.accountId.value == viewer) {
+                    launchMobsterAudioOrActivity(context, nativePostVideoIntent(post))
                 } else onOpen(post)
             }) {
                 MobsterV3NativeMedia(viewer, post, Modifier.fillMaxSize())

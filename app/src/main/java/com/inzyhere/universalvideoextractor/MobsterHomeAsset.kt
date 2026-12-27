@@ -55,7 +55,7 @@ internal class NativePost(val row: JSONObject, private val exposureOwner:String?
     val id = UUID.fromString(row.optString("postId").takeUnless { asset }
         ?: row.optString("contentId", row.optString("assetId"))).toString()
     val kind = row.optString("mediaType", row.optString("postType", "text"))
-    val isKnownShort: Boolean get() = kind == "video" && !carousel && row.optBoolean("isShort")
+    val isKnownShort: Boolean get() = kind == "video" && !carousel && MobsterMediaSurfacePolicy.nativeShort(null, row.opt("isShort") as? Boolean, row.optLong("durationMs"))
 
     val creatorId = row.optString("authorId", row.optString("creatorId"))
     val creator = row.valueOrEmpty("username").takeIf { it.isNotBlank() && !it.startsWith("m_") }?.let { "@$it" }
@@ -101,6 +101,17 @@ internal class NativePost(val row: JSONObject, private val exposureOwner:String?
     val carousel = pages.size > 1
 
 }
+
+/** Shared single-video entry for profile, post details and feed. */
+internal fun nativePostVideoIntent(post: NativePost): Intent = Intent(VideoRequest.ACTION)
+    .putExtra(VideoRequest.EXTRA_PLAYER_URL, post.reference)
+    .putExtra(VideoRequest.EXTRA_PLAYER_TITLE, post.title)
+    .putExtra(VideoRequest.EXTRA_PLAYER_UPLOADER, post.creator)
+    .putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, "Mobster")
+    .apply { if (post.isKnownShort) putExtra(VideoRequest.EXTRA_PLAYER_IS_SHORT, true) }
+    .putExtra(VideoRequest.EXTRA_PLAYER_DURATION_SECONDS, post.duration)
+    .putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_ID, post.creatorId)
+    .putExtra(VideoRequest.EXTRA_PLAYER_SURFACE, "home")
 
 internal data class NativePage(val posts: List<NativePost>, val token: String, val cursor: String?)
 
@@ -270,14 +281,16 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
                 duration = post.duration, channelId = post.creatorId)
             return
         }
-        val intent = if (audio) Intent(context, MobsterAudioPlayerActivity::class.java) else Intent(VideoRequest.ACTION)
+        if (!audio) {
+            launchMobsterAudioOrActivity(context, nativePostVideoIntent(post))
+            return
+        }
+        val intent = Intent(context, MobsterAudioPlayerActivity::class.java)
         launchMobsterAudioOrActivity(context, intent
             .putExtra(VideoRequest.EXTRA_PLAYER_URL, post.reference)
             .putExtra(VideoRequest.EXTRA_PLAYER_TITLE, post.title)
             .putExtra(VideoRequest.EXTRA_PLAYER_UPLOADER, post.creator)
             .putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, "Mobster")
-            .apply { if (post.row.has("isShort") || post.carousel || post.kind != "video")
-                putExtra(VideoRequest.EXTRA_PLAYER_IS_SHORT, post.isKnownShort) }
             .putExtra(VideoRequest.EXTRA_PLAYER_DURATION_SECONDS, post.duration)
             .putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_ID, post.creatorId)
             .putExtra(MobsterAudioPlayerActivity.EXTRA_ARTIST, post.creator)

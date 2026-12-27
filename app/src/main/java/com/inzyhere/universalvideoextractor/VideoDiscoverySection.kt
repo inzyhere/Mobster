@@ -141,18 +141,8 @@ private data class FeedVideo(
     val language:String = ""
 ) {
     val isShort: Boolean
-        get() {
-            if (nativeShort) return true
-            val normalizedUrl = url.lowercase()
-            val host = runCatching { Uri.parse(url).host.orEmpty().lowercase() }.getOrDefault("")
-            if (normalizedUrl.contains("/shorts/") || normalizedUrl.contains("/reel/") ||
-                (host.endsWith("tiktok.com") && normalizedUrl.contains("/video/")) ||
-                (host.endsWith("twitch.tv") && (normalizedUrl.contains("/clip/") || host.startsWith("clips."))) ||
-                (host.endsWith("kick.com") && (normalizedUrl.contains("/clip/") || normalizedUrl.contains("/clips/")))) return true
-            if (duration !in 1..180 || width !in 1..16384 || height !in 1..16384) return false
-            val ratio = width.toFloat() / height.toFloat()
-            return ratio.isFinite() && ratio in 0.45f..0.85f
-        }
+        get() = ShortsEntrypointPolicy.routeShort(url, nativeShort.takeIf { it }, duration,
+            false, isLive, isMusic, width, height)
 
     /** Home uses a landscape frame for long-form videos; only explicit Shorts/Reels
      * routes retain a vertical frame. The dedicated Shorts surface is always vertical. */
@@ -162,24 +152,9 @@ private data class FeedVideo(
 
     val aspectRatio: Float
         get() {
-            val normalizedUrl = url.lowercase()
-            val host = runCatching { Uri.parse(url).host.orEmpty().lowercase() }.getOrDefault("")
-            val isExplicitShort = nativeShort || normalizedUrl.contains("/shorts/") ||
-                normalizedUrl.contains("/reel/") ||
-                (host.endsWith("tiktok.com") && normalizedUrl.contains("/video/")) ||
-                (host.endsWith("twitch.tv") && (normalizedUrl.contains("/clip/") || host.startsWith("clips."))) ||
-                (host.endsWith("kick.com") && (normalizedUrl.contains("/clip/") || normalizedUrl.contains("/clips/")))
-            val measuredRatio = if (width in 1..16384 && height in 1..16384) {
-                width.toFloat() / height.toFloat()
-            } else 0f
-            // Some extractors normalize Shorts/Reels to a /watch URL. Use
-            // dimensions as a second signal, but never turn an ordinary
-            // long-form upload into a vertical card just because it is portrait.
-            val isMeasuredShort = duration in 1..180 &&
-                measuredRatio.isFinite() && measuredRatio in 0.45f..0.85f
-            if (!isExplicitShort && !isMeasuredShort) return 16f / 9f
-            return if (measuredRatio.isFinite() && measuredRatio in 0.45f..0.85f) {
-                measuredRatio
+            if (!isShort) return 16f / 9f
+            return if (width in 1..16384 && height in 1..16384 && width < height) {
+                (width.toFloat() / height).coerceIn(.2f, 1f)
             } else 9f / 16f
         }
 }

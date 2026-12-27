@@ -191,3 +191,21 @@ all Android debug JVM tests and release lint before assembly. It verifies the
 release package, owner signing certificate, ZIP integrity and alignment, then
 stages the APK directly in a draft prerelease. It does not publish a public
 release, merge the source branch, or deploy migrations/backend.
+
+## Actual video shape and legacy post recovery (28 Dec)
+
+The placement rule is now consistent: a measured portrait video with duration
+at most 180 seconds belongs to Shorts; a measured landscape/square video or a
+video longer than 180 seconds belongs to Watch. Display dimensions include
+rotation. Source-provided canonical Short identity and confirmed prior routing
+are fallbacks only when measurements are unavailable; a duration alone is not
+enough. Live, music and multi-attachment post galleries retain their roles.
+
+The previous Android native-post gate treated missing isShort in an older API
+response as a fatal error before the player could open. Profile, feed and
+single-post playback now share the same entry. Legacy native uploads are
+classified on demand using an authorized video-only grant and bounded metadata
+inspection; unavailable metadata falls back to Watch, whose ordinary media
+grant and playback error handling remain authoritative. No external stream
+extraction, account bypass, or new player is introduced. Physical-device
+confirmation of the reported post and legacy media range support is still due.
