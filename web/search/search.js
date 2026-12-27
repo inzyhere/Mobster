@@ -57,6 +57,7 @@ function cancel() {
 function schedule(state, seconds) {
   state.timer = setTimeout(() => {
     if (state !== current || document.hidden || query.value.trim() !== state.q) return;
+    if (state.seen.size && (window.scrollY > 0 || results.contains(document.activeElement))) return;
     load(state, 'refresh');
   }, seconds * 1000);
 }
@@ -92,13 +93,16 @@ async function load(state, action) {
     refresh.hidden = append || page > 0;
     const n = state.seen.size;
     const pending = ['discovering','partial'].includes(data.discovery);
+    const polling = !append && data.discovery === 'discovering' && 'recheck_after_seconds' in data
+      && !state.deferred && state.poll < 4 && performance.now() - state.start < 24000;
     if (n) {
       status.textContent = n + (n === 1 ? ' video' : ' videos') + (pending ? ' · More may appear on refresh' : '');
+      if (polling) schedule(state, [2,3,5,9][state.poll++]);
     } else if (!more.hidden) {
       status.textContent = 'No matches on this page. Try more videos.';
     } else if (!append && pending && 'recheck_after_seconds' in data && !state.deferred) {
       const delay = data.recheck_after_seconds;
-      if (data.discovery === 'discovering' && state.poll < 4 && performance.now() - state.start < 24000) {
+      if (polling) {
         status.textContent = 'Looking for videos across more sources…';
         schedule(state, [2,3,5,9][state.poll++]);
       } else if (Number.isInteger(delay) && delay >= 10 && delay <= 95) {
@@ -110,7 +114,7 @@ async function load(state, action) {
       }
     } else {
       status.textContent = data.discovery === 'unavailable' ? 'Search is temporarily unavailable. Try again later.'
-        : data.discovery === 'limited' ? 'No matches in the local index. This search stayed on Mobster.'
+        : data.discovery === 'limited' ? 'No verified videos found. Try a different search.'
         : 'No matches yet. Try another search or check again later.';
     }
   } catch (err) {

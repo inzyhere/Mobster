@@ -55,6 +55,22 @@ def parse(html):
 
 
 class WatchTests(unittest.TestCase):
+    def test_recent_discovery_is_bounded_scoped_and_expires(self):
+        service = Discovery(None, b'x'*32, sources=(), public_index=True)
+        self.addCleanup(service.close)
+        hit = row('A title from a search engine', URL, provider='candidate')
+        with patch('backend.mobster.video_demand.time.monotonic', return_value=10) as clock:
+            service.remember(service._fingerprint('ocean currents'), [hit, hit])
+            self.assertEqual(service.recent_keys('  Ocean  CURRENTS  '), (identity(URL),))
+            self.assertFalse(service.recent_keys('ocean tides'))
+            self.assertNotIn(hit['title'], repr(service._recent))
+            self.assertNotIn('ocean currents', repr(service._recent))
+            clock.return_value = 131
+            self.assertFalse(service.recent_keys('ocean currents'))
+            for n in range(150):
+                service.remember(service._fingerprint(str(n)), [hit])
+            self.assertLessEqual(len(service._recent), 128)
+
     def test_searxng_opt_in_and_fail_closed(self):
         from backend.mobster import video_metasearch as meta
         defaults = ['sepia', 'archive']
@@ -1347,6 +1363,69 @@ class DurableTests(unittest.TestCase):
             self.assertEqual(polled['discovery'],'partial')
             self.assertEqual([r['url'] for r in polled['results']],[URL])
             self.assertEqual(len(self.calls),1)
+
+    def test_strong_first_page_dispatches_before_cache_and_reuses_global_work(self):
+        from datetime import datetime, timezone
+        from backend.mobster.video_index import search_index
+        from backend.mobster.video_provider_admission import persist_public_watch
+        now = datetime.now(timezone.utc)
+        self.service.public_index = True
+        with self.connect() as db:
+            for i in range(4):
+                host = f'cached{i}.example.org'
+                url = f'https://{host}/watch/one'
+                persist_public_watch(db, (identity(url), url, url, host,
+                    'Ocean currents lesson', ORIGIN+'/picture.jpg', 80, now, None, None))
+            batch, _ = search_index(db, 'ocean currents', 0, 10, public_index=True)
+            self.assertFalse(insufficient('ocean currents', batch))
+        sent = threading.Event()
+        release = threading.Event()
+        def lookup(phrase):
+            self.calls.append(phrase)
+            sent.set()
+            release.wait(5)
+            return [row('Ocean currents unverified', URL, provider='candidate')]
+        self.service.sources = (Provider('web', lookup, 5, web_hints=True),)
+        def read(*args, **kwargs):
+            if not sent.wait(2):
+                raise AssertionError('cache ran before dispatch')
+            return search_index(*args, **kwargs)
+        with patch.object(self.service, 'start'), patch('backend.mobster.video_index.search_index', side_effect=read):
+            try:
+                first = self.search(live_wait=True)
+                self.assertEqual(len(first['results']), 4)
+                self.assertEqual(first['discovery'], 'discovering')
+                self.assertEqual(self.search()['results'], first['results'])
+            finally:
+                release.set()
+                self.service.workers.shutdown(wait=True)
+            self.assertEqual(len(self.search(kind='refresh')['results']), 4)
+        self.assertEqual(self.calls, ['ocean currents'])
+        self.assertTrue(run_one(self.connect, lambda *a, **kw:(parse(page()),2),public_metadata=True))
+        refreshed = self.search(kind='refresh')
+        self.assertEqual(refreshed['results'][0]['title'], 'Ocean currents')
+        self.assertEqual(len(refreshed['results']), 5)
+        self.assertNotIn('unverified',repr(refreshed))
+
+    def test_global_recall_survives_lexical_miss_but_never_withdrawal(self):
+        from backend.mobster.video_provider_admission import persist_public_watch
+        self.service.public_index = True
+        key = self.service._fingerprint('ocean currents')
+        self.service.remember(key, [row('Engine label',URL,provider='candidate')])
+        with patch('backend.mobster.video_index.search_index', return_value=([],False)):
+            self.assertFalse(self.search(kind='refresh')['results'])
+            with self.connect() as db:
+                persist_public_watch(db, (identity(URL), URL, URL, 'media.example.org',
+                    'Ocean currents', ORIGIN+'/picture.jpg', 80, None, None, None))
+            self.assertEqual([r['title'] for r in self.search(kind='refresh')['results']], ['Ocean currents'])
+            with self.connect() as db:
+                db.execute('UPDATE mobster_video_crawl_source SET enabled=false WHERE origin=%s',(ORIGIN,))
+            self.assertFalse(self.search(kind='refresh')['results'])
+            with self.connect() as db:
+                db.execute('UPDATE mobster_video_crawl_source SET enabled=true WHERE origin=%s',(ORIGIN,))
+                db.execute("UPDATE mobster_video_search_document SET admission_kind='legacy'")
+            self.assertFalse(self.search(kind='refresh')['results'])
+        self.assertEqual(self.calls, [])
 
     def test_first_response_can_finish_before_the_last_provider_lookup(self):
         # Keep a second independent lookup in flight until the client returns.

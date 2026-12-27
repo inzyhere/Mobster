@@ -49,10 +49,10 @@ def public_words(query):
 
 
 def keyword(query):
-    from wordfreq import get_frequency_dict
     words = public_words(query)
     if not words:
         return None
+    from wordfreq import get_frequency_dict
     choices = []
     for word in words:
         cjk = '\u3040' <= word[0] <= '\u30ff' or '\u4e00' <= word[0] <= '\u9fff'

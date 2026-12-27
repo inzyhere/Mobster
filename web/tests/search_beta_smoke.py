@@ -74,6 +74,11 @@ def render(browser,url,html,width):
         assert 'cookie' not in request.headers
         if data['q']=='missing':
             return route.fulfill(status=429,body='{}')
+        if data['q']=='warm':
+            if 'refresh' not in data:
+                return route.fulfill(json={'discovery':'discovering','results':[row],
+                                           'recheck_after_seconds':None})
+            return route.fulfill(json={'results':[row,dict(row,title='Live match',url=row['url']+'c')]})
         if data['page']=='1':
             return route.fulfill(json={'results':[row,dict(row,title='Lesson two',url=row['url']+'b')]})
         if 'refresh' not in data:
@@ -85,7 +90,7 @@ def render(browser,url,html,width):
     page.goto(url)
     notice = page.locator('#notice')
     assert notice.is_visible()
-    assert all(name in notice.inner_text() for name in ('FreeSerp', 'Sepia Search', 'Internet Archive'))
+    assert all(name in notice.inner_text() for name in ('Firecrawl', 'Dailymotion', 'FreeSerp', 'Sepia Search', 'Internet Archive'))
     assert not requests
     if os.getenv('PREVIEW_DIR'):
         page.screenshot(path=f"{os.environ['PREVIEW_DIR']}/search-{width}.png")
@@ -100,6 +105,11 @@ def render(browser,url,html,width):
     page.wait_for_selector('text=Lesson two')
     assert len(page.locator('.card').all())==2 and requests[-1]['cursor']=='signed'
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    page.fill('#query','warm')
+    page.press('#query','Enter')
+    page.wait_for_selector('text=Live match', timeout=5000)
+    assert page.locator('.card').count()==2
+    assert requests[-2:]==[{'q':'warm','page':'0'},{'q':'warm','page':'0','refresh':'1'}]
     page.fill('#query','missing')
     page.press('#query','Enter')
     page.wait_for_selector('text=Too many requests')
