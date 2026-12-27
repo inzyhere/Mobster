@@ -2922,6 +2922,70 @@ class DurableTests(unittest.TestCase):
             db.execute("UPDATE mobster_video_crawl_source SET watch_after=now()")
             self.assertEqual(claim(db,public_metadata=True)[0],fresh)
 
+    def test_live_search_takes_first_free_turn_ahead_of_hours_of_backfill(self):
+        with self.connect() as db:
+            db.execute("""INSERT INTO mobster_video_watch_job(watch_url,origin,due,priority)
+                SELECT %s||'/watch/old-'||i,%s,now()-interval '6 hours',i %% 3
+                FROM generate_series(1,172) i""",(ORIGIN,ORIGIN))
+            key=self.service.consider(db,'ocean currents',[])[1][0]
+            enqueue(db,[URL],2,key)
+            db.execute("UPDATE mobster_video_crawl_source SET watch_after=now()+interval '1 minute'")
+            self.assertIsNone(claim(db))
+        with self.connect() as db:
+            db.execute("UPDATE mobster_video_crawl_source SET watch_after=now()")
+            job=claim(db)
+            self.assertEqual(job[0],URL)
+            self.assertIsNone(claim(db))
+            self.assertTrue(finish(db,job,parse(page().split('<a ',1)[0]),0))
+            self.assertIn('/watch/old-',claim(db)[0])
+        with patch.object(self.service,'dispatch') as dispatch:
+            self.assertEqual([r['url'] for r in self.search(kind='refresh')['results']],[URL])
+            dispatch.assert_not_called()
+
+    def test_old_queue_keeps_its_turn_when_demand_expires_or_is_not_due(self):
+        older, another = ORIGIN+'/watch/older', ORIGIN+'/watch/another'
+        with self.connect() as db:
+            key=self.service.consider(db,'ocean currents',[])[1][0]
+            enqueue(db,[older,another],0)
+            enqueue(db,[URL],2,key)
+            db.execute("UPDATE mobster_video_watch_job SET due=now()+interval '1 day' WHERE watch_url=%s",(URL,))
+            job=claim(db)
+            self.assertEqual(job[0],older)
+            self.assertTrue(finish(db,job,None,0))
+            db.execute("UPDATE mobster_video_watch_job SET due=now()-interval '75 minutes' WHERE watch_url=%s",(another,))
+            db.execute("UPDATE mobster_video_watch_job SET due=now() WHERE watch_url=%s",(URL,))
+            db.execute("UPDATE mobster_video_demand SET expires_at=now()-interval '1 second'")
+            # Once demand expires the normal 60-minute priority bonus applies.
+            with db.transaction(force_rollback=True):
+                self.assertEqual(claim(db)[0],another)
+            db.execute("UPDATE mobster_video_watch_job SET due=now()-interval '45 minutes' WHERE watch_url=%s",(another,))
+            self.assertEqual(claim(db)[0],URL)
+
+    def test_deferred_metadata_lead_precedes_aged_work_only_until_demand_expiry(self):
+        from backend.mobster.video_frontier import enqueue_metadata_only
+        host='https://www.youtube.com'
+        old, fresh=[host+'/watch?v='+c*11 for c in 'az']
+        with self.connect() as db:
+            enqueue_metadata_only(db,[old],0)
+            db.execute("UPDATE mobster_video_watch_job SET due=now()-interval '12 hours'")
+            key=self.service.consider(db,'ocean currents',[])[1][0]
+            enqueue_metadata_only(db,[fresh],2,key)
+            db.execute("UPDATE mobster_video_validation SET deadline=now()-interval '2 seconds'")
+            self.assertIsNone(claim(db))
+            with db.transaction(force_rollback=True):
+                db.execute("UPDATE mobster_video_demand SET expires_at=now()")
+                self.assertEqual(claim(db,public_metadata=True)[0],old)
+            self.assertEqual(claim(db,public_metadata=True)[0],fresh)
+
+    def test_active_child_cannot_displace_live_direct_result_by_age(self):
+        child=ORIGIN+'/watch/child'
+        with self.connect() as db:
+            key=self.service.consider(db,'ocean currents',[])[1][0]
+            enqueue(db,[child],1,key)
+            db.execute("UPDATE mobster_video_watch_job SET due=now()-interval '8 hours'")
+            enqueue(db,[URL],2,key)
+            self.assertEqual(claim(db)[0],URL)
+
     def test_worker_wakes_at_latest_lease_or_cooldown_only_for_live_demand(self):
         from backend.mobster.video_frontier import validation_delay
         with self.connect() as db:

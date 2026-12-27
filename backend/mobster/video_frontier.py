@@ -297,23 +297,26 @@ def claim(db, *, public_metadata=False):
         html_gate = watch_origin_gate(public_metadata)
         cur.execute(f"""SELECT j.watch_url,j.origin,j.failures FROM mobster_video_watch_job j
             JOIN mobster_video_crawl_source s USING(origin)
+            LEFT JOIN (
+                SELECT v.watch_url, bool_or(v.deadline>now()) AS polling
+                FROM mobster_video_validation v
+                JOIN mobster_video_demand d USING(fingerprint)
+                WHERE d.expires_at>now()
+                GROUP BY v.watch_url
+            ) live ON live.watch_url=j.watch_url
             WHERE s.enabled AND s.watch_allowed AND s.watch_after<=now()
               {html_gate}
               AND (s.lease_until IS NULL OR s.lease_until<=now())
               AND j.due<=statement_timestamp() AND (j.lease_until IS NULL OR j.lease_until<=now())
-            ORDER BY j.due - j.priority*interval '30 minutes'
-              -- A publisher slot can open after the poll window. Preserve
-              -- the existing direct-over-child priority while active links
-              -- wait. Background work still ages and demand still expires.
-              - CASE WHEN j.priority>0 THEN coalesce((
-                    SELECT max(CASE WHEN v.deadline>now() THEN interval '1 hour'
-                        WHEN j.outcome IS NULL
-                            AND NOT ({html_origin_predicate('s.origin')})
-                        THEN interval '45 minutes' END)
-                    FROM mobster_video_validation v
-                    JOIN mobster_video_demand d USING(fingerprint)
-                    WHERE v.watch_url=j.watch_url AND d.expires_at>now()
-                ), interval '0 seconds') ELSE interval '0 seconds' END,
+            -- A fixed time bonus loses to hours of backfill. Within live
+            -- demand, direct jobs outrank children and polling wins ties.
+            -- Only untried metadata may keep a turn beyond the poll window.
+            ORDER BY CASE
+                WHEN live.polling THEN 2*j.priority
+                WHEN live.polling IS FALSE AND j.priority>0 AND j.outcome IS NULL
+                    AND NOT ({html_origin_predicate('s.origin')}) THEN 2*j.priority-1
+                ELSE 0 END DESC,
+              j.due - j.priority*interval '30 minutes',
               j.watch_url
             LIMIT 1 FOR UPDATE OF s,j SKIP LOCKED""")
         job = cur.fetchone()
