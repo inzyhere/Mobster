@@ -7,6 +7,11 @@ page uses the same public index and ranking as the main client.
 Videos open on the original publisher's site. New searches can be slow
 or empty. A result does not guarantee playback.
 
+On December 27, [PR 243](https://github.com/inzyhere/Mobster/pull/243)
+updated the notice in `index.php` to name FreeSerp, Sepia Search and
+Internet Archive. The hosted file and public HTML matched `efb474e0`.
+Keep the disclosure current with [API discovery settings](../../docs/MOBSTER_GLOBAL_SEARCH_ROADMAP.md#public-web-search-on-december-27).
+
 ## Deployment
 
 The document root is the `search` directory under the existing site's

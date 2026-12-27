@@ -92,7 +92,9 @@ freshness without measured evidence.
 
 ## Current checkpoint, December 27, 2026
 
-The API runs [FreeSerp Global](#public-web-search-on-december-27) alongside
+The API runs [PR 244](https://github.com/inzyhere/Mobster/pull/244) at
+`7be2e996`. See the [deployment checks](#freeserp-response-time-on-december-27).
+It uses [FreeSerp Global](#public-web-search-on-december-27) alongside
 Sepia Search and Internet Archive. Use available public search engines for
 discovery while Mobster verifies, indexes and ranks the original videos.
 
@@ -4663,3 +4665,21 @@ local runner. That cold coverage check still failed with zero results.
 The 1,268 backend tests, 179 search tool tests and 16 isolated application
 requests passed. The API rollback revision before this change was
 `ff127af3` with the FreeSerp grant enabled.
+
+**Deployment check.** The API went live at `7be2e996` at 14:09:22 IST.
+Health and readiness returned 200. The first two titles and URLs and the
+total counts for cricket highlights (four) and tying a bow tie (five)
+matched the previous deployment. The withdrawn interview stayed absent.
+ABBA still had four results. Three watch deferrals coincided with the
+old process shutting down. Three watch jobs were active on a later check.
+
+The Hindi Python tutorial query still had zero results after 62 seconds.
+SRK interview had zero after 54 seconds. Two FreeSerp adapter errors
+occurred during overlapping live traffic. Logs showed only the exception
+class, so the specific errors and which requests caused them remain
+unknown. The provider cooldown was active. A read-only search for
+“Python in Hindi” returned one verified course. With “tutorial” added
+the result was absent. Keep this matching issue separate from provider
+availability. At 14:11 IST the public view contained 515 videos from 18
+domains. The 126 active watch origins include sites with no eligible
+videos. Broader reliable coverage remains open.
