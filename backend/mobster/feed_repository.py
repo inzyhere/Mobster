@@ -450,6 +450,11 @@ class PostgresFeedRepository:
                          AND rights_state = 'cleared' AND moderation_state = 'approved'
                          AND safety_state IN ('clean','unscanned')
                          AND availability_state = 'available' AND deleted_at IS NULL
+                         AND NOT EXISTS (
+                              SELECT 1 FROM content_asset_rights_declaration d
+                              WHERE d.content_id=content_item.content_id
+                              AND d.statement_version='2026-12-27-profile-avatar-self-attested'
+                              AND d.review_state='self_attested')
                          AND ((post_job IS NULL AND publication_state='published'
                               AND (%s <> 'public' OR visibility = 'public'))
                            OR (post_job::text=%s AND publication_state='draft' AND %s='public'))
@@ -1168,7 +1173,7 @@ class PostgresFeedRepository:
             cur.execute(
                 """SELECT media_type,mime_type,title,visibility,publication_state,
                           rights_state,moderation_state,safety_state,availability_state,
-                          created_at,published_at
+                          created_at,published_at,post_job
                    FROM content_item
                    WHERE content_id=%s AND creator_account_id=%s
                      AND source_type='catalogue_asset' AND deleted_at IS NULL""",
@@ -1183,8 +1188,8 @@ class PostgresFeedRepository:
             "availabilityState":row[8],"createdAt":_iso(row[9]),
             "publishedAt":_iso(row[10]) if row[10] else None,
             "publishable": row[4] == "draft" and row[5] == "cleared"
-                and row[6] == "approved" and row[7] in {"clean","unscanned"}
-                and row[8] == "available",
+                and row[6] == "approved" and row[7] == "clean"
+                and row[8] == "available" and row[11] is None,
         }
 
     def _encode_cursor(self, surface, published_at, content_id, topic_id, creator_id,

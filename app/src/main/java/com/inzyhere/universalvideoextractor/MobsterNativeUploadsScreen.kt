@@ -100,7 +100,7 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit,
         asset.optString("publicationState") == "draft" &&
         asset.optString("rightsState") == "cleared" &&
         asset.optString("moderationState") == "approved" &&
-        asset.optString("safetyState") in setOf("clean","unscanned") &&
+        asset.optString("safetyState") == "clean" &&
         asset.optString("availabilityState") == "available"
     fun storageLabel(choice: JSONObject?) = when (choice?.optString("provider")) {
         "terabox" -> "TeraBox"
@@ -430,7 +430,8 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit,
                 val id = assetId(asset)
                 if (id != null && asset.optString("publicationState") == "published" &&
                     asset.optString("visibility") == "public" && asset.optString("availabilityState") == "available" &&
-                    eligibleAsset(asset)) {
+                    asset.optString("rightsState") == "cleared" && asset.optString("moderationState") == "approved" &&
+                    asset.optString("safetyState") in setOf("clean", "unscanned") && eligibleAsset(asset)) {
                     val post = remember(asset) {
                         NativePost(JSONObject(asset.toString()).put("assetId", id).put("creatorId", owner)
                             .put("title", asset.optString("fileName")))
@@ -451,17 +452,26 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit,
                 Column(Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md),
                     verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         val status = when {
-                            asset.optBoolean("creatorCloud") && asset.optString("availabilityState") == "unavailable" -> "Cloud file unavailable"
-                            asset.optString("publicationState") == "published" -> "Public"
                             asset.optString("uploadState") == "rejected" -> "Rejected"
                             asset.optString("publicationState") == "removed" -> "Not published"
                             asset.optString("safetyState") == "quarantined" -> "Blocked by security check"
+                            asset.optString("rightsState") == "restricted" -> "Rights restricted"
+                            asset.optString("moderationState") in setOf("limited", "removed") -> "Publication restricted"
+                            asset.optString("availabilityState") == "unavailable" ->
+                                if (asset.optBoolean("creatorCloud")) "Cloud file unavailable" else "Media unavailable"
+                            asset.optString("publicationState") == "published" -> when (asset.optString("visibility")) {
+                                "public" -> "Published but currently unavailable"
+                                "unlisted" -> "Published · unlisted"
+                                else -> "Published · private"
+                            }
                             asset.optString("uploadState") != "verified" -> "Upload incomplete"
                             !eligibleAsset(asset) -> "Private · unsupported media type"
                             ready -> "Ready to publish"
                             asset.optString("rightsReviewState") == "not_submitted" -> "Rights confirmation required"
-                            asset.optString("safetyState") !in setOf("clean","unscanned") -> "Waiting for safety verification"
-                            else -> "Waiting for publication approval"
+                            asset.optString("rightsState") == "pending" -> "Earlier upload · rights review required"
+                            asset.optString("moderationState") == "pending" -> "Earlier upload · content review required"
+                            asset.optString("safetyState") != "clean" -> "Safety verification incomplete"
+                            else -> "Publication unavailable"
                         }
                         CompactUploadRow(owner, asset, status)
                         if (id != null && eligibleAsset(asset)) {
@@ -542,7 +552,7 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit,
     }
     publish?.let { id ->
         AlertDialog(onDismissRequest = { publish = null }, title = { Text("Publish media?") },
-            text = { Text("This approved asset will become publicly available and can be attached to a community post.") },
+            text = { Text("This eligible asset will be published with its existing visibility when verified. Public media can be attached to a community post.") },
             confirmButton = { TextButton(onClick = {
                 publish = null
                 runOperation {
@@ -608,7 +618,8 @@ private fun CompactUploadRow(owner: String, asset: JSONObject, status: String, o
     val id = asset.optString("contentId").takeIf { it.isNotBlank() && it != "null" }
     val public = id != null && asset.optString("publicationState") == "published" &&
         asset.optString("availabilityState") == "available" && asset.optString("visibility") == "public" &&
-        asset.optString("uploadState") == "verified"
+        asset.optString("uploadState") == "verified" && asset.optString("rightsState") == "cleared" &&
+        asset.optString("moderationState") == "approved" && asset.optString("safetyState") in setOf("clean", "unscanned")
     val activeOwner by MobsterSession.accountId.collectAsState()
     val generation by MobsterSession.sessionGeneration.collectAsState()
     var imageUrl by remember(owner, id, generation) { mutableStateOf<String?>(null) }

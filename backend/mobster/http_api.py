@@ -1833,19 +1833,26 @@ class FeedHttpApi:
                 )
                 if is_upload_create_route:
                     payload = self._read_json(environ)
-                    if set(payload) - {"displayName", "declaredMimeType", "sizeBytes", "visibility", "publishImmediately"}:
+                    if set(payload) - {"displayName", "declaredMimeType", "sizeBytes", "visibility", "publishImmediately", "profileAvatar"}:
                         raise ValueError("unsupported upload session field")
+                    profile_avatar = payload.get("profileAvatar", False)
+                    if "profileAvatar" in payload and (profile_avatar is not True or payload.get("publishImmediately") is not True):
+                        raise ValueError("profile photo requires direct publication")
                     if "publishImmediately" in payload:
                         if payload["publishImmediately"] is not True:
                             raise ValueError("publishImmediately must be true")
                         from .public_media_policy import MEDIA
                         from .direct_publication import direct_storage_ready
-                        if (payload.get("visibility") != "public" or
+                        if (payload.get("visibility") != ("private" if profile_avatar else "public") or
                             payload.get("declaredMimeType") not in MEDIA or
-                            type(payload.get("sizeBytes")) is not int or
-                            payload["sizeBytes"] < 1):
-                            raise ValueError("unsupported public media")
+                            type(payload.get("sizeBytes")) is not int or payload["sizeBytes"] < 1):
+                            raise ValueError("unsupported media")
+                        if profile_avatar and (payload["declaredMimeType"] != "image/jpeg" or
+                                payload["sizeBytes"] > 45 * 1024):
+                            raise ValueError("profile photo must be bounded JPEG")
                         direct_storage_ready(self.upload_storage)
+                        if profile_avatar and not callable(getattr(self.upload_storage, "verify_profile_avatar", None)):
+                            raise UploadStorageUnavailable("profile photo storage unavailable")
                     result = upload_coordinator.create_session(
                         account_id,
                         idempotency_key=self._header(environ, "Idempotency-Key"),
@@ -1864,7 +1871,7 @@ class FeedHttpApi:
                     return self._response(start_response, status, result)
                 payload = self._read_json(environ)
                 immediate = None
-                if set(payload) - {"videoMetadata", "customThumbnail", "postJob"} == {"sha256", "publishImmediately", "attested"}:
+                if set(payload) - {"videoMetadata", "customThumbnail", "postJob", "profileAvatar"} == {"sha256", "publishImmediately", "attested"}:
                     if payload["publishImmediately"] is not True or payload["attested"] is not True:
                         raise ValueError("public publication requires explicit attestation")
                     from .direct_publication import direct_storage_ready
@@ -1873,6 +1880,10 @@ class FeedHttpApi:
                     raise ValueError("unsupported finalize fields")
                 extra = {} if immediate is None else {
                     "immediate": immediate, "attestation": True, "repository": repository}
+                if "profileAvatar" in payload:
+                    if payload["profileAvatar"] is not True or immediate is None or set(payload) & {"postJob", "videoMetadata", "customThumbnail"}:
+                        raise ValueError("invalid profile photo publication")
+                    extra["profile_avatar"] = True
                 if "postJob" in payload:
                     if not isinstance(payload["postJob"], str):
                         raise ValueError("invalid post job")

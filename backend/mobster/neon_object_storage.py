@@ -204,6 +204,35 @@ class NeonObjectStorage:
         }
 
 
+    def verify_profile_avatar(self, object_key, digest, size, version):
+        """Check the exact staged image before private avatar promotion."""
+        from io import BytesIO
+        from PIL import Image, UnidentifiedImageError
+        if type(size) is not int or not 1 <= size <= 45 * 1024:
+            return False
+        if self.get_object_version(object_key, digest) != version:
+            return False
+        response = self.client.get_object(Bucket=self.bucket, Key=object_key)
+        body = response["Body"]
+        try:
+            if response.get("ContentLength") != size:
+                return False
+            data = body.read(size + 1)
+        finally:
+            body.close()
+        if len(data) != size or hashlib.sha256(data).hexdigest() != digest:
+            return False
+        try:
+            with Image.open(BytesIO(data), formats=["JPEG"]) as image:
+                if image.size != (256, 256) or getattr(image, "n_frames", 1) != 1:
+                    return False
+                if image.getexif() or any(name not in {"APP0", "APP14"} for name, _ in image.applist):
+                    return False
+                image.load()
+        except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError, SyntaxError):
+            return False
+        return self.get_object_version(object_key, digest) == version
+
     def download_to_file(self, object_key, destination, *, chunk_size=1024 * 1024):
         """Stream a private object to a worker-owned file without loading it in RAM."""
         response = self.client.get_object(Bucket=self.bucket, Key=object_key)

@@ -114,7 +114,7 @@ internal fun MobsterSignupWizard(
             Text("3 of 3 · Finish your account", style = MaterialTheme.typography.titleLarge)
             Text("@$username", style = MaterialTheme.typography.titleMedium)
             MobsterSignupPhotoPicker(avatar, { avatar = it }, busy)
-            Text("Profile photo is optional. If selected, we will upload it privately after account creation. It will not appear publicly until an approved photo can be attached.")
+            Text("Profile photo is optional. If selected, we will save it privately after account creation. In Edit profile you can choose to publish it as your public photo after confirming your rights.")
             if (passwordMode) {
                 OutlinedTextField(password, { password = it }, label = { Text("Password") }, singleLine = true,
                     visualTransformation = PasswordVisualTransformation(), enabled = !busy,

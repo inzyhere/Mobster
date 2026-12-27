@@ -11,17 +11,31 @@ PUBLIC_MEDIA_GATE = """c.source_type = 'catalogue_asset'
     AND c.safety_state IN ('clean','unscanned') AND c.availability_state = 'available'
     AND c.deleted_at IS NULL"""
 ASSET_GATE = PUBLIC_MEDIA_GATE + " AND c.post_job IS NULL"
-AVATAR_GATE = """c.media_type = 'image'
+# Profile-only assets are private catalogue rows published by the dedicated
+# verified JPEG pipeline. Ordinary private media must never become an avatar.
+AVATAR_GATE = """c.source_type = 'catalogue_asset' AND c.post_job IS NULL
+    AND c.publication_state = 'published'
+    AND c.rights_state = 'cleared' AND c.moderation_state = 'approved'
+    AND c.safety_state IN ('clean','unscanned') AND c.availability_state = 'available'
+    AND c.deleted_at IS NULL AND c.media_type = 'image'
     AND c.mime_type IN ('image/jpeg','image/png','image/webp')
     AND EXISTS (SELECT 1 FROM fluxhub_upload_session u WHERE u.content_id = c.content_id
-        AND u.state = 'verified' AND u.actual_size_bytes BETWEEN 1 AND 524288)"""
+        AND u.creator_account_id = c.creator_account_id
+        AND u.state = 'verified' AND u.actual_size_bytes BETWEEN 1 AND 524288
+        AND (c.visibility = 'public' OR (c.visibility = 'private' AND u.visibility = 'private'
+            AND c.mime_type = 'image/jpeg' AND u.actual_size_bytes <= 46080
+            AND EXISTS (SELECT 1 FROM content_asset_rights_declaration d
+                WHERE d.content_id=c.content_id AND d.creator_account_id=c.creator_account_id
+                  AND d.review_state='self_attested' AND d.attested=TRUE
+                  AND d.rights_basis='authorized'
+                  AND d.statement_version='2026-12-27-profile-avatar-self-attested'))))"""
 
 
 def avatar_id(connection, account_id):
     with connection.cursor() as cur:
         cur.execute("""SELECT c.content_id FROM mobster_profile_avatar av
             JOIN content_item c ON c.content_id = av.asset_id AND c.creator_account_id = av.account_id
-            WHERE av.account_id = %s AND """ + ASSET_GATE + " AND " + AVATAR_GATE, (_id(account_id),))
+            WHERE av.account_id = %s AND """ + AVATAR_GATE, (_id(account_id),))
         row = cur.fetchone()
     return str(row[0]) if row else None
 
@@ -38,9 +52,9 @@ def set_avatar(connection, account_id, payload):
         asset = _id(raw)
         cur.execute("""SELECT c.content_id FROM content_item c
             WHERE c.content_id = %s AND c.creator_account_id = %s AND """
-            + ASSET_GATE + " AND " + AVATAR_GATE + " FOR SHARE OF c", (asset, owner))
+            + AVATAR_GATE + " FOR SHARE OF c", (asset, owner))
         if not cur.fetchone():
-            raise ValueError("choose your approved public JPEG, PNG or WebP up to 512 KiB")
+            raise ValueError("choose your verified profile JPEG, PNG or WebP")
         cur.execute("""INSERT INTO mobster_profile_avatar (account_id, asset_id)
             VALUES (%s, %s) ON CONFLICT (account_id)
             DO UPDATE SET asset_id = EXCLUDED.asset_id, updated_at = now()""", (owner, asset))
@@ -93,6 +107,20 @@ def resolve_asset(connection, account_id, asset_id, delivery, *, include_thumbna
         row = cur.fetchone()
     if delivery is None:
         return None
+    avatar_only = False
+    if not row:
+        with connection.cursor() as cur:
+            cur.execute("""SELECT c.media_type,c.mime_type FROM mobster_profile_avatar av
+                JOIN content_item c ON c.content_id=av.asset_id AND c.creator_account_id=av.account_id
+                JOIN fluxhub_account creator ON creator.account_id=av.account_id AND creator.account_status='active'
+                JOIN fluxhub_account viewer ON viewer.account_id=%s AND viewer.account_status='active'
+                WHERE c.content_id=%s AND c.visibility='private'
+                  AND NOT EXISTS (SELECT 1 FROM account_block b
+                    WHERE (b.blocker_account_id=viewer.account_id AND b.blocked_account_id=creator.account_id)
+                       OR (b.blocked_account_id=viewer.account_id AND b.blocker_account_id=creator.account_id))
+                  AND """ + AVATAR_GATE, (owner, asset))
+            row = cur.fetchone()
+        avatar_only = row is not None
     if not row:
         # Older gallery clients resolve subsequent images by asset ID. Require
         # the same live parent authorization as the indexed grant on that path.
@@ -113,6 +141,18 @@ def resolve_asset(connection, account_id, asset_id, delivery, *, include_thumbna
             return dict(grant,assetId=asset)
         return None
     kind, mime = row
+    if avatar_only:
+        url = delivery.resolve_published_asset(connection, asset, purpose="media", expires_in_seconds=300,
+            feed_item={"sourceType": "profile_avatar", "contentId": asset, "mediaType": kind}, account_id=owner)
+        if not isinstance(url, str) or len(url) > 4096:
+            return None
+        try:
+            parsed = urlsplit(url)
+            if parsed.scheme != "https" or not parsed.hostname or parsed.username is not None or parsed.password is not None or parsed.fragment:
+                return None
+        except ValueError:
+            return None
+        return {"assetId": asset, "mediaType": kind, "mimeType": mime, "url": url, "expiresInSeconds": 300}
     from .media_delivery import playback_grant_scope
     delivery = playback_grant_scope(delivery, connection, asset,
         {"sourceType": "catalogue_asset", "contentId": asset, "mediaType": kind}, owner)
