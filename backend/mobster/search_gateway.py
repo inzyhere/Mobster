@@ -166,7 +166,40 @@ class SearchGateway:
         except Exception:
             return self.reply(start_response,"503 Service Unavailable",{"code":"history_unavailable"})
 
+    def _home_feed(self, environ, start_response):
+        # A worker can restart with a durable backlog and no new searches.
+        # The feed owns validation, authentication and its entire response.
+        successful = False
+
+        def tracked(status, headers, *args):
+            nonlocal successful
+            successful = status.startswith("200 ")
+            return start_response(status, headers, *args)
+
+        response = self.application(environ, tracked)
+        try:
+            for chunk in response:
+                yield chunk
+        finally:
+            close = getattr(response, "close", None)
+            if callable(close):
+                close()
+        # Aborted and failed responses never reach startup. The existing
+        # per-process start lock coalesces feed and search traffic. No feed
+        # data is passed and a running worker keeps its normal sleep interval.
+        if successful:
+            try:
+                self.discovery.start()
+            except Exception as error:
+                logging.warning("Video maintenance deferred stage=home error=%s",
+                                type(error).__name__)
+
     def __call__(self, environ, start_response):
+        if (self.enabled and self.discovery is not None
+                and environ.get("PATH_INFO") == "/feed" and environ.get("REQUEST_METHOD") == "GET"):
+            query = parse_qs(environ.get("QUERY_STRING", ""), keep_blank_values=True)
+            if query.get("surface", ["home"]) == ["home"] and "creatorId" not in query:
+                return self._home_feed(environ, start_response)
         if environ.get("PATH_INFO")=="/search/history":
             return self._history(environ,start_response)
         if environ.get("PATH_INFO") != "/search":

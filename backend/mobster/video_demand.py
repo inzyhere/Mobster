@@ -689,6 +689,7 @@ class Discovery:
         active = set()
         while not self.stopping.is_set():
             delay = pause
+            stage = 'scan'
             try:
                 self.wake.clear()
                 if self.stopping.is_set():
@@ -697,10 +698,19 @@ class Discovery:
                     next_scan = time.monotonic() + 60
                     if self.semantic:
                         self.refresh_needed.set()
-                    self.scan()
+                    try:
+                        self.scan()
+                    except Exception as error:
+                        # A failed periodic scan must not delay already queued
+                        # jobs. The next scan keeps its normal one-minute slot.
+                        logging.warning('Video maintenance deferred stage=scan error=%s',
+                                        type(error).__name__)
+                stage = 'refresh'
                 if self.refresh_job is not None and self.refresh_job.done():
-                    retry_at = self.refresh_job.result()
-                    self.refresh_job = None
+                    # Drop the completed handle before reading its result.
+                    # An exceptional future must not poison every later pass.
+                    completed, self.refresh_job = self.refresh_job, None
+                    retry_at = completed.result()
                 if (self.semantic and self.refresh_job is None
                         and (retry_at is None or time.monotonic() >= retry_at)):
                     # Coalesce any new observations into the same attempt.
@@ -715,6 +725,7 @@ class Discovery:
                         self.refresh_job.add_done_callback(lambda _: self.wake.set())
                 public_metadata = (self.public_index and
                     os.getenv('MOBSTER_WEB_STRICT_ADMISSION', 'false').lower() != 'true')
+                stage = 'watch'
                 # Each slot independently returns to the same leased queue.
                 # An idle slot waits for real work instead of spinning while
                 # a different publisher is still responding.
@@ -736,10 +747,12 @@ class Discovery:
                     pause = 5
                     continue
                 if not self.wake.is_set() and not self.stopping.is_set():
+                    stage = 'idle'
                     with self.connect() as db:
                         delay = validation_delay(db, pause, public_metadata=public_metadata)
-            except Exception:
-                logging.warning('Video maintenance deferred')
+            except Exception as error:
+                logging.warning('Video maintenance deferred stage=%s error=%s',
+                                stage, type(error).__name__)
             # An idle worker must still honour the next scheduled scan.
             wake_at = min(next_scan, retry_at) if retry_at is not None else next_scan
             delay = min(delay, max(0, wake_at-time.monotonic()))
