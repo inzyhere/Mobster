@@ -402,7 +402,11 @@ private fun PlayerScreen(
     var descriptionExpanded by remember(url) { mutableStateOf(false) }
     var watchCommentsOpen by remember(url) { mutableStateOf(false) }
     val watchEngagement = rememberVideoEngagementCounts(url, liveStreamId.isNullOrBlank(), watchCommentsOpen)
-    val watchDiscussionCount = watchEngagement?.comments
+    val watchCountOwner by MobsterSession.accountId.collectAsState()
+    var watchDiscussionCount by remember(watchCountOwner, url) { mutableStateOf<DiscussionCommentCounts?>(null) }
+    LaunchedEffect(watchEngagement?.comments) {
+        if (!watchCommentsOpen) watchEngagement?.comments?.let { watchDiscussionCount = it }
+    }
     val nativeLibraryOwner by MobsterSession.accountId.collectAsState()
     val nativeLibraryRevision by MobsterNativeLibrary.changes.collectAsState()
     var liked by remember(url, nativeLibraryOwner) { mutableStateOf(FeedEngagement.isLiked(context, url)) }
@@ -1031,7 +1035,7 @@ private fun PlayerScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (liveStreamId.isNullOrBlank()) {
                             MobsterWatchAction(Icons.Outlined.FavoriteBorder,
-                                (if (liked) "Liked" else "Like") + (watchEngagement?.likes?.let { " · $it Mobster" } ?: ""),
+                                (if (liked) "Liked" else "Like") + (watchEngagement?.likes?.let { " · $it" } ?: ""),
                                 selected = liked, onClick = toggleLike)
                             MobsterWatchAction(Icons.Outlined.ThumbDown, if (disliked) "Disliked" else "Dislike",
                                 selected = disliked, onClick = toggleDislike)
@@ -1056,7 +1060,7 @@ private fun PlayerScreen(
                         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(watchDiscussionCount?.let { "Comments · $it" } ?: "Comments", style = MaterialTheme.typography.titleSmall)
+                                Text(watchDiscussionCount?.let { "Comments · ${it.compactLabel}" } ?: "Comments", style = MaterialTheme.typography.titleSmall)
                                 Text("View comments and replies", color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     style = MaterialTheme.typography.bodySmall)
                             }
@@ -1146,7 +1150,7 @@ private fun PlayerScreen(
         }
     }
 
-    if (watchCommentsOpen) MobsterDiscussionSheet(url) { watchCommentsOpen = false }
+    if (watchCommentsOpen) MobsterDiscussionSheet(url, onCount = { watchDiscussionCount = it }) { watchCommentsOpen = false }
     if (descriptionExpanded) ModalBottomSheet(onDismissRequest = { descriptionExpanded = false },
         containerColor = MaterialTheme.colorScheme.background.copy(alpha = .97f),
         contentColor = MaterialTheme.colorScheme.onBackground) {

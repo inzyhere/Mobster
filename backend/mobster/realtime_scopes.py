@@ -11,11 +11,13 @@ from .native_live_chat import LiveChat, enabled as chat_enabled
 from .native_pulse import NativePulse, ExternalPulse, enabled as pulse_enabled
 from .external_pulse_status import identity, scope_id, verified_status
 from . import realtime_presence as presence
-from .comment_service import list_comments, public_comment_count_sql
+from .comment_service import list_comments, public_comment_count_sql, owner_pending_comment_count_sql
+from .discussion_targets import discussion_count, external_engagement_scope, valid_scope_external_key
 from .realtime_events import account_uuid
 from .realtime_followers import PUBLIC_CONTENT
 
-PERIODS={"discussion":20.0,"chat":10.0,"pulse":5.0,"external_pulse":5.0,"reactions":20.0}
+PERIODS={"discussion":20.0,"engagement":20.0,"external_engagement":20.0,
+         "chat":10.0,"pulse":5.0,"external_pulse":5.0,"reactions":20.0}
 
 
 def enabled():
@@ -37,6 +39,11 @@ def parse_scopes(value):
                 raise ValueError("reaction identities must be canonical and unique")
             result.append(("reactions","feed",ids))
             continue
+        if item.get("kind")=="external_engagement":
+            if set(item)!={"kind","id"} or not valid_scope_external_key(item["id"]):
+                raise ValueError("invalid external engagement scope")
+            result.append(("external_engagement",item["id"],None))
+            continue
         if item.get("kind")=="external_pulse":
             if set(item)!={"kind","id","provider","providerStreamId"}:
                 raise ValueError("invalid external scope")
@@ -46,7 +53,7 @@ def parse_scopes(value):
         if set(item) not in ({"kind","id"},{"kind","id","parentId"}):
             raise ValueError("invalid scope")
         kind=item["kind"]
-        if not isinstance(kind,str) or kind not in {"discussion","chat","pulse"}:
+        if not isinstance(kind,str) or kind not in {"discussion","engagement","chat","pulse"}:
             raise ValueError("invalid scope kind")
         target=identifier(item["id"])
         parent=item.get("parentId")
@@ -69,6 +76,8 @@ def scope_key(scope):
 def scope_keys(scope):
     if scope[0]=="reactions":
         return tuple("discussion:"+target for target in scope[2])
+    if scope[0]=="engagement":
+        return ("discussion:"+scope[1],)
     return (scope_key(scope),)
 
 
@@ -93,17 +102,8 @@ def revision(snapshot):
 
 def discussion_snapshot(db,owner,target,parent):
     result=list_comments(db,owner,target,limit=20,parent_id=parent)
-    with db.cursor() as cur:
-        # Match viewer visibility, not a raw global counter. Dislikes and
-        # recommendation preferences never appear in the audience snapshot.
-        cur.execute("""SELECT count(*) FROM feed_item_feedback f
-            JOIN fluxhub_account a ON a.account_id=f.account_id AND a.account_status='active'
-            WHERE f.content_id=%s AND f.feedback_type='like' AND f.is_active
-              AND NOT EXISTS (SELECT 1 FROM account_block b WHERE
-                (b.blocker_account_id=%s AND b.blocked_account_id=f.account_id)
-                OR (b.blocked_account_id=%s AND b.blocker_account_id=f.account_id))""",
-            (target,owner,owner))
-        result["likeCount"]=int(cur.fetchone()[0])
+    # Reuse the count endpoint's native/external public-like logic.
+    result["likeCount"]=discussion_count(db,owner,{"postId":target})["likeCount"]
     return result
 
 
@@ -122,18 +122,20 @@ def reaction_snapshot(db,owner,ids):
                 AND NOT EXISTS (SELECT 1 FROM account_block b WHERE
                     (b.blocker_account_id=%s AND b.blocked_account_id=f.account_id)
                     OR (b.blocked_account_id=%s AND b.blocker_account_id=f.account_id))),
-            """ + public_comment_count_sql("c.content_id") + """
+            """ + public_comment_count_sql("c.content_id") + """,
+            """ + owner_pending_comment_count_sql("c.content_id") + """
             FROM content_item c JOIN fluxhub_account a ON a.account_id=c.creator_account_id
             LEFT JOIN social_post sp ON sp.post_id=c.content_id
             WHERE c.content_id=ANY(%s::uuid[]) AND """+PUBLIC_CONTENT+"""
             AND NOT EXISTS (SELECT 1 FROM account_block b WHERE
                 (b.blocker_account_id=%s AND b.blocked_account_id=c.creator_account_id)
                 OR (b.blocked_account_id=%s AND b.blocker_account_id=c.creator_account_id))
-            ORDER BY c.content_id""",(owner,owner,owner,owner,owner,owner,owner,owner,list(ids),owner,owner))
+            ORDER BY c.content_id""",(owner,owner,owner,owner,owner,owner,owner,owner,
+                                          owner,owner,owner,owner,owner,list(ids),owner,owner))
         rows=cur.fetchall()
     return {"items":[{"postId":str(cid),"liked":bool(liked),"disliked":bool(disliked),
-                      "likeCount":int(likes),"commentCount":int(comments)}
-                     for cid,liked,disliked,likes,comments in rows]}
+                      "likeCount":int(likes),"commentCount":int(comments),"pendingCommentCount":int(pending)}
+                     for cid,liked,disliked,likes,comments,pending in rows]}
 
 
 def _authorize(db,digest,owner):
@@ -188,6 +190,10 @@ def authorized_scope(connect,digest,owner,scope):
                 data=reaction_snapshot(db,owner,parent)
             elif kind=="discussion":
                 data=discussion_snapshot(db,owner,target,parent)
+            elif kind=="engagement":
+                data=discussion_count(db,owner,{"postId":target})
+            elif kind=="external_engagement":
+                data=external_engagement_scope(db,owner,target)
             elif kind=="chat" and live_enabled() and chat_enabled():
                 data=LiveChat(db).snapshot(owner,target)
                 data.pop("pollAfterSeconds",None)

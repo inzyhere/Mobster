@@ -2320,7 +2320,7 @@ private fun FeedVideoCard(
                     if (!video.isLive) {
                         MobsterFeedAction(if (liked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
                             if (liked) "Unlike" else "Like", { setLiked(!liked) },
-                            label = engagement?.likes?.let { formatFeedCount(it) + " Mobster" }, selected = liked)
+                            label = engagement?.likes?.let { formatFeedCount(it) }, selected = liked)
                         MobsterDiscussionAction(video.url, tint = MaterialTheme.colorScheme.onSurface,
                             knownCount = engagement?.comments, onOpenChanged = { discussionShowing = it })
                     }

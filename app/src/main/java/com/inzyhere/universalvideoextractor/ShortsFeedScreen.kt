@@ -1277,7 +1277,7 @@ private fun ShortVideoPage(
                 }
             }
             engagement?.likes?.let { count ->
-                Text(formatShortCount(count) + " Mobster", color = Color.White,
+                Text(formatShortCount(count), color = Color.White,
                     style = MaterialTheme.typography.labelSmall)
             }
             if (isActive) MobsterDiscussionAction(video.url, tint = Color.White,

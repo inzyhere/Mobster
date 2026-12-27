@@ -107,9 +107,15 @@ class DiscussionIntegrationTests(unittest.TestCase):
         post = resolve_discussion(self.db,self.author,{"url":"https://youtu.be/abcdefghijk"})["postId"]
         root, reply = [str(uuid.uuid4()) for _ in range(2)]
         change_comment(self.db,self.author,{"action":"create","postId":post,"commentId":root,"body":"Root"})
+        self.assertEqual(count(self.author),1)
+        self.db.execute("UPDATE mobster_post_comment SET state='pending' WHERE comment_id=%s",(root,))
         self.assertEqual(count(self.author),0)
+        self.assertEqual(discussion_count(self.db,self.author,{"url":"https://youtu.be/abcdefghijk"})["pendingCommentCount"],1)
+        self.assertEqual(discussion_count(self.db,self.viewer,{"url":"https://youtu.be/abcdefghijk"})["pendingCommentCount"],0)
         self.db.execute("UPDATE mobster_post_comment SET state='approved' WHERE comment_id=%s",(root,))
         change_comment(self.db,self.viewer,{"action":"create","postId":post,"parentId":root,"commentId":reply,"body":"Reply"})
+        self.assertEqual(count(self.viewer),2)
+        self.db.execute("UPDATE mobster_post_comment SET state='pending' WHERE comment_id=%s",(reply,))
         self.assertEqual(count(self.viewer),1)
         self.assertEqual(list_comments(self.db,self.viewer,post,parent_id=root)["replyCount"],1)
         self.db.execute("UPDATE mobster_post_comment SET state='approved' WHERE comment_id=%s",(reply,))
@@ -140,12 +146,20 @@ class DiscussionIntegrationTests(unittest.TestCase):
         self.assertTrue(reaction_state(self.db,self.viewer,url,public_reaction=True)["liked"])
         self.assertEqual(self.db.execute("SELECT count(*) FROM mobster_library_entry WHERE public_reaction_key IS NOT NULL").fetchone()[0],1)
         update(self.viewer,"disliked",url)
+        self.assertEqual(count(self.author),1)
+        self.db.execute("UPDATE mobster_post_comment SET state='pending' WHERE comment_id=%s",(root,))
         self.assertEqual(count(self.author),0)
+        self.assertEqual(discussion_count(self.db,self.author,{"url":"https://youtu.be/abcdefghijk"})["pendingCommentCount"],1)
+        self.assertEqual(discussion_count(self.db,self.viewer,{"url":"https://youtu.be/abcdefghijk"})["pendingCommentCount"],0)
         self.assertTrue(reaction_state(self.db,self.viewer,alias,public_reaction=True)["disliked"])
         update(self.viewer,"liked",alias)
         self.assertEqual(count(self.author),1)
         update(self.viewer,"liked",url,action="remove")
+        self.assertEqual(count(self.author),1)
+        self.db.execute("UPDATE mobster_post_comment SET state='pending' WHERE comment_id=%s",(root,))
         self.assertEqual(count(self.author),0)
+        self.assertEqual(discussion_count(self.db,self.author,{"url":"https://youtu.be/abcdefghijk"})["pendingCommentCount"],1)
+        self.assertEqual(discussion_count(self.db,self.viewer,{"url":"https://youtu.be/abcdefghijk"})["pendingCommentCount"],0)
         self.assertEqual(self.db.execute("SELECT count(*) FROM mobster_discussion_target").fetchone()[0],0)
         self.assertTrue(reaction_state(self.db,self.author,url)["liked"])
 
@@ -157,8 +171,6 @@ class DiscussionIntegrationTests(unittest.TestCase):
         comment = str(uuid.uuid4())
         change_comment(self.db,self.author,{"action":"create","postId":post,
                        "commentId":comment,"body":"Hello"})
-        self.assertFalse(list_comments(self.db,self.viewer,post)["items"])
-        self.db.execute("UPDATE mobster_post_comment SET state='approved' WHERE comment_id=%s",(comment,))
         self.assertEqual(list_comments(self.db,self.viewer,post)["items"][0]["commentId"],comment)
         result = change_comment(self.db,self.viewer,{"action":"like","postId":post,
                                 "commentId":comment,"liked":True})
@@ -177,7 +189,7 @@ class DiscussionCountUnitTests(unittest.TestCase):
         cur.fetchone.side_effect = [(1,), (0,), None]
         owner = str(uuid.uuid4())
         self.assertEqual(discussion_count(conn, owner, {"url":"https://youtube.com/shorts/abcdefghijk"}),
-                         {"commentCount":0,"likeCount":0})
+                         {"commentCount":0,"pendingCommentCount":0,"likeCount":0,"discussionId":None,"externalKey":"youtube:abcdefghijk"})
         self.assertEqual(cur.execute.call_count,3)
         self.assertTrue(all(call.args[0].strip().startswith("SELECT ") for call in cur.execute.call_args_list))
         self.assertEqual(cur.execute.call_args.args[1],("youtube:abcdefghijk",))
@@ -187,11 +199,11 @@ class DiscussionCountUnitTests(unittest.TestCase):
         conn = MagicMock()
         cur = conn.cursor.return_value.__enter__.return_value
         owner, target = str(uuid.uuid4()), str(uuid.uuid4())
-        cur.fetchone.side_effect = [(1,), (4,), (target,), (3,)]
+        cur.fetchone.side_effect = [(1,), (4,), (target,), (3,1)]
         self.assertEqual(discussion_count(conn,owner,{"url":"https://youtu.be/abcdefghijk"}),
-                         {"commentCount":3,"likeCount":4})
+                         {"commentCount":3,"pendingCommentCount":1,"likeCount":4,"discussionId":target,"externalKey":"youtube:abcdefghijk"})
         sql, args = cur.execute.call_args.args
-        self.assertEqual(args, (target, owner, owner, owner, owner))
+        self.assertEqual(args, (target, owner, owner, owner, owner,target,owner,owner,owner,owner,owner))
         self.assertIn("m.state='approved'",sql)
         self.assertIn("r.state='approved'",sql)
         self.assertIn("r.parent_id IS NULL",sql)
@@ -211,7 +223,7 @@ class DiscussionCountUnitTests(unittest.TestCase):
     def test_count_expression_on_relational_fixture(self):
         # Portable SQL fixture checks the exact count predicate without a live server.
         import sqlite3
-        from backend.mobster.comment_service import public_comment_count_sql
+        from backend.mobster.comment_service import public_comment_count_sql, owner_pending_comment_count_sql
         db=sqlite3.connect(":memory:")
         self.addCleanup(db.close)
         db.executescript("""
@@ -223,6 +235,9 @@ class DiscussionCountUnitTests(unittest.TestCase):
                 ('root','post',NULL,'a','approved'),
                 ('reply','post','root','b','approved'),
                 ('pending','post',NULL,'owner','pending'),
+                ('other-pending','post',NULL,'a','pending'),
+                ('pending-child','post','root','owner','pending'),
+                ('pending-orphan','post','hidden','owner','pending'),
                 ('hidden','post',NULL,'a','removed'),
                 ('orphan','post','hidden','b','approved'),
                 ('disabled','post',NULL,'dead','approved'),
@@ -231,5 +246,9 @@ class DiscussionCountUnitTests(unittest.TestCase):
         sql="SELECT "+public_comment_count_sql("%s").replace("%s","?")
         params=("post","owner","owner","owner","owner")
         self.assertEqual(db.execute(sql,params).fetchone()[0],2)
+        pending="SELECT "+owner_pending_comment_count_sql("%s").replace("%s","?")
+        self.assertEqual(db.execute(pending, ("post","owner","owner","owner","owner","owner")).fetchone()[0],2)
+        self.assertEqual(db.execute(pending, ("post","b","b","b","b","b")).fetchone()[0],0)
         db.execute("INSERT INTO account_block VALUES ('owner','a')")
+        self.assertEqual(db.execute(pending, ("post","owner","owner","owner","owner","owner")).fetchone()[0],1)
         self.assertEqual(db.execute(sql,params).fetchone()[0],0)

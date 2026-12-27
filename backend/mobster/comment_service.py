@@ -225,6 +225,22 @@ def public_comment_count_sql(target):
                 OR (b.blocked_account_id=%s AND b.blocker_account_id=r.author_id)))))"""
 
 
+def owner_pending_comment_count_sql(target):
+    # Same visibility and approved-root gates as the public aggregate, but
+    # restrict pending submissions to this authenticated author only.
+    return public_comment_count_sql(target).replace(
+        "m.state='approved'", "(m.state='pending' AND m.author_id=%s)", 1)
+
+
+def discussion_comment_counts(cur, owner, post):
+    cur.execute("SELECT " + public_comment_count_sql("%s") + ", " +
+                owner_pending_comment_count_sql("%s"),
+                (post, owner, owner, owner, owner,
+                 post, owner, owner, owner, owner, owner))
+    approved, pending = cur.fetchone()
+    return {"commentCount": int(approved), "pendingCommentCount": int(pending)}
+
+
 def public_comment_count(cur, owner, post):
     cur.execute("SELECT " + public_comment_count_sql("%s"), (post, owner, owner, owner, owner))
     return int(cur.fetchone()[0])
@@ -278,7 +294,8 @@ def list_comments(connection, account_id, post_id, *, limit=20, cursor=None, par
         _annotate_likes(cur, owner, items)
         _annotate_attachments(cur, items)
         if items and parent_id is None:
-            cur.execute("""SELECT r.parent_id, count(*) FROM mobster_post_comment r
+            cur.execute("""SELECT r.parent_id, count(*), count(*) FILTER (WHERE r.state='pending')
+                FROM mobster_post_comment r
                 JOIN fluxhub_account a ON a.account_id=r.author_id
                 WHERE r.parent_id=ANY(%s::uuid[]) AND r.post_id=%s AND a.account_status='active'
                   AND (r.state='approved' OR (r.state='pending' AND r.author_id=%s))
@@ -286,13 +303,16 @@ def list_comments(connection, account_id, post_id, *, limit=20, cursor=None, par
                     WHERE (b.blocker_account_id=%s AND b.blocked_account_id=r.author_id)
                        OR (b.blocked_account_id=%s AND b.blocker_account_id=r.author_id))
                 GROUP BY r.parent_id""", ([i["commentId"] for i in items], post, owner, owner, owner))
-            counts = {str(key): count for key, count in cur.fetchall()}
+            counts = {str(key): (int(count), int(pending)) for key, count, pending in cur.fetchall()}
             for item in items:
-                item["replyCount"] = counts.get(item["commentId"], 0)
-        count = public_comment_count(cur, owner, post)
+                count, pending = counts.get(item["commentId"], (0, 0))
+                item["replyCount"], item["pendingReplyCount"] = count, pending
+        counts = discussion_comment_counts(cur, owner, post)
         thread_count = None
+        thread_pending = None
         if parent_id is not None:
-            cur.execute("""SELECT count(*) FROM mobster_post_comment r
+            cur.execute("""SELECT count(*), count(*) FILTER (WHERE r.state='pending')
+                FROM mobster_post_comment r
                 JOIN fluxhub_account a ON a.account_id=r.author_id AND a.account_status='active'
                 WHERE r.parent_id=%s AND r.post_id=%s
                   AND (r.state='approved' OR (r.state='pending' AND r.author_id=%s))
@@ -300,9 +320,10 @@ def list_comments(connection, account_id, post_id, *, limit=20, cursor=None, par
                     WHERE (b.blocker_account_id=%s AND b.blocked_account_id=r.author_id)
                        OR (b.blocked_account_id=%s AND b.blocker_account_id=r.author_id))""",
                 (parent_id, post, owner, owner, owner))
-            thread_count = int(cur.fetchone()[0])
-    return {"items": items, "commentCount": count,
-            **({"replyCount": thread_count} if thread_count is not None else {}),
+            thread_count, thread_pending = map(int, cur.fetchone())
+    return {"items": items, **counts,
+            **({"replyCount": thread_count, "pendingReplyCount": thread_pending}
+               if thread_count is not None else {}),
             "nextCursor": rows[limit-1][6].isoformat() + "|" + str(rows[limit-1][0])
             if len(rows) > limit else None}
 
@@ -426,8 +447,9 @@ def change_comment(connection, account_id, payload):
                 raise ValueError("GIF is no longer available")
         cur.execute("""INSERT INTO mobster_post_comment (comment_id, post_id, author_id,
                        body, parent_id, reply_to_id, attachment_content_id, external_gif_provider, external_gif_key, external_gif_delivery, state)
-                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,'pending') ON CONFLICT DO NOTHING""",
-                    (identifier, post, owner, body, parent, target, attachment, provider, gif_key, delivery))
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s) ON CONFLICT DO NOTHING""",
+                    (identifier, post, owner, body, parent, target, attachment, provider, gif_key, delivery,
+                     'pending' if provider == 'klipy' else 'approved'))
         cur.execute("""SELECT state FROM mobster_post_comment c
                        WHERE comment_id = %s AND author_id = %s AND post_id = %s AND body = %s
                        AND (c.parent_id::text) IS NOT DISTINCT FROM %s::text

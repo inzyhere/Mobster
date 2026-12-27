@@ -104,13 +104,64 @@ def resolve_discussion(connection, account_id, payload):
     return {"postId":str(target[0]), "source":"external", "scope":"mobster"}
 
 
-def discussion_count(connection, account_id, payload):
-    """Read the existing Mobster discussion count without creating a target.
+def valid_scope_external_key(key):
+    """Validate only canonical known-provider public media IDs in the realtime scope."""
+    if not isinstance(key, str) or not 1 <= len(key) <= 512:
+        return False
+    kind, separator, value = key.partition(":")
+    if not separator:
+        return False
+    if kind == "youtube":
+        url = "https://youtu.be/" + value
+    elif kind == "instagram":
+        url = "https://instagram.com/p/" + value
+    elif kind == "x":
+        ident, sep, clip = value.partition(":")
+        url = "https://x.com/i/web/status/" + ident + ("/video/" + clip if sep else "")
+    elif kind == "facebook":
+        url = "https://facebook.com/reel/" + value
+    elif kind == "archive":
+        url = "https://archive.org/details/" + value
+    elif kind == "peertube":
+        host, _, ident = value.partition(":")
+        url = "https://" + host + "/videos/watch/" + ident
+    else:
+        return False
+    try:
+        return canonical_external_key(url) == key
+    except ValueError:
+        return False
 
-    Known public provider aliases share the same identity; unsupported or
-    no-longer-admitted URLs fail closed. No provider fetches or writes.
-    """
-    from .comment_service import _eligible, public_comment_count
+
+def _external_counts(cur, owner, key):
+    from .comment_service import discussion_comment_counts
+    from .library_service import public_video_like_count
+    likes = public_video_like_count(cur, owner, key)
+    cur.execute("SELECT target_id FROM mobster_discussion_target WHERE external_key=%s", (key,))
+    row = cur.fetchone()
+    post = str(row[0]) if row else None
+    counts = discussion_comment_counts(cur, owner, post) if post else {
+        "commentCount": 0, "pendingCommentCount": 0}
+    result = {**counts, "likeCount": likes, "discussionId": post}
+    if valid_scope_external_key(key):
+        result["externalKey"] = key
+    return result
+
+
+def external_engagement_scope(connection, account_id, key):
+    owner = _id(account_id)
+    if not valid_scope_external_key(key):
+        raise ValueError("invalid public video identity")
+    with connection.cursor() as cur:
+        cur.execute("SELECT 1 FROM fluxhub_account WHERE account_id=%s AND account_status='active'",(owner,))
+        if not cur.fetchone():
+            raise PermissionError("active account required")
+        return _external_counts(cur, owner, key)
+
+
+def discussion_count(connection, account_id, payload):
+    """Read viewer-authorized counts; never create a discussion or fetch a provider."""
+    from .comment_service import _eligible, discussion_comment_counts
     from .community_reactions import public_post_like_count
     from .library_service import public_video_like_count
     owner = _id(account_id)
@@ -119,18 +170,20 @@ def discussion_count(connection, account_id, payload):
     with connection.cursor() as cur:
         if "postId" in payload:
             post = _id(payload["postId"])
-            _eligible(cur, owner, post)
-            return {"commentCount": public_comment_count(cur, owner, post),
-                    "likeCount": public_post_like_count(cur, owner, post)}
-        else:
-            cur.execute("SELECT 1 FROM fluxhub_account WHERE account_id=%s AND account_status='active'", (owner,))
-            if not cur.fetchone():
-                raise PermissionError("active account required")
-            key = external_discussion_key(cur, payload["url"])
-            likes = public_video_like_count(cur, owner, key)
-            cur.execute("SELECT target_id FROM mobster_discussion_target WHERE external_key=%s", (key,))
-            row = cur.fetchone()
-            if row is None:
-                return {"commentCount": 0, "likeCount": likes}
-            post = str(row[0])
-        return {"commentCount": public_comment_count(cur, owner, post), "likeCount": likes}
+            creator = _eligible(cur, owner, post)
+            counts = discussion_comment_counts(cur, owner, post)
+            if creator is None:
+                cur.execute("SELECT external_key FROM mobster_discussion_target WHERE target_id=%s", (post,))
+                row = cur.fetchone()
+                if not row:
+                    raise ValueError("discussion unavailable")
+                key = row[0]
+                likes = public_video_like_count(cur, owner, key)
+            else:
+                likes = public_post_like_count(cur, owner, post)
+            return {**counts, "likeCount": likes, "discussionId": post}
+        cur.execute("SELECT 1 FROM fluxhub_account WHERE account_id=%s AND account_status='active'", (owner,))
+        if not cur.fetchone():
+            raise PermissionError("active account required")
+        key = external_discussion_key(cur, payload["url"])
+        return _external_counts(cur, owner, key)
