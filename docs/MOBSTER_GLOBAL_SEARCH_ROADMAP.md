@@ -4731,3 +4731,30 @@ the deploy transition. A later check found an active watch lease. If a
 rollback is needed, check for subsequent releases, restore the API at
 `7be2e996` with the existing discovery grant and repeat the health,
 readiness, withdrawal and guest search checks. No schema change.
+
+## Repeat web searches on December 27
+
+A repeat submission could spend most of its 12 places on pages that
+the queue could not schedule. An independent FreeSerp check for
+“SRK interview” with a 30-page diagnostic limit produced 11 nominations.
+A read-only comparison found seven exact URLs already deferred in the
+live queue. Five were awaiting retry and two were withdrawn. Replaying
+the response and these waits in a disposable database raised the number
+of candidates available for checks from four to six. Neither additional
+link counts as a verified result.
+
+Keep relevant alternatives from the same response in memory until
+nomination. Only a full shortlist with alternatives needs the extra
+database read. Skip disabled sources and URLs that cannot be scheduled.
+Preserve valid deferred metadata requests. The queue still checks access
+and due times under lock. If the read fails, use the original list.
+Keep the production page size at 100, shortlist at 12 and new HTML
+origins at eight. No extra search request, query recipient, paid key,
+migration or change to serving relevance. The API logs a fixed
+`profile_fallback` label when the service supplies site profiles.
+
+The regression failed before the change. Local checks passed 1,272
+backend tests, 179 search tool tests and 16 application requests.
+A separate live FreeSerp-only request against an empty index returned
+site profiles after 6.555 seconds. Coverage failed with zero results.
+Rollback target for the API is `dc6b48be`.

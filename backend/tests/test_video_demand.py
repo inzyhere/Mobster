@@ -1679,6 +1679,78 @@ class DurableTests(unittest.TestCase):
                 "SELECT watch_url FROM mobster_video_watch_job WHERE origin=%s", ('https://new.example.org',)
             ).fetchone(), (url,))
 
+    def test_repeat_web_search_uses_next_links_without_moving_publisher_waits(self):
+        from backend.mobster import video_discovery_providers as inputs
+        from backend.mobster import video_provider_admission as admission
+        # A normal first page can fill all 12 places with watch pages
+        # already waiting for revalidation at this independent publisher.
+        old = [ORIGIN+'/watch/old'+str(i) for i in range(12)]
+        new = ['https://next.example.org/watch/'+str(i) for i in range(17)]
+        ignored = 'https://blocked.example.org/watch/ocean'
+        unrelated = 'https://other.example.org/watch/piano'
+        with self.connect() as db:
+            register(db,'https://blocked.example.org',watch=False)
+            self.assertEqual(enqueue(db,old,0),12)
+            db.execute("""UPDATE mobster_video_watch_job SET due=now()+interval '1 hour',
+                          outcome=CASE WHEN watch_url=%s THEN 'withdrawn' ELSE 'retry' END""",(old[0],))
+            before=db.execute("SELECT watch_url,due,outcome,priority FROM mobster_video_watch_job ORDER BY 1").fetchall()
+        response={'ok':True,'index':'web','results':[
+            {'title':'Piano music' if url==unrelated else 'Ocean currents',
+             'url':url, 'snippet':'Untrusted provider text'}
+            for url in [*old,unrelated,ignored,*new]]}
+        with patch.dict(os.environ, {'MOBSTER_FREE_URL_DISCOVERY':'freeserp'},clear=True), \
+             patch.object(inputs,'_request',return_value=response) as lookup, \
+             patch.object(admission,'publisher_video_registry',return_value=[]):
+            self.service.public_index=True
+            self.service.sources=tuple(p for p in providers() if p.name=='freeserp')
+            with self.connect() as db:
+                ticket=self.service.consider(db,'ocean currents',[])[1]
+            self.service.discover(*ticket)
+            lookup.assert_called_once()
+        with self.connect() as db:
+            after=db.execute("""SELECT watch_url,due,outcome,priority FROM mobster_video_watch_job
+                                WHERE watch_url=ANY(%s) ORDER BY 1""",(old,)).fetchall()
+            self.assertEqual(before,after)
+            promotions=db.execute("""SELECT watch_url,hint_terms FROM mobster_video_watch_job
+                JOIN mobster_video_validation USING(watch_url) WHERE fingerprint=%s""",(ticket[0],)).fetchall()
+            self.assertCountEqual(promotions,[(url,'ocean currents') for url in new[:12]])
+            self.assertEqual(db.execute("SELECT count(*) FROM mobster_video_watch_job").fetchone(),(24,))
+            self.assertEqual(db.execute("SELECT count(*) FROM mobster_public_video_search_document").fetchone(),(0,))
+
+    def test_web_refill_retains_deferred_metadata_and_deduplicates_alternatives(self):
+        from backend.mobster.video_discovery_providers import _web_shortlist
+        from backend.mobster.video_frontier import available_web_hints, enqueue_metadata_only
+        meta='https://www.youtube.com/watch?v=abcdefghijk'
+        pages=[ORIGIN+'/watch/'+str(i) for i in range(12)]
+        hints=_web_shortlist([{'url':url,'title':'Ocean currents'} for url in
+                              [meta,*pages,pages[-1]+'?utm_source=web']], 'ocean currents')
+        self.assertEqual(len(hints.alternatives),1)
+        with self.connect() as db:
+            enqueue_metadata_only(db,[meta],0)
+            db.execute("UPDATE mobster_video_watch_job SET due=now()+interval '1 hour',outcome='retry'")
+            self.assertIs(available_web_hints(db,hints),hints)
+            db.execute("UPDATE mobster_video_watch_job SET outcome='withdrawn'")
+            self.assertEqual([h['url'] for h in available_web_hints(db,hints)],pages)
+
+    def test_web_refill_read_failure_keeps_original_batch_and_private_diagnostics(self):
+        from backend.mobster.video_discovery_providers import _web_shortlist
+        urls=[ORIGIN+'/watch/'+str(i) for i in range(13)]
+        hints=_web_shortlist([{'url':url,'title':'Ocean currents'} for url in urls],'ocean currents')
+        self.service.public_index=True
+        self.service.sources=(Provider('web',lambda _:hints,5,web_hints=True),)
+        with self.connect() as db:
+            ticket=self.service.consider(db,'ocean currents',[])[1]
+        def broken(db, _):
+            db.execute("SELECT 1/0")
+        with patch('backend.mobster.video_demand.available_web_hints',side_effect=broken), \
+             self.assertLogs(level='WARNING') as logs:
+            self.assertEqual(self.service.discover(*ticket),'partial')
+        self.assertIn('refill unavailable=DivisionByZero',str(logs.output))
+        self.assertNotIn('ocean',str(logs.output))
+        with self.connect() as db:
+            self.assertCountEqual([r[0] for r in db.execute('SELECT watch_url FROM mobster_video_watch_job')],
+                                  urls[:12])
+
     def test_freeserp_submission_reaches_refresh_only_after_publisher_verification(self):
         from backend.mobster import video_discovery_providers as inputs
         from backend.mobster import video_provider_admission as admission

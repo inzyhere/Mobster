@@ -89,6 +89,11 @@ class Provider:
     # Total time for a background lookup, separate from request and pacing limits.
     lookup_seconds: int = 8
 
+    def fetch(self, word):
+        """Consume lazy adapters on the lookup thread, keeping same-page alternatives."""
+        hits = self.lookup(word)
+        return hits if isinstance(hits, WebShortlist) else list(hits)
+
 
 def _client():
     return build_opener(NoRedirect())
@@ -277,6 +282,18 @@ class AdaptiveFirecrawl:
         return rows
 
 
+class WebShortlist(list):
+    """Only the original shortlist is iterable. Alternatives expire with this lookup."""
+    def __init__(self, selected, backups):
+        super().__init__(selected.values())
+        remaining = {}
+        for hit in backups:
+            key = identity(hit['url'])
+            if key not in selected:
+                remaining.setdefault(key, hit)
+        self.alternatives = tuple(remaining.values())
+
+
 def _web_shortlist(items, word, *, page_limit=40):
     """Look past high-ranking directories without growing the validation queue."""
     if not isinstance(items, list) or len(items) > page_limit:
@@ -318,8 +335,9 @@ def _web_shortlist(items, word, *, page_limit=40):
         # still improve publisher breadth without growing the frontier.
         # Prefer full title matches, then direct paths, then discovery-only
         # pages. No candidate is granted serving eligibility here.
-        for alternate in sorted(backups,key=lambda r:(
-                not terms.issubset(tokens(r['title'])), not target(r['url']))):
+        backups.sort(key=lambda r:(
+            not terms.issubset(tokens(r['title'])), not target(r['url'])))
+        for alternate in backups:
             host = alternate['domain'].removeprefix('www.')
             candidate = identity(alternate['url'])
             if host in hosts or candidate in selected:
@@ -334,6 +352,7 @@ def _web_shortlist(items, word, *, page_limit=40):
             replacements += 1
             if replacements==3:
                 break
+        return WebShortlist(selected, backups)
     return list(selected.values())
 
 

@@ -29,6 +29,29 @@ def publisher_failure(error):
     return type(error).__name__
 
 
+def available_web_hints(db, hints):
+    """Refill unusable places from this response before ranking crawl candidates.
+
+    This read is advisory. Enqueue still checks permissions and due times
+    under lock. Metadata-only jobs can attach to demand while deferred.
+    """
+    choices = [*hints, *hints.alternatives]
+    urls = [hit['url'] for hit in choices]
+    origins = ['https://' + urlsplit(url).hostname for url in urls]
+    # Keep the deferred-job exception in sync with enqueue below.
+    blocked = {url for url, in db.execute(f"""SELECT c.url
+        FROM unnest(%s::text[], %s::text[]) AS c(url,origin)
+        LEFT JOIN mobster_video_crawl_source s ON s.origin=c.origin
+        LEFT JOIN mobster_video_watch_job j ON j.watch_url=c.url
+        WHERE NOT s.enabled OR NOT s.watch_allowed
+           OR (j.due > statement_timestamp() AND
+               (({html_origin_predicate('s.origin')}) OR coalesce(j.outcome,'retry')<>'retry'))""",
+        (urls, origins))}
+    if not any(hit['url'] in blocked for hit in hints):
+        return hints
+    return [hit for hit in choices if hit['url'] not in blocked][:len(hints)]
+
+
 def enqueue(db, urls, priority, fingerprint=None, *, metadata_evidence=False, hint_titles=None,
             discovery_landing=False, deferred_metadata=()):
     pending = 0
