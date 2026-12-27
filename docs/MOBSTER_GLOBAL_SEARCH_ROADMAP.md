@@ -34,6 +34,25 @@ later unrelated changes. No migration or Android build is needed. Measure
 first and refreshed results separately, including empty searches. Domain
 counts and candidate URLs alone cannot establish global coverage.
 
+### Live checks and tutorial relevance on December 28
+
+[PR 254](https://github.com/inzyhere/Mobster/pull/254) went live on Render
+at 02:11 IST as `feefe388`. The public site had the new provider notice.
+Readiness passed. A guest search for “portrait lighting tutorial” had no
+complete lexical match in the precheck. The site first showed a YouTube
+video, then three links across two sites. “ABBA” showed 18 videos from
+five hosts and reached 23 distinct URLs with pagination. Provider
+reservations advanced for SearXNG, FreeSerp, Firecrawl and Archive.
+Those counters cannot attribute an individual result to a provider.
+
+“Kotlin coroutines tutorial” exposed a ranking error. Its four links
+grew to five, but an unrelated tutorial outranked two matching course
+chapters. For weak tutorial matches require all requested subjects in
+publisher evidence. Include explicit lessons and multipart courses with
+all subjects in the title in both live and cached results. Keep exact
+tutorials first. The rollback target for this ranking change is
+`feefe388` with the same provider settings.
+
 Owner direction, 2026-12-16. Build a Google-inspired independent, global,
 continuously refreshed video search engine, not a provider-catalogue
 aggregator. Providers are optional discovery inputs, not coverage boundaries.

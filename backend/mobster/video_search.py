@@ -18,7 +18,8 @@ from urllib.request import Request
 from .video_provider_discovery import normalize_video
 from .video_query_expansion import (expanded_match, spelling_match, topic_concept,
                                     hashtag_groups, concept_groups, interview_subject_matches, tutorial_subjects,
-                                    landform_context, landform_relation, counted_tool, tool_evidence)
+                                    landform_context, landform_relation, counted_tool, tool_evidence,
+                                    LESSON_TITLES)
 
 PEERTUBE = "https://sepiasearch.org/api/v1/search/videos"
 ARCHIVE = "https://archive.org/advancedsearch.php"
@@ -517,17 +518,16 @@ def contextual_query(query):
     return True
 
 
-def contextual_relevance(query,item):
+def contextual_relevance(query_words,item,tutorial):
     description=item.get("_publisher_description")
     has_description=isinstance(description,str) and bool(description)
-    course=re.search(r"\bfull[\W_]+course\b",item["title"],re.I)
-    if not (has_description or course) or not contextual_query(query):
+    if not (has_description or tutorial):
         return None
-    query_words=tokens(topic_query(query))
     title_words=set(tokens(item["title"]))
-    if course:
-        subjects=tutorial_subjects(concept_groups(query_words))
-        if subjects and all(title_words.intersection(group) for group in subjects):
+    if tutorial and all(title_words.intersection(group) for group in tutorial):
+        if (title_words.intersection(LESSON_TITLES)
+                or {"multipart","course"} <= title_words
+                or re.search(r"\bfull[\W_]+course\b",item["title"],re.I)):
             return 29
     # Only the trusted serving index attaches publisher descriptions.
     if not has_description:
@@ -575,6 +575,8 @@ def rank(query,rows,*,semantic_keys=(),suggestions=False):
     relation=not suggestions and landform_relation(terms)
     tools = () if suggestions else counted_tool(terms)
     highlights=not suggestions and _sports_highlights(terms)
+    contextual_enabled=not suggestions and contextual_query(query)
+    tutorial=tutorial_subjects(concept_groups(terms)) if contextual_enabled else ()
     anchors={c for w in terms if (c:=topic_concept(w))}
     unknown=[w for w in terms if not topic_concept(w) and
              w not in {'how','what','why','for','with','from','about','latest','exclusive'}]
@@ -590,10 +592,17 @@ def rank(query,rows,*,semantic_keys=(),suggestions=False):
             if not tool_evidence(terms, tools, fields):
                 continue
         score=(suggestion_relevance if suggestions else relevance)(query,item)
-        if not suggestions:
-            contextual=contextual_relevance(query,item)
+        if contextual_enabled:
+            contextual=contextual_relevance(terms,item,tutorial)
             if contextual is not None and (score is None or contextual>score):
                 score=contextual
+            # Fresh engine matches can bypass the full-text candidate filter.
+            # A shared format must not substitute for a missing subject. Keep
+            # complete direct, alias, hashtag and spelling matches unchanged.
+            if tutorial and (score is None or score < 20):
+                evidence=set(tokens(item["title"]+" "+(item.get("_publisher_description") or "")))
+                if any(evidence.isdisjoint(group) for group in tutorial):
+                    continue
         if relation:
             # Partial overlap, spelling and similarity can drop the process
             # being asked about. Require it in the publisher evidence.

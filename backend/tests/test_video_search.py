@@ -5,6 +5,29 @@ from backend.mobster.video_search import row,rank,indexed_rows,episode,duration_
 from backend.mobster.search_gateway import SearchGateway
 
 class VideoSearchTests(unittest.TestCase):
+    def test_tutorial_discovery_preserves_subjects_before_diversity(self):
+        def video(key, title, host="example.org"):
+            return row(title,f"https://{host}/watch/{key}",provider="Index")
+        wrong=video("wrong","Piano chords tutorial","other.org")
+        missing=video("missing","Guitar tuning tutorial")
+        talk=video("talk","The origins of guitar chords")
+        lesson=video("lesson","Guitar chords lesson")
+        chapter=video("series","Multipart guitar chords course - finger placement")
+        exact=video("exact","Guitar chords tutorial")
+        context=dict(missing,_publisher_description="How to play chords")
+        for query in ("guitar chords tutorial","गिटार chords ट्यूटोरियल"):
+            with self.subTest(query=query):
+                hits=[wrong,missing,talk,lesson,chapter,exact]
+                for keys in ((), {identity(hit["url"]) for hit in hits}):
+                    ranked=rank(query,hits,semantic_keys=keys)
+                    self.assertEqual([hit["url"] for hit in ranked[:3]],
+                                     [exact["url"],lesson["url"],chapter["url"]])
+                    self.assertFalse({wrong["url"],missing["url"]} & {hit["url"] for hit in ranked})
+                self.assertEqual(rank(query,[context])[0]["url"],context["url"])
+                self.assertFalse(rank(query,[wrong,missing]))
+        self.assertFalse(rank("guitar chords tutorial 3",[chapter]))
+        self.assertFalse(rank("guitar tutorial",[lesson],suggestions=True))
+
     def test_compact_hashtags_require_complete_concepts_and_boundaries(self):
         from backend.mobster.video_query_expansion import hashtag_groups
         def video(key,title):

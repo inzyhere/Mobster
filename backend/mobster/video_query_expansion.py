@@ -143,8 +143,13 @@ def concept_groups(words):
     return tuple(groups)
 
 
+# Explicit lesson nouns. The broader "lesson" aliases also include verbs
+# such as "learn", which on their own do not identify a lesson.
+LESSON_TITLES = ("lesson", "lessons", "पाठ", "سبق")
+
+
 def tutorial_subjects(groups):
-    """A full course can answer a tutorial request only with its other concepts."""
+    """A lesson or course can answer a tutorial only with its other concepts."""
     if not any("tutorial" in group for group in groups):
         return ()
     return tuple(group for group in groups if "tutorial" not in group)
