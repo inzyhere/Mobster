@@ -1,5 +1,39 @@
 # Mobster global video search roadmap
 
+## Search priority from December 28, 2026
+
+Global discovery is primary. Mobster's index accelerates repeat searches,
+supports opt-in personalization and provides results during provider outages.
+The Render service owns retrieval for Android and the web through the existing
+`/v1/search` contract.
+
+1. Reserve eligible first-page submissions before reading the cache. Coalesce
+   overlapping searches and recent identical requests across instances.
+   Suggestions, private phrases, refresh and continuation do not call providers.
+2. Start the approved search engines before local recrawl work. The public
+   configuration combines SearXNG Videos (Dailymotion and Sepia Search),
+   the keyless Firecrawl and FreeSerp web indexes, and Internet Archive.
+   The web indexes can nominate any eligible publisher. Keep credentials,
+   account history and identifiers out of requests. Honor each budget and
+   backoff independently. Firecrawl keyless access has per-IP daily limits.
+3. Return available verified results promptly. Keep checking publishers
+   through the leased queue. For two minutes a worker can remember up to
+   48 canonical identities for each of 128 query fingerprints. Resolve these
+   against current public publisher evidence independently of full-text
+   matching. Recheck withdrawals, exclusion and relevance on every read.
+   A restart drops this optimization. The durable index and queue survive.
+4. Rank fresh matches alongside cached items. Intent and publisher diversity
+   precede personal preferences. Signed continuations revisit displaced
+   results using the existing duplicate filter. The web client can check
+   for new results while a cached first page is visible.
+
+Release baseline is `25626d778e8d7da561a19f089d2daf34431e7c6e` on the existing
+free API. Before activation, update the search notice. To roll back, restore
+the prior discovery grant `freeserp,searxng` and the baseline backend, preserving
+later unrelated changes. No migration or Android build is needed. Measure
+first and refreshed results separately, including empty searches. Domain
+counts and candidate URLs alone cannot establish global coverage.
+
 Owner direction, 2026-12-16. Build a Google-inspired independent, global,
 continuously refreshed video search engine, not a provider-catalogue
 aggregator. Providers are optional discovery inputs, not coverage boundaries.

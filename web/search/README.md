@@ -10,7 +10,12 @@ or empty. A result does not guarantee playback.
 On December 27, [PR 243](https://github.com/inzyhere/Mobster/pull/243)
 updated the notice in `index.php` to name FreeSerp, Sepia Search and
 Internet Archive. The hosted file and public HTML matched `efb474e0`.
-The SearXNG integration adds Dailymotion to that disclosure.
+The SearXNG integration adds Dailymotion to that disclosure. The December 28
+revision also discloses keyless Firecrawl web discovery. Deploy the notice
+before enabling the additional search input. While discovery is running the
+first page can refresh even with cached matches, within its existing poll
+budget. Scrolling, focusing a result or requesting a later page stops automatic
+replacement of a populated page.
 Keep the disclosure current with [API discovery settings](../../docs/MOBSTER_GLOBAL_SEARCH_ROADMAP.md#public-web-search-on-december-27).
 
 ## Deployment

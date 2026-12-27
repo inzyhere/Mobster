@@ -179,6 +179,25 @@ def demand_predicate(terms):
     return concept_predicate(groups)
 
 
+def verified_discoveries(connection, keys):
+    """Recall recent web matches by identity, independently of lexical paging.
+
+    Only publisher metadata from the current public projection can be returned.
+    No title, URL or thumbnail from a discovery response is used as evidence.
+    """
+    if not keys:
+        return []
+    with connection.cursor() as cur:
+        cur.execute("""SELECT title,watch_url,thumbnail_url,duration_seconds,published_at,
+                              video_description
+                       FROM mobster_public_video_search_document
+                       WHERE canonical_key=ANY(%s::text[])
+                         AND admission_kind='primary_watch'
+                         AND observed_at>=now()-interval '30 days'
+                       ORDER BY observed_at DESC,canonical_key""", (list(keys[:48]),))
+        return _video_rows(cur.fetchall())
+
+
 def search_index(connection,query,page,count,*,safe_only=False,public_index=False,suggestions=False):
     if type(page) is not int or not 0<=page<=100 or type(count) is not int or not 1<=count<=20:
         raise ValueError("invalid index page")
@@ -338,8 +357,12 @@ def search_index(connection,query,page,count,*,safe_only=False,public_index=Fals
                published_at DESC NULLS LAST,canonical_key
             LIMIT %s OFFSET %s""",(term,season,season,number,season,number,term,count+1,page*count))
         records=cur.fetchall()
+    return _video_rows(records[:count]),len(records)>count
+
+
+def _video_rows(records):
     out=[]
-    for record in records[:count]:
+    for record in records:
         title,url,thumb,duration,date=record[:5]
         item=row(title,url,thumbnail=thumb,duration=duration,
             published=date.isoformat() if date else None,provider="Mobster Index")
@@ -347,7 +370,7 @@ def search_index(connection,query,page,count,*,safe_only=False,public_index=Fals
             if len(record)==6 and isinstance(record[5],str) and record[5]:
                 item["_publisher_description"]=record[5]
             out.append(item)
-    return out,len(records)>count
+    return out
 
 
 def main():

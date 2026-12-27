@@ -5,6 +5,52 @@ from backend.mobster.search_gateway import SearchGateway, parse_search, validate
 
 
 class SearchGatewayTests(unittest.TestCase):
+    def test_fresh_video_can_displace_full_cache_without_losing_a_result(self):
+        from urllib.parse import urlencode
+        from backend.mobster.video_search import row
+        service = MagicMock()
+        service.consider.return_value = ('discovering', ('ticket',))
+        service.recent_keys.return_value = ('live',)
+        gateway = SearchGateway(None, enabled=True, public_index=True,
+            discovery=service, cursor_secret=b'x'*32, index_connection_factory=MagicMock())
+        def request(**options):
+            response = gateway({'PATH_INFO':'/search', 'REQUEST_METHOD':'GET',
+                'QUERY_STRING':urlencode(dict(q='ocean',limit=1,**options))}, MagicMock())
+            return json.loads(response[0])
+        fresh = row('Ocean', 'https://new.example.org/watch/current', provider='verified')
+        old = row('Ocean lesson','https://old.example.org/watch/old',provider='verified')
+        with patch('backend.mobster.video_index.search_index',return_value=([old],False)), \
+             patch('backend.mobster.video_index.verified_discoveries',return_value=[fresh]) as recall:
+            one = request()
+            self.assertEqual([r['title'] for r in one['results']], ['Ocean'])
+            self.assertTrue(one['has_more'])
+            two = request(page=1,cursor=one['next_cursor'])
+            self.assertEqual([r['title'] for r in two['results']], ['Ocean lesson'])
+            self.assertFalse(two['has_more'])
+            service.dispatch.assert_called_once()
+            recall.assert_called_once()
+
+    def test_cache_and_live_recall_fail_independently(self):
+        from backend.mobster.video_search import row
+        service = MagicMock()
+        service.consider.return_value = ('discovering', ('ticket',))
+        service.recent_keys.return_value = ('live',)
+        gateway = SearchGateway(None, enabled=True, public_index=True,
+            discovery=service, cursor_secret=b'x'*32, index_connection_factory=MagicMock())
+        def request():
+            return json.loads(gateway({'PATH_INFO':'/search', 'REQUEST_METHOD':'GET',
+                'QUERY_STRING':'q=ocean'}, MagicMock())[0])
+        verified = row('Ocean','https://new.example.org/watch/1',provider='verified')
+        with patch('backend.mobster.video_index.search_index', side_effect=TimeoutError), \
+             patch('backend.mobster.video_index.verified_discoveries', return_value=[verified]):
+            self.assertEqual(request()['results'][0]['title'], 'Ocean')
+        service.consider.side_effect = TimeoutError
+        with patch('backend.mobster.video_index.search_index', return_value=([verified], False)), \
+             patch('backend.mobster.video_index.verified_discoveries', side_effect=TimeoutError):
+            fallback = request()
+            self.assertEqual(fallback['results'][0]['title'], 'Ocean')
+            self.assertEqual(fallback['discovery'], 'unavailable')
+
     def test_bounds_and_no_upstream_parameter(self):
         for query in ("q=x&url=https://example.com","q=x&q=y","q=x&page=101","q=x&limit=21","q="):
             with self.assertRaises(ValueError):

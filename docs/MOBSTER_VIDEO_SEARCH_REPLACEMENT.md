@@ -1,6 +1,14 @@
 # Mobster video search — staged replacement
 
-## Current development status, December 27, 2026
+## Current search behavior, December 28, 2026
+
+Follow the [global discovery priority](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#search-priority-from-december-28-2026).
+The backend starts public discovery for eligible submissions even on a strong
+cache hit. The index provides fast verified results and personalization.
+The gateway rechecks publisher evidence for fresh identities, including
+when the full-text window is already full.
+
+## December 27, 2026
 
 Use the existing public web search integration for broader discovery.
 The API now grants `freeserp` in `MOBSTER_FREE_URL_DISCOVERY`. The

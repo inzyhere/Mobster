@@ -3,6 +3,7 @@
 Query text lives only for the bounded lookup; after a crash, a new request
 can reclaim an expired lookup. Once discovered, watch jobs survive restarts.
 """
+from collections import OrderedDict
 from concurrent.futures import Future, ThreadPoolExecutor, FIRST_COMPLETED, wait
 from datetime import datetime, timezone, timedelta
 from hashlib import sha256
@@ -31,6 +32,7 @@ def normalize_demand(query):
 
 
 def insufficient(query, results):
+    """Coverage diagnostic only. A good cached page never cancels discovery."""
     ranked = rank(query, results)
     strong = [r for r in ranked if r['relevance_tier'] >= 60]
     if episode(query):
@@ -169,6 +171,9 @@ class Discovery:
         self.wake = threading.Event()
         self.stopping = threading.Event()
         self.lock = threading.Lock()
+        # Short-lived recall by identity only. Never cache result rows, snippets,
+        # profiles or query text. Each read rechecks the current public view.
+        self._recent = OrderedDict()
         # A wakeup contains no query, publisher or result data. Workers on
         # other instances are covered by a final read at the same deadline.
         self._watch_change = Future()
@@ -266,9 +271,33 @@ class Discovery:
         # One extra bucket for verification after the publisher becomes due.
         return state, (buckets+1)*5 if buckets and 1 <= buckets <= 18 else None
 
-    def consider(self, db, query, results):
-        if not insufficient(query, results):
-            return 'complete', None
+    def remember(self, key, matches):
+        if not self.public_index:
+            return
+        keys = [identity(r['url']) for r in matches if not r.get('_landing_page_hint')]
+        if not keys:
+            return
+        with self.lock:
+            now = time.monotonic()
+            while self._recent and next(iter(self._recent.values()))[0] <= now:
+                self._recent.popitem(last=False)
+            _, previous = self._recent.pop(key, (0, ()))
+            # Keep some room for later engines even if one returned a full batch.
+            unique = dict.fromkeys([*keys[:12], *previous])
+            self._recent[key] = (now + 120, tuple(unique)[:48])
+            if len(self._recent) > 128:
+                self._recent.popitem(last=False)
+
+    def recent_keys(self, query):
+        if not self.public_index or not public_words(query):
+            return ()
+        key = self._fingerprint(normalize_demand(query))
+        with self.lock:
+            expires, keys = self._recent.get(key, (0, ()))
+            return keys if expires > time.monotonic() else ()
+
+    def consider(self, db, query, results=None):
+        """Reserve a public submission independently of any cached results."""
         normalized = normalize_demand(query)
         if not public_words(normalized):
             return 'limited', None
@@ -513,19 +542,24 @@ class Discovery:
         state = 'unavailable'
         queued_total = 0
         try:
+            word = lookup_phrase(query)
+            if not word:
+                state = 'limited'
+                return state
+            try:
+                allowed = sorted(self.reserve_inputs(key, generation), key=lambda p: not p.web_hints)
+            except Exception as error:
+                logging.warning('Discovery reservation unavailable=%s', type(error).__name__)
+                allowed = []
+            tasks = {task: p for p in allowed
+                     if (task := self._submit_network(lambda p=p: p.fetch(word))) is not None}
+            # Start network I/O before slower local promotion and refresh work.
             try:
                 queued_total = self.prioritize(key, generation, query)
                 if queued_total:
                     state = 'partial'
             except Exception:
                 logging.warning("Local validation scheduling deferred")
-            word = lookup_phrase(query)
-            if not word:
-                state = 'partial' if queued_total else 'limited'
-                return state
-            allowed = self.reserve_inputs(key, generation)
-            tasks = {task: p for p in allowed
-                     if (task := self._submit_network(lambda p=p: p.fetch(word))) is not None}
             # An official endpoint is still mandatory for metadata-only jobs.
             # Overlap the fixed, query-free registry read with opted-in web
             # lookups. Use only a spare slot after all lookups are submitted.
@@ -552,7 +586,7 @@ class Discovery:
                         if peers:
                             peer_check = self.network.submit(self._verify_catalogue,
                                 key, generation, query, provider, peers)
-                        matches = discovery_candidates(query, hints)
+                        matches = discovery_candidates(query, hints, expand=self.public_index and not strict)
                     elif check is not None:
                         matches, verified_count = check.result()
                     else:
@@ -662,6 +696,7 @@ class Discovery:
                                          hint_titles={r['url']:r['title'] for r in matches if r['url'] in eligible})
                     else:
                         queued = enqueue(db, urls, 2, key)
+                self.remember(key, matches)
                 if self.semantic and check is None and (admitted or web_indexed > indexed_before):
                     self.refresh_needed.set()
                     self.wake.set()
@@ -678,7 +713,6 @@ class Discovery:
                 _, peer_count = peer_check.result()
                 queued_total += peer_count
             if successes == len(self.sources) and successes:
-                # This lookup started because verified coverage was insufficient.
                 # Provider completion is not verification or a searchable result.
                 state = 'partial' if queued_total or web_indexed else 'limited'
             logging.info('Video discovery outcome=%s providers=%d/%d queued=%d unreviewed_indexed=%d withheld=%s',

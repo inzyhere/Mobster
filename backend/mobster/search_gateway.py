@@ -6,6 +6,7 @@ import logging
 import re
 import time
 import uuid
+from contextlib import nullcontext
 from threading import BoundedSemaphore
 from concurrent.futures import FIRST_COMPLETED, TimeoutError as FutureTimeout, wait
 from urllib.error import HTTPError
@@ -244,8 +245,60 @@ class SearchGateway:
             embedding_wait = None
             def durable(count,position):
                 nonlocal discovery_state, recheck_after, embedding_wait
-                ticket = None
-                from .video_index import search_index
+                from .video_index import search_index, verified_discoveries
+                ticket = future = change = first_watch = None
+                first = self.discovery is not None and not page and not position and submitted
+                if first:
+                    # Auth, page and cursor validation have completed. Commit the
+                    # reservation before dispatch. Never wait for cache quality.
+                    try:
+                        with self.index_connection_factory() as db:
+                            discovery_state, ticket = self.discovery.consider(db, query)
+                        if ticket:
+                            self.discovery.start()
+                            if self.live_wait:
+                                first_watch = self.discovery.watch_checkpoint()
+                                if self.semantic and "semantic" in names:
+                                    change = self.discovery.embedding_checkpoint()
+                            future = self.discovery.dispatch(ticket)
+                            if future is None:
+                                discovery_state = "unavailable"
+                    except Exception as error:
+                        logging.warning('Discovery start unavailable=%s', type(error).__name__)
+                        discovery_state = "unavailable"
+
+                def retrieve(db):
+                    # Fresh web identities can surface even when the local full-text
+                    # query misses them or fills its first window with other hits.
+                    live = []
+                    if (self.discovery is not None and self.index_policy.get('public_index')
+                            and not position and not page and (submitted or refresh)):
+                        try:
+                            keys = self.discovery.recent_keys(query)
+                            if keys:
+                                with db.transaction():
+                                    live = verified_discoveries(db, keys)
+                        except Exception as error:
+                            logging.warning('Discovery recall unavailable=%s', type(error).__name__)
+                    try:
+                        with db.transaction() if live else nullcontext():
+                            cached, more = search_index(db,query,position,count,**self.index_policy,
+                                **({'suggestions':True} if params.get('kind')=='suggest' else {}))
+                    except Exception:
+                        if not live:
+                            raise
+                        logging.warning('Lexical cache unavailable during live recall')
+                        cached, more = [], True
+                    if not live:
+                        return cached, more
+                    # Keep original verified rows (including description evidence)
+                    # for the shared ranker. Never score search-engine snippets.
+                    eligible = rank(query, live)[:count]
+                    by_url = {r['url']:r for r in live}
+                    fresh = [by_url[r['url']] for r in eligible]
+                    if not self.cursor_codec:
+                        fresh = fresh[:max(0,count-len(cached))]
+                    return fresh + cached, more
                 with self.index_connection_factory() as db:
                     with db.cursor() as cur:
                         if refresh:
@@ -260,42 +313,23 @@ class SearchGateway:
                         except Exception as error:
                             logging.warning('Discovery refresh unavailable=%s',type(error).__name__)
                             discovery_state = 'unavailable'
-                    result=search_index(db,query,position,count,**self.index_policy,
-                                        **({'suggestions':True} if params.get('kind')=='suggest' else {}))
-                    # Default coverage signal is a shared public topic count,
-                    # never an account history event or arbitrary query text.
-                    if self.discovery and not page and not position and submitted:
-                        # Optional coordination must never roll back index retrieval.
-                        try:
-                            with db.transaction():
-                                discovery_state, ticket = self.discovery.consider(db, query, result[0])
-                        except Exception as error:
-                            logging.warning('Video discovery coordination failed=%s', type(error).__name__)
-                            discovery_state = "unavailable"
-                            ticket = None
+                    result = retrieve(db)
                     if (self.safe_only and page==0 and position==0 and count>=3
                             and submitted and (not self.discovery or ticket)):
                         from .video_discovery_topics import record_gap
                         record_gap(db,query,len(result[0]))
-                if self.discovery and not page and not position and submitted:
+                if first and future is not None:
                     try:
-                        self.discovery.start()
-                        change = (self.discovery.embedding_checkpoint()
-                                  if ticket and self.live_wait and self.semantic and not result[0]
-                                  and "semantic" in names else None)
-                        first_watch = (self.discovery.watch_checkpoint()
-                                       if ticket and self.live_wait and not result[0] else None)
-                        future = self.discovery.dispatch(ticket)
                         # Empty first-page requests can collect newly committed
                         # verified hits within a bounded latency budget. Never
                         # delay a cache hit, and never serve unverified hints.
-                        if self.live_wait and not result[0] and future is not None:
-                            until = time.monotonic() + LIVE_WAIT_SECONDS
+                        if self.live_wait and not rank(query, result[0]):
+                            until = min(deadline - 1.1, time.monotonic() + LIVE_WAIT_SECONDS)
                             # A fast publisher may commit while a slower lookup
                             # is still running. Spend at most one of the three
                             # reads on that signal. No connection during waits.
                             if first_watch is not None and not future.done():
-                                wait((first_watch, future), timeout=LIVE_WAIT_SECONDS,
+                                wait((first_watch, future), timeout=max(0, until-time.monotonic()),
                                      return_when=FIRST_COMPLETED)
                             outcome = 'discovering'
                             for attempt in range(3):
@@ -323,7 +357,7 @@ class SearchGateway:
                                         except Exception as error:
                                             logging.warning('Discovery progress unavailable=%s',type(error).__name__)
                                             discovery_state = 'partial'
-                                    result = search_index(db,query,position,count,**self.index_policy)
+                                    result = retrieve(db)
                                 remaining = until - time.monotonic()
                                 if early and remaining > 0:
                                     # An unrelated worker may have signalled.
@@ -353,7 +387,7 @@ class SearchGateway:
                     rows=rank(query,[r for batch,_ in completed.values() for r in batch],suggestions=True)[:limit]
                 return self.reply(start_response,"200 OK",{"query":query,"page":page,
                     "has_more":False,"results":rows,"source_label":"Mobster Video Search"})
-            # Provider responses never enter ranking directly.
+            # Only current publisher records enter ranking, including live matches.
             retrieval=list(index_lanes)
             # Rehearsal-only optional lane: never replace the base lexical lane,
             # never consume autocomplete or explicit episode requests.
@@ -424,6 +458,7 @@ class SearchGateway:
                             retry, _ = gather([(name,fn) for name,fn in lanes if name=='semantic'],deadline=left)
                             completed.update(retry)
                 rows=[row for batch,_ in completed.values() for row in batch]
+                previous_window = following
                 following=VideoSearchCursor.advance(following,completed)
                 partial=partial or bool(failed)
                 semantic_keys={identity(item["url"]) for item in completed.get("semantic",([],False))[0]}
@@ -439,6 +474,13 @@ class SearchGateway:
                         unique.append(item)
                         known.add(tag)
                     ranked=unique
+                    if len(ranked) > limit:
+                        # Live results displaced cached hits. Revisit this window
+                        # with the signed seen set before advancing any lane. A
+                        # continuation never re-submits or adds another live batch.
+                        ranked = ranked[:limit]
+                        for name in completed:
+                            following[name] = previous_window[name]
                 duplicates_suppressed+=removed
                 more=page<MAX_PAGE and any(not v[2] for v in following.values())
                 if ranked or not self.cursor_codec or not more or failed or attempt==2:

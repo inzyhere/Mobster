@@ -1,7 +1,7 @@
 """Video-only retrieval and query-first ranking. No document search fallback.
 
-The Rust index owns indexed watch-page metadata. Public provider APIs are
-bounded supplemental retrieval lanes, not an assertion of global coverage.
+Public submissions start global discovery alongside verified cache retrieval.
+Publisher evidence, relevance and diversity govern both paths.
 Only source-page links are returned, never stream or download grants.
 """
 import ipaddress

@@ -30,7 +30,7 @@ services:
         value: "false"
       # Keyless web discovery for submitted video searches. Keep paid keys separate.
       - key: MOBSTER_FREE_URL_DISCOVERY
-        value: "freeserp,searxng"
+        value: "freeserp,searxng,firecrawl"
 
   - type: web
     name: mobster-directory
