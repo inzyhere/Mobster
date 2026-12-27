@@ -2,7 +2,9 @@
 
 ## Video search, December 27, 2026
 
-- [PR 244](https://github.com/inzyhere/Mobster/pull/244) is live on the API at
+- [PR 246](https://github.com/inzyhere/Mobster/pull/246) shipped at `dc6b48be`.
+  [Hindi tutorial results and production checks](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#tutorial-search-on-december-27)
+- [PR 244](https://github.com/inzyhere/Mobster/pull/244) shipped on the API at
   `7be2e996`. [FreeSerp background window and verification](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#freeserp-response-time-on-december-27)
 - The API first enabled keyless FreeSerp Global at `ff127af3`.
   [Live searches, missed queries and rollback](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#public-web-search-on-december-27)
