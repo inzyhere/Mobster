@@ -83,6 +83,9 @@ def render(browser,url,html,width):
             dict(row,url='javascript:alert(1)')],'has_more':True,'next_cursor':'signed'})
     page.route('**/*',mock)
     page.goto(url)
+    notice = page.locator('#notice')
+    assert notice.is_visible()
+    assert all(name in notice.inner_text() for name in ('FreeSerp', 'Sepia Search', 'Internet Archive'))
     assert not requests
     if os.getenv('PREVIEW_DIR'):
         page.screenshot(path=f"{os.environ['PREVIEW_DIR']}/search-{width}.png")

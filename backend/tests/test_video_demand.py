@@ -1651,6 +1651,51 @@ class DurableTests(unittest.TestCase):
                 "SELECT watch_url FROM mobster_video_watch_job WHERE origin=%s", ('https://new.example.org',)
             ).fetchone(), (url,))
 
+    def test_freeserp_submission_reaches_refresh_only_after_publisher_verification(self):
+        from backend.mobster import video_discovery_providers as inputs
+        from backend.mobster import video_provider_admission as admission
+
+        origin = 'https://films.example.org'
+        url = origin + '/watch/1'
+        response = {'ok': True, 'index': 'web', 'results': [
+            {'title': 'Ocean currents preview', 'url': url, 'snippet': 'Search provider text'},
+            {'title': 'Ocean currents preview', 'url': url + '?utm_source=search'},
+        ]}
+        with patch.dict(os.environ, {'MOBSTER_FREE_URL_DISCOVERY': 'freeserp'}, clear=True), \
+             patch.object(inputs, 'peertube_page', return_value=([], False)), \
+             patch.object(inputs, 'archive_page', return_value=([], False)), \
+             patch.object(admission, 'publisher_video_registry', return_value=[]), \
+             patch.object(inputs, '_request', return_value=response) as lookup:
+            # Use the same provider registry as the deployed gateway.
+            self.service = Discovery(self.connect, b'x'*32, public_index=True)
+            self.addCleanup(self.service.close)
+            with patch.object(self.service, 'start'):
+                self.search('my patient record')
+                self.search(kind='suggest')
+                self.search(kind='refresh')
+                lookup.assert_not_called()
+                self.assertEqual(self.search(kind='video')['results'], [])
+                self.service.workers.shutdown(wait=True)
+                lookup.assert_called_once()
+                self.assertTrue(lookup.call_args.args[0].startswith('https://freeserp.ai/api.php?'))
+                self.assertEqual(self.search(kind='refresh')['results'], [])
+                with self.connect() as db:
+                    self.assertEqual(db.execute('SELECT watch_url FROM mobster_video_watch_job')
+                                     .fetchall(), [(url,)])
+
+                def verify(candidate, publisher, *, public_metadata):
+                    self.assertEqual((candidate, publisher, public_metadata), (url, origin, True))
+                    parser = WatchPage(url)
+                    parser.feed(page().replace(ORIGIN, origin))
+                    parser.close()
+                    return parser.observation(), 2
+
+                self.assertTrue(run_one(self.connect, verify, public_metadata=True))
+                hits = self.search(kind='refresh')['results']
+                self.assertEqual([(h['url'], h['title']) for h in hits], [(url, 'Ocean currents')])
+                self.assertNotIn('Search provider text', json.dumps(hits))
+                lookup.assert_called_once()
+
     def test_structured_google_demand_public_path_and_no_editorial_trust(self):
         from backend.mobster.video_discovery_providers import _hints
         url = 'https://new.example.org/programs/ocean-current'

@@ -2,8 +2,12 @@
 
 ## Video search handover, December 27, 2026
 
+[FreeSerp Global](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#public-web-search-on-december-27)
+is live alongside Internet Archive and Sepia Search. Preserve the API grant
+`MOBSTER_FREE_URL_DISCOVERY=freeserp` and check the live provider budget
+after a new submission. Count verified results separately from discoveries.
 The [Home recovery release](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#home-feed-recovery-on-december-27)
-is live on the API at `9811fdc5`. It includes the
+at `9811fdc5` includes the
 [queue release](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#publisher-queue-release-on-december-27).
 Check the current revision before deploying. Separate shutdown warnings
 from active-worker deferrals. Compare useful new results with withdrawals
