@@ -149,7 +149,7 @@ def main():
                       help='Test anonymous general open-web search without video catalogues')
     mode.add_argument('--combined', action='store_true',
                       help='Test authorized web inputs and existing video catalogues together')
-    parser.add_argument('--web-input',action='append',choices=('firecrawl','freeserp'),
+    parser.add_argument('--web-input',action='append',choices=('firecrawl','freeserp','searxng'),
                         help='Authorized anonymous discovery input; repeat for more than one')
     parser.add_argument('--query', action='append', help='Independent submitted query; repeat for workload')
     parser.add_argument('--previous-query', help='Submit once immediately before a single new query to test a quick topic change')
@@ -238,7 +238,7 @@ def main():
                 print(json.dumps(event), flush=True)
         return replace(provider, lookup=lookup)
 
-    sources = [instrument(p) for p in providers(video_paths=args.video_paths)
+    sources = [instrument(p) for p in providers(video_paths=args.video_paths, public_index=True)
                if (p.web_hints and (args.web_only or args.combined)
                    or not p.web_hints and not args.web_only and p.name in ("sepia", "archive"))]
 

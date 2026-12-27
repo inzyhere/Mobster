@@ -4786,3 +4786,26 @@ search took 26.71 seconds and the health and readiness probes timed out.
 Both probes returned 200 on retry. After a fresh submission the queue
 showed three active watch leases. Track cold latency and the share of
 searches returning relevant videos alongside publisher diversity.
+
+### SearXNG Videos on December 27
+
+The free API runs [SearXNG](https://github.com/searxng/searxng/tree/34c191342322802232b0769e07c3bf5c48e22a93)
+in a [single-use CLI](../search-engine/searxng_videos.py) with Dailymotion
+and Sepia Search. The CLI uses the upstream video engines and ranking.
+It replaces the separate Sepia lookup for eligible submissions. FreeSerp,
+Archive and automatic indexing continue. External titles and links can
+nominate a video. Only publisher evidence can make it searchable.
+
+Initialize with `git submodule update --init search-engine/searxng` and
+install `backend/requirements.txt`. Keep the mirrored Python pins in sync.
+The CLI and upstream search code are available under AGPL-3.0-or-later.
+Publish both source links and the updated guest notice before enabling
+`MOBSTER_FREE_URL_DISCOVERY=freeserp,searxng`. The subprocess receives
+only the bounded public phrase over stdin, minimal transport settings
+and an 11 second timeout. It runs without API keys or a separate service.
+
+Test from a disposable database with
+`python search-engine/tools/verify_real_discovery.py --web-only --web-input searxng --query "SRK interview" --trace-yield`.
+Check the deployed API separately for submitted and refreshed results.
+To disable metasearch, restore `MOBSTER_FREE_URL_DISCOVERY=freeserp` and
+redeploy the API. This restores direct Sepia discovery with no schema change.

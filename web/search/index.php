@@ -76,7 +76,7 @@ header('Content-Type: text/html; charset=utf-8');
       <input id="query" aria-label="Search videos" aria-describedby="notice" type="search" enterkeyhint="search" maxlength="512" required placeholder="Search videos" dir="auto" autocomplete="off">
       <button id="go" aria-label="Search" type="submit"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg></button>
     </form>
-    <p id="notice">Search terms may go to FreeSerp, Sepia Search and Internet Archive. Leave out personal details.</p>
+    <p id="notice">Search terms may go to Dailymotion, Sepia Search, FreeSerp and Internet Archive. Leave out personal details.</p>
     <noscript>Enable JavaScript to search for videos.</noscript>
   </section>
   <section id="matches" hidden aria-label="Search results">
@@ -85,6 +85,8 @@ header('Content-Type: text/html; charset=utf-8');
     <button id="more" hidden>More videos</button>
   </section>
 </main>
-<footer>Beta coverage is limited. Videos open on the publisher’s site.</footer>
+<footer>Beta coverage is limited. Videos open on the publisher’s site.
+  <a href="https://github.com/searxng/searxng/tree/34c191342322802232b0769e07c3bf5c48e22a93"><u>SearXNG</u></a>
+  · <a href="/searxng-videos.txt"><u>Adapter source</u></a> (AGPLv3+)</footer>
 </body>
 </html>

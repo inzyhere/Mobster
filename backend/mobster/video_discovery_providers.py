@@ -437,11 +437,17 @@ def tavily(word):
     return _hints(data['results'], 'url', public_web_pages=True, submitted=word)
 
 
-def providers(*, video_paths=False):
+def providers(*, video_paths=False, public_index=False):
     # Key presence alone is never authorization to use credits or retain URLs.
-    yield Provider('sepia', lambda w: peertube_page(_client(), w, 0, 20, evidence=True)[0], 5)
-    yield Provider('archive', lambda w: archive_page(_client(), w, 0, 20, discovery_recall=True)[0], 5)
+    from . import video_metasearch
     grants = set(os.getenv('MOBSTER_FREE_URL_DISCOVERY', '').split(','))
+    if (public_index and 'searxng' in grants and video_metasearch.installed()
+            and os.getenv('MOBSTER_WEB_STRICT_ADMISSION', 'false').lower() != 'true'):
+        # SearXNG already searches Sepia. Never send a second copy of the phrase.
+        yield Provider('searxng', video_metasearch.videos, 8, web_hints=True, lookup_seconds=12)
+    else:
+        yield Provider('sepia', lambda w: peertube_page(_client(), w, 0, 20, evidence=True)[0], 5)
+    yield Provider('archive', lambda w: archive_page(_client(), w, 0, 20, discovery_recall=True)[0], 5)
     for name, method, required in (
         ('google', google, ('MOBSTER_GOOGLE_CX', 'MOBSTER_GOOGLE_SEARCH_KEY')),
         ('brave', brave, ('MOBSTER_BRAVE_SEARCH_KEY',)),
