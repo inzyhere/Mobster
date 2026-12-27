@@ -6,7 +6,7 @@ Requires native PostgreSQL and psycopg. Results remain source-page metadata.
 """
 import argparse
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 import logging
 import os
@@ -23,7 +23,7 @@ from backend.tests.native_postgres import NativePostgres, native_available
 from backend.mobster.migrations import apply_migrations, migration_status
 from backend.mobster.video_demand import Discovery, normalize_demand
 from backend.mobster.search_gateway import SearchGateway
-from backend.mobster.video_discovery_providers import Provider, providers, crawlable_hint
+from backend.mobster.video_discovery_providers import providers, crawlable_hint
 from backend.mobster.video_crawl_runner import open_web_target
 from backend.mobster.video_index import search_index
 from backend.mobster.video_discovery_urls import metadata_only_origin, watch_target
@@ -233,7 +233,7 @@ def main():
                 with lock:
                     events.append(event)
                 print(json.dumps(event), flush=True)
-        return Provider(provider.name, lookup, provider.interval, web_hints=provider.web_hints)
+        return replace(provider, lookup=lookup)
 
     sources = [instrument(p) for p in providers(video_paths=args.video_paths)
                if (p.web_hints and (args.web_only or args.combined)

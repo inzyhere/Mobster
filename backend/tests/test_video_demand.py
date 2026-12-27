@@ -95,6 +95,34 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(list(ready_lookups({blocked:Provider('blocked',None,5)},0)),[])
         self.assertTrue(blocked.cancelled())
 
+    def test_web_lookup_has_its_own_bounded_window_after_catalogue_expiry(self):
+        from backend.mobster import video_demand as demand
+        with patch.dict(os.environ, {'MOBSTER_FREE_URL_DISCOVERY':'freeserp'}, clear=True):
+            inputs = {p.name: p for p in providers()}
+
+        for arrival in (10.747, 12.5):
+            with self.subTest(arrival=arrival):
+                archive, web = Future(), Future()
+                calls = []
+                with patch.object(demand, 'time') as clock:
+                    clock.monotonic.return_value = 0
+                    def advance(pending, *, timeout, return_when):
+                        end = clock.monotonic.return_value + timeout
+                        calls.append(end)
+                        if arrival <= end:
+                            clock.monotonic.return_value = arrival
+                            web.set_result([])
+                            return {web}, pending - {web}
+                        clock.monotonic.return_value = end
+                        return set(), set(pending)
+                    with patch.object(demand, 'wait', side_effect=advance):
+                        completed = list(demand.ready_lookups({
+                            archive: inputs['archive'], web: inputs['freeserp']}))
+                self.assertEqual(calls, [8, 12])
+                self.assertTrue(archive.cancelled())
+                self.assertEqual(completed, [web] if arrival < 12 else [])
+                self.assertEqual(web.cancelled(), arrival > 12)
+
     def test_failed_embedding_future_is_released_and_diagnostic_is_private(self):
         service=Discovery(None,b'x'*32,[])
         self.addCleanup(service.close)

@@ -4638,3 +4638,28 @@ To roll back this grant, check for later configuration changes, remove
 only `freeserp` from the API setting and redeploy. Preserve other grants
 and repeat the health, withdrawal, known-video and submitted-search checks.
 Restoring the old commit alone leaves the service setting in place.
+
+#### FreeSerp response time on December 27
+
+[PR 243](https://github.com/inzyhere/Mobster/pull/243) recorded the grant,
+tested publisher admission and named all three recipients on the guest
+site. The hosted entry point matched the merged file, and the HTTPS
+response included the updated notice.
+
+Two production lookups hit the eight-second background deadline. Give
+FreeSerp a ten-second socket timeout and a twelve-second background
+window measured from the same start as the other inputs. Other inputs
+retain eight seconds. Ready results still stream immediately. The client
+gateway still waits at most three seconds for discovery on a cold miss.
+Database and network overhead can make the full request slower. No new
+calls, retries, providers or changes to publisher pacing.
+
+Both deadline cases failed on the previous code. In the regression test,
+the 10.747-second response reached validation and the 12.5-second
+response was dropped. An isolated real FreeSerp lookup for the Hindi
+Python request completed in 10.490 seconds and queued eight of twelve
+links. All eight direct publisher lookups failed DNS resolution in the
+local runner. That cold coverage check still failed with zero results.
+The 1,268 backend tests, 179 search tool tests and 16 isolated application
+requests passed. The API rollback revision before this change was
+`ff127af3` with the FreeSerp grant enabled.
