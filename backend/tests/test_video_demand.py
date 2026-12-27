@@ -95,6 +95,20 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(list(ready_lookups({blocked:Provider('blocked',None,5)},0)),[])
         self.assertTrue(blocked.cancelled())
 
+    def test_failed_embedding_future_is_released_and_diagnostic_is_private(self):
+        service=Discovery(None,b'x'*32,[])
+        self.addCleanup(service.close)
+        service.refresh_job=Future()
+        service.refresh_job.set_exception(RuntimeError('sensitive request details'))
+        def stop(delay):
+            service.stopping.set()
+            return False
+        with patch.object(service,'scan'), patch.object(service.wake,'wait',side_effect=stop), self.assertLogs(level='WARNING') as logs:
+            service.maintain()
+        self.assertIsNone(service.refresh_job)
+        self.assertIn('stage=refresh error=RuntimeError',str(logs.output))
+        self.assertNotIn('sensitive request details',str(logs.output))
+
     def test_scheduled_wake_only_after_reservation(self):
         from contextlib import nullcontext
         db = object()
@@ -2172,6 +2186,39 @@ class DurableTests(unittest.TestCase):
             finish(db, claim(db), parse(page(contentRating=None)), 2)
             self.assertEqual(coverage(db)['unknown'], 1)
             self.assertEqual(coverage(db)['general'], 0)
+
+    def test_home_resumes_persisted_work_even_if_first_scan_fails(self):
+        # Commit a background job before this process receives any search.
+        with self.connect() as db:
+            self.assertEqual(enqueue(db,[URL],0),1)
+        committed=threading.Event()
+        def process(connect):
+            accepted=run_one(connect,lambda *_:(parse(page().split('<a ',1)[0]),60))
+            if accepted:
+                committed.set()
+            return accepted
+        def home(env, start):
+            start('200 OK',[])
+            return [b'{}']
+        gateway=SearchGateway(home,enabled=True,safe_only=True,discovery=self.service)
+        def deliver(_):
+            return b''.join(gateway({'PATH_INFO':'/feed','REQUEST_METHOD':'GET'},lambda *a:None))
+        with patch.object(self.service,'scan',side_effect=TimeoutError('private URL')) as scan, \
+             patch('backend.mobster.video_demand.run_one',new=process), \
+             patch.object(self.service,'dispatch') as dispatch, self.assertLogs(level='WARNING') as logs:
+            try:
+                with ThreadPoolExecutor(8) as pool:
+                    self.assertEqual(list(pool.map(deliver,range(16))),[b'{}']*16)
+                self.assertTrue(committed.wait(3))
+                scan.assert_called_once_with()
+                dispatch.assert_not_called()
+            finally:
+                self.service.close()
+        self.assertIn('stage=scan error=TimeoutError',str(logs.output))
+        self.assertNotIn('private URL',str(logs.output))
+        with self.connect() as db:
+            self.assertEqual(db.execute('SELECT watch_url FROM mobster_public_video_search_document').fetchall(),[(URL,)])
+            self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_demand').fetchone(),(0,))
 
     def test_two_dispatchers_drain_shared_backlog_without_duplicate_or_overlapping_fetches(self):
         # Exercise the real maintenance loops and independent connections.

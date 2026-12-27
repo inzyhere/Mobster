@@ -44,3 +44,55 @@ class SearchGatewayTests(unittest.TestCase):
         start = MagicMock()
         gateway(env,start)
         app.assert_called_once_with(env,start)
+
+
+class HomeMaintenanceTests(unittest.TestCase):
+    def setUp(self):
+        from backend.mobster.http_api import FeedHttpApi
+        from backend.tests.test_http_api import FakeConnection, FakeRepository
+        self.db = FakeConnection()
+        app = FeedHttpApi(lambda: self.db, b'x'*32, lambda _: None,
+                          repository_factory=FakeRepository)
+        self.discovery = MagicMock()
+        self.api = SearchGateway(app, enabled=True, public_index=True,
+                                 discovery=self.discovery)
+
+    def feed(self, query='', **extra):
+        self.status = MagicMock()
+        return self.api({'PATH_INFO':'/feed', 'REQUEST_METHOD':'GET',
+                         'QUERY_STRING':query, **extra}, self.status)
+
+    def test_default_home_starts_only_after_delivery_and_passes_nothing(self):
+        response = iter(self.feed(HTTP_X_FEED_SESSION='private-token'))
+        self.assertEqual(json.loads(next(response))['feedSessionToken'], 'private-token')
+        self.assertTrue(self.db.closed)
+        self.discovery.start.assert_not_called()
+        self.assertEqual(list(response), [])
+        self.discovery.start.assert_called_once_with()
+        self.discovery.dispatch.assert_not_called()
+        self.discovery.schedule_maintenance.assert_not_called()
+
+    def test_failed_disabled_other_or_aborted_responses_stay_idle(self):
+        for query in ('surface=music&q=private', 'surface=shorts', 'surface=home&limit=0',
+                      'surface=home&surface=music', 'creatorId=11111111-1111-4111-8111-111111111111'):
+            list(self.feed(query))
+        list(self.feed(HTTP_AUTHORIZATION='Bearer invalid'))
+        list(self.feed(REQUEST_METHOD='POST'))
+        list(self.feed(PATH_INFO='/topics'))
+        response = iter(self.feed('surface=home'))
+        next(response)
+        close = getattr(response, 'close', None)
+        if close:
+            close()
+        self.api.enabled = False
+        list(self.feed())
+        self.discovery.start.assert_not_called()
+
+    def test_worker_failure_never_changes_feed_or_logs_request_data(self):
+        self.discovery.start.side_effect = RuntimeError('private-token')
+        with self.assertLogs(level='WARNING') as logs:
+            data = b''.join(self.feed('surface=home&limit=1', HTTP_X_FEED_SESSION='private-token'))
+        self.assertEqual(self.status.call_args.args[0], '200 OK')
+        self.assertEqual(json.loads(data)['items'], [])
+        self.assertIn('RuntimeError', str(logs.output))
+        self.assertNotIn('private-token', str(logs.output))
