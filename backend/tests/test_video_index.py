@@ -229,12 +229,26 @@ class VideoIndexTests(unittest.TestCase):
                         record("description","Kotlin Full Course","In Hindi"),
                         record("tagged","Rust for beginners #RustTutorial #RustinHindi",None),
                         record("other","PHP Tutorial in Hindi",None),
+                        record("chapter","Multipart jazz piano course - Part 1",None),
+                        record("direct","Jazz piano tutorial",None),
+                        record("instruction","Jazz piano lessons",None),
+                        record("instrument","Multipart jazz guitar course",None),
+                        record("differenttopic","Classical piano tutorial",None),
+                        record("topic","Jazz piano discussion",None),
                         record("exact","Ocean currents",None),
                         record("context","Ocean documentary","Explains currents and marine ecosystems"),
                         record("unrelated","Forest documentary","Ocean life"),
                         record("stale","Marine documentary","Ocean currents",stamp-timedelta(days=31)),
                         record("withdrawn","Water documentary","Ocean currents")])
                     db.execute("UPDATE mobster_video_search_document SET admission_kind='legacy' WHERE canonical_key='withdrawn'")
+                    for query in ("jazz piano tutorial","जैज़ पियानो ट्यूटोरियल"):
+                        first,more=search_index(db,query,0,1,public_index=True)
+                        self.assertTrue(more)
+                        self.assertEqual([r["title"] for r in first],["Jazz piano tutorial"])
+                        found,more=search_index(db,query,0,10,public_index=True)
+                        self.assertFalse(more)
+                        self.assertEqual({r["title"] for r in rank(query,found)},{
+                            "Jazz piano tutorial","Multipart jazz piano course - Part 1","Jazz piano lessons"})
                     for query in ("kotlin tutorial in hindi","kotlin ट्यूटोरियल हिंदी"):
                         first,more=search_index(db,query,0,1,public_index=True)
                         self.assertTrue(more)
