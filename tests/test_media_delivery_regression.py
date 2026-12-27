@@ -63,7 +63,9 @@ class MediaDeliveryRegressionTests(unittest.TestCase):
                 fallback.assert_not_called()
 
     def test_empty_download_formats_are_failure_not_success(self):
-        with patch.object(ytdlp_bridge, "YoutubeDL", return_value=FakeResolver({"formats": []})), \
+        # A sibling offline test may have installed a minimal yt_dlp stub.
+        with patch.object(ytdlp_bridge.yt_dlp, "version", types.SimpleNamespace(__version__="offline-test"), create=True), \
+             patch.object(ytdlp_bridge, "YoutubeDL", return_value=FakeResolver({"formats": []})), \
              patch.object(ytdlp_bridge, "_locate_extractor", return_value={}), \
              patch.object(ytdlp_bridge, "_probe_direct_media", return_value=None):
             result = json.loads(ytdlp_bridge.analyze("https://youtu.be/abcdefghijk"))

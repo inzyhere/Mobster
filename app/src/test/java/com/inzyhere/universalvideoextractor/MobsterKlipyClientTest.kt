@@ -71,6 +71,23 @@ class MobsterKlipyClientTest {
         assertFalse(creatorB2ErrorMessage("unexpected secret").contains("secret"))
     }
 
+    @Test fun clientConfigurationIsExplicitValidatedAndFailClosed() {
+        fun capability(key: Any = "client-test") = JSONObject()
+            .put("enabled", true).put("directClient", true).put("source", "klipy")
+            .put("clientAppKey", key)
+        assertEquals("client-test", MobsterKlipyClient.clientKeyFromConfig(capability()))
+        assertNull(MobsterKlipyClient.clientKeyFromConfig(JSONObject().put("enabled", false)))
+        assertNull(MobsterKlipyClient.clientKeyFromConfig(capability().put("enabled", false)))
+        assertNull(MobsterKlipyClient.clientKeyFromConfig(capability().put("directClient", false)))
+        assertNull(MobsterKlipyClient.clientKeyFromConfig(capability().put("source", "gifs_so")))
+        assertNull(MobsterKlipyClient.clientKeyFromConfig(capability().apply { remove("clientAppKey") }))
+        for (bad in listOf("", "bad key", "../path", "a".repeat(181), JSONObject.NULL, 123)) {
+            assertNull(MobsterKlipyClient.clientKeyFromConfig(capability(bad)))
+        }
+        // Previous response cannot serve as a fallback key in a new operation.
+        assertNull(MobsterKlipyClient.clientKeyFromConfig(JSONObject().put("enabled", true)))
+    }
+
     @Test fun pseudonymIsStableAndNotRawAccountId() {
         val owner = "11111111-1111-4111-8111-111111111111"
         val stable = MobsterKlipyClient.customerId(owner)

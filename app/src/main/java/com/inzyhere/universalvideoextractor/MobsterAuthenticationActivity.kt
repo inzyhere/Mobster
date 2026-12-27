@@ -344,7 +344,7 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
                     Button(enabled = !busy && username.isNotBlank(), onClick = { runAction {
                         val requestedOwner = owner ?: return@runAction
                         val body = JSONObject().put("username", username)
-                        val check = MobsterSession.call("POST", "/auth/usernames/availability", body)
+                        val check = MobsterSession.authenticated("POST", "/auth/usernames/availability", body, expectedId = requestedOwner)
                         if (check.getBoolean("available")) {
                             MobsterSession.authenticated("POST", "/me/username", body, expectedId = requestedOwner)
                             changes++

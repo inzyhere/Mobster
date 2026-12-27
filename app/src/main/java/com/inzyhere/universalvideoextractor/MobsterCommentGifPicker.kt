@@ -159,7 +159,7 @@ internal fun MobsterGifAttribution(gif: MobsterGif, picker: Boolean = false) {
 private suspend fun resolveCommentGif(owner: String, provider: String, id: String,
                                       useOwnerRecent: Boolean = false): MobsterGif? {
     return if (provider == "klipy") {
-        if (MobsterKlipyClient.available) MobsterKlipyClient.lookup(listOf(id), recentOwner = owner.takeIf { useOwnerRecent }).singleOrNull() else null
+        MobsterKlipyClient.lookup(owner, listOf(id), useOwnerRecent).singleOrNull()
     } else MobsterSession.authenticated("GET",
         "$GifPath/item?provider=${Uri.encode(provider)}&id=${Uri.encode(id)}",
         expectedId = owner).optJSONObject("item")?.gifOrNull()
@@ -243,20 +243,21 @@ internal fun MobsterCommentGifPicker(
     owner: String, loader: ImageLoader, postBusy: Boolean, postError: String,
     onDismiss: () -> Unit, onPost: (MobsterGif) -> Unit, onUseLocalFile: () -> Unit,
 ) {
-    var typed by remember(owner) { mutableStateOf("") }
-    var submitted by remember(owner) { mutableStateOf("") }
-    var recent by remember(owner) { mutableStateOf<List<JSONObject>>(emptyList()) }
-    var results by remember(owner) { mutableStateOf<List<MobsterGif>>(emptyList()) }
-    var resultSource by remember(owner) { mutableStateOf("") }
-    var recentResolved by remember(owner) { mutableStateOf<List<MobsterGif>>(emptyList()) }
-    val gridState = rememberLazyGridState()
     val activeOwner by MobsterSession.accountId.collectAsState()
-    var enabled by remember(owner) { mutableStateOf(false) }
-    var busy by remember(owner) { mutableStateOf(true) }
-    var failed by remember(owner) { mutableStateOf(false) }
-    var retry by remember(owner) { mutableIntStateOf(0) }
-    var page by remember(owner) { mutableIntStateOf(0) }
-    var nextPage by remember(owner) { mutableStateOf<Int?>(null) }
+    val sessionGeneration by MobsterSession.sessionGeneration.collectAsState()
+    var typed by remember(owner, sessionGeneration) { mutableStateOf("") }
+    var submitted by remember(owner, sessionGeneration) { mutableStateOf("") }
+    var recent by remember(owner, sessionGeneration) { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var results by remember(owner, sessionGeneration) { mutableStateOf<List<MobsterGif>>(emptyList()) }
+    var resultSource by remember(owner, sessionGeneration) { mutableStateOf("") }
+    var recentResolved by remember(owner, sessionGeneration) { mutableStateOf<List<MobsterGif>>(emptyList()) }
+    val gridState = rememberLazyGridState()
+    var enabled by remember(owner, sessionGeneration) { mutableStateOf(false) }
+    var busy by remember(owner, sessionGeneration) { mutableStateOf(true) }
+    var failed by remember(owner, sessionGeneration) { mutableStateOf(false) }
+    var retry by remember(owner, sessionGeneration) { mutableIntStateOf(0) }
+    var page by remember(owner, sessionGeneration) { mutableIntStateOf(0) }
+    var nextPage by remember(owner, sessionGeneration) { mutableStateOf<Int?>(null) }
     val focus = LocalFocusManager.current
     fun submit() {
         if (postBusy) return
@@ -270,7 +271,7 @@ internal fun MobsterCommentGifPicker(
         page = 0
         retry++
     }
-    LaunchedEffect(owner, typed, activeOwner) {
+    LaunchedEffect(owner, typed, activeOwner, sessionGeneration) {
         if (activeOwner != owner || typed.trim() == submitted) return@LaunchedEffect
         delay(450)
         if (activeOwner == owner && !postBusy) {
@@ -283,7 +284,7 @@ internal fun MobsterCommentGifPicker(
             gridState.scrollToItem(0)
         }
     }
-    LaunchedEffect(owner, submitted, page, retry, activeOwner) {
+    LaunchedEffect(owner, submitted, page, retry, activeOwner, sessionGeneration) {
         if (activeOwner != owner) return@LaunchedEffect
         busy = true
         failed = false
@@ -301,11 +302,6 @@ internal fun MobsterCommentGifPicker(
             enabled = history.optBoolean("enabled")
             if (!enabled) { results = emptyList(); return@LaunchedEffect }
             val source = history.optString("source")
-            if (source == "klipy" && !MobsterKlipyClient.available) {
-                enabled = false
-                results = emptyList()
-                return@LaunchedEffect
-            }
             if (page > 0 && source != resultSource) { page = 0; return@LaunchedEffect }
             resultSource = source
             if (submitted.isEmpty() && page == 0) {
@@ -317,7 +313,7 @@ internal fun MobsterCommentGifPicker(
                         val known = refs.mapNotNull { it.gifFromReference() }.associateBy { it.id }
                         val missing = refs.map { it.optString("id") }.filter { it !in known }
                         val fetched = try {
-                            if (missing.isEmpty()) emptyList() else MobsterKlipyClient.lookup(missing, recentOwner = owner)
+                            if (missing.isEmpty()) emptyList() else MobsterKlipyClient.lookup(owner, missing, useOwnerRecent = true)
                         } catch (cancelled: CancellationException) { throw cancelled }
                         catch (_: Exception) { emptyList() }
                         val resolved = known + fetched.associateBy { it.id }
@@ -329,6 +325,13 @@ internal fun MobsterCommentGifPicker(
             }
             if (source == "klipy") {
                 val data = MobsterKlipyClient.search(owner, submitted, page)
+                if (data == null) {
+                    enabled = false
+                    results = emptyList()
+                    recent = emptyList()
+                    recentResolved = emptyList()
+                    return@LaunchedEffect
+                }
                 results = results + data.items
                 nextPage = data.nextPage
             } else {

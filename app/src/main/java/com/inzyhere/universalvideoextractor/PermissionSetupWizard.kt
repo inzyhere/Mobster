@@ -1,10 +1,8 @@
 package com.inzyhere.universalvideoextractor
 
 import android.Manifest
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
@@ -43,6 +41,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 private data class SetupPermissionStatus(
     val notifications: Boolean,
     val accessibility: Boolean,
+    val autoDetection: Boolean,
     val mediaSession: Boolean,
     val battery: Boolean
 )
@@ -61,21 +60,46 @@ internal fun PermissionSetupWizard(onFinish: () -> Unit) {
         refreshKey++
     }
 
-    fun status(): SetupPermissionStatus = SetupPermissionStatus(
-        notifications = Build.VERSION.SDK_INT < 33 ||
-            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED,
-        accessibility = isAccessibilityEnabled(context),
-        mediaSession = isMediaSessionEnabled(context),
-        battery = Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
-            (context.getSystemService(Context.POWER_SERVICE) as PowerManager)
-                .isIgnoringBatteryOptimizations(context.packageName)
-    )
+    fun status(): SetupPermissionStatus {
+        val accessibility = MobsterPermissionPolicy.hasAccessibility(context)
+        return SetupPermissionStatus(
+            notifications = MobsterPermissionPolicy.hasNotifications(context),
+            accessibility = accessibility,
+            autoDetection = MobsterPermissionPolicy.automaticDetectionEnabled(accessibility,
+                prefs.getBoolean("accessibility_disclosure_accepted", false), prefs.getBoolean("auto_detect", false)),
+            mediaSession = MobsterPermissionPolicy.hasMediaSessionAccess(context),
+            battery = Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+                (context.getSystemService(Context.POWER_SERVICE) as PowerManager)
+                    .isIgnoringBatteryOptimizations(context.packageName)
+        )
+    }
 
     var current by remember { mutableStateOf(status()) }
+    val accessibilityLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        current = status()
+        prefs.edit().putBoolean("auto_detect", MobsterPermissionPolicy.allowAfterSettings(
+            current.accessibility, prefs.getBoolean("accessibility_disclosure_accepted", false), true
+        )).apply()
+        current = status()
+    }
+    fun requestAccessibility() {
+        if (current.accessibility) {
+            prefs.edit().putBoolean("auto_detect", prefs.getBoolean("accessibility_disclosure_accepted", false)).apply()
+            current = status()
+        } else {
+            prefs.edit().putBoolean("auto_detect", false).apply()
+            MobsterPermissionPolicy.openSettings(context, Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) {
+                accessibilityLauncher.launch(it)
+            }
+        }
+    }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 current = status()
+                if (!current.accessibility) prefs.edit().putBoolean("auto_detect", false).apply()
                 refreshKey++
             }
         }
@@ -86,8 +110,7 @@ internal fun PermissionSetupWizard(onFinish: () -> Unit) {
     androidx.compose.runtime.LaunchedEffect(refreshKey) { current = status() }
 
     fun openSettings(action: String) {
-        runCatching { context.startActivity(Intent(action)) }
-            .onFailure { runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS)) } }
+        MobsterPermissionPolicy.openSettings(context, Intent(action))
     }
 
     AlertDialog(
@@ -96,7 +119,7 @@ internal fun PermissionSetupWizard(onFinish: () -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Set up Mobster")
                 Text(
-                    "A few Android permissions unlock background and cross-app features.",
+                    "Choose optional Android features. No special access is required for normal Mobster use.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -111,31 +134,34 @@ internal fun PermissionSetupWizard(onFinish: () -> Unit) {
                     title = "Notifications",
                     detail = "Show download progress, completion alerts and smart offline-download suggestions.",
                     enabled = current.notifications,
-                    actionLabel = if (current.notifications) "Allowed" else "Allow",
+                    actionLabel = if (current.notifications) "Manage" else "Allow",
                     onClick = {
-                        if (Build.VERSION.SDK_INT >= 33) {
+                        if (MobsterPermissionPolicy.notificationRequiresRuntimePrompt(context)) {
+                            MobsterPermissionPolicy.recordNotificationPrompt(context)
                             notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            MobsterPermissionPolicy.openSettings(context, MobsterPermissionPolicy.notificationSettings(context))
                         }
                     }
                 )
                 SetupPermissionRow(
-                    title = "Accessibility service",
-                    detail = "Detect supported media links while you use other apps. Mobster reads only information exposed through Android's accessibility interface; detection is optional.",
-                    enabled = current.accessibility,
-                    actionLabel = if (current.accessibility) "Enabled" else "Review",
+                    title = "Automatic link detection (optional)",
+                    detail = "Detect supported links exposed by another app through Android Accessibility. " +
+                        MobsterPermissionPolicy.restrictedAccessNote(Build.VERSION.SDK_INT),
+                    enabled = current.autoDetection,
+                    actionLabel = if (current.autoDetection) "Manage" else "Review",
                     onClick = {
-                        if (prefs.getBoolean("accessibility_disclosure_accepted", false)) {
-                            prefs.edit().putBoolean("auto_detect", true).apply()
-                            openSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                        } else showDisclosure = true
+                        if (current.autoDetection) openSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                        else if (prefs.getBoolean("accessibility_disclosure_accepted", false)) requestAccessibility()
+                        else showDisclosure = true
                     }
                 )
                 SetupPermissionRow(
                     title = "Notification access · Media sessions",
-                    detail = "Read media-session metadata that another app voluntarily publishes. It does not expose private player URLs.",
+                    detail = "Optional access to media-session metadata voluntarily published by other apps. Android may also restrict it for downloaded apps.",
                     enabled = current.mediaSession,
                     actionLabel = if (current.mediaSession) "Enabled" else "Review",
-                    onClick = { openSettings(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) }
+                    onClick = { MobsterPermissionPolicy.openMediaSessionSettings(context) }
                 )
                 SetupPermissionRow(
                     title = "Battery optimisation",
@@ -145,7 +171,7 @@ internal fun PermissionSetupWizard(onFinish: () -> Unit) {
                     onClick = { openSettings(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS) }
                 )
                 Text(
-                    "You stay in control. Each special access is granted in Android Settings and can be revoked there. You can skip setup and use Mobster without enabling cross-app detection.",
+                    MobsterPermissionPolicy.SHARE_FALLBACK + " You can skip all optional setup.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -166,17 +192,18 @@ internal fun PermissionSetupWizard(onFinish: () -> Unit) {
             title = { Text("Allow media detection in other apps?") },
             text = {
                 Text(
-                    "To detect supported media while you use another app, Mobster reads text, content descriptions and URLs exposed by that app through Android Accessibility. This information is processed locally and is not uploaded to Mobster servers. Many apps do not expose usable media URLs, so detection is not guaranteed. You can turn this feature off in Settings."
+                    "To detect supported media while you use another app, Mobster reads text, content descriptions and URLs exposed by that app through Android Accessibility. This information is processed locally and is not uploaded to Mobster servers. Detection is optional and not guaranteed. " +
+                    MobsterPermissionPolicy.restrictedAccessNote(Build.VERSION.SDK_INT) + " " +
+                    MobsterPermissionPolicy.SHARE_FALLBACK
                 )
             },
             confirmButton = {
                 Button(onClick = {
                     prefs.edit()
                         .putBoolean("accessibility_disclosure_accepted", true)
-                        .putBoolean("auto_detect", true)
                         .apply()
                     showDisclosure = false
-                    openSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                    requestAccessibility()
                 }) { Text("I understand · Continue") }
             },
             dismissButton = {
@@ -207,32 +234,12 @@ private fun SetupPermissionRow(
                 Text(title, style = MaterialTheme.typography.titleSmall)
                 Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(
-                    if (enabled) "Granted" else "Not enabled",
+                    if (enabled) "Enabled" else "Not enabled · optional",
                     style = MaterialTheme.typography.labelSmall,
                     color = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             OutlinedButton(onClick = onClick) { Text(actionLabel) }
         }
-    }
-}
-
-private fun isAccessibilityEnabled(context: Context): Boolean {
-    val expected = ComponentName(context, MediaAccessibilityService::class.java).flattenToString()
-    val enabled = Settings.Secure.getString(
-        context.contentResolver,
-        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-    ).orEmpty()
-    return enabled.split(':').any { it.equals(expected, ignoreCase = true) }
-}
-
-private fun isMediaSessionEnabled(context: Context): Boolean {
-    val expected = ComponentName(context, MediaSessionCaptureService::class.java).flattenToString()
-    val enabled = Settings.Secure.getString(
-        context.contentResolver,
-        "enabled_notification_listeners"
-    ).orEmpty()
-    return enabled.split(':').any {
-        ComponentName.unflattenFromString(it)?.flattenToString()?.equals(expected, ignoreCase = true) == true
     }
 }

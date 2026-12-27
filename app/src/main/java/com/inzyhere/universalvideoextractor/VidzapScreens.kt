@@ -5,7 +5,6 @@ import android.graphics.Bitmap
 import android.util.Size
 import android.widget.Toast
 import android.content.Intent
-import android.content.ComponentName
 import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.background
@@ -24,6 +23,9 @@ import androidx.documentfile.provider.DocumentFile
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.work.WorkManager
 import androidx.work.WorkInfo
 import androidx.work.Data
@@ -731,26 +733,6 @@ fun DownloadsScreen(onBack: (() -> Unit)? = null) {
 }
 
 
-private fun isMediaAccessibilityEnabled(context: android.content.Context): Boolean {
-    val expected = ComponentName(context, MediaAccessibilityService::class.java).flattenToString()
-    val enabled = Settings.Secure.getString(
-        context.contentResolver,
-        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-    ).orEmpty()
-    return enabled.split(':').any { it.equals(expected, ignoreCase = true) }
-}
-
-private fun isMediaSessionAccessEnabled(context: android.content.Context): Boolean {
-    val expected = ComponentName(context, MediaSessionCaptureService::class.java).flattenToString()
-    val enabled = Settings.Secure.getString(
-        context.contentResolver,
-        "enabled_notification_listeners"
-    ).orEmpty()
-    return enabled.split(':').any {
-        ComponentName.unflattenFromString(it)?.flattenToString()?.equals(expected, ignoreCase = true) == true
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
@@ -762,6 +744,8 @@ fun SettingsScreen(
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("vidzap_settings", 0) }
     val accountScope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var notificationsEnabled by remember { mutableStateOf(MobsterPermissionPolicy.hasNotifications(context)) }
     var quality by remember { mutableStateOf(prefs.getString("default_quality", "Best available") ?: "Best available") }
     var location by remember { mutableStateOf(prefs.getString("download_location", "Downloads/Mobster") ?: "Downloads/Mobster") }
     var wifiOnlyDownloads by remember { mutableStateOf(prefs.getBoolean("downloads_wifi_only", false)) }
@@ -774,7 +758,8 @@ fun SettingsScreen(
     val downloadRecommendationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        val canNotify = granted && androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()
+        val canNotify = granted && MobsterPermissionPolicy.hasNotifications(context)
+        notificationsEnabled = MobsterPermissionPolicy.hasNotifications(context)
         downloadRecommendations = canNotify
         prefs.edit().putBoolean(DownloadRecommendationWorker.KEY_ENABLED, canNotify).apply()
         if (canNotify) DownloadRecommendationWorker.scheduleCheck(context)
@@ -784,19 +769,21 @@ fun SettingsScreen(
             Toast.LENGTH_SHORT
         ).show()
     }
+    val appNotificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) {
+        notificationsEnabled = MobsterPermissionPolicy.hasNotifications(context)
+        downloadRecommendations = notificationsEnabled && prefs.getBoolean(DownloadRecommendationWorker.KEY_ENABLED, true)
+    }
     fun updateDownloadRecommendations(enabled: Boolean) {
         if (!enabled) {
             downloadRecommendations = false
             prefs.edit().putBoolean(DownloadRecommendationWorker.KEY_ENABLED, false).apply()
-        } else if (android.os.Build.VERSION.SDK_INT >= 33 &&
-            context.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != android.content.pm.PackageManager.PERMISSION_GRANTED
-        ) {
-            downloadRecommendationPermissionLauncher.launch("android.permission.POST_NOTIFICATIONS")
-        } else if (!androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()) {
-            context.startActivity(
-                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-            )
+        } else if (MobsterPermissionPolicy.notificationRequiresRuntimePrompt(context)) {
+            MobsterPermissionPolicy.recordNotificationPrompt(context)
+            downloadRecommendationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        } else if (!MobsterPermissionPolicy.hasNotifications(context)) {
+            MobsterPermissionPolicy.openSettings(context, MobsterPermissionPolicy.notificationSettings(context))
         } else {
             downloadRecommendations = true
             prefs.edit().putBoolean(DownloadRecommendationWorker.KEY_ENABLED, true).apply()
@@ -829,8 +816,11 @@ fun SettingsScreen(
     }
     var autoDetect by remember {
         mutableStateOf(
-            prefs.getBoolean("auto_detect", false) &&
-                prefs.getBoolean("accessibility_disclosure_accepted", false)
+            MobsterPermissionPolicy.automaticDetectionEnabled(
+                MobsterPermissionPolicy.hasAccessibility(context),
+                prefs.getBoolean("accessibility_disclosure_accepted", false),
+                prefs.getBoolean("auto_detect", false)
+            )
         )
     }
     var showAccessibilityDisclosure by remember { mutableStateOf(false) }
@@ -839,8 +829,26 @@ fun SettingsScreen(
     var customFolderName by remember { mutableStateOf(customTree?.let {
         DocumentFile.fromTreeUri(context, Uri.parse(it))?.name
     } ?: "") }
-    var accessibilityEnabled by remember { mutableStateOf(isMediaAccessibilityEnabled(context)) }
-    var mediaSessionAccessEnabled by remember { mutableStateOf(isMediaSessionAccessEnabled(context)) }
+    var accessibilityEnabled by remember { mutableStateOf(MobsterPermissionPolicy.hasAccessibility(context)) }
+    var mediaSessionAccessEnabled by remember { mutableStateOf(MobsterPermissionPolicy.hasMediaSessionAccess(context)) }
+    fun updatePermissionState() {
+        accessibilityEnabled = MobsterPermissionPolicy.hasAccessibility(context)
+        mediaSessionAccessEnabled = MobsterPermissionPolicy.hasMediaSessionAccess(context)
+        notificationsEnabled = MobsterPermissionPolicy.hasNotifications(context)
+        autoDetect = MobsterPermissionPolicy.automaticDetectionEnabled(
+            accessibilityEnabled, prefs.getBoolean("accessibility_disclosure_accepted", false),
+            prefs.getBoolean("auto_detect", false)
+        )
+        if (!autoDetect) prefs.edit().putBoolean("auto_detect", false).apply()
+        downloadRecommendations = notificationsEnabled && prefs.getBoolean(DownloadRecommendationWorker.KEY_ENABLED, true)
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) updatePermissionState()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
             try {
@@ -852,21 +860,37 @@ fun SettingsScreen(
             } catch (_: Exception) { }
         }
     }
+    // A system Settings screen does not return a permission result; re-read real access.
+    // Only an explicit request to turn detection on may change the local preference.
+    var enableDetectionOnReturn by rememberSaveable { mutableStateOf(false) }
     val accessibilitySettingsLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
-        accessibilityEnabled = isMediaAccessibilityEnabled(context)
-        if (!accessibilityEnabled) {
-            autoDetect = false
-            prefs.edit().putBoolean("auto_detect", false).apply()
+        accessibilityEnabled = MobsterPermissionPolicy.hasAccessibility(context)
+        if (enableDetectionOnReturn) {
+            prefs.edit().putBoolean("auto_detect", MobsterPermissionPolicy.allowAfterSettings(
+                accessibilityEnabled, prefs.getBoolean("accessibility_disclosure_accepted", false), true
+            )).apply()
         }
+        enableDetectionOnReturn = false
+        updatePermissionState()
+    }
+    fun openAccessibilitySettings(enableOnReturn: Boolean) {
+        enableDetectionOnReturn = enableOnReturn
+        val launched = MobsterPermissionPolicy.openSettings(context, Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) {
+            accessibilitySettingsLauncher.launch(it)
+        }
+        if (!launched) enableDetectionOnReturn = false
     }
     val requestAccessibilitySetup = {
         if (prefs.getBoolean("accessibility_disclosure_accepted", false)) {
-            autoDetect = true
-            prefs.edit().putBoolean("auto_detect", true).apply()
-            if (!accessibilityEnabled) {
-                accessibilitySettingsLauncher.launch(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            if (accessibilityEnabled) {
+                autoDetect = true
+                prefs.edit().putBoolean("auto_detect", true).apply()
+            } else {
+                autoDetect = false
+                prefs.edit().putBoolean("auto_detect", false).apply()
+                openAccessibilitySettings(true)
             }
         } else {
             showAccessibilityDisclosure = true
@@ -874,7 +898,7 @@ fun SettingsScreen(
     }
     val mediaSessionSettingsLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
-    ) { mediaSessionAccessEnabled = isMediaSessionAccessEnabled(context) }
+    ) { updatePermissionState() }
     val qualities = listOf("Best available", "1080p", "720p", "480p", "360p", "Audio only")
     Column(
         Modifier.fillMaxSize().padding(horizontal = MobsterSpacing.md)
@@ -921,22 +945,27 @@ fun SettingsScreen(
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
             SettingsPreferenceRow(
-                "App notifications"
+                "App notifications",
+                summary = if (notificationsEnabled) "Enabled · Manage in Android Settings" else "Disabled · Allow notifications"
             ) {
-                context.startActivity(
-                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                )
+                if (MobsterPermissionPolicy.notificationRequiresRuntimePrompt(context)) {
+                    MobsterPermissionPolicy.recordNotificationPrompt(context)
+                    appNotificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    MobsterPermissionPolicy.openSettings(context, MobsterPermissionPolicy.notificationSettings(context))
+                }
             }
         }
 
         SettingsGroup("PLAYBACK & DATA") {
             SettingsPreferenceRow(
                 "Media session access",
-                if (mediaSessionAccessEnabled) "Enabled · Reads media metadata from other apps" else "Disabled · Reads media metadata from other apps when enabled",
+                if (mediaSessionAccessEnabled) "Enabled · Reads media metadata from other apps" else "Optional · Android may restrict this access for downloaded apps",
                 trailing = { Text("Manage", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary) },
                 onClick = {
-                    mediaSessionSettingsLauncher.launch(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                    MobsterPermissionPolicy.openMediaSessionSettings(context) {
+                        mediaSessionSettingsLauncher.launch(it)
+                    }
                 }
             )
         }
@@ -988,10 +1017,16 @@ fun SettingsScreen(
                 }
             )
             SettingsPreferenceRow(
-                if (accessibilityEnabled) "Review accessibility access" else "Enable accessibility detection",
-                if (accessibilityEnabled) "Android settings" else "Optional · permission required",
-                onClick = { requestAccessibilitySetup() }
+                if (accessibilityEnabled) "Review accessibility access" else "Review optional accessibility access",
+                if (accessibilityEnabled) "Android Settings" else MobsterPermissionPolicy.restrictedAccessNote(android.os.Build.VERSION.SDK_INT),
+                onClick = {
+                    if (accessibilityEnabled) openAccessibilitySettings(false) else requestAccessibilitySetup()
+                }
             )
+            Text(MobsterPermissionPolicy.SHARE_FALLBACK,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = MobsterSpacing.sm))
         }
 
         val recommendationOwner by MobsterSession.accountId.collectAsState()
@@ -1028,14 +1063,14 @@ fun SettingsScreen(
     if (showAccessibilityDisclosure) {
         AlertDialog(onDismissRequest = { showAccessibilityDisclosure = false },
             title = { Text("Accessibility access") },
-            text = { Text("Mobster reads text, content descriptions and URLs exposed by other apps through Android Accessibility to detect media. Detection is optional, processed locally, and may not work in every app. You can turn it off in Settings.") },
+            text = { Text("Mobster reads text, content descriptions and URLs exposed by other apps through Android Accessibility to detect media. Detection is optional, processed locally, and may not work in every app. " +
+                MobsterPermissionPolicy.restrictedAccessNote(android.os.Build.VERSION.SDK_INT) + " " +
+                MobsterPermissionPolicy.SHARE_FALLBACK) },
             confirmButton = { TextButton(onClick = {
-                prefs.edit().putBoolean("accessibility_disclosure_accepted", true)
-                    .putBoolean("auto_detect", true).apply()
-                autoDetect = true
+                prefs.edit().putBoolean("accessibility_disclosure_accepted", true).apply()
                 showAccessibilityDisclosure = false
-                if (!accessibilityEnabled) accessibilitySettingsLauncher.launch(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            }) { Text("Agree and continue") } },
+                requestAccessibilitySetup()
+            }) { Text("Review Android Settings") } },
             dismissButton = { TextButton(onClick = { showAccessibilityDisclosure = false }) { Text("Cancel") } })
     }
 }

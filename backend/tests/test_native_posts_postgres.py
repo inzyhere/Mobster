@@ -417,7 +417,7 @@ class NativePosts(PostDatabase):
             "previewUrl": "https://static1.klipy.com/a.webp",
             "title": "Clap", "attribution": "Creator"}}
         payload = dict(action="create", postId=post, commentId=comment, body="", gif=gif)
-        with patch.dict("os.environ", {"MOBSTER_KLIPY_CLIENT_GIF_ENABLED":"1", "MOBSTER_COMMENT_GIF_PROVIDER":"klipy"}), \
+        with patch.dict("os.environ", {"MOBSTER_KLIPY_CLIENT_GIF_ENABLED":"1", "MOBSTER_KLIPY_PRODUCTION_CLIENT_APP_KEY":"prod-test-fixture", "MOBSTER_COMMENT_GIF_PROVIDER":"klipy"}), \
                 patch("backend.mobster.comment_service.lookup") as lookup:
             self.assertEqual(change_comment(self.db, self.viewer, payload)["state"], "pending")
             self.assertEqual(change_comment(self.db, self.viewer, payload)["state"], "pending")

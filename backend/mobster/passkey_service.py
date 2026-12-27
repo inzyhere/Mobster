@@ -167,9 +167,17 @@ class PasskeyAuthService:
             self._save_challenge(cursor, challenge=options.challenge, purpose="migration" if legacy_account else "signup",
                                  account_id=legacy_account, username=username, challenge_id=challenge_id)
             if ticket_id is not None:
-                cursor.execute("UPDATE fluxhub_passkey_challenge SET signup_ticket_id = %s WHERE challenge_id = %s",
+                column = self._signup_ticket_column(signup_service)
+                cursor.execute(f"UPDATE fluxhub_passkey_challenge SET {column} = %s WHERE challenge_id = %s",
                                (ticket_id, challenge_id))
         return {"challengeId": str(challenge_id), "publicKey": json.loads(w["options_to_json"](options))}
+
+    @staticmethod
+    def _signup_ticket_column(service):
+        column = getattr(service, "challenge_ticket_column", "signup_ticket_id")
+        if column not in {"signup_ticket_id", "email_signup_ticket_id"}:
+            raise ValueError("invalid signup proof type")
+        return column
 
     @staticmethod
     def _require_unmigrated(cursor, account_id):
@@ -224,11 +232,12 @@ class PasskeyAuthService:
             if purpose == "signup" and signup_service is not None:
                 from .phone_signup import SignupProofRequired
                 ticket_id, _ = signup_service.require_ticket(cursor, signup_ticket)
-                cursor.execute("""SELECT signup_ticket_id FROM fluxhub_passkey_challenge
+                column = self._signup_ticket_column(signup_service)
+                cursor.execute(f"""SELECT {column} FROM fluxhub_passkey_challenge
                     WHERE challenge_id = %s AND purpose = 'signup' FOR UPDATE""", (challenge_uuid,))
                 bound = cursor.fetchone()
                 if not bound or bound[0] is None or str(bound[0]) != str(ticket_id):
-                    raise SignupProofRequired("verify your mobile number first")
+                    raise SignupProofRequired("verify your signup identity first")
             cursor.execute(
                 """SELECT challenge, relying_party_id, expected_origin, username_hint
                    FROM fluxhub_passkey_challenge
