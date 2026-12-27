@@ -444,7 +444,8 @@ def providers(*, video_paths=False, public_index=False):
     if (public_index and 'searxng' in grants and video_metasearch.installed()
             and os.getenv('MOBSTER_WEB_STRICT_ADMISSION', 'false').lower() != 'true'):
         # SearXNG already searches Sepia. Never send a second copy of the phrase.
-        yield Provider('searxng', video_metasearch.videos, 8, web_hints=True, lookup_seconds=12)
+        yield Provider('searxng', video_metasearch.videos, 8, web_hints=True,
+                       lookup_seconds=video_metasearch.PROCESS_SECONDS + 1)
     else:
         yield Provider('sepia', lambda w: peertube_page(_client(), w, 0, 20, evidence=True)[0], 5)
     yield Provider('archive', lambda w: archive_page(_client(), w, 0, 20, discovery_recall=True)[0], 5)

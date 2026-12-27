@@ -1,11 +1,13 @@
 """Run the pinned standalone SearXNG Videos CLI without application credentials."""
 import json
+import logging
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
 import threading
+import time
 from urllib.parse import urlsplit
 import uuid
 
@@ -14,6 +16,13 @@ from .video_watch import target
 
 _CLI = Path(__file__).resolve().parents[2] / 'search-engine' / 'searxng_videos.py'
 _SLOT = threading.BoundedSemaphore(1)
+# Includes starting Python and loading the engine on a shared CPU. The
+# upstream request limit is still 8s and this is off the HTTP request path.
+PROCESS_SECONDS = 35
+
+
+class Busy(Exception):
+    """Local saturation is not a provider failure."""
 
 
 def installed():
@@ -60,16 +69,21 @@ def videos(phrase):
     if not word:
         return []
     if not _SLOT.acquire(blocking=False):
-        raise TimeoutError('metasearch busy')
+        raise Busy()
     try:
         env = {'PATH': os.defpath}
         for key in ('HTTPS_PROXY', 'SSL_CERT_FILE'):
             if os.getenv(key):
                 env[key] = os.environ[key]
+        started = time.monotonic()
+        # Run outside the application checkout so upstream version detection
+        # cannot scan the parent repository. Allow interpreter bytecode caching.
         result = subprocess.run(
-            [sys.executable, '-I', '-B', str(_CLI)], input=word.encode('utf-8'),
-            env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            timeout=11, check=True)
-        return parse_leads(result.stdout)
+            [sys.executable, '-I', str(_CLI)], input=word.encode('utf-8'),
+            cwd=os.path.abspath(os.sep), env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            timeout=PROCESS_SECONDS, check=True)
+        hits = parse_leads(result.stdout)
+        logging.info('Video metasearch seconds=%.2f leads=%d', time.monotonic() - started, len(hits))
+        return hits
     finally:
         _SLOT.release()

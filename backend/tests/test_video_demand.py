@@ -1794,6 +1794,25 @@ class DurableTests(unittest.TestCase):
             self.assertCountEqual([r[0] for r in db.execute('SELECT watch_url FROM mobster_video_watch_job')],
                                   urls[:12])
 
+    def test_busy_searxng_preserves_pacing_without_provider_failure(self):
+        from backend.mobster import video_metasearch as meta
+        with patch.dict(os.environ, {'MOBSTER_FREE_URL_DISCOVERY': 'searxng'}, clear=True), \
+             patch.object(meta, 'installed', return_value=True), meta._SLOT, \
+             patch('backend.mobster.video_provider_admission.publisher_video_registry', return_value=[]), \
+             patch.object(meta.subprocess, 'run') as run:
+            self.service.public_index = True
+            source = next(p for p in providers(public_index=True) if p.name == 'searxng')
+            self.assertGreater(source.lookup_seconds, 12)
+            self.assertLess(source.lookup_seconds, 90)
+            self.service.sources = (source,)
+            with patch.object(self.service, 'start'):
+                self.search(kind='video')
+                self.service.workers.shutdown(wait=True)
+            run.assert_not_called()
+            with self.connect() as db:
+                self.assertEqual(db.execute("""SELECT failures,next_at>now() FROM
+                    mobster_video_provider_budget WHERE provider='searxng'""").fetchone(), (0, True))
+
     def test_searxng_only_nominates_then_publisher_verifies_for_refresh(self):
         from backend.mobster import video_discovery_providers as inputs, video_metasearch as meta
         from backend.mobster import video_provider_admission as admission
@@ -1826,7 +1845,9 @@ class DurableTests(unittest.TestCase):
                 self.assertEqual(run.call_args.kwargs['input'], b'ocean currents')
                 self.assertNotIn('DATABASE_URL', run.call_args.kwargs['env'])
                 self.assertNotIn('ocean currents', str(run.call_args.args))
-                self.assertLess(run.call_args.kwargs['timeout'], 12)
+                self.assertEqual(run.call_args.kwargs['cwd'], os.path.abspath(os.sep))
+                self.assertEqual(run.call_args.kwargs['timeout'], meta.PROCESS_SECONDS)
+                self.assertLess(meta.PROCESS_SECONDS, self.service.sources[0].lookup_seconds)
                 peer.assert_called_once()
                 self.assertEqual(peer.call_args.args[0]['provider_video_uuid'], uid)
                 self.assertEqual(self.search(kind='refresh')['results'], [])
