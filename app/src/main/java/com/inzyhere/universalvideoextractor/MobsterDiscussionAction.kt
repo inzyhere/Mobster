@@ -142,7 +142,7 @@ internal fun MobsterDiscussionSheet(url: String, onCount: (DiscussionCommentCoun
                 val id = target
                 if (id != null) MobsterNativeCommentScreen(account, id, onCount = onCount, onBack = onDismiss)
                 else if (error) Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                    Text("Discussion unavailable for this video.")
+                    Text("Discussion unavailable for this media.")
                     TextButton(onClick = { retry++ }) { Text("Retry") }
                 } else Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()

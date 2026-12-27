@@ -108,6 +108,19 @@ internal object MobsterNativeLibrary {
         return result
     }
 
+    /** Native music uses the same public feedback row as the Music feed,
+     * without creating a duplicate entry in the video library. */
+    suspend fun setMusicPostReaction(owner: String, postId: String, reaction: String): JSONObject =
+        writes.withLock {
+            require(reaction in setOf("like", "dislike", "none"))
+            val result = MobsterSession.authenticated("POST", "/community/likes",
+                JSONObject().put("postId", postId).put("reaction", reaction), expectedId = owner)
+            check(result.getString("postId") == postId && MobsterSession.accountId.value == owner)
+            videoReactions.emit(owner to result)
+            publicReactionRevision.value++
+            result
+        }
+
     suspend fun reactionState(owner: String, url: String): ReactionState {
         val body = JSONObject().put("url", url)
         if (!MobsterCommunityMedia.isReference(url)) body.put("publicReaction", true)

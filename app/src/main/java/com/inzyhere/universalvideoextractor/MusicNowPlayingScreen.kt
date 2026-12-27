@@ -101,6 +101,10 @@ internal fun MusicNowPlayingScreen(
     onLike: (() -> Unit)? = null,
     onDislike: (() -> Unit)? = null,
     onSave: (() -> Unit)? = null,
+    socialLikes: Long? = null,
+    socialComments: DiscussionCommentCounts? = null,
+    reactionEnabled: Boolean = true,
+    onComments: (() -> Unit)? = null,
     onMinimize: (() -> Unit)? = null,
     headerDrag: Modifier? = null,
     creatorAction: (@Composable () -> Unit)? = null
@@ -193,7 +197,7 @@ internal fun MusicNowPlayingScreen(
                     DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
                         if (onSave != null) DropdownMenuItem(text = { Text(if (saved) "Remove from saved" else "Save music") },
                             onClick = { showMenu = false; onSave() })
-                        if (onDislike != null) DropdownMenuItem(text = { Text(if (disliked) "Remove dislike" else "Dislike") },
+                        if (onDislike != null) DropdownMenuItem(enabled = reactionEnabled, text = { Text(if (disliked) "Remove dislike" else "Dislike") },
                             onClick = { showMenu = false; onDislike() })
                         if (onDownload != null) DropdownMenuItem(text = { Text("Download audio") },
                             onClick = { showMenu = false; onDownload() })
@@ -256,8 +260,14 @@ internal fun MusicNowPlayingScreen(
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (onShare != null) MusicCompactAction(Icons.Outlined.Share, "Share source", false, buttonBackground, onShare)
-                if (onLike != null) MusicCompactAction(if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                    if (liked) "Unlike" else "Like", liked, buttonBackground, onLike)
+                if (onLike != null) {
+                    if (onComments == null) MusicCompactAction(if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                        if (liked) "Unlike" else "Like", liked, buttonBackground, onLike)
+                    else MusicSocialAction(if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                        if (liked) "Unlike" else "Like", socialLikes?.toString(), liked, reactionEnabled, onLike)
+                }
+                if (onComments != null) MusicSocialAction(Icons.Outlined.ChatBubbleOutline, "Comments",
+                    socialComments?.compactLabel, false, true, onComments)
             }
             if (playbackError.isNotBlank()) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -386,6 +396,21 @@ internal fun MusicNowPlayingScreen(
             TextButton(onClick = { showInfo = false }, modifier = Modifier.align(Alignment.End)) { Text("Done") }
         }
     }
+    }
+}
+
+/** Full-player engagement only. The floating mini-player is unchanged. */
+@Composable
+private fun MusicSocialAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String,
+                              count: String?, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(48.dp)) {
+        IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(48.dp)) {
+            Icon(icon, contentDescription = if (count == null) label else "$label · $count",
+                tint = if (selected) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                modifier = Modifier.size(23.dp))
+        }
+        count?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
     }
 }
 

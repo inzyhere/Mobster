@@ -122,3 +122,13 @@ creator-image metadata through queue and mini-player handoffs. Where a YouTube a
 is already authorized, the official channels metadata endpoint can supply a missing
 photo; otherwise a generic person icon is shown rather than a guessed image. No extra
 provider credential or avatar-media extraction is introduced.
+
+Music full-player engagement shares the existing community comment, reply,
+comment-reaction and GIF picker rather than a separate thread. Native audio
+catalogue and audio-post identities resolve to the existing public content ID;
+SoundCloud, Bandcamp, Internet Archive and Commons audio use stable public-page
+identities (not signed transport URLs). Local audio remains private. Native
+music likes write the existing public feedback row and refresh the music library;
+external public tracks reuse canonical public reactions. GIF remains subject to
+the configured account/provider eligibility. The floating music mini-player UI,
+audio service, queue and playback behavior are unchanged.

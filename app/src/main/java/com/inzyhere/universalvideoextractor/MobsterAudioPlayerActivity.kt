@@ -20,6 +20,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import kotlinx.coroutines.delay
@@ -200,6 +203,101 @@ internal fun MobsterAudioContent(service: MobsterPlaybackService.LocalBinder, in
                 surface = "music", thumbnail = libraryTrack.thumbnail)
         }
     }
+    // The playback service retains its original audio identity. Only social
+    // requests use the canonical community reference; never expose local URIs.
+    val discussionUrl = if (current == null || current.feedOwner != owner) null
+        else musicSocialReference(track.url, current.localUri != null, BuildConfig.MOBSTER_ACCOUNT_API_URL)
+    val nativeMusicId = discussionUrl?.takeIf(MobsterCommunityMedia::isReference)?.substringAfterLast('/')
+    var discussionOpen by remember(owner, discussionUrl) { mutableStateOf(false) }
+    val engagement = rememberVideoEngagementCounts(discussionUrl.orEmpty(), discussionUrl != null && nativeMusicId == null, discussionOpen)
+    var commentCount by remember(owner, discussionUrl) { mutableStateOf<DiscussionCommentCounts?>(null) }
+    var likeCount by remember(owner, discussionUrl) { mutableStateOf<Long?>(null) }
+    LaunchedEffect(owner, discussionUrl, engagement) {
+        engagement?.let { commentCount = it.comments; likeCount = it.likes }
+    }
+    var socialReaction by remember(owner, discussionUrl) { mutableStateOf<Pair<Boolean, Boolean>?>(null) }
+    var reactionBusy by remember(owner, discussionUrl) { mutableStateOf(false) }
+    var reactionRetry by remember(owner, discussionUrl) { mutableIntStateOf(0) }
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val resumed = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
+    val reactionRevision by MobsterNativeLibrary.reactionChanges.collectAsState()
+    val realtime by MobsterRealtime.view.collectAsState()
+    val reactionScope = nativeMusicId?.let { MobsterRealtimeScope("reactions", it) }
+    MobsterRealtimeLease(owner, reactionScope, discussionUrl != null && !discussionOpen && nativeMusicId != null)
+    val nativeSnapshot = realtime.snapshots.entries.firstOrNull {
+        it.key.kind == "reactions" && nativeMusicId != null && nativeMusicId in it.key.ids
+    }?.value.takeIf { realtime.owner == owner && realtime.online }
+    val libraryRevision = realtime.revisions["library"].takeIf { realtime.owner == owner }
+    val latestDiscussion by rememberUpdatedState(discussionUrl)
+    LaunchedEffect(owner, discussionUrl, reactionRevision, nativeSnapshot, libraryRevision, discussionOpen, resumed, reactionRetry) {
+        val account = owner ?: return@LaunchedEffect
+        val reference = discussionUrl ?: return@LaunchedEffect
+        if (reactionBusy || discussionOpen || !resumed) return@LaunchedEffect
+        try {
+            val selected = if (nativeMusicId != null) {
+                val snapshot = nativeSnapshot?.let { raw ->
+                    val rows = runCatching { org.json.JSONObject(raw).getJSONArray("items") }.getOrNull()
+                    (0 until (rows?.length() ?: 0)).mapNotNull { rows?.optJSONObject(it) }
+                        .firstOrNull { it.optString("postId") == nativeMusicId }
+                }
+                val post = snapshot ?: MobsterSession.authenticated("GET", "/community/posts/$nativeMusicId", expectedId = account).also {
+                    check(it.getString("contentId") == nativeMusicId && it.optString("mediaType") == "audio")
+                }
+                if (MobsterSession.accountId.value == account && latestDiscussion == reference) {
+                    DiscussionCommentCounts.from(post)?.let { commentCount = it }
+                    post.optLong("likeCount", -1).takeIf { it >= 0 }?.let { likeCount = it }
+                }
+                post.getBoolean("liked") to post.getBoolean("disliked")
+            } else {
+                val state = MobsterNativeLibrary.reactionState(account, reference)
+                state.liked to state.disliked
+            }
+            if (MobsterSession.accountId.value == account && latestDiscussion == reference) socialReaction = selected
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { /* Show only the last confirmed reaction. */ }
+    }
+    fun reactToMusic(action: String) {
+        val reference = discussionUrl
+        if (reference == null) {
+            feedbackAction(action)
+            return
+        }
+        val account = owner
+        if (account == null) {
+            android.widget.Toast.makeText(context, "Sign in to react to music.", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        val selected = socialReaction ?: run {
+            reactionRetry++
+            android.widget.Toast.makeText(context, "Checking music reaction. Try again shortly.", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (reactionBusy || current?.feedOwner != account || MobsterSession.accountId.value != account) return
+        val remove = if (action == "like") selected.first else selected.second
+        reactionBusy = true
+        scope.launch {
+            try {
+                val confirmed = if (nativeMusicId != null) {
+                    val result = MobsterNativeLibrary.setMusicPostReaction(account, nativeMusicId, if (remove) "none" else action)
+                    if (MobsterSession.accountId.value == account && latestDiscussion == reference) likeCount = result.getLong("likeCount")
+                    result.getBoolean("liked") to result.getBoolean("disliked")
+                } else {
+                    val body = org.json.JSONObject().put("url", reference).put("action", if (remove) "remove" else "put")
+                    if (!remove) body.put("title", libraryTrack.title.take(300))
+                        .put("uploader", libraryTrack.artist.ifBlank { libraryTrack.uploader }.take(200))
+                        .put("platform", libraryTrack.platform.take(80))
+                    MobsterNativeLibrary.change(account, if (action == "like") "liked" else "disliked", body)
+                    val state = MobsterNativeLibrary.reactionState(account, reference)
+                    state.liked to state.disliked
+                }
+                if (MobsterSession.accountId.value == account && latestDiscussion == reference) socialReaction = confirmed
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) {
+                if (MobsterSession.accountId.value == account && latestDiscussion == reference)
+                    android.widget.Toast.makeText(context, "Could not confirm music reaction. Try again.", android.widget.Toast.LENGTH_SHORT).show()
+            } finally { reactionBusy = false }
+        }
+    }
     val error = current?.error.orEmpty().ifBlank { playbackError }
     val ready = current != null && !current.loading && error.isBlank()
     val attached = current != null && service.currentPlaybackKey == current.playbackKey && service.isAudioOnlyPlayback
@@ -240,9 +338,14 @@ internal fun MobsterAudioContent(service: MobsterPlaybackService.LocalBinder, in
             runCatching { context.startActivity(Intent.createChooser(send, "Share track source")) }
         }) else null,
         onRetry = if (error == NativePlaybackAccess.MESSAGE) null else ({ service.retryAudio() }),
-        liked = feedback.liked, disliked = feedback.disliked, saved = feedback.saved,
-        onLike = if (current != null && MobsterSavedMusic.canStore(libraryTrack.url)) ({ feedbackAction("like") }) else null,
-        onDislike = if (current != null && MobsterSavedMusic.canStore(libraryTrack.url)) ({ feedbackAction("dislike") }) else null,
+        liked = if (discussionUrl != null) socialReaction?.first == true else feedback.liked,
+        disliked = if (discussionUrl != null) socialReaction?.second == true else feedback.disliked,
+        saved = feedback.saved,
+        socialLikes = likeCount, socialComments = commentCount,
+        reactionEnabled = discussionUrl == null || !reactionBusy,
+        onComments = if (discussionUrl != null) ({ discussionOpen = true }) else null,
+        onLike = if (current != null && MobsterSavedMusic.canStore(libraryTrack.url)) ({ reactToMusic("like") }) else null,
+        onDislike = if (current != null && MobsterSavedMusic.canStore(libraryTrack.url)) ({ reactToMusic("dislike") }) else null,
         onSave = if (current != null && MobsterSavedMusic.canStore(libraryTrack.url)) ({ feedbackAction("save") }) else null,
         onDownload = if (ready && current?.localUri == null && owner != null &&
             downloadAccount == owner && MobsterMusicFeedApi.contentId(track.url) != null) {
@@ -261,6 +364,8 @@ internal fun MobsterAudioContent(service: MobsterPlaybackService.LocalBinder, in
             onMinimize()
         }
     )
+    if (discussionOpen && discussionUrl != null) MobsterDiscussionSheet(
+        discussionUrl, onCount = { commentCount = it }, onDismiss = { discussionOpen = false })
     downloadTrack?.let { item ->
         DownloadOptionsSheet(url = item.url, mediaTitle = item.title, thumbnailUrl = item.thumbnail,
             headersJson = org.json.JSONObject().put("referer", item.url).toString(),

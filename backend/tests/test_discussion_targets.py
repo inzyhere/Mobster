@@ -30,6 +30,28 @@ class DiscussionIdentityTests(unittest.TestCase):
         self.assertNotEqual(canonical_external_key(watch),
                             canonical_external_key(watch.replace("tube.example.org","other.example.org")))
 
+    def test_public_audio_provider_identity_and_realtime_scope(self):
+        from backend.mobster.discussion_targets import valid_scope_external_key
+        cases = {
+            "https://soundcloud.com/example-artist/example-track": "soundcloud:example-artist/example-track",
+            "https://example.bandcamp.com/track/example-track": "bandcamp:example/example-track",
+            "https://commons.wikimedia.org/wiki/File%3AExample%20Audio.ogg": "commons-audio:Example_Audio.ogg",
+        }
+        for url, key in cases.items():
+            self.assertEqual(canonical_external_key(url), key)
+            self.assertTrue(valid_scope_external_key(key))
+        for url in (
+            "https://soundcloud.com/example/sets",
+            "https://soundcloud.com/example/track?secret_token=private",
+            "https://example.bandcamp.com/album/example",
+            "https://example.bandcamp.com/track/example?token=private",
+            "https://upload.wikimedia.org/wikipedia/commons/a/ab/example.ogg",
+            "https://commons.wikimedia.org/wiki/File:example.jpg",
+            "https://commons.wikimedia.org/wiki/File:private%2Fexample.ogg",
+        ):
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                canonical_external_key(url)
+
     def test_rejects_unknown_and_credentials(self):
         for url in ("https://evil.example/watch?v=abcdefghijk",
                     "http://youtube.com/watch?v=abcdefghijk",
@@ -130,6 +152,53 @@ class DiscussionIntegrationTests(unittest.TestCase):
         for owner in (self.author,self.viewer):
             self.db.execute("INSERT INTO fluxhub_account(account_id,username) VALUES(%s,%s)",
                             (owner,"u"+owner[:8]))
+
+    def test_native_audio_uses_shared_reactions_comments_and_replies(self):
+        from backend.mobster.community_reactions import set_post_like
+        from backend.mobster.community_service import shared_post
+        audio, root, reply = [str(uuid.uuid4()) for _ in range(3)]
+        self.db.execute("""INSERT INTO content_item
+            (content_id,creator_account_id,media_type,mime_type,title,visibility,publication_state,
+             rights_state,moderation_state,safety_state,availability_state,published_at)
+            VALUES (%s,%s,'audio','audio/ogg','test audio','public','published','cleared',
+                    'approved','unscanned','available',now())""", (audio,self.author))
+        result = set_post_like(self.db,self.viewer,{"postId":audio,"reaction":"like"})
+        self.assertEqual(result["likeCount"],1)
+        change_comment(self.db,self.viewer,{"action":"create","postId":audio,"commentId":root,"body":"Music comment"})
+        change_comment(self.db,self.author,{"action":"create","postId":audio,"parentId":root,"commentId":reply,"body":"Reply"})
+        counts = discussion_count(self.db,self.viewer,{"postId":audio})
+        self.assertEqual((counts["likeCount"],counts["commentCount"]),(1,2))
+        post = shared_post(self.db,self.viewer,audio)
+        self.assertTrue(post["liked"])
+        self.assertEqual(post["mediaType"],"audio")
+        self.assertEqual(list_comments(self.db,self.viewer,audio,parent_id=root)["replyCount"],1)
+        self.assertEqual(set_post_like(self.db,self.viewer,{"postId":audio,"reaction":"none"})["likeCount"],0)
+        # Use only a dummy owner-scoped key; no provider fetch or public key.
+        from unittest.mock import patch
+        gif = {"provider":"klipy","id":"fixture-audio-gif"}
+        with patch.dict(os.environ, {"MOBSTER_KLIPY_CLIENT_GIF_ENABLED":"0",
+                "MOBSTER_KLIPY_DEV_ACCOUNT_ID":self.viewer,
+                "MOBSTER_KLIPY_DEV_CLIENT_APP_KEY":"fixture-development"}, clear=True):
+            result = change_comment(self.db,self.viewer,{"action":"create","postId":audio,
+                "commentId":str(uuid.uuid4()),"parentId":root,"body":"","gif":gif})
+            self.assertEqual(result["state"],"pending")
+            with self.assertRaisesRegex(ValueError,"GIF source is not available"):
+                change_comment(self.db,self.author,{"action":"create","postId":audio,
+                    "commentId":str(uuid.uuid4()),"parentId":root,"body":"","gif":gif})
+
+
+    def test_external_audio_aliases_share_comments_and_public_likes(self):
+        from backend.mobster.library_service import change_entry
+        url = "https://soundcloud.com/example/track"
+        alias = "https://www.soundcloud.com/example/track/"
+        first = resolve_discussion(self.db,self.author,{"url":url})
+        self.assertEqual(first,resolve_discussion(self.db,self.viewer,{"url":alias}))
+        post = first["postId"]
+        root = str(uuid.uuid4())
+        change_comment(self.db,self.viewer,{"action":"create","postId":post,"commentId":root,"body":"Music comment"})
+        change_entry(self.db,self.viewer,"liked",{"action":"put","url":alias,"title":"test audio","publicReaction":True})
+        counts = discussion_count(self.db,self.author,{"url":url})
+        self.assertEqual((counts["likeCount"],counts["commentCount"]),(1,1))
 
     def test_count_never_creates_target_and_excludes_pending_and_inaccessible_replies(self):
         count = lambda who, url="https://youtu.be/abcdefghijk": discussion_count(self.db, who, {"url":url})["commentCount"]

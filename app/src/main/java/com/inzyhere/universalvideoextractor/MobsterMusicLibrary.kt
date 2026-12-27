@@ -179,8 +179,15 @@ internal fun MobsterMusicLibrary(
         val selected = collection
         scope.launch {
             try {
-                MobsterMusicFeedApi.event(key, kind, owner = account)
-                val updated = MobsterMusicFeedApi.feedback(account, listOf(key))
+                val id = MobsterMusicFeedApi.contentId(key)
+                val updated = if (account != null && id != null && kind in setOf("like", "unlike")) {
+                    val result = MobsterNativeLibrary.setMusicPostReaction(account, id, if (kind == "like") "like" else "none")
+                    val previous = feedback[key] ?: MobsterMusicFeedApi.Feedback()
+                    mapOf(key to previous.copy(liked = result.getBoolean("liked")))
+                } else {
+                    MobsterMusicFeedApi.event(key, kind, owner = account)
+                    MobsterMusicFeedApi.feedback(account, listOf(key))
+                }
                 if (MobsterSession.accountId.value != account || collection != selected) return@launch
                 feedback = feedback + updated
                 if ((selected == "saved" && updated[key]?.saved == false) ||
@@ -190,6 +197,20 @@ internal fun MobsterMusicLibrary(
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { android.widget.Toast.makeText(context, "Could not confirm feedback", android.widget.Toast.LENGTH_SHORT).show() }
             finally { pendingFeedback = pendingFeedback - key }
+        }
+    }
+    // A full-player reaction updates the persistent music library without
+    // requiring a manual refresh or a second, independent like record.
+    LaunchedEffect(owner, collection) {
+        MobsterNativeLibrary.postReactions.collect { (viewer, result) ->
+            if (viewer != owner || MobsterSession.accountId.value != viewer) return@collect
+            val id = result.optString("postId")
+            val key = "mobster-audio:$id"
+            if (MobsterMusicFeedApi.contentId(key) == null || !result.has("liked")) return@collect
+            val previous = feedback[key]
+            if (previous != null) feedback = feedback + (key to previous.copy(liked = result.getBoolean("liked")))
+            if (collection == "liked" && !result.getBoolean("liked"))
+                recommendations = recommendations.filterNot { it.url == key }
         }
     }
     LaunchedEffect(owner, collection, feedRefresh) {

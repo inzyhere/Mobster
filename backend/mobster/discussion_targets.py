@@ -2,7 +2,7 @@
 import hashlib
 import re
 import uuid
-from urllib.parse import urlsplit, urlunsplit, parse_qs, parse_qsl
+from urllib.parse import urlsplit, urlunsplit, parse_qs, parse_qsl, quote, unquote
 from .notification_service import _id
 
 YT = re.compile(r"[A-Za-z0-9_-]{11}")
@@ -62,6 +62,32 @@ def canonical_external_key(raw):
         raise ValueError("invalid Facebook reference")
     if host == "archive.org" and len(parts) == 2 and parts[0] == "details" and re.fullmatch(r"[A-Za-z0-9_.-]{1,128}",parts[1]):
         return "archive:" + parts[1]
+    # Music discovery exposes explicit public track pages, not signed audio
+    # delivery URLs. The thread is metadata-only; never retrieve the audio.
+    if host == "soundcloud.com":
+        reserved = {"discover", "search", "stream", "charts", "you", "upload", "settings",
+                    "terms", "pages", "stations", "tracks", "sets", "albums", "reposts",
+                    "likes", "popular-tracks", "followers", "following"}
+        if (not parsed.query and len(parts) == 2 and all(re.fullmatch(r"[A-Za-z0-9_-]{1,128}", p) for p in parts)
+                and not any(p.casefold() in reserved for p in parts)):
+            return "soundcloud:" + "/".join(parts)
+        raise ValueError("invalid SoundCloud track reference")
+    if host.endswith(".bandcamp.com"):
+        artist = host.removesuffix(".bandcamp.com")
+        if (not parsed.query and re.fullmatch(r"[a-z0-9-]{1,63}", artist)
+                and len(parts) == 2 and parts[0] == "track" and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", parts[1])):
+            return "bandcamp:" + artist + "/" + parts[1]
+        raise ValueError("invalid Bandcamp track reference")
+    if host == "commons.wikimedia.org":
+        path = unquote(parsed.path, errors="strict")
+        if not parsed.query and path.startswith("/wiki/File:"):
+            name = path.removeprefix("/wiki/File:").replace(" ", "_")
+            if (name and not any(ch in name for ch in "/\\?#") and not any(ord(ch) < 32 for ch in name)
+                    and re.search(r"\.(mp3|ogg|opus|wav|flac|m4a|oga)$", name, re.I)):
+                encoded = quote(name, safe="_-.()")
+                if len(encoded) <= 480:
+                    return "commons-audio:" + encoded
+        raise ValueError("invalid Commons audio file reference")
     # Federated PeerTube UUID is namespaced by its public instance host.
     if len(parts) == 3 and parts[:2] in (["videos","watch"],["videos","embed"]):
         try:
@@ -90,7 +116,8 @@ def indexed_external_key(cur, raw):
     # Known providers must use their canonical forms, not a second index thread.
     if host in {"youtube.com","m.youtube.com","music.youtube.com","youtu.be","youtube-nocookie.com",
                 "instagram.com","m.instagram.com","x.com","twitter.com","mobile.twitter.com",
-                "mobile.x.com","facebook.com","m.facebook.com","web.facebook.com","fb.watch"}:
+                "mobile.x.com","facebook.com","m.facebook.com","web.facebook.com","fb.watch",
+                "soundcloud.com","bandcamp.com","commons.wikimedia.org"} or host.endswith(".bandcamp.com"):
         raise ValueError("use a canonical provider video URL")
     key = identity(url)
     if len(key) > 2048:
@@ -150,6 +177,15 @@ def valid_scope_external_key(key):
         url = "https://facebook.com/reel/" + value
     elif kind == "archive":
         url = "https://archive.org/details/" + value
+    elif kind == "soundcloud":
+        url = "https://soundcloud.com/" + value
+    elif kind == "bandcamp":
+        artist, sep, track = value.partition("/")
+        if not sep:
+            return False
+        url = "https://" + artist + ".bandcamp.com/track/" + track
+    elif kind == "commons-audio":
+        url = "https://commons.wikimedia.org/wiki/File:" + value
     elif kind == "peertube":
         host, _, ident = value.partition(":")
         url = "https://" + host + "/videos/watch/" + ident
