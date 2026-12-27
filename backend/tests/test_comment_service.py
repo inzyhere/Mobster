@@ -197,10 +197,12 @@ class CommentTests(unittest.TestCase):
                              for call in self.cur.execute.call_args_list))
 
     def test_read_hides_other_pending_comments(self):
-        self.cur.fetchone.return_value = (AUTHOR,)
+        self.cur.fetchone.side_effect = [(AUTHOR,), (0,)]
         self.cur.fetchall.return_value = []
-        list_comments(self.conn, OWNER, POST)
-        sql, args = self.cur.execute.call_args.args
+        result = list_comments(self.conn, OWNER, POST)
+        self.assertEqual(result["commentCount"], 0)
+        sql, args = next(call.args for call in self.cur.execute.call_args_list
+                         if "SELECT c.comment_id, c.author_id" in call.args[0])
         self.assertIn("c.state = 'pending' AND c.author_id = %s", sql)
         self.assertEqual(args, [POST,OWNER,OWNER,OWNER,21])
 

@@ -11,7 +11,7 @@ from .native_live_chat import LiveChat, enabled as chat_enabled
 from .native_pulse import NativePulse, ExternalPulse, enabled as pulse_enabled
 from .external_pulse_status import identity, scope_id, verified_status
 from . import realtime_presence as presence
-from .comment_service import list_comments
+from .comment_service import list_comments, public_comment_count_sql
 from .realtime_events import account_uuid
 from .realtime_followers import PUBLIC_CONTENT
 
@@ -122,19 +122,14 @@ def reaction_snapshot(db,owner,ids):
                 AND NOT EXISTS (SELECT 1 FROM account_block b WHERE
                     (b.blocker_account_id=%s AND b.blocked_account_id=f.account_id)
                     OR (b.blocked_account_id=%s AND b.blocker_account_id=f.account_id))),
-            (SELECT count(*) FROM mobster_post_comment m
-                JOIN fluxhub_account v ON v.account_id=m.author_id AND v.account_status='active'
-                WHERE m.post_id=c.content_id AND m.state='approved' AND m.parent_id IS NULL
-                AND NOT EXISTS (SELECT 1 FROM account_block b WHERE
-                    (b.blocker_account_id=%s AND b.blocked_account_id=m.author_id)
-                    OR (b.blocked_account_id=%s AND b.blocker_account_id=m.author_id)))
+            """ + public_comment_count_sql("c.content_id") + """
             FROM content_item c JOIN fluxhub_account a ON a.account_id=c.creator_account_id
             LEFT JOIN social_post sp ON sp.post_id=c.content_id
             WHERE c.content_id=ANY(%s::uuid[]) AND """+PUBLIC_CONTENT+"""
             AND NOT EXISTS (SELECT 1 FROM account_block b WHERE
                 (b.blocker_account_id=%s AND b.blocked_account_id=c.creator_account_id)
                 OR (b.blocked_account_id=%s AND b.blocker_account_id=c.creator_account_id))
-            ORDER BY c.content_id""",(owner,owner,owner,owner,owner,owner,list(ids),owner,owner))
+            ORDER BY c.content_id""",(owner,owner,owner,owner,owner,owner,owner,owner,list(ids),owner,owner))
         rows=cur.fetchall()
     return {"items":[{"postId":str(cid),"liked":bool(liked),"disliked":bool(disliked),
                       "likeCount":int(likes),"commentCount":int(comments)}

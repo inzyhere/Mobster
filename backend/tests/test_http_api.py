@@ -319,6 +319,20 @@ class FeedHttpApiTests(unittest.TestCase):
         self.assertIsNone(body["items"][0]["mediaUrl"])
         self.assertEqual(media.resolve_feed_page_urls.call_args.args[1][0][3],("thumbnail",))
 
+    def test_discussion_count_routes_are_authenticated_and_readonly(self):
+        from unittest.mock import patch
+        path = "/community/discussions/count"
+        headers = {"Authorization": "Bearer valid"}
+        payload = {"url": "https://youtu.be/abcdefghijk"}
+        self.assertEqual(self.request(path, "POST", payload=payload)[0]["status"], "401 Unauthorized")
+        self.assertEqual(self.request(path, "GET", headers=headers)[0]["status"], "405 Method Not Allowed")
+        with patch("backend.mobster.discussion_targets.discussion_count", return_value={"commentCount": 0}) as lookup:
+            response, body = self.request(path, "POST", headers=headers, payload=payload)
+            self.assertEqual(response["status"], "200 OK")
+            self.assertEqual(response["headers"]["Cache-Control"], "no-store")
+            self.assertEqual(body, {"commentCount": 0})
+            lookup.assert_called_once_with(self.connections[-1], "11111111-1111-4111-8111-111111111111", payload)
+
     def test_comment_gif_search_routes_authenticate_and_validate_query(self):
         from unittest.mock import patch
         path = "/community/comment-gifs/search"

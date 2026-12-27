@@ -10,27 +10,60 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import org.json.JSONObject
+
+/** Read counts for the active player only, never create a discussion from a feed impression. */
+@Composable
+internal fun rememberDiscussionCount(url: String, enabled: Boolean, opened: Boolean): Long? {
+    val owner by MobsterSession.accountId.collectAsState()
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val resumed = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
+    var count by remember(owner, url) { mutableStateOf<Long?>(null) }
+    LaunchedEffect(owner, url, enabled, opened, resumed) {
+        val account = owner ?: return@LaunchedEffect
+        if (!enabled || opened || !resumed) return@LaunchedEffect
+        val native = url.takeIf { MobsterCommunityMedia.isReference(it) }?.substringAfterLast('/')
+        try {
+            val body = if (native != null) JSONObject().put("postId", native) else JSONObject().put("url", url)
+            val result = MobsterSession.authenticated("POST", "/community/discussions/count", body, expectedId = account)
+            if (MobsterSession.accountId.value == account) count = result.getLong("commentCount").coerceAtLeast(0)
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { count = null }
+    }
+    return count
+}
 
 /** Resolve only on explicit opening; all surfaces use the same backend thread. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun MobsterDiscussionAction(url: String, modifier: Modifier = Modifier,
                                      tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                     textAction: Boolean = false, labeledAction: Boolean = false) {
+                                     textAction: Boolean = false, labeledAction: Boolean = false,
+                                     activeCount: Boolean = false) {
     val owner by MobsterSession.accountId.collectAsState()
     var discussionOpen by remember(owner, url) { mutableStateOf(false) }
-    if (labeledAction) MobsterWatchAction(Icons.Outlined.ChatBubbleOutline, "Comments", onClick = { discussionOpen = true })
-    else if (textAction) TextButton(onClick = { discussionOpen = true }, modifier = modifier) { Text("Comments") }
-    else IconButton(onClick = { discussionOpen = true }, modifier = modifier) {
-        Icon(Icons.Outlined.ChatBubbleOutline, "Comments", tint = tint)
+    val active = rememberDiscussionCount(url, activeCount, discussionOpen)
+    var sheetCount by remember(owner, url) { mutableStateOf<Long?>(null) }
+    LaunchedEffect(active) { if (active != null) sheetCount = active }
+    val count = sheetCount
+    val label = count?.let { "Comments · $it" } ?: "Comments"
+    if (labeledAction) MobsterWatchAction(Icons.Outlined.ChatBubbleOutline, label, onClick = { discussionOpen = true })
+    else if (textAction) TextButton(onClick = { discussionOpen = true }, modifier = modifier) { Text(label) }
+    else Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        IconButton(onClick = { discussionOpen = true }) {
+            Icon(Icons.Outlined.ChatBubbleOutline, label, tint = tint)
+        }
+        if (count != null) Text(count.toString(), color = tint, style = MaterialTheme.typography.labelSmall)
     }
-    if (discussionOpen) MobsterDiscussionSheet(url) { discussionOpen = false }
+    if (discussionOpen) MobsterDiscussionSheet(url, onCount = { sheetCount = it }) { discussionOpen = false }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun MobsterDiscussionSheet(url: String, onDismiss: () -> Unit) {
+internal fun MobsterDiscussionSheet(url: String, onCount: (Long) -> Unit = {}, onDismiss: () -> Unit) {
     val owner by MobsterSession.accountId.collectAsState()
     ModalBottomSheet(onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.background,
@@ -62,7 +95,7 @@ internal fun MobsterDiscussionSheet(url: String, onDismiss: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.labelMedium)
                 val id = target
-                if (id != null) MobsterNativeCommentScreen(account, id, onBack = onDismiss)
+                if (id != null) MobsterNativeCommentScreen(account, id, onCount = onCount, onBack = onDismiss)
                 else if (error) Column(Modifier.fillMaxWidth().padding(16.dp)) {
                     Text("Discussion unavailable for this video.")
                     TextButton(onClick = { retry++ }) { Text("Retry") }

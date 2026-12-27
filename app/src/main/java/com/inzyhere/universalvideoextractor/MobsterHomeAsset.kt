@@ -176,8 +176,12 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
     var busy by remember { mutableStateOf(false) }
     var liked by remember(owner, post.row) { mutableStateOf(post.row.optBoolean("liked")) }
     var disliked by remember(owner, post.row) { mutableStateOf(post.row.optBoolean("disliked")) }
-    var count by remember(owner, post.row) { mutableLongStateOf(post.row.optLong("likeCount")) }
-    var commentCount by remember(owner, post.row) { mutableStateOf<Long?>(null) }
+    var count by remember(owner, post.row) {
+        mutableStateOf(post.row.optLong("likeCount").takeIf { post.row.has("likeCount") && !post.row.isNull("likeCount") })
+    }
+    var commentCount by remember(owner, post.row) {
+        mutableStateOf(post.row.optLong("commentCount").takeIf { post.row.has("commentCount") && !post.row.isNull("commentCount") })
+    }
     fun applyReaction(result: JSONObject) {
         liked = result.getBoolean("liked")
         disliked = result.getBoolean("disliked")
@@ -202,7 +206,7 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
             return@LaunchedEffect
         }
         applyReaction(result)
-        commentCount=result.optLong("commentCount").coerceAtLeast(0L)
+        if (result.has("commentCount")) commentCount=result.getLong("commentCount").coerceAtLeast(0L)
     }
     val playable = !post.carousel && post.kind in setOf("video","audio")
     val canSave = playable || post.carousel
@@ -279,7 +283,7 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
         containerColor = MaterialTheme.colorScheme.background,
         contentColor = MaterialTheme.colorScheme.onSurface,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)) {
-        MobsterNativeCommentScreen(owner, post.id) { comments = false }
+        MobsterNativeCommentScreen(owner, post.id, onCount = { commentCount = it }) { comments = false }
     }
     if (report) MobsterReportDialog(owner, post.id, null) { report = false }
     fun shareOutside() {
@@ -427,9 +431,9 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
                 horizontalArrangement = Arrangement.SpaceBetween) {
                 MobsterFeedAction(if (liked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
                     if (liked) "Unlike" else "Like", { react(if (liked) "none" else "like") },
-                    label = count.takeIf { it > 0 }?.toString(), selected = liked, enabled = !busy)
+                    label = count?.toString(), selected = liked, enabled = !busy)
                 MobsterFeedAction(Icons.Outlined.ChatBubbleOutline, "Comments", { comments = true },
-                    label = commentCount?.takeIf { it > 0 }?.toString())
+                    label = commentCount?.toString())
                 MobsterFeedAction(Icons.Outlined.Share, "Share", ::sharePost, label = "Share")
                 if (canSave) {
                     MobsterFeedAction(if (saved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,

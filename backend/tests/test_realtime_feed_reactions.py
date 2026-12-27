@@ -28,8 +28,9 @@ class RealtimeFeedReactionTests(unittest.TestCase):
         self.assertEqual(reaction_snapshot(db,OWNER,(FIRST,SECOND)),{"items":[
             {"postId":FIRST,"liked":True,"disliked":False,"likeCount":8,"commentCount":4}]})
         sql,params=cur.execute.call_args.args
-        self.assertEqual(params,(OWNER,OWNER,OWNER,OWNER,OWNER,OWNER,[FIRST,SECOND],OWNER,OWNER))
+        self.assertEqual(params,(OWNER,OWNER,OWNER,OWNER,OWNER,OWNER,OWNER,OWNER,[FIRST,SECOND],OWNER,OWNER))
         self.assertIn("account_block",sql)
         self.assertIn("c.moderation_state='approved'",sql)
         self.assertIn("m.parent_id IS NULL",sql)
+        self.assertIn("r.state='approved'",sql)
         db.commit.assert_not_called()

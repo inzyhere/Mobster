@@ -70,7 +70,7 @@ class DiscussionIdentityTests(unittest.TestCase):
 
 
 import os
-from backend.mobster.discussion_targets import resolve_discussion
+from backend.mobster.discussion_targets import resolve_discussion, discussion_count
 from backend.mobster.comment_service import change_comment, list_comments
 from backend.mobster.report_service import submit_report
 from backend.mobster.migrations import apply_migrations
@@ -100,6 +100,24 @@ class DiscussionIntegrationTests(unittest.TestCase):
             self.db.execute("INSERT INTO fluxhub_account(account_id,username) VALUES(%s,%s)",
                             (owner,"u"+owner[:8]))
 
+    def test_count_never_creates_target_and_excludes_pending_and_inaccessible_replies(self):
+        count = lambda who, url="https://youtu.be/abcdefghijk": discussion_count(self.db, who, {"url":url})["commentCount"]
+        self.assertEqual(count(self.viewer), 0)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM mobster_discussion_target").fetchone()[0], 0)
+        post = resolve_discussion(self.db,self.author,{"url":"https://youtu.be/abcdefghijk"})["postId"]
+        root, reply = [str(uuid.uuid4()) for _ in range(2)]
+        change_comment(self.db,self.author,{"action":"create","postId":post,"commentId":root,"body":"Root"})
+        self.assertEqual(count(self.author),0)
+        self.db.execute("UPDATE mobster_post_comment SET state='approved' WHERE comment_id=%s",(root,))
+        change_comment(self.db,self.viewer,{"action":"create","postId":post,"parentId":root,"commentId":reply,"body":"Reply"})
+        self.assertEqual(count(self.viewer),1)
+        self.assertEqual(list_comments(self.db,self.viewer,post,parent_id=root)["replyCount"],1)
+        self.db.execute("UPDATE mobster_post_comment SET state='approved' WHERE comment_id=%s",(reply,))
+        self.assertEqual(count(self.viewer,"https://youtube.com/shorts/abcdefghijk"),2)
+        self.assertEqual(list_comments(self.db,self.viewer,post)["commentCount"],2)
+        self.db.execute("UPDATE mobster_post_comment SET state='removed' WHERE comment_id=%s",(root,))
+        self.assertEqual(count(self.viewer),0)
+
     def test_external_discussion_uses_shared_comment_and_report_tables(self):
         first = resolve_discussion(self.db,self.author,{"url":"https://youtu.be/abcdefghijk"})
         second = resolve_discussion(self.db,self.viewer,{"url":"https://youtube.com/shorts/abcdefghijk"})
@@ -118,3 +136,68 @@ class DiscussionIntegrationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             submit_report(self.db,self.viewer,{"postId":post,"reason":"spam"})
         self.assertEqual(self.db.execute("SELECT count(*) FROM content_item").fetchone()[0],0)
+
+
+class DiscussionCountUnitTests(unittest.TestCase):
+    def test_absent_canonical_target_returns_zero_without_writes(self):
+        from unittest.mock import MagicMock
+        conn = MagicMock()
+        cur = conn.cursor.return_value.__enter__.return_value
+        cur.fetchone.side_effect = [(1,), None]
+        owner = str(uuid.uuid4())
+        self.assertEqual(discussion_count(conn, owner, {"url":"https://youtube.com/shorts/abcdefghijk"}),
+                         {"commentCount":0})
+        self.assertEqual(cur.execute.call_count,2)
+        self.assertTrue(all(call.args[0].strip().startswith("SELECT ") for call in cur.execute.call_args_list))
+        self.assertEqual(cur.execute.call_args.args[1],("youtube:abcdefghijk",))
+
+    def test_existing_target_counts_only_viewer_visible_approved_rows(self):
+        from unittest.mock import MagicMock
+        conn = MagicMock()
+        cur = conn.cursor.return_value.__enter__.return_value
+        owner, target = str(uuid.uuid4()), str(uuid.uuid4())
+        cur.fetchone.side_effect = [(1,), (target,), (3,)]
+        self.assertEqual(discussion_count(conn,owner,{"url":"https://youtu.be/abcdefghijk"}),{"commentCount":3})
+        sql, args = cur.execute.call_args.args
+        self.assertEqual(args, (target, owner, owner, owner, owner))
+        self.assertIn("m.state='approved'",sql)
+        self.assertIn("r.state='approved'",sql)
+        self.assertIn("r.parent_id IS NULL",sql)
+        self.assertIn("account_block",sql)
+
+    def test_inactive_owner_and_invalid_identity_fail_closed(self):
+        from unittest.mock import MagicMock
+        owner = str(uuid.uuid4())
+        conn = MagicMock()
+        cur = conn.cursor.return_value.__enter__.return_value
+        cur.fetchone.return_value = None
+        with self.assertRaises(PermissionError):
+            discussion_count(conn,owner,{"url":"https://youtu.be/abcdefghijk"})
+        with self.assertRaises(ValueError):
+            discussion_count(conn,owner,{"url":"https://youtu.be/abcdefghijk","accountId":owner})
+
+    def test_count_expression_on_relational_fixture(self):
+        # Portable SQL fixture checks the exact count predicate without a live server.
+        import sqlite3
+        from backend.mobster.comment_service import public_comment_count_sql
+        db=sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.executescript("""
+            CREATE TABLE fluxhub_account(account_id TEXT, account_status TEXT);
+            CREATE TABLE account_block(blocker_account_id TEXT,blocked_account_id TEXT);
+            CREATE TABLE mobster_post_comment(comment_id TEXT,post_id TEXT,parent_id TEXT,author_id TEXT,state TEXT);
+            INSERT INTO fluxhub_account VALUES ('owner','active'),('a','active'),('b','active'),('dead','disabled');
+            INSERT INTO mobster_post_comment VALUES
+                ('root','post',NULL,'a','approved'),
+                ('reply','post','root','b','approved'),
+                ('pending','post',NULL,'owner','pending'),
+                ('hidden','post',NULL,'a','removed'),
+                ('orphan','post','hidden','b','approved'),
+                ('disabled','post',NULL,'dead','approved'),
+                ('other','another',NULL,'a','approved');
+        """)
+        sql="SELECT "+public_comment_count_sql("%s").replace("%s","?")
+        params=("post","owner","owner","owner","owner")
+        self.assertEqual(db.execute(sql,params).fetchone()[0],2)
+        db.execute("INSERT INTO account_block VALUES ('owner','a')")
+        self.assertEqual(db.execute(sql,params).fetchone()[0],0)

@@ -401,6 +401,7 @@ private fun PlayerScreen(
     var description by remember(url) { mutableStateOf("") }
     var descriptionExpanded by remember(url) { mutableStateOf(false) }
     var watchCommentsOpen by remember(url) { mutableStateOf(false) }
+    val watchDiscussionCount = rememberDiscussionCount(url, liveStreamId.isNullOrBlank(), watchCommentsOpen)
     val nativeLibraryOwner by MobsterSession.accountId.collectAsState()
     val nativeLibraryRevision by MobsterNativeLibrary.changes.collectAsState()
     var liked by remember(url, nativeLibraryOwner) { mutableStateOf(FeedEngagement.isLiked(context, url)) }
@@ -1041,7 +1042,7 @@ private fun PlayerScreen(
                         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("Comments", style = MaterialTheme.typography.titleSmall)
+                                Text(watchDiscussionCount?.let { "Comments · $it" } ?: "Comments", style = MaterialTheme.typography.titleSmall)
                                 Text("View comments and replies", color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     style = MaterialTheme.typography.bodySmall)
                             }

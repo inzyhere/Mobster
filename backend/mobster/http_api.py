@@ -330,7 +330,7 @@ class FeedHttpApi:
         community_media_match = re.fullmatch(r"/community/media/([0-9a-fA-F-]{36})(?:/([1-9]))?", path)
         is_community_media_route = community_media_match is not None
         is_comment_route = path == "/community/comments"
-        discussion_resolve = path == "/community/discussions/resolve"
+        discussion_resolve = path in {"/community/discussions/resolve", "/community/discussions/count"}
         if discussion_resolve and method != "POST":
             return self._response(start_response, "405 Method Not Allowed",
                 self._problem(request_id, 405, "method_not_allowed", "Method Not Allowed"))
@@ -1007,8 +1007,9 @@ class FeedHttpApi:
             if discussion_resolve:
                 if not account_id:
                     raise PermissionError("sign-in is required")
-                from .discussion_targets import resolve_discussion
-                result = resolve_discussion(connection, account_id, self._read_json(environ))
+                from .discussion_targets import resolve_discussion, discussion_count
+                operation = discussion_count if path == "/community/discussions/count" else resolve_discussion
+                result = operation(connection, account_id, self._read_json(environ))
                 connection.commit()
                 return self._response(start_response, "200 OK", result)
 

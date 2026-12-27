@@ -1277,7 +1277,7 @@ private fun ShortVideoPage(
                 Text(formatShortCount(video.likeCount), color = Color.White,
                     style = MaterialTheme.typography.labelSmall)
             }
-            if (isActive) MobsterDiscussionAction(video.url, tint = Color.White)
+            if (isActive) MobsterDiscussionAction(video.url, tint = Color.White, activeCount = true)
             ShortActionButton(Icons.Outlined.Share, "Share") {
                 FeedEngagement.record(
                     context, "share_intent", video.url, video.title,

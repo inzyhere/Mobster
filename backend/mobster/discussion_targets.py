@@ -98,3 +98,33 @@ def resolve_discussion(connection, account_id, payload):
         cur.execute("SELECT target_id FROM mobster_discussion_target WHERE external_key=%s", (key,))
         target = cur.fetchone()
     return {"postId":str(target[0]), "source":"external", "scope":"mobster"}
+
+
+def discussion_count(connection, account_id, payload):
+    """Read the existing Mobster discussion count without creating a target.
+
+    Known public provider aliases share the same identity; unsupported or
+    no-longer-admitted URLs fail closed. No provider fetches or writes.
+    """
+    from .comment_service import _eligible, public_comment_count
+    owner = _id(account_id)
+    if not isinstance(payload, dict) or set(payload) not in ({"url"}, {"postId"}):
+        raise ValueError("video URL or post ID required")
+    with connection.cursor() as cur:
+        if "postId" in payload:
+            post = _id(payload["postId"])
+            _eligible(cur, owner, post)
+        else:
+            cur.execute("SELECT 1 FROM fluxhub_account WHERE account_id=%s AND account_status='active'", (owner,))
+            if not cur.fetchone():
+                raise PermissionError("active account required")
+            try:
+                key = canonical_external_key(payload["url"])
+            except ValueError:
+                key = indexed_external_key(cur, payload["url"])
+            cur.execute("SELECT target_id FROM mobster_discussion_target WHERE external_key=%s", (key,))
+            row = cur.fetchone()
+            if row is None:
+                return {"commentCount": 0}
+            post = str(row[0])
+        return {"commentCount": public_comment_count(cur, owner, post)}

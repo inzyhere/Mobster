@@ -2302,7 +2302,7 @@ private fun FeedVideoCard(
                         MobsterFeedAction(if (liked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
                             if (liked) "Unlike" else "Like", { setLiked(!liked) },
                             label = video.likeCount.takeIf { it > 0 }?.let(::formatFeedCount), selected = liked)
-                        MobsterDiscussionAction(video.url, tint = MaterialTheme.colorScheme.onSurface)
+                        MobsterDiscussionAction(video.url, tint = MaterialTheme.colorScheme.onSurface, activeCount = isPlaying)
                     }
                     MobsterFeedAction(Icons.Outlined.Share, "Share", { shareFeedVideo(context, video) }, label = "Share")
                     MobsterFeedAction(if (saved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
