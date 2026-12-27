@@ -401,6 +401,8 @@ private fun PlayerScreen(
     var description by remember(url) { mutableStateOf("") }
     var descriptionExpanded by remember(url) { mutableStateOf(false) }
     var watchCommentsOpen by remember(url) { mutableStateOf(false) }
+    val watchEngagement = rememberVideoEngagementCounts(url, liveStreamId.isNullOrBlank(), watchCommentsOpen)
+    val watchDiscussionCount = watchEngagement?.comments
     val nativeLibraryOwner by MobsterSession.accountId.collectAsState()
     val nativeLibraryRevision by MobsterNativeLibrary.changes.collectAsState()
     var liked by remember(url, nativeLibraryOwner) { mutableStateOf(FeedEngagement.isLiked(context, url)) }
@@ -430,8 +432,19 @@ private fun PlayerScreen(
     val actionScope = rememberCoroutineScope()
     val ownedNativeDownload = MobsterCommunityMedia.isReference(url) &&
         nativeLibraryOwner != null && nativeLibraryOwner == channelId
+    val downloadUnavailableReason = when {
+        nativeUnavailable -> "Download unavailable: no authorized native stream for this source."
+        !liveStreamId.isNullOrBlank() -> "Download unavailable for live streams."
+        !isValidPlayerUrl(url) -> "This source cannot be downloaded."
+        MobsterCommunityMedia.isReference(url) && !ownedNativeDownload ->
+            "Download unavailable: only the owner can save this Mobster media."
+        else -> null
+    }
     fun requestVideoDownload() {
-        if (nativeUnavailable) return // No authorized native media grant.
+        if (downloadUnavailableReason != null) {
+            Toast.makeText(context, downloadUnavailableReason, Toast.LENGTH_SHORT).show()
+            return
+        }
         if (!MobsterCommunityMedia.isReference(url)) {
             showDownloadOptions = true
         } else if (ownedNativeDownload) {
@@ -1017,20 +1030,22 @@ private fun PlayerScreen(
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (liveStreamId.isNullOrBlank()) {
-                            MobsterWatchAction(Icons.Outlined.FavoriteBorder, if (liked) "Liked" else "Like",
+                            MobsterWatchAction(Icons.Outlined.FavoriteBorder,
+                                (if (liked) "Liked" else "Like") + (watchEngagement?.likes?.let { " · $it Mobster" } ?: ""),
                                 selected = liked, onClick = toggleLike)
                             MobsterWatchAction(Icons.Outlined.ThumbDown, if (disliked) "Disliked" else "Dislike",
                                 selected = disliked, onClick = toggleDislike)
                         }
+                        if (liveStreamId.isNullOrBlank()) MobsterWatchAction(Icons.Outlined.Download, "Download",
+                            enabled = downloadUnavailableReason == null, onClick = { requestVideoDownload() })
                         MobsterWatchAction(Icons.Outlined.Share, "Share", onClick = shareVideo)
-                        if (!nativeUnavailable && (!MobsterCommunityMedia.isReference(url) || ownedNativeDownload))
-                            MobsterWatchAction(Icons.Outlined.Download, "Download", onClick = { requestVideoDownload() })
-                        MobsterWatchAction(Icons.Outlined.BookmarkBorder, if (saved) "Saved" else "Save", saved, toggleSave)
-                        WatchFeedback(url, title, uploader, platform, recommendationSurface, channelId,
-                            compact = true) {
-                            MobsterPlaybackService.stopForSurfaceChange()
-                            onBack()
-                        }
+                        MobsterWatchAction(Icons.Outlined.BookmarkBorder, if (saved) "Saved" else "Save",
+                            selected = saved, onClick = toggleSave)
+                        WatchFeedback(url)
+                    }
+                    if (liveStreamId.isNullOrBlank() && downloadUnavailableReason != null) {
+                        Text(downloadUnavailableReason, style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     if (liveStreamId.isNullOrBlank()) Surface(
                         onClick = { watchCommentsOpen = true },
@@ -1041,7 +1056,7 @@ private fun PlayerScreen(
                         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("Comments", style = MaterialTheme.typography.titleSmall)
+                                Text(watchDiscussionCount?.let { "Comments · $it" } ?: "Comments", style = MaterialTheme.typography.titleSmall)
                                 Text("View comments and replies", color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     style = MaterialTheme.typography.bodySmall)
                             }
@@ -2217,8 +2232,8 @@ internal fun ResolvedMediaPlayer(
                                 onClick = { closeMenu(); if (ownsPlayback()) discussionOpen = true }
                             )
                         }
-                        if (isFullscreen && ((isValidPlayerUrl(pageUrl) && !MobsterCommunityMedia.isReference(pageUrl)) ||
-                            allowNativeDownload)) {
+                        if (isFullscreen && !isLiveStream && !NativePlaybackAccess.requiresAuthorizedStream(pageUrl) &&
+                            ((isValidPlayerUrl(pageUrl) && !MobsterCommunityMedia.isReference(pageUrl)) || allowNativeDownload)) {
                             DropdownMenuItem(
                                 text = { Text("Download") },
                                 leadingIcon = { Icon(Icons.Outlined.Download, null) },

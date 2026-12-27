@@ -100,6 +100,10 @@ class DatabaseRateLimitMiddleware:
             return ("moderation-review", 30, 60)
         if method != "POST":
             return None
+        if path == "/auth/signup/email/send":
+            return ("signup-email-send", 5, 60)
+        if path == "/auth/signup/email/verify":
+            return ("signup-email-verify", 15, 60)
         if path == "/auth/signup/phone/send":
             return ("signup-sms-send", 5, 60)
         if path == "/auth/signup/phone/verify":

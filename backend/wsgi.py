@@ -15,6 +15,7 @@ from mobster.http_api import create_feed_app
 from mobster.terabox import configure_terabox
 from mobster.passkey_config import assetlinks_payload, configured_passkey_service, related_origins_payload
 from mobster.phone_signup import configured_phone_signup
+from mobster.email_signup import configured_email_signup
 from mobster.migrations import apply_migrations, migration_status
 from mobster.optional_storage import optional_upload_storage
 from mobster.media_delivery import NeonMediaDeliveryAdapter
@@ -68,8 +69,10 @@ firebase_identity = FirebaseIdentityVerifier(legacy_project) if legacy_project e
 # existing-account transfer remains explicitly available.
 legacy_bearer_enabled = os.environ.get("MOBSTER_LEGACY_BEARER_ENABLED", "true").strip().lower() == "true"
 legacy_migration_enabled = os.environ.get("MOBSTER_LEGACY_MIGRATION_ENABLED", "true").strip().lower() == "true"
-phone_signup_required = os.environ.get("MOBSTER_REQUIRE_PHONE_SIGNUP", "false").strip().lower() == "true"
-phone_signup_service = configured_phone_signup(os.environ)
+email_signup_required = os.environ.get("MOBSTER_REQUIRE_EMAIL_SIGNUP", "false").strip().lower() == "true"
+phone_signup_required = not email_signup_required and os.environ.get("MOBSTER_REQUIRE_PHONE_SIGNUP", "false").strip().lower() == "true"
+phone_signup_service = configured_phone_signup(os.environ) if phone_signup_required else None
+email_signup_service = configured_email_signup(os.environ)
 
 
 def authenticate_bearer(token: str):
@@ -92,7 +95,7 @@ def authenticate_bearer(token: str):
     connection = connect_database()
     try:
         account_id = resolve_mobster_account_id(connection, firebase_uid, display_name,
-                                                       allow_create=not phone_signup_required)
+                                                       allow_create=not (email_signup_required or phone_signup_required))
         with connection.cursor() as cursor:
             cursor.execute("SELECT migrated_at FROM mobster_firebase_identity WHERE account_id = %s", (account_id,))
             if cursor.fetchone()[0] is not None:
@@ -112,7 +115,7 @@ def verify_migration(connection, token):
     try:
         uid, display_name = firebase_identity.verify(token, require_recent=True)
         return resolve_mobster_account_id(connection, uid, display_name,
-                                          allow_create=not phone_signup_required)
+                                          allow_create=not (email_signup_required or phone_signup_required))
     except ValueError as exc:
         raise PermissionError("verify your existing account again") from exc
 
@@ -134,6 +137,8 @@ api = create_feed_app(
     verify_migration=verify_migration,
     phone_signup_required=phone_signup_required,
     phone_signup_service=phone_signup_service,
+    email_signup_required=email_signup_required,
+    email_signup_service=email_signup_service,
 )
 
 

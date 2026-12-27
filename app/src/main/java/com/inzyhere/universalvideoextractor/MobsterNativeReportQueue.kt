@@ -37,8 +37,8 @@ internal fun MobsterReportDialog(owner: String, post: String, comment: String?,
         text = {
             if (accepted) Text("Your report has been submitted for independent review.")
             else Column {
-                if (gif?.optString("provider") == "klipy" && MobsterKlipyClient.available)
-                    Text("GIF reports also send the GIF ID, reason and a provider-scoped identifier to KLIPY.",
+                if (gif?.optString("provider") == "klipy")
+                    Text("When KLIPY access is enabled, GIF reports also send the GIF ID, reason and a provider-scoped identifier to KLIPY.",
                         style = MaterialTheme.typography.bodySmall)
                 listOf("spam" to "Spam", "harassment" to "Harassment",
                     "sexual_content" to "Sexual content", "violence" to "Violence",

@@ -45,11 +45,17 @@ import java.util.UUID
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommentId:String?=null, onBack: () -> Unit) {
+internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommentId:String?=null,
+                                         onCount: (Long) -> Unit = {}, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     var reportComment by remember(owner,post) { mutableStateOf<Pair<String,JSONObject?>?>(null) }
     var rows by remember(owner, post) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var cursor by remember(owner, post) { mutableStateOf<String?>(null) }
+    var commentCount by remember(owner, post) { mutableStateOf<Long?>(null) }
+    val countChanged by rememberUpdatedState(onCount)
+    LaunchedEffect(owner, post, commentCount) {
+        if (MobsterSession.accountId.value == owner) commentCount?.let(countChanged)
+    }
     var busy by remember(owner, post) { mutableStateOf(true) }
     var message by remember(owner, post) { mutableStateOf("") }
     var draft by remember(owner, post) { mutableStateOf("") }
@@ -91,6 +97,17 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
             if (runCatching { focusRequester.requestFocus() }.isSuccess) keyboard?.show()
         }
     }
+    fun applyCounts(result: JSONObject) {
+        if (result.has("commentCount") && !result.isNull("commentCount")) {
+            commentCount = result.getLong("commentCount").coerceAtLeast(0)
+        }
+        if (result.has("replyCount") && !result.isNull("replyCount")) parent?.let { root ->
+            val id = root.getString("commentId")
+            val updated = JSONObject(root.toString()).put("replyCount", result.getLong("replyCount").coerceAtLeast(0))
+            parent = updated
+            rows = rows.map { if (it.optString("commentId") == id) updated else it }
+        }
+    }
     fun selectReply(target: MobsterCommentReplyTarget) {
         replyTarget = target
         focusRequest++
@@ -105,7 +122,7 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
         try {
             if(pushed.isEmpty()) {
                 rows=emptyList(); replies=emptyList(); cursor=null; replyCursor=null
-                parent=null; replyTarget=null
+                parent=null; replyTarget=null; commentCount=null
                 message="Discussion unavailable."
             } else {
                 val result=JSONObject(pushed)
@@ -115,6 +132,7 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
                 val next=result.optString("nextCursor").takeIf { !result.isNull("nextCursor") && it.isNotBlank() }
                 if(subscription.parentId!=null) { replies=page; replyCursor=next }
                 else { rows=page; cursor=next }
+                applyCounts(result)
                 if(message=="Discussion unavailable.") message=""
             }
             applied=pushed
@@ -134,10 +152,12 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
             parent = thread
             replies = if (next == null) page else (replies + page).distinctBy { it.getString("commentId") }
             replyCursor = if (result.isNull("nextCursor")) null else result.getString("nextCursor")
+            applyCounts(result)
             return
         }
         rows = if (next == null) page else (rows + page).distinctBy { it.getString("commentId") }
         cursor = if (result.isNull("nextCursor")) null else result.getString("nextCursor")
+        applyCounts(result)
     }
 
     suspend fun refreshReplyThread(thread: JSONObject) {
@@ -150,8 +170,8 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
             load(thread = refreshed ?: thread)
             if (MobsterSession.accountId.value == owner &&
                 refreshed == null && parent?.optString("commentId") == threadId) {
-                val retained = JSONObject(thread.toString()).put("replyCount",
-                    maxOf(thread.optInt("replyCount"), replies.size))
+                // Keep the authoritative count returned by the thread endpoint.
+                val retained = parent ?: thread
                 parent = retained
                 rows = (rows + retained).distinctBy { it.getString("commentId") }
             }
@@ -275,17 +295,20 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
                     MobsterCommentGifReference(owner, reference, gifLoader,
                         useOwnerRecent = row.optString("authorId") == owner)
                 }
-                if (row.optString("state") == "pending") Text("Awaiting review", style = MaterialTheme.typography.labelSmall)
+                if (row.optString("state") == "pending") Text(
+                    "Awaiting review · not public yet. Likes and replies become available after approval.",
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 val target = MobsterCommentReplyTarget.select(id,
                     row.optString("parentId").takeUnless { row.isNull("parentId") },
                     row.optString("state"), row.optString("username"), row.optString("authorName"),
                     parent?.optString("commentId"))
-                if (target != null) Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(enabled = !busy, onClick = {
+                if (target != null || row.optString("state") == "pending") {
+                    TextButton(enabled = !busy && target != null, onClick = {
+                        if (target == null) return@TextButton
                         if (parent?.optString("commentId") == target.rootId) selectReply(target)
                         else run { load(thread = row); selectReply(target) }
                     }) { Text("Reply") }
-                    if (!child) {
+                    if (!child && target != null) {
                         val count = row.optInt("replyCount")
                         if (count > 0 || isOpenThread(row)) TextButton(enabled = !busy, onClick = {
                             if (isOpenThread(row)) {
@@ -298,10 +321,11 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
                     }
                 }
             }
-            if (row.optString("state") == "approved") {
+            val approved = row.optString("state") == "approved"
+            if (approved || row.optString("state") == "pending") {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     val liked = row.optBoolean("liked")
-                    IconButton(enabled = !busy, onClick = {
+                    IconButton(enabled = !busy && approved, onClick = {
                         run {
                             val result = MobsterSession.authenticated("POST", "/community/comments",
                                 JSONObject().put("action", "like").put("postId", post)
@@ -323,7 +347,7 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
                             tint = if (liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     val count = row.optLong("likeCount")
-                    if (count > 0) Text(count.toString(), style = MaterialTheme.typography.labelSmall,
+                    if (approved && row.has("likeCount")) Text(count.toString(), style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -345,7 +369,8 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
         .imePadding().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            Text("Comments", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+            Text(commentCount?.let { "Comments · $it" } ?: "Comments",
+                Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
             IconButton(enabled = !busy, onClick = { run { parent = null; replyTarget = null; replies = emptyList(); replyCursor = null; load() } }) {
                 Icon(Icons.Outlined.Refresh, "Refresh comments")
             }
@@ -593,10 +618,7 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
                     if (replyTarget?.commentId == id) replyTarget = null
                     if (parent != null && replies.any { it.optString("commentId") == id }) {
                         parent?.let { thread ->
-                            val threadId = thread.getString("commentId")
-                            val refreshed = JSONObject(thread.toString()).put("replyCount", (thread.optInt("replyCount") - 1).coerceAtLeast(0))
-                            rows = rows.map { if (it.optString("commentId") == threadId) refreshed else it }
-                            load(thread = refreshed)
+                            refreshReplyThread(thread)
                         }
                     } else { parent = null; replyTarget = null; replies = emptyList(); replyCursor = null; load() }
                 }

@@ -2058,18 +2058,36 @@ private fun FeedVideoCard(
     val subscriptionKey = MobsterExternalSubscriptions.key(video.platform,video.channelId,video.channelUrl)
     var creatorActionBusy by remember(subscriptionOwner,subscriptionKey) { mutableStateOf(false) }
     val creatorFollowed = subscriptions.owner==subscriptionOwner && subscriptions.entries.any { it.key==subscriptionKey }
-    var liked by remember(video.url) {
+    var liked by remember(video.url, subscriptionOwner) {
         mutableStateOf(FeedEngagement.isLiked(context, video.url))
     }
-    var disliked by remember(video.url) { mutableStateOf(FeedEngagement.isDisliked(context, video.url)) }
-    var saved by remember(video.url) { mutableStateOf(FeedEngagement.isSaved(context, video.url)) }
+    var disliked by remember(video.url, subscriptionOwner) { mutableStateOf(FeedEngagement.isDisliked(context, video.url)) }
+    var saved by remember(video.url, subscriptionOwner) { mutableStateOf(FeedEngagement.isSaved(context, video.url)) }
     val cloudLiked by MobsterCloudInteractions.likedFlow.collectAsState()
     val cloudDisliked by MobsterCloudInteractions.dislikedFlow.collectAsState()
     val cloudSaved by MobsterCloudInteractions.savedFlow.collectAsState()
     var moreExpanded by remember(video.url) { mutableStateOf(false) }
     var currentPositionMs by remember(video.url) { mutableStateOf(0L) }
+    var discussionShowing by remember(video.url, subscriptionOwner) { mutableStateOf(false) }
+    val engagement = rememberVideoEngagementCounts(video.url,
+        isPlaying && nativeFooter == null && !video.isLive, discussionShowing)
 
-    LaunchedEffect(accountToken, accountProfileRevision, video.channelId, video.url) {
+    val reactionRevision by MobsterNativeLibrary.reactionChanges.collectAsState()
+    LaunchedEffect(video.url, subscriptionOwner, reactionRevision, isPlaying) {
+        val owner = subscriptionOwner ?: return@LaunchedEffect
+        if (!isPlaying || nativeFooter != null) return@LaunchedEffect
+        try {
+            val state = MobsterNativeLibrary.reactionState(owner, video.url)
+            if (MobsterSession.accountId.value == owner) {
+                liked = state.liked
+                disliked = state.disliked
+                saved = state.saved
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (_: Exception) { /* Keep the last confirmed state. */ }
+    }
+    LaunchedEffect(accountToken, accountProfileRevision, video.channelId, video.url, subscriptionOwner) {
+        if (subscriptionOwner != null) return@LaunchedEffect
         if (video.platform.contains("youtube", true)) {
             if (accountToken != null) {
                 liked = FeedEngagement.isLiked(context, video.url) ||
@@ -2080,7 +2098,8 @@ private fun FeedVideoCard(
         }
     }
 
-    LaunchedEffect(cloudLiked, cloudDisliked, cloudSaved, accountToken, video.url) {
+    LaunchedEffect(cloudLiked, cloudDisliked, cloudSaved, accountToken, video.url, subscriptionOwner) {
+        if (subscriptionOwner != null) return@LaunchedEffect
         val cloudLikeSelected = cloudLiked.any { it.url == video.url }
         liked = if (video.platform.contains("youtube", true) && accountToken != null) {
             cloudLikeSelected || YouTubeAccountClient.isVideoLiked(context, video.url)
@@ -2301,8 +2320,9 @@ private fun FeedVideoCard(
                     if (!video.isLive) {
                         MobsterFeedAction(if (liked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
                             if (liked) "Unlike" else "Like", { setLiked(!liked) },
-                            label = video.likeCount.takeIf { it > 0 }?.let(::formatFeedCount), selected = liked)
-                        MobsterDiscussionAction(video.url, tint = MaterialTheme.colorScheme.onSurface)
+                            label = engagement?.likes?.let { formatFeedCount(it) + " Mobster" }, selected = liked)
+                        MobsterDiscussionAction(video.url, tint = MaterialTheme.colorScheme.onSurface,
+                            knownCount = engagement?.comments, onOpenChanged = { discussionShowing = it })
                     }
                     MobsterFeedAction(Icons.Outlined.Share, "Share", { shareFeedVideo(context, video) }, label = "Share")
                     MobsterFeedAction(if (saved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,

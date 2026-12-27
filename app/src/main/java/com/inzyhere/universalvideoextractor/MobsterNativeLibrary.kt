@@ -22,6 +22,8 @@ internal object MobsterNativeLibrary {
     private val writes = Mutex()
     private val revision = MutableStateFlow(0L)
     val changes = revision.asStateFlow()
+    private val publicReactionRevision = MutableStateFlow(0L)
+    val reactionChanges = publicReactionRevision.asStateFlow()
     private val videoReactions = kotlinx.coroutines.flow.MutableSharedFlow<Pair<String, JSONObject>>(extraBufferCapacity = 8)
     val postReactions: kotlinx.coroutines.flow.SharedFlow<Pair<String, JSONObject>> = videoReactions
     data class ReactionState(val saved: Boolean, val liked: Boolean, val disliked: Boolean) {
@@ -91,20 +93,25 @@ internal object MobsterNativeLibrary {
 
     private suspend fun performChange(owner: String, kind: String, body: JSONObject, metadata: JSONObject = body): JSONObject {
         val url = body.optString("url")
-        val request = if (kind in setOf("liked", "disliked") && MobsterCommunityMedia.isReference(url))
-            JSONObject(body.toString()).put("postId", url.substringAfterLast('/')) else body
+        val request = if (kind in setOf("liked", "disliked")) {
+            val reaction = JSONObject(body.toString())
+            if (MobsterCommunityMedia.isReference(url)) reaction.put("postId", url.substringAfterLast('/'))
+            else reaction.put("publicReaction", true)
+        } else body
         val result = MobsterSession.authenticated("POST", "/me/library/" + kind, request, expectedId = owner)
         if (MobsterSession.accountId.value == owner) {
             MobsterNativeEngagement.confirmedLibraryChange(owner, kind, body, metadata)
             if (result.has("postId")) videoReactions.emit(owner to result)
             revision.value++
+            if (kind in setOf("liked", "disliked")) publicReactionRevision.value++
         }
         return result
     }
 
     suspend fun reactionState(owner: String, url: String): ReactionState {
-        val result = MobsterSession.authenticated("POST", "/me/library/state",
-            JSONObject().put("url", url), expectedId = owner)
+        val body = JSONObject().put("url", url)
+        if (!MobsterCommunityMedia.isReference(url)) body.put("publicReaction", true)
+        val result = MobsterSession.authenticated("POST", "/me/library/state", body, expectedId = owner)
         return ReactionState(result.getBoolean("saved"), result.getBoolean("liked"),
             result.getBoolean("disliked"))
     }

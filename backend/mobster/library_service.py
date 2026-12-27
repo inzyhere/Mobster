@@ -102,10 +102,41 @@ def list_entries(connection, account_id, kind, *, limit=50, cursor=None):
     }
 
 
-def reaction_state(connection, account_id, url):
+def _public_reaction_key(cur, url):
+    from .discussion_targets import external_discussion_key
+    try:
+        return external_discussion_key(cur, url)
+    except ValueError:
+        # Local files, private links and unsupported URLs remain private.
+        return None
+
+
+def public_video_like_count(cur, owner, key):
+    cur.execute("""SELECT count(*) FROM mobster_library_entry l
+        JOIN fluxhub_account a ON a.account_id=l.account_id AND a.account_status='active'
+        WHERE l.public_reaction_key=%s AND l.kind='liked'
+          AND NOT EXISTS (SELECT 1 FROM account_block b WHERE
+            (b.blocker_account_id=%s AND b.blocked_account_id=l.account_id)
+            OR (b.blocked_account_id=%s AND b.blocker_account_id=l.account_id))""",
+        (key, owner, owner))
+    return int(cur.fetchone()[0])
+
+
+def reaction_state(connection, account_id, url, *, public_reaction=False):
     account_id = _scope(account_id, "saved")
-    digest = _hash(_url(url))
+    url = _url(url)
+    digest = _hash(url)
     with connection.cursor() as cur:
+        key = _public_reaction_key(cur, url) if public_reaction else None
+        if key is not None:
+            # Historic private likes are not public. The new public control
+            # reflects only explicitly published canonical reactions.
+            cur.execute("""SELECT kind FROM mobster_library_entry
+                WHERE account_id=%s AND ((kind='saved' AND url_hash=%s)
+                    OR (kind IN ('liked','disliked') AND public_reaction_key=%s))""",
+                (account_id, digest, key))
+            selected = {row[0] for row in cur.fetchall()}
+            return {kind: kind in selected for kind in ("saved", "liked", "disliked")}
         cur.execute("""SELECT kind FROM mobster_library_entry
                        WHERE account_id = %s AND url_hash = %s
                          AND kind IN ('saved', 'liked', 'disliked')""",
@@ -118,6 +149,12 @@ def change_entry(connection, account_id, kind, payload):
     account_id = _scope(account_id, kind)
     if not isinstance(payload, dict):
         raise ValueError("library action is required")
+    public_reaction = "publicReaction" in payload
+    if public_reaction:
+        if payload["publicReaction"] is not True or kind not in {"liked", "disliked"} or "postId" in payload:
+            raise ValueError("invalid public video reaction")
+        payload = dict(payload)
+        payload.pop("publicReaction")
     if "postId" in payload and kind in {"liked", "disliked"}:
         # Player reactions and public counts commit together. Never store a signed
         # playback URL or use a caller's metadata as evidence of eligibility.
@@ -167,18 +204,44 @@ def change_entry(connection, account_id, kind, payload):
             cur.execute("DELETE FROM mobster_library_entry WHERE account_id = %s AND kind = 'history'", (account_id,))
             return {"cleared": True}
         digest = _hash(url)
+        key = _public_reaction_key(cur, url) if public_reaction else None
         if action == "remove":
-            cur.execute("DELETE FROM mobster_library_entry WHERE account_id = %s AND kind = %s AND url_hash = %s",
-                        (account_id, kind, digest))
+            if key is not None:
+                cur.execute("""DELETE FROM mobster_library_entry WHERE account_id=%s AND kind=%s
+                           AND (url_hash=%s OR public_reaction_key=%s)""",
+                            (account_id, kind, digest, key))
+            else:
+                cur.execute("DELETE FROM mobster_library_entry WHERE account_id = %s AND kind = %s AND url_hash = %s",
+                            (account_id, kind, digest))
             return {"selected": False}
         if kind != "history":
-            cur.execute("""SELECT count(*), COALESCE(bool_or(url_hash = %s), false)
-                           FROM mobster_library_entry WHERE account_id = %s AND kind = %s""",
-                        (digest, account_id, kind))
+            if key is not None:
+                cur.execute("""SELECT count(*), COALESCE(bool_or(url_hash=%s OR public_reaction_key=%s), false)
+                               FROM mobster_library_entry WHERE account_id=%s AND kind=%s""",
+                            (digest, key, account_id, kind))
+            else:
+                cur.execute("""SELECT count(*), COALESCE(bool_or(url_hash = %s), false)
+                               FROM mobster_library_entry WHERE account_id = %s AND kind = %s""",
+                            (digest, account_id, kind))
             count, exists = cur.fetchone()
             if count >= COLLECTION_LIMIT and not exists:
                 raise LibraryLimitReached("library collection is full")
-        cur.execute("""INSERT INTO mobster_library_entry
+        if key is not None:
+            # Under the existing account lock, replace just the user's prior
+            # published alias/opposite. Unpublished historical rows stay private.
+            cur.execute("""DELETE FROM mobster_library_entry WHERE account_id=%s
+                AND public_reaction_key=%s AND (kind<>%s OR url_hash<>%s)""",
+                (account_id, key, kind, digest))
+            cur.execute("""INSERT INTO mobster_library_entry
+                   (account_id,kind,url_hash,url,title,thumbnail,uploader,platform,public_reaction_key)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                   ON CONFLICT (account_id,kind,url_hash) DO UPDATE SET
+                   url=EXCLUDED.url,title=EXCLUDED.title,thumbnail=EXCLUDED.thumbnail,
+                   uploader=EXCLUDED.uploader,platform=EXCLUDED.platform,
+                   public_reaction_key=EXCLUDED.public_reaction_key""",
+                (account_id,kind,digest,url,title,thumbnail,uploader,platform,key))
+        else:
+            cur.execute("""INSERT INTO mobster_library_entry
                        (account_id, kind, url_hash, url, title, thumbnail, uploader, platform)
                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
                        ON CONFLICT (account_id, kind, url_hash) DO UPDATE SET
@@ -186,7 +249,7 @@ def change_entry(connection, account_id, kind, payload):
                        uploader = EXCLUDED.uploader, platform = EXCLUDED.platform,
                        recorded_at = CASE WHEN EXCLUDED.kind = 'history' THEN now()
                                          ELSE mobster_library_entry.recorded_at END""",
-                    (account_id, kind, digest, url, title, thumbnail, uploader, platform))
+                        (account_id, kind, digest, url, title, thumbnail, uploader, platform))
         if kind in {"liked", "disliked"}:
             other = "disliked" if kind == "liked" else "liked"
             cur.execute("DELETE FROM mobster_library_entry WHERE account_id = %s AND kind = %s AND url_hash = %s",

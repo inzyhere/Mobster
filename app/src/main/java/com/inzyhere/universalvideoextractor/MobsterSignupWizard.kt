@@ -1,9 +1,5 @@
 package com.inzyhere.universalvideoextractor
 
-import android.content.BroadcastReceiver
-import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -11,21 +7,15 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.core.content.ContextCompat
-import androidx.core.content.IntentCompat
 import androidx.credentials.exceptions.CreateCredentialCancellationException
-import com.google.android.gms.auth.api.phone.SmsRetriever
-import com.google.android.gms.common.api.CommonStatusCodes
-import com.google.android.gms.common.api.Status
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.tasks.await
-import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.util.Locale
 import java.util.UUID
 
+// Retained only for the legacy SMS parser regression contract; email signup no longer reads SMS.
 private val smsPattern = Regex("Mobster code: ([0-9]{6})\\r?\\nRef: ([a-f0-9]{12})\\r?\\n[A-Za-z0-9+/]{11}")
 
 internal fun signupSmsCode(message: String, requestId: String): String? {
@@ -42,11 +32,10 @@ internal fun MobsterSignupWizard(
     onCreated: suspend (JSONObject) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var phone by remember { mutableStateOf("+91") }
+    var email by remember { mutableStateOf("") }
     var requestId by remember { mutableStateOf("") }
     var sent by remember { mutableStateOf(false) }
     var otp by remember { mutableStateOf("") }
-    var autoCode by remember { mutableStateOf<String?>(null) }
     var ticket by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }
     var usernameConfirmed by remember { mutableStateOf(false) }
@@ -57,29 +46,6 @@ internal fun MobsterSignupWizard(
     var message by remember { mutableStateOf("") }
     var cooldown by remember { mutableIntStateOf(0) }
     var avatar by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
-
-    val smsHandler = rememberUpdatedState<(String) -> Unit> { raw ->
-        if (requestId.isNotEmpty() && ticket.isEmpty()) {
-            signupSmsCode(raw, requestId)?.let { autoCode = it; otp = it }
-        }
-    }
-    DisposableEffect(activity) {
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(context: Context?, intent: Intent?) {
-                if (intent?.action != SmsRetriever.SMS_RETRIEVED_ACTION) return
-                val status = IntentCompat.getParcelableExtra(intent, SmsRetriever.EXTRA_STATUS, Status::class.java)
-                if (status?.statusCode == CommonStatusCodes.SUCCESS) {
-                    intent.getStringExtra(SmsRetriever.EXTRA_SMS_MESSAGE)?.let(smsHandler.value)
-                }
-            }
-        }
-        val registered = runCatching {
-            ContextCompat.registerReceiver(activity, receiver,
-                IntentFilter(SmsRetriever.SMS_RETRIEVED_ACTION), SmsRetriever.SEND_PERMISSION,
-                null, ContextCompat.RECEIVER_EXPORTED)
-        }.isSuccess
-        onDispose { if (registered) activity.unregisterReceiver(receiver) }
-    }
 
     fun act(action: suspend () -> Unit) {
         if (busy || !configured) return
@@ -95,65 +61,51 @@ internal fun MobsterSignupWizard(
     }
     fun sendCode() = act {
         requestId = UUID.randomUUID().toString()
-        otp = ""; autoCode = null; sent = false
-        // Failure to use Google Play services does not prevent manually entering the SMS.
-        withTimeoutOrNull(2000L) {
-            try { SmsRetriever.getClient(activity).startSmsRetriever().await() }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { }
-        }
-        client.requestPhoneCode(phone.trim(), requestId)
+        otp = ""; sent = false
+        client.requestSignupEmailCode(email.trim(), requestId)
         sent = true; cooldown = 60
     }
     fun verify(code: String) = act {
-        ticket = client.verifyPhoneCode(requestId, code)
-        otp = ""; autoCode = null
+        ticket = client.verifySignupEmailCode(requestId, code)
+        otp = ""
     }
 
     LaunchedEffect(cooldown) {
         if (cooldown > 0) { delay(1000); cooldown-- }
     }
-    LaunchedEffect(autoCode, busy, sent, ticket) {
-        val code = autoCode
-        if (code != null && !busy && sent && ticket.isEmpty()) {
-            autoCode = null
-            verify(code)
-        }
-    }
-
     when {
         ticket.isEmpty() -> {
-            Text("1 of 3 · Verify your number", style = MaterialTheme.typography.titleLarge)
-            Text("Confirm your mobile number once to create your account. Your number is private. You won't need to verify it for normal passkey sign-ins.")
-            OutlinedTextField(phone, { phone = it.take(16) }, enabled = !busy && !sent,
-                label = { Text("Mobile number with country code") }, singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), modifier = Modifier.fillMaxWidth())
+            Text("1 of 3 · Verify your email", style = MaterialTheme.typography.titleLarge)
+            Text("Confirm your email once to create your account. It is not displayed on your profile, and you won't need to verify it for normal passkey sign-ins.")
+            OutlinedTextField(email, { email = it.take(254) }, enabled = !busy && !sent,
+                label = { Text("Email address") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth())
             Button(onClick = { sendCode() }, enabled = configured && !busy && cooldown == 0 &&
-                phone.trim().matches(Regex("\\+[1-9][0-9]{7,14}")), modifier = Modifier.fillMaxWidth()) {
-                Text(if (cooldown > 0) "Resend in ${cooldown}s" else if (sent) "Resend code" else "Send verification SMS")
+                android.util.Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches(), modifier = Modifier.fillMaxWidth()) {
+                Text(if (cooldown > 0) "Resend in ${cooldown}s" else if (sent) "Resend code" else "Send verification email")
             }
             if (sent) {
-                Text("Enter the 6-digit code. Mobster can fill it automatically when supported.")
+                Text("Enter the 6-digit code from your email.")
                 OutlinedTextField(otp, { otp = it.filter(Char::isDigit).take(6) }, enabled = !busy,
                     label = { Text("Verification code") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     modifier = Modifier.fillMaxWidth())
                 Button(onClick = { verify(otp) }, enabled = !busy && otp.matches(Regex("[0-9]{6}")),
-                    modifier = Modifier.fillMaxWidth()) { Text("Verify number") }
+                    modifier = Modifier.fillMaxWidth()) { Text("Verify email") }
                 TextButton(enabled = !busy, onClick = {
-                    sent = false; requestId = ""; otp = ""; autoCode = null
-                }) { Text("Change number") }
+                    sent = false; requestId = ""; otp = ""
+                }) { Text("Change email") }
             }
         }
         !usernameConfirmed -> {
             Text("2 of 3 · Choose a username", style = MaterialTheme.typography.titleLarge)
             OutlinedTextField(username, { username = it.lowercase(Locale.ROOT).take(32) }, enabled = !busy,
                 label = { Text("Username") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            Text("3–32 letters, digits or underscores. Your number is never shown.")
+            Text("3–32 letters, digits or underscores. Your email is never shown.")
             Button(enabled = !busy && username.matches(Regex("[a-z0-9_]{3,32}")) && !username.startsWith("m_"),
                 modifier = Modifier.fillMaxWidth(), onClick = { act {
                     val result = MobsterSession.call("POST", "/auth/usernames/availability",
-                        JSONObject().put("username", username))
+                        JSONObject().put("username", username).put("signupTicket", ticket))
                     if (result.optBoolean("available")) usernameConfirmed = true
                     else message = "That username isn't available."
                 } }) { Text("Continue") }
@@ -201,7 +153,7 @@ internal fun MobsterSignupWizard(
     if (message.isNotBlank()) Text(message, color = MaterialTheme.colorScheme.error)
     if (message.isNotBlank() && ticket.isNotEmpty() && !busy) {
         TextButton(onClick = {
-            ticket = ""; usernameConfirmed = false; sent = false; otp = ""; autoCode = null; requestId = ""
-        }) { Text("Verify number again") }
+            ticket = ""; usernameConfirmed = false; sent = false; otp = ""; requestId = ""
+        }) { Text("Verify email again") }
     }
 }

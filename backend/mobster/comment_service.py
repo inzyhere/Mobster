@@ -206,6 +206,30 @@ def _change_like(connection, owner, payload):
     return result
 
 
+# Only public, viewer-visible comments count; an approved reply is counted only
+# while its approved root is also accessible. Reused by feed, sheet and realtime.
+def public_comment_count_sql(target):
+    return """(SELECT count(*) FROM mobster_post_comment m
+        JOIN fluxhub_account v ON v.account_id=m.author_id AND v.account_status='active'
+        WHERE m.post_id=""" + target + """ AND m.state='approved'
+          AND NOT EXISTS (SELECT 1 FROM account_block b WHERE
+            (b.blocker_account_id=%s AND b.blocked_account_id=m.author_id)
+            OR (b.blocked_account_id=%s AND b.blocker_account_id=m.author_id))
+          AND (m.parent_id IS NULL OR EXISTS (
+            SELECT 1 FROM mobster_post_comment r
+            JOIN fluxhub_account a ON a.account_id=r.author_id AND a.account_status='active'
+            WHERE r.comment_id=m.parent_id AND r.post_id=m.post_id
+              AND r.parent_id IS NULL AND r.state='approved'
+              AND NOT EXISTS (SELECT 1 FROM account_block b WHERE
+                (b.blocker_account_id=%s AND b.blocked_account_id=r.author_id)
+                OR (b.blocked_account_id=%s AND b.blocker_account_id=r.author_id)))))"""
+
+
+def public_comment_count(cur, owner, post):
+    cur.execute("SELECT " + public_comment_count_sql("%s"), (post, owner, owner, owner, owner))
+    return int(cur.fetchone()[0])
+
+
 def list_comments(connection, account_id, post_id, *, limit=20, cursor=None, parent_id=None, comment_id=None):
     owner, post = _id(account_id), _id(post_id)
     _limit(limit)
@@ -265,7 +289,20 @@ def list_comments(connection, account_id, post_id, *, limit=20, cursor=None, par
             counts = {str(key): count for key, count in cur.fetchall()}
             for item in items:
                 item["replyCount"] = counts.get(item["commentId"], 0)
-    return {"items": items,
+        count = public_comment_count(cur, owner, post)
+        thread_count = None
+        if parent_id is not None:
+            cur.execute("""SELECT count(*) FROM mobster_post_comment r
+                JOIN fluxhub_account a ON a.account_id=r.author_id AND a.account_status='active'
+                WHERE r.parent_id=%s AND r.post_id=%s
+                  AND (r.state='approved' OR (r.state='pending' AND r.author_id=%s))
+                  AND NOT EXISTS (SELECT 1 FROM account_block b
+                    WHERE (b.blocker_account_id=%s AND b.blocked_account_id=r.author_id)
+                       OR (b.blocked_account_id=%s AND b.blocker_account_id=r.author_id))""",
+                (parent_id, post, owner, owner, owner))
+            thread_count = int(cur.fetchone()[0])
+    return {"items": items, "commentCount": count,
+            **({"replyCount": thread_count} if thread_count is not None else {}),
             "nextCursor": rows[limit-1][6].isoformat() + "|" + str(rows[limit-1][0])
             if len(rows) > limit else None}
 

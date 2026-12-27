@@ -34,7 +34,7 @@ class TestCommentGifs(unittest.TestCase):
                     call()
             read.assert_not_called()
 
-    @patch.dict(os.environ, {"MOBSTER_KLIPY_CLIENT_GIF_ENABLED": "1",
+    @patch.dict(os.environ, {"MOBSTER_KLIPY_CLIENT_GIF_ENABLED":"1", "MOBSTER_KLIPY_PRODUCTION_CLIENT_APP_KEY":"prod-test-fixture",
                              "MOBSTER_GIFS_SO_KEY": "test"}, clear=True)
     def test_one_active_source_admits_direct_klipy_without_proxy(self):
         self.assertEqual(gifs.active_provider(), "klipy")
@@ -48,7 +48,7 @@ class TestCommentGifs(unittest.TestCase):
         os.environ["MOBSTER_COMMENT_GIF_PROVIDER"] = "invalid"
         self.assertFalse(gifs.search_active("hello")["enabled"])
 
-    @patch.dict(os.environ, {"MOBSTER_KLIPY_DEV_ACCOUNT_ID": "11111111-1111-4111-8111-111111111111"}, clear=True)
+    @patch.dict(os.environ, {"MOBSTER_KLIPY_DEV_ACCOUNT_ID": "11111111-1111-4111-8111-111111111111", "MOBSTER_KLIPY_DEV_CLIENT_APP_KEY":"dev-test-fixture"}, clear=True)
     def test_dev_key_capability_is_only_authenticated_owner_and_not_public(self):
         owner = "11111111-1111-4111-8111-111111111111"
         other = "22222222-2222-4222-8222-222222222222"
@@ -63,6 +63,54 @@ class TestCommentGifs(unittest.TestCase):
             read.assert_not_called()
         os.environ["MOBSTER_KLIPY_DEV_ACCOUNT_ID"] = "invalid"
         self.assertFalse(gifs.direct_klipy_enabled(owner))
+
+    @patch.dict(os.environ, {
+        "MOBSTER_KLIPY_DEV_ACCOUNT_ID": "11111111-1111-4111-8111-111111111111",
+        "MOBSTER_KLIPY_DEV_CLIENT_APP_KEY": "dev-test-fixture",
+        "MOBSTER_KLIPY_GIF_KEY": "legacy-server-fixture",
+    }, clear=True)
+    def test_scoped_client_key_never_falls_back_from_production(self):
+        owner = "11111111-1111-4111-8111-111111111111"
+        other = "22222222-2222-4222-8222-222222222222"
+        with patch.object(gifs, "_read") as read:
+            self.assertEqual(gifs.klipy_client_config(None), {"enabled": False})
+            self.assertEqual(gifs.klipy_client_config(other), {"enabled": False})
+            self.assertEqual(gifs.klipy_client_config(owner), {
+                "enabled": True, "source": "klipy", "directClient": True,
+                "clientAppKey": "dev-test-fixture"})
+            self.assertFalse(gifs.direct_klipy_enabled())
+            self.assertNotIn("clientAppKey", gifs.search_active("clap", account_id=owner))
+            os.environ["MOBSTER_KLIPY_CLIENT_GIF_ENABLED"] = "1"
+            # Production flag alone cannot grant either client or moderation
+            # access, even to the configured owner.
+            for account in (None, owner, other):
+                self.assertEqual(gifs.klipy_client_config(account), {"enabled": False})
+                self.assertFalse(gifs.direct_klipy_enabled(account))
+            os.environ["MOBSTER_KLIPY_PRODUCTION_CLIENT_APP_KEY"] = "invalid/client"
+            self.assertEqual(gifs.klipy_client_config(owner), {"enabled": False})
+            os.environ["MOBSTER_KLIPY_PRODUCTION_CLIENT_APP_KEY"] = "dev-test-fixture"
+            self.assertEqual(gifs.klipy_client_config(owner), {"enabled": False})
+            self.assertEqual(gifs.klipy_client_config(other), {"enabled": False})
+            os.environ["MOBSTER_KLIPY_PRODUCTION_CLIENT_APP_KEY"] = "prod-test-fixture"
+            for account in (owner, other):
+                self.assertEqual(gifs.klipy_client_config(account)["clientAppKey"], "prod-test-fixture")
+            self.assertEqual(gifs.klipy_client_config(None), {"enabled": False})
+            self.assertTrue(gifs.direct_klipy_enabled())
+            os.environ["MOBSTER_COMMENT_GIF_PROVIDER"] = "gifs_so"
+            self.assertEqual(gifs.klipy_client_config(owner), {"enabled": False})
+            read.assert_not_called()
+
+    @patch.dict(os.environ, {
+        "MOBSTER_KLIPY_DEV_ACCOUNT_ID": "11111111-1111-4111-8111-111111111111",
+        "MOBSTER_KLIPY_GIF_KEY": "legacy-server-fixture",
+    }, clear=True)
+    def test_missing_development_key_fails_closed(self):
+        owner = "11111111-1111-4111-8111-111111111111"
+        self.assertEqual(gifs.klipy_client_config(owner), {"enabled": False})
+        self.assertFalse(gifs.direct_klipy_enabled(owner))
+        self.assertIsNone(gifs.active_provider(owner))
+        os.environ["MOBSTER_KLIPY_DEV_CLIENT_APP_KEY"] = "bad key"
+        self.assertEqual(gifs.klipy_client_config(owner), {"enabled": False})
 
     @patch.dict(os.environ, {"MOBSTER_GIFS_SO_KEY": "test"}, clear=True)
     def test_gifs_so_adapter_uses_its_own_request_and_no_other_source(self):

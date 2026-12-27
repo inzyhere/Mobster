@@ -12,7 +12,7 @@ Android 10+ · ARM64 · Source-available · In development
 
 </div>
 
-> **Development preview.** Mobster is being tested on Android. A signed public APK and current app screenshots will be added after real-device verification. Some features and provider integrations are still experimental.
+> **Development preview.** Mobster is being tested on Android. A signed public APK and current app screenshots will be added after real-device and provider-access verification. Some features and provider integrations are still experimental.
 
 ## Why Mobster?
 
@@ -25,7 +25,7 @@ The project is designed to give people more control over what they discover, how
 The following capabilities are implemented or under active development in the Android project. Availability depends on the build, media source, device and permissions.
 
 - **Discover videos and music:** browse personalized feeds, explore short-form video and live content, and search supported media sources.
-- **Watch and listen:** native video playback, floating mini-player controls, a dedicated music experience and playback queues. Provider-controlled playback is used where required.
+- **Watch and listen:** native video playback, floating mini-player controls, a dedicated music experience and playback queues. Playback uses the native player for supported sources. Sources that require an embedded player may remain unavailable.
 - **Save for offline use:** select available audio or video formats and quality, manage background download queues and save supported playlists or individual media.
 - **Pick up where you left off:** local history and saved playlists help you return to media without searching for it again.
 - **Share links into Mobster:** open supported media from Android's share menu or use optional, permission-based link detection.

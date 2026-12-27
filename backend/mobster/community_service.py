@@ -9,6 +9,7 @@ from datetime import datetime
 
 
 def list_text_posts(connection, account_id, *, own=False, limit=20, cursor=None, creator_id=None, details=False):
+    from .community_reactions import public_post_like_count_sql
     account_id = str(uuid.UUID(str(account_id)))
     if type(limit) is not int or not 1 <= limit <= 50:
         raise ValueError("limit must be between 1 and 50")
@@ -63,8 +64,7 @@ def list_text_posts(connection, account_id, *, own=False, limit=20, cursor=None,
                    EXISTS (SELECT 1 FROM feed_item_feedback f
                            WHERE f.account_id = %s AND f.content_id = sp.post_id
                              AND f.feedback_type = 'like' AND f.is_active),
-                   (SELECT count(*) FROM feed_item_feedback f
-                    WHERE f.content_id = sp.post_id AND f.feedback_type = 'like' AND f.is_active),
+                   """ + public_post_like_count_sql("sp.post_id") + """,
                    sp.post_type, sp.attachment_content_id
                    FROM social_post sp
                    JOIN content_item ci ON ci.content_id = sp.post_id
@@ -72,7 +72,7 @@ def list_text_posts(connection, account_id, *, own=False, limit=20, cursor=None,
                    WHERE sp.publication_state = 'published'
                      AND mobster_gallery_ready(sp.creator_account_id,sp.extra_image_ids)
                      AND ci.deleted_at IS NULL AND a.account_status = 'active' AND """
-                    + where + " ORDER BY sp.created_at DESC, sp.post_id DESC LIMIT %s", [account_id, account_id] + params)
+                    + where + " ORDER BY sp.created_at DESC, sp.post_id DESC LIMIT %s", [account_id, account_id, account_id, account_id] + params)
         rows = cur.fetchall()
     items = [{"postId": str(r[0]), "authorId": str(r[1]), "username": "" if r[2].startswith("m_") else r[2],
               "displayName": r[3] or ("Mobster member" if r[2].startswith("m_") else r[2]), "body": r[4],
@@ -189,6 +189,8 @@ native_catalogue_filter = """
 def annotate_posts(connection, account_id, items):
     """Batch viewer state for a ranked page. Return stable IDs only."""
     from .creator_assets import ASSET_GATE, AVATAR_GATE
+    from .comment_service import public_comment_count_sql
+    from .community_reactions import public_post_like_count_sql
     by_id = {item.get("contentId") or item.get("postId") or item.get("assetId"): item for item in items}
     if not by_id:
         return
@@ -202,15 +204,14 @@ def annotate_posts(connection, account_id, items):
                      unnest(array_prepend(p.attachment_content_id,p.extra_image_ids))
                      WITH ORDINALITY AS entry(id,idx) JOIN content_item c ON c.content_id=entry.id
                      WHERE c.creator_account_id=a.account_id ORDER BY entry.idx),
-                (SELECT count(*) FROM feed_item_feedback f WHERE f.content_id=i.content_id
-                    AND f.is_active AND f.feedback_type='like'),
+                """ + public_post_like_count_sql("i.content_id") + """,
                 ARRAY(SELECT f.feedback_type FROM feed_item_feedback f WHERE f.content_id=i.content_id
                     AND f.account_id=%s AND f.is_active),
-                p.visibility
+                p.visibility, """ + public_comment_count_sql("i.content_id") + """
             FROM content_item i JOIN fluxhub_account a ON a.account_id=i.creator_account_id
             LEFT JOIN social_post p ON p.post_id=i.content_id WHERE i.content_id=ANY(%s::uuid[])
-        """, (account_id, list(by_id)))
-        for cid, username, name, duration, avatar, extra, likes, flags, visibility in cur.fetchall():
+        """, (account_id, account_id, account_id, account_id, account_id, account_id, account_id, list(by_id)))
+        for cid, username, name, duration, avatar, extra, likes, flags, visibility, comments in cur.fetchall():
             item = by_id[str(cid)]
             # Fetch IDs and kinds in one ordered projection, including the cover.
             item.update(username="" if username.startswith("m_") else username,
@@ -218,7 +219,7 @@ def annotate_posts(connection, account_id, items):
                         avatarAssetId=str(avatar) if avatar else None, durationMs=duration,
                         attachmentContentIds=[entry[0] for entry in extra],
                         attachmentMediaTypes=[entry[1] for entry in extra],
-                        likeCount=likes, liked="like" in flags, disliked="dislike" in flags,
+                        likeCount=likes, commentCount=int(comments), liked="like" in flags, disliked="dislike" in flags,
                         notInterested="not_interested" in flags, visibility=visibility or item.get("visibility", "public"))
 
 

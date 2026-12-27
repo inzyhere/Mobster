@@ -419,14 +419,16 @@ internal fun MobsterFeedAction(
 
 /** Compact horizontal media actions; functional grouping without stacking icons above labels. */
 @Composable
-internal fun MobsterWatchAction(icon: ImageVector, label: String, selected: Boolean = false, onClick: () -> Unit) {
+internal fun MobsterWatchAction(icon: ImageVector, label: String, selected: Boolean = false,
+                                enabled: Boolean = true, onClick: () -> Unit) {
     Row(Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(28.dp))
         .background(MaterialTheme.colorScheme.surfaceVariant)
-        .clickable(role = Role.Button, onClick = onClick)
+        .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
         .padding(horizontal = 14.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(7.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        val tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+        val tint = if (!enabled) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .55f)
+            else if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
         Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = tint)
         Text(label, style = MaterialTheme.typography.labelLarge, color = tint, maxLines = 1)
     }
