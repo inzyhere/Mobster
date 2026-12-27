@@ -4708,5 +4708,26 @@ and the public index schema are unchanged.
 The previous version failed both the ranking and PostgreSQL regressions.
 The fixtures use other subjects and include a different language,
 nonadjacent words, description-only evidence and single-result pages.
-Use the guest search to compare the same queries after deployment.
-The previous API revision is `7be2e996`.
+The candidate passed 1,269 backend tests, 179 search tool tests and
+16 isolated application requests.
+
+[PR 246](https://github.com/inzyhere/Mobster/pull/246) shipped on the API
+at `dc6b48be` at 14:30:47 IST. The public site's read-only refresh returned
+the same YouTube course for “python tutorial in hindi” and
+“python ट्यूटोरियल हिंदी”. The Urdu query and the withdrawn interview
+returned zero. A fresh Hindi submission returned the verified course in
+4.55 seconds and started discovery. A later read also found a second
+course on Archive. All three providers reserved a slot and their failure
+counts stayed at zero on the subsequent check.
+
+Football highlights returned eight videos across Archive, PeerTube and
+YouTube. Cricket highlights returned four, ABBA four and the bow tie query
+five. SRK interview still returned zero. The public view had 551 videos
+from 19 domains at 14:31 IST. These counts change as the crawler runs.
+They do not establish broad coverage or identify the discovery source.
+
+Health and readiness returned 200. One watch deferral occurred during
+the deploy transition. A later check found an active watch lease. If a
+rollback is needed, check for subsequent releases, restore the API at
+`7be2e996` with the existing discovery grant and repeat the health,
+readiness, withdrawal and guest search checks. No schema change.

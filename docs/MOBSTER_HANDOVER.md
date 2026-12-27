@@ -2,6 +2,12 @@
 
 ## Video search handover, December 27, 2026
 
+The API at `dc6b48be` includes [tutorial matching and live checks](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#tutorial-search-on-december-27).
+The Hindi Python tutorial search now finds verified full courses. The
+first submission returned one result and a later read returned two.
+SRK interview still returned zero. Keep tracking missed searches
+separately from the number of publishers in the index.
+
 The [API release at 7be2e996](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#freeserp-response-time-on-december-27)
 gives FreeSerp up to twelve seconds in the background. The guest
 disclosure shipped from `efb474e0`.
