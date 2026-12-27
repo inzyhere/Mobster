@@ -9,9 +9,15 @@ Do not activate until migration 103, private sender configuration, and a real-de
 Configure only server-side:
 - `MOBSTER_REQUIRE_EMAIL_SIGNUP=true` (explicit rollout).
 - `MOBSTER_EMAIL_SIGNUP_SECRET_HEX`: stable separate random secret, at least 32 decoded bytes. Rotation changes identity hashes, so plan separately.
-- `MOBSTER_SIGNUP_RESEND_KEY`: app-owned, domain-scoped sending-only API key.
+- `MOBSTER_EMAIL_SIGNUP_PROVIDER`: `brevo` for the temporary sender; `resend` remains supported (the backward-compatible default when this variable is omitted).
+- `MOBSTER_SIGNUP_BREVO_KEY`: app-owned Brevo API key, only when Brevo is selected.
+- `MOBSTER_SIGNUP_RESEND_KEY`: app-owned, domain-scoped sending-only API key, only when Resend is selected.
 - `MOBSTER_SIGNUP_EMAIL_FROM`: verified sender on mobster.online or a subdomain such as verify@auth.mobster.online.
-- `MOBSTER_EMAIL_DAILY_LIMIT`: 1–90 reservations in a rolling 24-hour window; no paid transport provisioned. Verify provider account is on its free tier, has no paid overage, and is not shared with other sends. [Resend pricing](https://resend.com/pricing) currently lists 3,000/month and 100/day.
+- `MOBSTER_EMAIL_DAILY_LIMIT`: rolling 24-hour global reservation budget, including failed deliveries. Maximum 270 for Brevo (headroom below [300 free sends/day](https://help.brevo.com/hc/en-us/articles/208580669-FAQs-What-are-the-limits-of-the-Free-plan)); 90 for Resend (headroom below [100/day and 3,000/month](https://resend.com/pricing)). Verify the account is free, has no paid overage, and is dedicated to this verification traffic before activation.
+
+The provider is selected exclusively on the server. Both adapters implement the same HTTPS sender interface, using the [Brevo transactional API](https://developers.brevo.com/reference/send-transac-email) or Resend. No provider names, keys, provider settings or route changes are introduced on Android. Preserve the same signup secret, challenge/ticket tables, endpoint contracts and per-mailbox throttle when changing a sender. Unknown providers, missing credentials and over-budget configurations fail closed. No automatic retry or provider failover after an ambiguous delivery response, to avoid duplicate or delayed OTPs. Provider acceptance is not proof of inbox delivery.
+
+Emitlo sponsorship is pending; its provider adapter requires verified API documentation and approved access. Implement that adapter on the backend once available; future switching will not require an Android rebuild. Firebase Auth's built-in verification is link-based and does not deliver a Mobster-generated six-digit email OTP, so it is not enabled for this purpose.
 
 No provider account or DNS changes are performed by this source change. Configure verified domain, SPF/DKIM and sender in the provider first; do not use personal Gmail or expose any credentials in an APK or repository.
 

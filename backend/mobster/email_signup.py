@@ -39,38 +39,76 @@ def canonical_email_identity(email):
     return local + "@" + domain
 
 
+def _verified_sender(value):
+    sender = normalize_email(value)
+    domain = sender.rsplit("@", 1)[1]
+    if domain != "mobster.online" and not domain.endswith(".mobster.online"):
+        raise ValueError("configure an app-owned verified sending domain")
+    return sender
+
+
+def _send_transactional_email(url, payload, headers, receipt_field, accepted_statuses):
+    import requests
+    try:
+        with requests.post(url, json=payload, headers=headers,
+                           allow_redirects=False, timeout=(3, 10), stream=True) as response:
+            if response.status_code not in accepted_statuses:
+                raise EmailUnavailable("email verification unavailable")
+            body = bytearray()
+            for chunk in response.iter_content(chunk_size=256):
+                body.extend(chunk)
+                if len(body) > 1024:
+                    raise EmailUnavailable("email verification unavailable")
+            result = json.loads(body.decode("utf-8"))
+            if (not isinstance(result, dict) or
+                    not isinstance(result.get(receipt_field), str) or
+                    not result[receipt_field].strip()):
+                raise EmailUnavailable("email verification unavailable")
+    except Exception:
+        # No provider details, addresses, OTPs, request URLs or credentials.
+        # No fallback/retry: the provider might have accepted an ambiguous send.
+        raise EmailUnavailable("email verification unavailable") from None
+
+
 class ResendEmailGateway:
     """HTTPS-only transactional sending; no sign-up or account provisioning."""
+    max_daily_limit = 90
+
     def __init__(self, key, sender):
         if not isinstance(key, str) or not re.fullmatch(r"re_[A-Za-z0-9_-]{12,256}", key):
             raise ValueError("configure an email sending-only API credential")
-        sender = normalize_email(sender)
-        domain = sender.rsplit("@", 1)[1]
-        if domain != "mobster.online" and not domain.endswith(".mobster.online"):
-            raise ValueError("configure an app-owned verified sending domain")
-        self.key, self.sender = key, sender
+        self.key, self.sender = key, _verified_sender(sender)
 
     def send(self, email, message):
-        import requests
-        try:
-            with requests.post("https://api.resend.com/emails",
-                               json={"from": self.sender, "to": [email],
-                                     "subject": "Your Mobster signup code", "text": message},
-                               headers={"Authorization": "Bearer " + self.key},
-                               allow_redirects=False, timeout=(3, 10), stream=True) as response:
-                if not 200 <= response.status_code < 300:
-                    raise EmailUnavailable("email verification unavailable")
-                body = bytearray()
-                for chunk in response.iter_content(chunk_size=256):
-                    body.extend(chunk)
-                    if len(body) > 1024:
-                        raise EmailUnavailable("email verification unavailable")
-                result = json.loads(body.decode("utf-8"))
-                if not isinstance(result, dict) or not isinstance(result.get("id"), str) or not result["id"]:
-                    raise EmailUnavailable("email verification unavailable")
-        except Exception:
-            # Do not propagate provider details, addresses, request URLs or keys.
-            raise EmailUnavailable("email verification unavailable") from None
+        _send_transactional_email(
+            "https://api.resend.com/emails",
+            {"from": self.sender, "to": [email],
+             "subject": "Your Mobster signup code", "text": message},
+            {"Authorization": "Bearer " + self.key}, "id", range(200, 300),
+        )
+
+
+class BrevoEmailGateway:
+    """Temporary free-tier HTTPS sender; Mobster still generates and verifies OTPs."""
+
+    # Leave headroom below the published 300/day shared account limit.
+    max_daily_limit = 270
+
+    def __init__(self, key, sender):
+        # Validate the transport credential without embedding it or relying on
+        # a single provider-specific future key prefix.
+        if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{16,512}", key):
+            raise ValueError("configure a Brevo API credential")
+        self.key, self.sender = key, _verified_sender(sender)
+
+    def send(self, email, message):
+        _send_transactional_email(
+            "https://api.brevo.com/v3/smtp/email",
+            {"sender": {"name": "Mobster", "email": self.sender},
+             "to": [{"email": email}], "subject": "Your Mobster signup code",
+             "textContent": message},
+            {"api-key": self.key, "accept": "application/json"}, "messageId", (201,),
+        )
 
 
 class EmailSignupService:
@@ -81,8 +119,9 @@ class EmailSignupService:
             raise ValueError("configure a stable separate signup secret (at least 32 bytes)")
         if not callable(getattr(email_gateway, "send", None)):
             raise ValueError("configure real email delivery")
-        if type(daily_limit) is not int or not 1 <= daily_limit <= 90:
-            raise ValueError("configure a daily email budget between 1 and 90")
+        max_daily_limit = getattr(email_gateway, "max_daily_limit", 90)
+        if type(daily_limit) is not int or not 1 <= daily_limit <= max_daily_limit:
+            raise ValueError("configure a daily email budget within the selected provider allowance")
         self.secret = secret
         self.gateway = email_gateway
         self.daily_limit = daily_limit
@@ -199,9 +238,14 @@ def configured_email_signup(environ):
         return None
     try:
         secret = bytes.fromhex(environ.get("MOBSTER_EMAIL_SIGNUP_SECRET_HEX", ""))
-        return EmailSignupService(secret, ResendEmailGateway(
-            environ.get("MOBSTER_SIGNUP_RESEND_KEY", ""),
-            environ.get("MOBSTER_SIGNUP_EMAIL_FROM", "")),
-            int(environ.get("MOBSTER_EMAIL_DAILY_LIMIT", "0")))
+        sender = environ.get("MOBSTER_SIGNUP_EMAIL_FROM", "")
+        provider = environ.get("MOBSTER_EMAIL_SIGNUP_PROVIDER", "resend").strip().lower()
+        if provider == "resend":
+            gateway = ResendEmailGateway(environ.get("MOBSTER_SIGNUP_RESEND_KEY", ""), sender)
+        elif provider == "brevo":
+            gateway = BrevoEmailGateway(environ.get("MOBSTER_SIGNUP_BREVO_KEY", ""), sender)
+        else:
+            return None
+        return EmailSignupService(secret, gateway, int(environ.get("MOBSTER_EMAIL_DAILY_LIMIT", "0")))
     except (ValueError, TypeError):
         return None

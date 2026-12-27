@@ -5,7 +5,7 @@ from unittest.mock import patch
 from mobster.email_signup import (
     EmailSignupService, EmailSignupConflict, SignupProofRequired,
     SignupRateLimited, EmailUnavailable, configured_email_signup, ticket_digest,
-    canonical_email_identity, ResendEmailGateway,
+    canonical_email_identity, ResendEmailGateway, BrevoEmailGateway,
 )
 
 
@@ -158,3 +158,97 @@ class EmailSignupTests(unittest.TestCase):
             response.iter_content.return_value = [b'{"id":"fixture"}']
             with self.assertRaises(EmailUnavailable):
                 gateway.send("private@example.org", "Code 123456")
+
+    def test_brevo_provider_selection_and_budget(self):
+        env = {
+            "MOBSTER_REQUIRE_EMAIL_SIGNUP": "true",
+            "MOBSTER_EMAIL_SIGNUP_PROVIDER": "brevo",
+            "MOBSTER_SIGNUP_BREVO_KEY": "xkeysib-" + "B" * 40,
+            "MOBSTER_SIGNUP_RESEND_KEY": "re_" + "R" * 40,
+            "MOBSTER_SIGNUP_EMAIL_FROM": "verify@auth.mobster.online",
+            "MOBSTER_EMAIL_SIGNUP_SECRET_HEX": "a" * 64,
+            "MOBSTER_EMAIL_DAILY_LIMIT": "270",
+        }
+        service = configured_email_signup(env)
+        self.assertIsInstance(service.gateway, BrevoEmailGateway)
+        self.assertEqual(service.daily_limit, 270)
+        with self.assertRaises(SignupRateLimited):
+            service.reserve(Connection([(270,)]), self.email, self.req)
+        for override in [
+            {"MOBSTER_EMAIL_DAILY_LIMIT": "271"},
+            {"MOBSTER_SIGNUP_BREVO_KEY": ""},
+            {"MOBSTER_SIGNUP_BREVO_KEY": "header\r\ninjection"},
+            {"MOBSTER_SIGNUP_EMAIL_FROM": "fake@example.org"},
+            {"MOBSTER_EMAIL_SIGNUP_PROVIDER": "unknown"},
+            {"MOBSTER_REQUIRE_EMAIL_SIGNUP": "false"},
+        ]:
+            self.assertIsNone(configured_email_signup(dict(env, **override)))
+        # A selected Brevo sender cannot silently fall back to Resend.
+        switched = configured_email_signup(dict(env, MOBSTER_EMAIL_SIGNUP_PROVIDER="resend",
+                                                 MOBSTER_EMAIL_DAILY_LIMIT="90"))
+        self.assertIsInstance(switched.gateway, ResendEmailGateway)
+        self.assertEqual(switched.secret, service.secret)
+        self.assertEqual(switched._digest("email-v1", self.email), service._digest("email-v1", self.email))
+        self.assertIsNone(configured_email_signup(dict(env, MOBSTER_EMAIL_SIGNUP_PROVIDER="resend")))
+
+    def test_brevo_accepts_documented_receipt_and_sends_only_one_recipient(self):
+        from unittest.mock import MagicMock
+        key = "xkeysib-" + "B" * 40
+        gateway = BrevoEmailGateway(key, "verify@auth.mobster.online")
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.status_code = 201
+        response.iter_content.return_value = [b'{"messageId":"<fixture@example.org>"}']
+        with patch("requests.post", return_value=response) as post:
+            gateway.send(self.email, "Code 123456")
+            post.assert_called_once()
+            args, kwargs = post.call_args
+            self.assertEqual(args[0], "https://api.brevo.com/v3/smtp/email")
+            self.assertEqual(kwargs["headers"]["api-key"], key)
+            self.assertEqual(kwargs["json"]["to"], [{"email": self.email}])
+            self.assertEqual(kwargs["json"]["sender"]["email"], "verify@auth.mobster.online")
+            self.assertEqual(kwargs["json"]["textContent"], "Code 123456")
+            self.assertFalse(kwargs["allow_redirects"])
+            self.assertEqual(kwargs["timeout"], (3, 10))
+            self.assertTrue(kwargs["stream"])
+
+    def test_brevo_failure_is_private_and_does_not_retry(self):
+        from unittest.mock import MagicMock
+        key = "xkeysib-" + "B" * 40
+        gateway = BrevoEmailGateway(key, "verify@mobster.online")
+        for status, body in [
+            (201, b'{"messageId":""}'),
+            (201, b'{"id":"not-brevo"}'),
+            (201, b'not JSON'),
+            (201, b'x' * 1025),
+            (429, b'{"messageId":"ignored"}'),
+            (302, b'{"messageId":"ignored"}'),
+            (500, b'private error'),
+        ]:
+            response = MagicMock()
+            response.__enter__.return_value = response
+            response.status_code = status
+            response.iter_content.return_value = [body]
+            with patch("requests.post", return_value=response) as post:
+                with self.assertRaises(EmailUnavailable) as failure:
+                    gateway.send(self.email, "Code 123456")
+                post.assert_called_once()
+                self.assertEqual(str(failure.exception), "email verification unavailable")
+        with patch("requests.post", side_effect=RuntimeError(key)) as post:
+            with self.assertRaises(EmailUnavailable) as failure:
+                gateway.send(self.email, "Code 123456")
+            post.assert_called_once()
+            self.assertNotIn(key, str(failure.exception))
+
+    def test_brevo_reserved_otp_can_be_verified_after_provider_switch(self):
+        brevo = BrevoEmailGateway("xkeysib-" + "B" * 40, "verify@mobster.online")
+        sender = EmailSignupService(self.service.secret, brevo, 270)
+        resend = ResendEmailGateway("re_" + "R" * 40, "verify@mobster.online")
+        verifier = EmailSignupService(self.service.secret, resend, 90)
+        conn = Connection([(0,), (0, False), (self.req,)])
+        with patch("mobster.email_signup.secrets.randbelow", return_value=42):
+            sender.reserve(conn, self.email, self.req)
+        insert = next((args for sql, args in conn.cur.operations
+                       if "INSERT INTO mobster_email_signup_challenge" in sql))
+        identity, digest = insert[1], insert[2]
+        self.assertIsNotNone(verifier.verify(Connection([(identity, digest)]), self.req, "000042"))
