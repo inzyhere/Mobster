@@ -243,15 +243,17 @@ class Discovery:
         if (not self.public_index or state not in ('discovering', 'partial')
                 or os.getenv('MOBSTER_WEB_STRICT_ADMISSION', 'false').lower() == 'true'):
             return state, None
-        # Use a pending metadata child when the only route was a landing
-        # page. Never expose a URL, host, digest or exact time.
+        # A query-linked ready watch job is also pending, even if its
+        # publisher cooldown has already elapsed. Expose one bounded follow-up
+        # for empty result pages without re-submitting the query. Never expose
+        # a URL, host, digest or exact time.
         # Ignore leased work, failed jobs and background queue entries.
         # Do not let a short HTML host delay mask an outstanding official
         # metadata reservation when the client has only one read left.
         from .video_discovery_urls import html_origin_predicate
         with db.cursor() as cur:
-            cur.execute(f"""SELECT ceil(extract(epoch FROM (greatest(
-                    j.due,s.watch_after,s.lease_until)-now()))/5)::int
+            cur.execute(f"""SELECT greatest(1,ceil(extract(epoch FROM (greatest(
+                    j.due,s.watch_after,s.lease_until)-now()))/5)::int)
                 FROM mobster_video_validation v
                 JOIN mobster_video_demand d USING(fingerprint)
                 JOIN mobster_video_watch_job j USING(watch_url)
@@ -260,8 +262,8 @@ class Discovery:
                   AND s.enabled AND s.watch_allowed
                   AND (j.priority=2 OR {pending_metadata_fallback()})
                   AND j.outcome IS NULL AND j.lease_id IS NULL
-                  AND s.watch_after>now() AND s.watch_after<=now()+interval '90 seconds'
-                  AND greatest(j.due,s.lease_until)<=now()+interval '90 seconds'
+                  AND greatest(j.due,s.watch_after,s.lease_until)<=now()+interval '90 seconds'
+                  AND greatest(j.due,s.watch_after,s.lease_until)<d.expires_at
                   AND NOT EXISTS (SELECT 1 FROM mobster_video_watch_job active
                       WHERE active.origin=j.origin AND active.lease_until>now())
                 ORDER BY ({html_origin_predicate('s.origin')}), j.priority DESC,

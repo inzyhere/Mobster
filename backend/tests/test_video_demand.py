@@ -1622,6 +1622,24 @@ class DurableTests(unittest.TestCase):
             dispatch.assert_not_called()
             record.assert_not_called()
 
+    def test_ready_query_linked_job_keeps_empty_refresh_alive(self):
+        self.service.public_index=True
+        with self.connect() as db:
+            key,_,_=self.service.consider(db,'ocean currents',[])[1]
+            enqueue(db,[URL],2,key)
+            db.execute("UPDATE mobster_video_crawl_source SET watch_after=now()-interval '2 seconds'")
+        with patch.object(self.service,'start') as start, patch.object(self.service,'dispatch') as dispatch:
+            pending=self.search(kind='refresh')
+            self.assertEqual(pending['results'],[])
+            self.assertEqual(pending['discovery'],'discovering')
+            self.assertEqual(pending['recheck_after_seconds'],10)
+            self.assertIsNone(self.search('wind energy',kind='refresh')['recheck_after_seconds'])
+            start.assert_not_called()
+            dispatch.assert_not_called()
+        with self.connect() as db:
+            db.execute("UPDATE mobster_video_watch_job SET outcome='retry'")
+        self.assertIsNone(self.search(kind='refresh')['recheck_after_seconds'])
+
     def test_sports_news_alone_does_not_cancel_the_pending_highlights_refresh(self):
         from backend.mobster.video_provider_admission import persist_public_watch
         self.service.public_index = True
