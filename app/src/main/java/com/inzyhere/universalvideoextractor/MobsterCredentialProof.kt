@@ -9,3 +9,7 @@ internal fun mobsterCredentialProof(hasPassword: Boolean, passkeyCount: Int, pre
         passkeyCount > 0 -> MobsterCredentialProof.PASSKEY
         else -> null
     }
+
+// Account security offers initial setup only; existing credentials stay manageable.
+internal fun mobsterShouldOfferPasskeySetup(hasPassword: Boolean, passkeyCount: Int): Boolean =
+    hasPassword && passkeyCount == 0

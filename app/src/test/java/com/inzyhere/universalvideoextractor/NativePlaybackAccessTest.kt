@@ -33,6 +33,8 @@ class NativePlaybackAccessTest {
     }
     @Test fun discoveryLabelOnlyMarksKnownMetadataOnlySources() {
         assertEquals("Playback unavailable", NativePlaybackAccess.discoveryLabel("https://www.youtube.com/watch?v=test"))
+        assertNull(NativePlaybackAccess.discoveryLabel("https://www.youtube.com/watch?v=abcdefghijk"))
+        assertTrue(NativePlaybackAccess.requiresAuthorizedStream("https://www.youtube.com/watch?v=abcdefghijk"))
         assertEquals("Playback unavailable", NativePlaybackAccess.discoveryLabel("https://rr.example.googlevideo.com/video"))
         assertNull(NativePlaybackAccess.discoveryLabel("https://cdn.example.org/video.mp4"))
         assertNull(NativePlaybackAccess.discoveryLabel("content://media/external/video/media/42"))

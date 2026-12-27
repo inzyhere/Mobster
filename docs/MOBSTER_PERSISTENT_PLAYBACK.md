@@ -44,7 +44,7 @@ not active; that is distinct from keeping three hardware decoding pipelines aliv
 | Legacy post audio | MobsterPostAudioPlayer | Formerly allocated an ExoPlayer per card. Route through existing restricted foreground service lease instead; do not expose legacy signed URLs to a durable queue. |
 | Restricted media | ForegroundMedia, MobsterPostMedia, MobsterVideoSurface | Already borrows service player and checks ownership; binding failures must release/reset presentation. |
 | Arbitration | musicSessionActive, VideoPresentation.active, Android audio focus | The explicit Shorts Play action formerly destroyed the managed music queue. This patch suspends it, retains the queue/playhead, and re-blocks Shorts when music is explicitly resumed. Full cross-domain ownership still requires a central lease. |
-| Provider routing | MobsterPlaybackRouter, PlaybackStreamResolver, NativePlaybackAccess | Native Media3 for direct/own/local media; shared native unavailable surface for restricted provider identity, no embed. |
+| Provider routing | MobsterPlaybackRouter, PlaybackStreamResolver, NativePlaybackAccess | Native Media3 for authorized direct/own/local media; official YouTube iframe only within the foreground Watch and Shorts shells; shared unavailable state for other restricted identities. |
 | Gesture/UI | MOBSTER_PLAYER_MOTION.md and current screen components | Actual visual/gesture/device verification still pending. Retain Mobster UI kit, glass navigation, and separate music experience. |
 
 ## Phases, ordered by dependency
@@ -110,3 +110,8 @@ not active; that is distinct from keeping three hardware decoding pipelines aliv
 ## Owner correction: native-only player surfaces (26 Dec)
 
 Remove the YouTube renderer and the social-provider playback dialog from the app playback routes. The common native watch and Shorts surfaces present an accurate unavailable state without a fake play/seek control or a new player. A shared source-access check runs before resolution, including Music prewarming. Existing local and independent native URLs remain supported. Public YouTube discovery/metadata is not native stream authorization; YouTube items unavailable in native mode remain a known coverage limitation rather than an embedded fallback. Preserve audio queue, account scope, navigation, and the existing motion system. Physical interaction and real-device playback remain necessary to verify visual and gesture parity.
+
+
+## Owner correction: YouTube-only official renderer (28 Dec)
+
+The native-only rule for video and Shorts now has one explicit exception: approved YouTube video identities may mount the official IFrame player **inside** the existing Mobster Watch and Shorts surfaces. All other direct and local playback remains native Media3. Music, download authorization, stream extraction, and account ownership rules are unchanged. There is no provider web-player fallback for other sources. The renderer requires a foreground visible viewport, retains provider controls and branding (including provider title and related-video UI), and uses `rel=0` to limit related items to the same channel, not disable them. No overlay or clipping may obscure provider functionality. Mobster title, engagement, and navigation remain outside the provider viewport. Embedded playback may be refused by the provider or rights holder. No claim of actual device playback is made from source checks alone.

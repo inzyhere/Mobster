@@ -15,7 +15,7 @@ The user journey is:
 4. Resolve the selected item through the provider's permitted playback path.
 5. Start playback quickly, monitor stream health and recover from expired URLs,
    missing segments, network changes and unsupported codecs.
-6. Report native playback unavailable (no embedded player) when native playback
+6. Report native playback unavailable (except official YouTube in Watch/Shorts) when native playback
    is not permitted or available.
 
 A search hit is not proof that media is publicly playable. A metadata API is not
@@ -47,7 +47,7 @@ Keep these paths separate:
 2. Provider's permitted public API -> provider-specific native adapter -> Media3.
 3. Public page metadata / yt-dlp compatibility fallback -> validate and normalize ->
    Media3 only when the provider's terms and media rights allow it.
-4. Provider requires its own player -> native playback unavailable; no embedded player.
+4. Provider requires its own player -> native playback unavailable, except the official YouTube renderer in Watch/Shorts.
 5. Unsupported, private, login-only, DRM-protected, or unavailable -> explain the
    limitation and offer the source link; never attempt authentication or DRM bypass.
 
@@ -394,8 +394,7 @@ The current Android/Python branch includes:
 - Native public playback adapters for Reddit, PeerTube and Internet Archive.
 - Wikimedia Commons discovery with validated direct derivatives and creator/license
   attribution.
-- Official YouTube embedded playback on Home, the dedicated player and the Shorts
-  inline surface.
+- Official YouTube embedded playback in the existing dedicated Watch and Shorts player; no Home inline embed.
 - A first capability router that classifies YouTube official playback, direct
   progressive/HLS/DASH media and several known provider families. It is not yet a
   complete capability registry for every website.

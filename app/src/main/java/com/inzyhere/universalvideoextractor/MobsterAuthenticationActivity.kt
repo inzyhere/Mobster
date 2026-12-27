@@ -428,9 +428,11 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
                             }) { Text("Remove") }
                         }
                     }
-                    OutlinedButton(enabled = !busy && (hasPassword || keys.length() > 0),
-                        onClick = { requestCredentialChange { id -> client.addPasskey(id) } }) {
-                        Text("Add a passkey")
+                    if (mobsterShouldOfferPasskeySetup(hasPassword, keys.length())) {
+                        OutlinedButton(enabled = !busy,
+                            onClick = { requestCredentialChange { id -> client.addPasskey(id) } }) {
+                            Text("Add a passkey")
+                        }
                     }
                     if (showPasswordEditor) {
                         SecretField("New password", newPassword) { newPassword = it }

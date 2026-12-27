@@ -1707,7 +1707,7 @@ fun VideoDiscoverySection(
             fun VideoRow(footer: (@Composable () -> Unit)? = null, nativeLike: (() -> Unit)? = null) {
                 val video = external ?: return
                 fun handoffQueue() = playbackRows.dropWhile { it.url != video.url }.drop(1)
-                    .filter { !it.isLive && !it.isShort && !NativePlaybackAccess.requiresAuthorizedStream(it.url) &&
+                    .filter { !it.isLive && !it.isShort && !NativePlaybackAccess.playbackUnavailable(it.url) &&
                         (!it.isMusic || MobsterPlaybackRouter.youtubeVideoId(it.url) != null) }
                     .take(20).map { PlayerQueueItem(url = it.url, title = it.title, thumbnail = it.thumbnail,
                         uploader = it.uploader, platform = it.platform, channelId = it.channelId, channelUrl = it.channelUrl) }
@@ -1776,11 +1776,11 @@ fun VideoDiscoverySection(
                         Toast.makeText(context, if (saved) "Saved to your collection" else "Removed from saved videos", Toast.LENGTH_SHORT).show()
                     },
                     onPlay = play@{
-                        if (NativePlaybackAccess.requiresAuthorizedStream(video.url)) {
+                        if (NativePlaybackAccess.playbackUnavailable(video.url)) {
                             Toast.makeText(context, NativePlaybackAccess.MESSAGE, Toast.LENGTH_SHORT).show()
                             return@play
                         }
-                        if (liveSurface && video.isLive) {
+                        if (liveSurface && video.isLive && officialYouTubeId(video.url) == null) {
                             leaveVideoSurface()
                             openCommunityViewer(rowKey)
                             return@play
@@ -1813,7 +1813,7 @@ fun VideoDiscoverySection(
                             // provider permissions, with a bounded local selection window.
                             activePlayer = null
                             val eligible = playbackRows.filter { it.isShort && !it.isLive && !it.isMusic &&
-                                !NativePlaybackAccess.requiresAuthorizedStream(it.url) &&
+                                !NativePlaybackAccess.playbackUnavailable(it.url) &&
                                 (it.url.startsWith("https://") || it.url.startsWith("http://")) }
                             val ordered = (eligible + video).distinctBy { it.url }
                             val selected = ordered.indexOfFirst { it.url == video.url }.coerceAtLeast(0)

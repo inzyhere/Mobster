@@ -519,7 +519,7 @@ private fun DiscoverySearchScreen(
         val index = source.indexOfFirst { it.url == item.url }
         return if (index < 0 || item.isLive) emptyList() else source.drop(index + 1)
             .filter { !it.isLive && !isShortSearchResult(it) &&
-                !NativePlaybackAccess.requiresAuthorizedStream(it.url) &&
+                !NativePlaybackAccess.playbackUnavailable(it.url) &&
                 (selectedProvider == "All providers" || it.platform.equals(selectedProvider, true)) }
             .take(20).map(::searchVideoItem)
     }
@@ -537,7 +537,7 @@ private fun DiscoverySearchScreen(
     }
 
     fun openMedia(item: DiscoverySearchResult, attach: Boolean = false, fullscreen: Boolean = false) {
-        if (selectedTab != "Music" && NativePlaybackAccess.requiresAuthorizedStream(item.url)) {
+        if (selectedTab != "Music" && NativePlaybackAccess.playbackUnavailable(item.url)) {
             android.widget.Toast.makeText(context, NativePlaybackAccess.MESSAGE, android.widget.Toast.LENGTH_SHORT).show()
             return
         }
@@ -553,7 +553,7 @@ private fun DiscoverySearchScreen(
         if (shortSelection) {
             val eligible = searchRows().filter {
                 !it.isLive && isShortSearchResult(it) &&
-                    !NativePlaybackAccess.requiresAuthorizedStream(it.url) &&
+                    !NativePlaybackAccess.playbackUnavailable(it.url) &&
                     (selectedProvider == "All providers" || it.platform.equals(selectedProvider, ignoreCase = true))
             }
             // Keep the selected result even if it came from a directory or an earlier
@@ -1881,7 +1881,7 @@ private fun ShortsSearchGridCard(
                 DropdownMenuItem(text = { Text("Comments") },
                     leadingIcon = { Icon(Icons.Outlined.ChatBubbleOutline, null) },
                     onClick = { actionsOpen = false; discussionOpen = true })
-                if (unavailable == null) DropdownMenuItem(text = { Text("Download") },
+                if (!NativePlaybackAccess.requiresAuthorizedStream(item.url)) DropdownMenuItem(text = { Text("Download") },
                     leadingIcon = { Icon(Icons.Outlined.Download, null) },
                     onClick = { actionsOpen = false; onDownload() })
             }
@@ -1952,7 +1952,7 @@ private fun SearchResultCard(
                     if (!item.isLive) DropdownMenuItem(text = { Text("Comments") },
                         leadingIcon = { Icon(Icons.Outlined.ChatBubbleOutline, null) },
                         onClick = { menuOpen = false; discussionOpen = true })
-                    if (onDownload != null && unavailable == null) DropdownMenuItem(text = { Text("Download") },
+                    if (onDownload != null && !NativePlaybackAccess.requiresAuthorizedStream(item.url)) DropdownMenuItem(text = { Text("Download") },
                         leadingIcon = { Icon(Icons.Outlined.Download, null) },
                         onClick = { menuOpen = false; onDownload() })
                 }

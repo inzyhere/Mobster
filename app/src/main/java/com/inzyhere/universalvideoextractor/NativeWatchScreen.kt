@@ -360,15 +360,19 @@ private fun PlayerScreen(
     onPlaybackStarted: () -> Unit,
 ) {
     val context = LocalContext.current
+    val youtubeId = officialYouTubeId(url, contentContext)
     val nativeUnavailable = NativePlaybackAccess.requiresAuthorizedStream(url)
+    var youtubeOpened by remember(url) { mutableStateOf(false) }
     var showDownloadOptions by remember(url) { mutableStateOf(false) }
-    var fullscreen by remember(url, startFullscreen, startCompact) { mutableStateOf(startFullscreen) }
+    var fullscreen by remember(url, startFullscreen, startCompact) {
+        mutableStateOf(startFullscreen && youtubeId == null)
+    }
     var ended by remember(url, contentContext) { mutableStateOf(false) }
     var endSuggestionDismissed by remember(url, contentContext) { mutableStateOf(false) }
     val suppressionOwner by MobsterSession.accountId.collectAsState()
     var hiddenCreators by remember(url, suppressionOwner) { mutableStateOf(FeedEngagement.hiddenCreators(context)) }
     var recommendationItems by remember(url, suppressionOwner, returnToPlaylist) { mutableStateOf(upNext.filter {
-        isValidPlayerUrl(it.url) && !NativePlaybackAccess.requiresAuthorizedStream(it.url) &&
+        isValidPlayerUrl(it.url) && !NativePlaybackAccess.playbackUnavailable(it.url) &&
             (returnToPlaylist || !isCreatorSuppressed(hiddenCreators, it.platform, it.uploader, it.channelId)) && MobsterFeedIdentity.key(it.url) != MobsterFeedIdentity.key(url)
     }.distinctBy { MobsterFeedIdentity.key(it.url) }) }
     val suppressionRevision by MobsterCreatorSuppression.changes.collectAsState()
@@ -438,6 +442,7 @@ private fun PlayerScreen(
     val ownedNativeDownload = MobsterCommunityMedia.isReference(url) &&
         nativeLibraryOwner != null && nativeLibraryOwner == channelId
     val downloadUnavailableReason = when {
+        youtubeId != null -> "Download unavailable for embedded YouTube video."
         nativeUnavailable -> "Download unavailable: no authorized native stream for this source."
         !liveStreamId.isNullOrBlank() -> "Download unavailable for live streams."
         !isValidPlayerUrl(url) -> "This source cannot be downloaded."
@@ -460,7 +465,7 @@ private fun PlayerScreen(
         }
     }
     fun launchQueuedVideo(item: PlayerQueueItem, remaining: List<PlayerQueueItem>) {
-        if (nextNavigationStarted || NativePlaybackAccess.requiresAuthorizedStream(item.url)) return
+        if (nextNavigationStarted || NativePlaybackAccess.playbackUnavailable(item.url)) return
         val hidden = FeedEngagement.hiddenCreators(context)
         if (!returnToPlaylist && isCreatorSuppressed(hidden, item.platform, item.uploader, item.channelId)) return
         nextNavigationStarted = true
@@ -536,7 +541,7 @@ private fun PlayerScreen(
             val currentKey = MobsterFeedIdentity.key(url)
             val currentHiddenCreators = FeedEngagement.hiddenCreators(context)
             val eligible = items.filter {
-                isValidPlayerUrl(it.url) && !NativePlaybackAccess.requiresAuthorizedStream(it.url) &&
+                isValidPlayerUrl(it.url) && !NativePlaybackAccess.playbackUnavailable(it.url) &&
                     !isCreatorSuppressed(currentHiddenCreators, it.platform, it.uploader, it.channelId) && MobsterFeedIdentity.key(it.url) != currentKey &&
                     MobsterFeedIdentity.key(it.url) !in blockedKeys
             }.distinctBy { MobsterFeedIdentity.key(it.url) }
@@ -700,7 +705,9 @@ private fun PlayerScreen(
     androidx.activity.compose.BackHandler(enabled = fullscreen || expansion > 0f) {
         if (fullscreen) changeFullscreen(false) else minimizeVideo()
     }
-    SideEffect { VideoPresentation.setFullscreen(context, fullscreen) }
+    // The official embedded player's fullscreen callback owns its own window
+    // while the native watch host remains in portrait. Do not fight orientation.
+    SideEffect { if (youtubeId == null) VideoPresentation.setFullscreen(context, fullscreen) }
 
     var miniLarge by remember(url) { mutableStateOf(false) }
     var miniHidden by remember(url) { mutableStateOf(false) }
@@ -730,7 +737,12 @@ private fun PlayerScreen(
         val moveVertical = with(LocalDensity.current) {
             (maxHeight - bottomMargin - topMargin - smallHeight).toPx().coerceAtLeast(0f)
         }
-        val expandedVideoHeight = if (fullscreen) maxHeight else geometry.expandedVideoHeight.dp
+        val embedStatusInset = if (youtubeId != null)
+            WindowInsets.statusBars.asPaddingValues().calculateTopPadding() else 0.dp
+        val embedHeader = if (youtubeId != null) minOf(maxHeight * .25f, embedStatusInset + 44.dp) else 0.dp
+        val expandedVideoHeight = if (fullscreen) maxHeight else if (youtubeId != null)
+            minOf((maxHeight - embedHeader).coerceAtLeast(0.dp), maxOf(geometry.expandedVideoHeight.dp, 200.dp))
+        else geometry.expandedVideoHeight.dp
         val videoHeight = smallVideoHeight + (expandedVideoHeight - smallVideoHeight) * expansion
         val travel = with(LocalDensity.current) { (maxHeight - smallHeight).toPx().coerceAtLeast(1f) }
         val margin = (1f - expansion)
@@ -742,20 +754,51 @@ private fun PlayerScreen(
                 IntOffset((-(1f - miniHorizontal) * moveHorizontal * margin).roundToInt(),
                     (-(1f - miniVertical) * moveVertical * margin).roundToInt())
             }
-            .clip(miniShape)
+            .then(if (youtubeId == null || expansion < .99f) Modifier.clip(miniShape) else Modifier)
             .onGloballyPositioned { VideoPresentation.updateInteractiveBounds(context, it.boundsInWindow()) }
             .background(if (fullscreen) Color.Black else lerp(Color.Black,
                 MaterialTheme.colorScheme.background, expansion))) {
-            // A single stable player instance serves compact and fullscreen layouts.
+            // Mobster navigation is outside the official iframe, never on top of
+            // its video, title, ads, branding or playback controls.
+            if (youtubeId != null && expansion > .05f) {
+                Row(Modifier.fillMaxWidth().height(embedHeader * expansion)
+                    .clipToBounds().padding(top = embedStatusInset * expansion)
+                    .mobsterPlayerDrag(motion, travelPx = travel),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(enabled = expansion > .9f, onClick = { minimizeVideo() }) {
+                        Icon(Icons.Outlined.KeyboardArrowDown, "Minimize player")
+                    }
+                }
+            }
+            // The native player retains its existing compact/fullscreen ownership.
             Row(Modifier.fillMaxWidth().height(smallHeight + (expandedVideoHeight - smallHeight) * expansion), verticalAlignment = Alignment.CenterVertically) {
             Box(
                 modifier = Modifier.width(compactWidth + (watchWidth - compactWidth) * expansion)
-                    .height(videoHeight).clip(RoundedCornerShape(7.dp * margin)).clipToBounds()
+                    .height(videoHeight).then(if (youtubeId == null || expansion < .99f)
+                        Modifier.clip(RoundedCornerShape(7.dp * margin)).clipToBounds() else Modifier)
                     .background(Color.Black)
 
             ) {
                 androidx.compose.runtime.key(url, contentContext) {
-                ResolvedMediaPlayer(
+                if (youtubeId != null) {
+                    if (expansion >= .99f && !motion.dragging && !watchCommentsOpen) {
+                        MobsterOfficialYouTubePlayer(youtubeId, modifier = Modifier.fillMaxSize(),
+                            active = true, fullscreenEnabled = true,
+                            initialPositionMs = if (youtubeOpened) 0L else startPositionMs,
+                            onPlaybackStarted = {
+                                if (!youtubeOpened) { youtubeOpened = true; onPlaybackStarted() }
+                            },
+                            onPlayingChanged = {
+                                playing = it
+                                if (it) { ended = false; endSuggestionDismissed = false }
+                            },
+                            onEnded = { ended = true; advanceQueue() })
+                    } else {
+                        // An undersized compact tile is a poster and resume
+                        // target, never a hidden/background YouTube player.
+                        MobsterVideoPoster(url, thumbnail, title, Modifier.fillMaxSize())
+                    }
+                } else ResolvedMediaPlayer(
                     pageUrl = url,
                     mediaTitle = title,
                     thumbnailUrl = thumbnail,

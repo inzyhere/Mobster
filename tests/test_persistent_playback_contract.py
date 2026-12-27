@@ -5,16 +5,21 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1] / "app/src/main/java/com/inzyhere/universalvideoextractor"
 
 class PersistentPlaybackContract(unittest.TestCase):
-    def test_native_only_surfaces_have_no_provider_web_player(self):
+    def test_only_official_youtube_embeds_in_watch_and_shorts(self):
         watch = (ROOT / "NativeWatchScreen.kt").read_text()
         shorts = (ROOT / "ShortsFeedScreen.kt").read_text()
         for source in (watch, shorts):
-            self.assertNotIn("MobsterOfficialYouTubePlayer", source)
+            self.assertIn("MobsterOfficialYouTubePlayer", source)
+            self.assertIn("officialYouTubeId(", source)
             self.assertNotIn("SocialEmbedAction", source)
             self.assertIn("NativePlaybackUnavailable(", source)
-            self.assertIn("NativePlaybackAccess.requiresAuthorizedStream(pageUrl)", source)
-        self.assertFalse((ROOT / "MobsterOfficialYouTubePlayer.kt").exists())
-        self.assertFalse((ROOT / "MobsterYouTubeEmbedContract.kt").exists())
+        embed = (ROOT / "MobsterYouTubeEmbedContract.kt").read_text()
+        self.assertIn("controls=1", embed)
+        self.assertIn("rel=0", embed)
+        self.assertIn("getVideoUrl", embed)
+        self.assertNotIn("controls=0", embed)
+        self.assertNotIn("modestbranding", embed)
+        self.assertNotIn("showinfo", embed)
         self.assertNotIn("WebView(", (ROOT / "SocialPlayback.kt").read_text())
         self.assertIn("ResolvedMediaPlayer(", watch)
         self.assertIn("ShortInlinePlayer(", shorts)

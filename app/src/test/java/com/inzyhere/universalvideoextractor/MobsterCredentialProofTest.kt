@@ -2,6 +2,8 @@ package com.inzyhere.universalvideoextractor
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MobsterCredentialProofTest {
@@ -20,5 +22,13 @@ class MobsterCredentialProofTest {
     @Test fun noMethodsFailsClosed() {
         assertNull(mobsterCredentialProof(false, 0, true))
         assertNull(mobsterCredentialProof(false, 0, false))
+    }
+    @Test fun passkeySetupAppearsOnlyForPasswordAccountWithoutPasskeys() {
+        assertTrue(mobsterShouldOfferPasskeySetup(true, 0))
+        assertFalse(mobsterShouldOfferPasskeySetup(true, 1))
+        assertFalse(mobsterShouldOfferPasskeySetup(false, 1))
+        assertFalse(mobsterShouldOfferPasskeySetup(true, 2))
+        assertFalse(mobsterShouldOfferPasskeySetup(false, 0))
+        assertFalse(mobsterShouldOfferPasskeySetup(true, -1))
     }
 }

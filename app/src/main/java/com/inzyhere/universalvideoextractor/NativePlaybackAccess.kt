@@ -9,9 +9,13 @@ internal object NativePlaybackAccess {
     const val MESSAGE = "No authorized native stream is available for this source."
     const val DISCOVERY_LABEL = "Playback unavailable"
 
-    /** Known metadata-only provider pages should not claim to be playable. */
+    /** Official YouTube video pages can be offered to the visible provider
+     * player. Direct delivery URLs and unrecognized pages remain unavailable. */
+    fun playbackUnavailable(url: String): Boolean =
+        requiresAuthorizedStream(url) && MobsterYouTubeEmbedContract.videoId(url) == null
+
     fun discoveryLabel(url: String): String? =
-        DISCOVERY_LABEL.takeIf { requiresAuthorizedStream(url) }
+        DISCOVERY_LABEL.takeIf { playbackUnavailable(url) }
 
     fun requiresAuthorizedStream(url: String): Boolean {
         val uri = runCatching { URI(url) }.getOrNull() ?: return false

@@ -36,18 +36,18 @@ class BetaSignupPlaybackRegressions(unittest.TestCase):
     def test_search_blocks_known_unavailable_before_start_and_download(self):
         src = self.source("DiscoverySearchActivity.kt")
         start = src.index("fun openMedia(")
-        self.assertLess(src.index("NativePlaybackAccess.requiresAuthorizedStream(item.url)", start),
+        self.assertLess(src.index("NativePlaybackAccess.playbackUnavailable(item.url)", start),
                         src.index('FeedEngagement.record(context, "watch_start"', start))
         download = src.split("fun downloadMedia(", 1)[1].split("fun returnResultsToHome", 1)[0]
         self.assertLess(download.index("NativePlaybackAccess.requiresAuthorizedStream"), download.index("downloadTarget = item"))
         self.assertIn("NativePlaybackAccess.discoveryLabel(item.url)", src)
         self.assertIn("if (unavailable != null) Text(unavailable", src)
-        self.assertIn("if (onDownload != null && unavailable == null)", src)
+        self.assertIn("if (onDownload != null && !NativePlaybackAccess.requiresAuthorizedStream(item.url))", src)
 
     def test_home_checks_before_handoff_and_no_misleading_download(self):
         src = self.source("VideoDiscoverySection.kt")
         click = src.split("onPlay = play@{", 1)[1]
-        self.assertLess(click.index("NativePlaybackAccess.requiresAuthorizedStream(video.url)"),
+        self.assertLess(click.index("NativePlaybackAccess.playbackUnavailable(video.url)"),
                         click.index("suppressedAutoPlayUrl ="))
         self.assertIn("unavailable != null -> unavailable", src)
         self.assertIn("if (!NativePlaybackAccess.requiresAuthorizedStream(video.url)) DropdownMenuItem", src)
@@ -56,13 +56,13 @@ class BetaSignupPlaybackRegressions(unittest.TestCase):
         motion = self.source("MobsterPlayerMotion.kt")
         self.assertIn("val expanded = mobsterExpandedWatchHeight(w, h, ratio, header)", motion)
         watch = self.source("NativeWatchScreen.kt")
-        self.assertIn("val expandedVideoHeight = if (fullscreen) maxHeight else geometry.expandedVideoHeight.dp", watch)
+        self.assertIn("val expandedVideoHeight = if (fullscreen) maxHeight else if (youtubeId != null)", watch)
         self.assertIn("resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT", watch)
 
     def test_up_next_and_shorts_do_not_schedule_known_unavailable(self):
         watch = self.source("NativeWatchScreen.kt")
-        self.assertIn("isValidPlayerUrl(it.url) && !NativePlaybackAccess.requiresAuthorizedStream(it.url)", watch)
-        self.assertIn("if (nextNavigationStarted || NativePlaybackAccess.requiresAuthorizedStream(item.url)) return", watch)
+        self.assertIn("isValidPlayerUrl(it.url) && !NativePlaybackAccess.playbackUnavailable(it.url)", watch)
+        self.assertIn("if (nextNavigationStarted || NativePlaybackAccess.playbackUnavailable(item.url)) return", watch)
         shorts = self.source("ShortsFeedScreen.kt")
         self.assertIn("shouldPrepare = shouldPrepare && !NativePlaybackAccess.requiresAuthorizedStream(video.url)", shorts)
 
