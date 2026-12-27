@@ -2,6 +2,9 @@
 
 ## Video search handover, December 27, 2026
 
+The [API release at 7be2e996](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#freeserp-response-time-on-december-27)
+gives FreeSerp up to twelve seconds in the background. The guest
+disclosure shipped from `efb474e0`.
 [FreeSerp Global](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#public-web-search-on-december-27)
 is live alongside Internet Archive and Sepia Search. Preserve the API grant
 `MOBSTER_FREE_URL_DISCOVERY=freeserp` and check the live provider budget
