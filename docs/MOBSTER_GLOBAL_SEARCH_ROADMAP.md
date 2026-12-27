@@ -92,8 +92,12 @@ freshness without measured evidence.
 
 ## Current checkpoint, December 27, 2026
 
-[PR 239](https://github.com/inzyhere/Mobster/pull/239) is live on the
-production API at `b648258d`. Active searches now get priority at the
+The API runs [PR 241](https://github.com/inzyhere/Mobster/pull/241) at
+`9811fdc5`. A successful Home feed can resume the existing crawler
+after a restart. See the [live check](#home-feed-recovery-on-december-27).
+
+[PR 239](https://github.com/inzyhere/Mobster/pull/239) shipped the queue
+fix at `b648258d`. Active searches now get priority at the
 next eligible publisher turn. The [release check](#publisher-queue-release-on-december-27)
 covers concurrency, the live topic probe and remaining limits.
 
@@ -4529,3 +4533,49 @@ and search controls. No web, directory or Android rollout was needed.
 
 This was a targeted live check on an existing index. It leaves the
 independent cold coverage score and all unfinished milestones open.
+
+#### Home feed recovery on December 27
+
+The previous API worker restarted at 10:43:44 IST and served Home seven
+seconds later. At 10:55 IST the index held 318 records on seven domains.
+The queue had 1,795 due checks, no active checks and several publishers
+ready to run. The worker only started on a submitted search or an
+authenticated maintenance request. A search subsequently resumed work.
+
+Two earlier deferrals coincided with an exiting process. Another came
+from the active worker and its cause is unknown. The earlier message
+did not include the failing step. Check the instance and shutdown times
+when investigating a warning.
+
+[PR 241](https://github.com/inzyhere/Mobster/pull/241) reuses the locked
+worker start after a successful Home GET finishes. It passes no request
+data, creates no search and leaves an existing worker's wait intact.
+Other surfaces, creator pages, health checks and read-only search
+refreshes do not start maintenance. A failed periodic scan no longer
+delays queued checks. A failed refresh future is released before its
+exception is read. Deferrals identify the step and exception class
+without recording error text, queries or credentials.
+
+**Verification.** Four of five new tests failed on the previous revision.
+All five passed on the candidate, including 16 concurrent Home requests
+and a failed initial scan against isolated PostgreSQL. The full suites
+passed 1,266 backend tests and 179 search tool tests without skips.
+
+**Live check, IST.** The existing free API deployed `9811fdc5` at 11:02:56.
+Before the Home request the public view held 323 videos on nine domains
+with no running watch jobs. The new process returned three Home items at
+11:03:05. Two new watch leases were active three seconds later. The first
+new public observation arrived at 11:04:00. A read-only exact-title check
+through the web beta returned the same URL and title in first position.
+By 11:04:34 the public view held 325 videos on nine domains, with two
+public observations and nine withdrawals since Home. Logs showed no
+new search submission or external maintenance trigger in that interval.
+
+Health and readiness returned 200. Read-only searches retained four
+cricket and eleven identity management results. The withdrawn interview
+was absent. These checks establish recovery on a running API. A sleeping
+service still needs real traffic. Broad relevance and sustained growth
+remain open. No cron, paid infrastructure, schema change, client update
+or provider permission change was introduced. The prior API revision is
+`b648258d`. Check for newer releases before rollback and repeat the
+health, feed and search controls if restoring the prior version.

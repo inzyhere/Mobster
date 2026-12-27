@@ -2,7 +2,9 @@
 
 ## Video search, December 27, 2026
 
-- The API runs `b648258d` from [PR 239](https://github.com/inzyhere/Mobster/pull/239).
+- The API runs `9811fdc5` from [PR 241](https://github.com/inzyhere/Mobster/pull/241).
+  [Home recovery and live indexing](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#home-feed-recovery-on-december-27)
+- Queue priority shipped at `b648258d` from [PR 239](https://github.com/inzyhere/Mobster/pull/239).
   [Queue and live checks](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#publisher-queue-release-on-december-27)
 - [Guest search](https://search.mobster.online/) is live at `8f06c418`.
   Verified search and refresh on the public site. See the
