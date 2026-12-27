@@ -14,8 +14,8 @@ import time
 import unicodedata
 import uuid
 
-from .video_discovery_providers import Provider, crawlable_hint, lookup_phrase, providers, public_words
-from .video_frontier import (enqueue, enqueue_indexed, nominate_metadata_only,
+from .video_discovery_providers import Provider, WebShortlist, crawlable_hint, lookup_phrase, providers, public_words
+from .video_frontier import (available_web_hints, enqueue, enqueue_indexed, nominate_metadata_only,
                              pending_metadata_fallback, promote_discovery_hints,
                              run_one, validation_delay, watch_origin_gate)
 from .video_search import episode, identity, rank, row, tokens, _EPISODE, topic_query
@@ -520,7 +520,7 @@ class Discovery:
                 return state
             allowed = self.reserve_inputs(key, generation)
             tasks = {task: p for p in allowed
-                     if (task := self._submit_network(lambda p=p: list(p.lookup(word)))) is not None}
+                     if (task := self._submit_network(lambda p=p: p.fetch(word))) is not None}
             # An official endpoint is still mandatory for metadata-only jobs.
             # Overlap the fixed, query-free registry read with opted-in web
             # lookups. Use only a spare slot after all lookups are submitted.
@@ -544,12 +544,12 @@ class Discovery:
                     else:
                         matches = discovery_candidates(query, hints,
                             expand=provider.web_hints and self.public_index and not strict)
-                    if provider.web_hints:
-                        logging.info('Web discovery provider=%s raw=%d shortlisted=%d',
-                                     provider.name, len(hints), len(matches))
                 except Exception as error:
+                    # Never log a response body, exception text or submitted phrase.
+                    reason = ('profile_fallback' if type(error) is ValueError
+                              and str(error)=='profile fallback' else type(error).__name__)
                     logging.warning('Video discovery provider=%s failed=%s',
-                                    provider.name, type(error).__name__)
+                                    provider.name, reason)
                     headers = getattr(error, 'headers', None)
                     retry = headers.get('Retry-After') if headers else None
                     seconds = (int(retry) if retry and retry.isdecimal() and len(retry)<9
@@ -619,6 +619,16 @@ class Discovery:
                         # Filter each candidate before using the existing metadata-
                         # evidence route; unstructured hints retain URL checks.
                         allow_landing = self.public_index and not strict_web
+                        if allow_landing and isinstance(hints, WebShortlist) and hints.alternatives:
+                            try:
+                                with db.transaction():
+                                    available = available_web_hints(db, hints)
+                                if available is not hints:
+                                    matches = discovery_candidates(query, available, expand=True)
+                            except Exception as error:
+                                logging.warning('Web shortlist refill unavailable=%s', type(error).__name__)
+                        logging.info('Web discovery provider=%s raw=%d shortlisted=%d',
+                                     provider.name, len(hints), len(matches))
                         urls = [r['url'] for r in matches if open_web_target(
                             r['url'],metadata_evidence=crawlable_hint(r),
                             discovery_landing=allow_landing and r.get('_landing_page_hint') is True)]

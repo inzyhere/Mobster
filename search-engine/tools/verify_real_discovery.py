@@ -23,7 +23,7 @@ from backend.tests.native_postgres import NativePostgres, native_available
 from backend.mobster.migrations import apply_migrations, migration_status
 from backend.mobster.video_demand import Discovery, normalize_demand
 from backend.mobster.search_gateway import SearchGateway
-from backend.mobster.video_discovery_providers import providers, crawlable_hint
+from backend.mobster.video_discovery_providers import WebShortlist, providers, crawlable_hint
 from backend.mobster.video_crawl_runner import open_web_target
 from backend.mobster.video_index import search_index
 from backend.mobster.video_discovery_urls import metadata_only_origin, watch_target
@@ -205,10 +205,13 @@ def main():
             if workload_start is not None:
                 event["started_ms"] = round((start-workload_start)*1000)
             try:
-                rows = list(provider.lookup(query))
+                rows = provider.fetch(query)
                 if args.trace_yield:
                     with lock:
                         input_urls.update(r['url'] for r in rows)
+                        if isinstance(rows, WebShortlist):
+                            input_urls.update(r['url'] for r in rows.alternatives)
+                            event['same_page_alternatives'] = len(rows.alternatives)
                 ranked = rank(query,[r for r in rows if not r.get("_landing_page_hint")])
                 event.update(hints=len(rows), relevant_hints=len(ranked),
                              discovery_only_landings=sum(bool(r.get("_landing_page_hint")) for r in rows),
