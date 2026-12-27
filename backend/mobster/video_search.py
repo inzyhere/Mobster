@@ -17,7 +17,7 @@ from urllib.request import Request
 
 from .video_provider_discovery import normalize_video
 from .video_query_expansion import (expanded_match, spelling_match, topic_concept,
-                                    hashtag_groups, concept_groups, interview_subject_matches,
+                                    hashtag_groups, concept_groups, interview_subject_matches, tutorial_subjects,
                                     landform_context, landform_relation, counted_tool, tool_evidence)
 
 PEERTUBE = "https://sepiasearch.org/api/v1/search/videos"
@@ -518,20 +518,27 @@ def contextual_query(query):
 
 
 def contextual_relevance(query,item):
-    # Only the existing trusted serving index attaches publisher context.
-    # Require all literal tokens or known concepts, not arbitrary partial overlap.
     description=item.get("_publisher_description")
-    if not isinstance(description,str) or not description or not contextual_query(query):
+    has_description=isinstance(description,str) and bool(description)
+    course=re.search(r"\bfull[\W_]+course\b",item["title"],re.I)
+    if not (has_description or course) or not contextual_query(query):
         return None
-    words=set(tokens(topic_query(query)))
+    query_words=tokens(topic_query(query))
     title_words=set(tokens(item["title"]))
+    if course:
+        subjects=tutorial_subjects(concept_groups(query_words))
+        if subjects and all(title_words.intersection(group) for group in subjects):
+            return 29
+    # Only the trusted serving index attaches publisher descriptions.
+    if not has_description:
+        return None
+    words=set(query_words)
     description_words=set(tokens(description))
     combined=title_words|description_words
     if words<=combined and words-title_words:
         return 28
     # Known aliases can be mixed independently across languages and fields;
     # all original concepts still have to match. Never translate unknown names.
-    query_words=tokens(topic_query(query))
     if expanded_match(query_words,combined) and not expanded_match(query_words,title_words):
         return 27
     return None

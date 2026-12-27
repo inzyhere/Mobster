@@ -143,6 +143,13 @@ def concept_groups(words):
     return tuple(groups)
 
 
+def tutorial_subjects(groups):
+    """A full course can answer a tutorial request only with its other concepts."""
+    if not any("tutorial" in group for group in groups):
+        return ()
+    return tuple(group for group in groups if "tutorial" not in group)
+
+
 def expanded_match(words, title_words):
     """Require every original concept, independently of its language."""
     groups = concept_groups(words)
