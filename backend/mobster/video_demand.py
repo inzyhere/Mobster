@@ -18,6 +18,7 @@ from .video_discovery_providers import Provider, WebShortlist, crawlable_hint, l
 from .video_frontier import (available_web_hints, enqueue, enqueue_indexed, nominate_metadata_only,
                              pending_metadata_fallback, promote_discovery_hints,
                              run_one, validation_delay, watch_origin_gate)
+from .video_metasearch import Busy as MetasearchBusy
 from .video_search import episode, identity, rank, row, tokens, _EPISODE, topic_query
 from .video_watch import landing_target, target
 
@@ -553,6 +554,10 @@ class Discovery:
                     else:
                         matches = discovery_candidates(query, hints,
                             expand=provider.web_hints and self.public_index and not strict)
+                except MetasearchBusy:
+                    # A concurrent search owns the only local CLI slot.
+                    # Keep the ordinary shared pacing without failure backoff.
+                    continue
                 except Exception as error:
                     # Never log a response body, exception text or submitted phrase.
                     reason = ('profile_fallback' if type(error) is ValueError

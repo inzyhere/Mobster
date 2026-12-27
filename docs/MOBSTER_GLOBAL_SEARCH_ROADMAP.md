@@ -4802,10 +4802,17 @@ The CLI and upstream search code are available under AGPL-3.0-or-later.
 Publish both source links and the updated guest notice before enabling
 `MOBSTER_FREE_URL_DISCOVERY=freeserp,searxng`. The subprocess receives
 only the bounded public phrase over stdin, minimal transport settings
-and an 11 second timeout. It runs without API keys or a separate service.
+and a 35 second process timeout. It runs without API keys or a separate service.
 
 Test from a disposable database with
 `python search-engine/tools/verify_real_discovery.py --web-only --web-input searxng --query "SRK interview" --trace-yield`.
 Check the deployed API separately for submitted and refreshed results.
 To disable metasearch, restore `MOBSTER_FREE_URL_DISCOVERY=freeserp` and
 redeploy the API. This restores direct Sepia discovery with no schema change.
+
+The initial deployment at `74293ca7` timed out twice at 11 seconds on
+Render before publisher verification. The background process now has
+room for Python startup outside the application checkout. Each upstream
+request still has eight seconds. The HTTP deadline is unchanged. When
+the local slot is occupied, the next search skips this input without
+penalizing it as an upstream failure.
