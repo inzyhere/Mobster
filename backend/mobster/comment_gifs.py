@@ -42,7 +42,12 @@ def _klipy_client_key(account_id=None):
     # Once production is selected, require its own approved key. Never fall
     # back to a development key, even for the configured test owner.
     if os.getenv("MOBSTER_KLIPY_CLIENT_GIF_ENABLED", "").strip() == "1":
-        return _documented_client_key("MOBSTER_KLIPY_PRODUCTION_CLIENT_APP_KEY")
+        production_key = _documented_client_key("MOBSTER_KLIPY_PRODUCTION_CLIENT_APP_KEY")
+        # A promoted key may be reused only after the development key is
+        # removed. Do not accidentally distribute the configured test key.
+        if production_key == _documented_client_key("MOBSTER_KLIPY_DEV_CLIENT_APP_KEY"):
+            return None
+        return production_key
     try:
         if account_id is not None and uuid.UUID(str(account_id)) == uuid.UUID(
                 os.getenv("MOBSTER_KLIPY_DEV_ACCOUNT_ID", "").strip()):

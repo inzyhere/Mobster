@@ -88,6 +88,9 @@ class TestCommentGifs(unittest.TestCase):
                 self.assertFalse(gifs.direct_klipy_enabled(account))
             os.environ["MOBSTER_KLIPY_PRODUCTION_CLIENT_APP_KEY"] = "invalid/client"
             self.assertEqual(gifs.klipy_client_config(owner), {"enabled": False})
+            os.environ["MOBSTER_KLIPY_PRODUCTION_CLIENT_APP_KEY"] = "dev-test-fixture"
+            self.assertEqual(gifs.klipy_client_config(owner), {"enabled": False})
+            self.assertEqual(gifs.klipy_client_config(other), {"enabled": False})
             os.environ["MOBSTER_KLIPY_PRODUCTION_CLIENT_APP_KEY"] = "prod-test-fixture"
             for account in (owner, other):
                 self.assertEqual(gifs.klipy_client_config(account)["clientAppKey"], "prod-test-fixture")
