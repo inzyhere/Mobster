@@ -15,25 +15,43 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import org.json.JSONObject
 
-/** Read counts for the active player only, never create a discussion from a feed impression. */
+internal data class VideoEngagementCounts(val comments: Long, val likes: Long?)
+
+/** Read Mobster counts for an active player only. Library changes are emitted
+ * after the authoritative server reaction commits, not on an optimistic tap. */
 @Composable
-internal fun rememberDiscussionCount(url: String, enabled: Boolean, opened: Boolean): Long? {
+internal fun rememberVideoEngagementCounts(url: String, enabled: Boolean, opened: Boolean): VideoEngagementCounts? {
+    if (!enabled) return null
+    // Never send local paths or credential-bearing URLs during automatic reads.
+    val eligible = remember(url) {
+        runCatching {
+            val uri = java.net.URI(url)
+            uri.scheme.equals("https", ignoreCase = true) && !uri.host.isNullOrBlank() && uri.userInfo == null
+        }.getOrDefault(false)
+    }
+    if (!eligible) return null
     val owner by MobsterSession.accountId.collectAsState()
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val resumed = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
-    var count by remember(owner, url) { mutableStateOf<Long?>(null) }
-    LaunchedEffect(owner, url, enabled, opened, resumed) {
+    val revision by MobsterNativeLibrary.reactionChanges.collectAsState()
+    var counts by remember(owner, url) { mutableStateOf<VideoEngagementCounts?>(null) }
+    LaunchedEffect(owner, url, enabled, opened, resumed, revision) {
         val account = owner ?: return@LaunchedEffect
-        if (!enabled || opened || !resumed) return@LaunchedEffect
+        if (!enabled) { counts = null; return@LaunchedEffect }
+        if (opened || !resumed) return@LaunchedEffect
         val native = url.takeIf { MobsterCommunityMedia.isReference(it) }?.substringAfterLast('/')
         try {
             val body = if (native != null) JSONObject().put("postId", native) else JSONObject().put("url", url)
             val result = MobsterSession.authenticated("POST", "/community/discussions/count", body, expectedId = account)
-            if (MobsterSession.accountId.value == account) count = result.getLong("commentCount").coerceAtLeast(0)
+            val comments = result.getLong("commentCount").also { require(it >= 0) }
+            val likes = result.optLong("likeCount").takeIf {
+                result.has("likeCount") && !result.isNull("likeCount") && it >= 0
+            }
+            if (MobsterSession.accountId.value == account) counts = VideoEngagementCounts(comments, likes)
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { count = null }
+        catch (_: Exception) { counts = null }
     }
-    return count
+    return counts
 }
 
 /** Resolve only on explicit opening; all surfaces use the same backend thread. */
@@ -42,23 +60,27 @@ internal fun rememberDiscussionCount(url: String, enabled: Boolean, opened: Bool
 internal fun MobsterDiscussionAction(url: String, modifier: Modifier = Modifier,
                                      tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
                                      textAction: Boolean = false, labeledAction: Boolean = false,
-                                     activeCount: Boolean = false) {
+                                     activeCount: Boolean = false, knownCount: Long? = null,
+                                     onOpenChanged: (Boolean) -> Unit = {}) {
     val owner by MobsterSession.accountId.collectAsState()
     var discussionOpen by remember(owner, url) { mutableStateOf(false) }
-    val active = rememberDiscussionCount(url, activeCount, discussionOpen)
+    val active = rememberVideoEngagementCounts(url, activeCount, discussionOpen)?.comments
     var sheetCount by remember(owner, url) { mutableStateOf<Long?>(null) }
-    LaunchedEffect(active) { if (active != null) sheetCount = active }
+    val confirmed = knownCount ?: active
+    LaunchedEffect(confirmed) { if (confirmed != null) sheetCount = confirmed }
+    fun open() { discussionOpen = true; onOpenChanged(true) }
+    fun close() { discussionOpen = false; onOpenChanged(false) }
     val count = sheetCount
     val label = count?.let { "Comments · $it" } ?: "Comments"
-    if (labeledAction) MobsterWatchAction(Icons.Outlined.ChatBubbleOutline, label, onClick = { discussionOpen = true })
-    else if (textAction) TextButton(onClick = { discussionOpen = true }, modifier = modifier) { Text(label) }
+    if (labeledAction) MobsterWatchAction(Icons.Outlined.ChatBubbleOutline, label, onClick = ::open)
+    else if (textAction) TextButton(onClick = ::open, modifier = modifier) { Text(label) }
     else Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        IconButton(onClick = { discussionOpen = true }) {
+        IconButton(onClick = ::open) {
             Icon(Icons.Outlined.ChatBubbleOutline, label, tint = tint)
         }
         if (count != null) Text(count.toString(), color = tint, style = MaterialTheme.typography.labelSmall)
     }
-    if (discussionOpen) MobsterDiscussionSheet(url, onCount = { sheetCount = it }) { discussionOpen = false }
+    if (discussionOpen) MobsterDiscussionSheet(url, onCount = { sheetCount = it }, onDismiss = ::close)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

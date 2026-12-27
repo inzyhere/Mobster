@@ -19,7 +19,7 @@ class CommunityServiceTests(unittest.TestCase):
         self.assertIn("sp.visibility = 'public'", sql)
         self.assertIn("ci.safety_state IN ('clean','unscanned')", sql)
         self.assertIn("account_block", sql)
-        self.assertEqual(args, [OWNER, OWNER, OWNER, OWNER, 21])
+        self.assertEqual(args, [OWNER, OWNER, OWNER, OWNER, OWNER, OWNER, 21])
 
     def test_own_pending_posts_are_owner_scoped(self):
         self.cur.fetchall.return_value = [(POST, OWNER, "member", "Member", "Hello",
@@ -28,7 +28,7 @@ class CommunityServiceTests(unittest.TestCase):
         self.assertEqual(result["items"][0]["moderationState"], "pending")
         sql, args = self.cur.execute.call_args.args
         self.assertIn("sp.creator_account_id = %s", sql)
-        self.assertEqual(args, [OWNER, OWNER, OWNER, 21])
+        self.assertEqual(args, [OWNER, OWNER, OWNER, OWNER, OWNER, 21])
 
     def test_invalid_cursor_rejected(self):
         with self.assertRaises(ValueError):

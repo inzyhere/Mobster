@@ -1,71 +1,17 @@
 package com.inzyhere.universalvideoextractor
 
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.MoreHoriz
-import androidx.compose.material3.*
+import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** The Watch page keeps reporting; feed ranking preferences stay on feed cards. */
 @Composable
-internal fun WatchFeedback(url: String, title: String, creator: String, platform: String,
-                           surface: String, creatorId: String = "", compact: Boolean = false,
-                           extraActions: (@Composable (() -> Unit) -> Unit)? = null, onHidden: () -> Unit) {
-    val context = LocalContext.current
+internal fun WatchFeedback(url: String) {
     val account by MobsterSession.accountId.collectAsState()
+    val owner = account ?: return
     val post = url.takeIf { MobsterCommunityMedia.isReference(it) }
-        ?.substringAfterLast('/')
-    var report by remember(account, url) { mutableStateOf(false) }
-    var more by remember(account, url) { mutableStateOf(false) }
-    var satisfaction by remember(account, url, surface) {
-        mutableStateOf(FeedEngagement.satisfaction(context, url, surface))
-    }
-    val owner = account
-    if (owner != null && post != null) {
-        if (report) MobsterReportDialog(owner, post, null) { report = false }
-    }
-    if (compact) MobsterWatchAction(Icons.Outlined.MoreHoriz, "More", onClick = { more = true })
-    else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        MobsterDiscussionAction(url, textAction = true)
-        Spacer(Modifier.weight(1f))
-        IconButton(onClick = { more = true }) {
-            Icon(Icons.Outlined.MoreHoriz, contentDescription = "More video feedback")
-        }
-    }
-    if (more) ModalBottomSheet(onDismissRequest = { more = false }) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
-            .navigationBarsPadding().padding(bottom = 12.dp)) {
-            extraActions?.invoke { more = false }
-            DropdownMenuItem(text = { Text("Not interested") }, onClick = {
-                more = false
-                FeedEngagement.record(context, "not_interested", url, title, creator, platform, surface = surface)
-                onHidden()
-            })
-            if ((creator.isNotBlank() || creatorId.isNotBlank()) && platform.isNotBlank()) DropdownMenuItem(
-                text = { Text("Don’t recommend this creator") }, onClick = {
-                    more = false
-                    FeedEngagement.hideCreator(context, platform, creator, creatorId)
-                    onHidden()
-                })
-            for (positive in listOf(true, false)) {
-                val label = if (positive) "Worth my time" else "Not worth my time"
-                val selected = satisfaction == (if (positive) "positive" else "negative")
-                DropdownMenuItem(text = { Text(if (selected) "Undo · $label" else label) }, onClick = {
-                    satisfaction = FeedEngagement.setSatisfaction(context, url, title, creator, platform,
-                        surface, positive = positive)
-                    more = false
-                })
-            }
-            if (owner != null && post != null) DropdownMenuItem(text = { Text("Report") }, onClick = {
-                more = false
-                report = true
-            })
-        }
-    }
+        ?.substringAfterLast('/') ?: return
+    var report by remember(owner, post) { mutableStateOf(false) }
+    MobsterWatchAction(Icons.Outlined.Flag, "Report", onClick = { report = true })
+    if (report) MobsterReportDialog(owner, post, null) { report = false }
 }

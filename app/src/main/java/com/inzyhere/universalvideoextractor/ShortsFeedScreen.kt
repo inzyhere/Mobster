@@ -961,6 +961,9 @@ private fun ShortVideoPage(
     var creatorActionBusy by remember(creatorKey,nativeLibraryOwner) { mutableStateOf(false) }
     val creatorFollowed=subscriptions.owner==nativeLibraryOwner && subscriptions.entries.any { it.key==creatorKey }
     val nativeLibraryRevision by MobsterNativeLibrary.changes.collectAsState()
+    var discussionShowing by remember(video.url, nativeLibraryOwner) { mutableStateOf(false) }
+    LaunchedEffect(isActive) { if (!isActive) discussionShowing = false }
+    val engagement = rememberVideoEngagementCounts(video.url, isActive, discussionShowing)
     var liked by remember(video.url, nativeLibraryOwner) {
         mutableStateOf(FeedEngagement.isLiked(context, video.url))
     }
@@ -1273,11 +1276,12 @@ private fun ShortVideoPage(
                     syncYouTubeRating(if (liked) "like" else "none")
                 }
             }
-            if (video.likeCount > 0L) {
-                Text(formatShortCount(video.likeCount), color = Color.White,
+            engagement?.likes?.let { count ->
+                Text(formatShortCount(count) + " Mobster", color = Color.White,
                     style = MaterialTheme.typography.labelSmall)
             }
-            if (isActive) MobsterDiscussionAction(video.url, tint = Color.White, activeCount = true)
+            if (isActive) MobsterDiscussionAction(video.url, tint = Color.White,
+                knownCount = engagement?.comments, onOpenChanged = { discussionShowing = it })
             ShortActionButton(Icons.Outlined.Share, "Share") {
                 FeedEngagement.record(
                     context, "share_intent", video.url, video.title,

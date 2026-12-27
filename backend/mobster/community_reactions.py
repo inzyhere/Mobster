@@ -4,6 +4,20 @@ import uuid
 from .notification_service import emit_post_like
 
 
+def public_post_like_count_sql(target):
+    return """(SELECT count(*) FROM feed_item_feedback f
+        JOIN fluxhub_account a ON a.account_id=f.account_id AND a.account_status='active'
+        WHERE f.content_id=""" + target + """ AND f.feedback_type='like' AND f.is_active
+          AND NOT EXISTS (SELECT 1 FROM account_block b WHERE
+            (b.blocker_account_id=%s AND b.blocked_account_id=f.account_id)
+            OR (b.blocked_account_id=%s AND b.blocker_account_id=f.account_id)))"""
+
+
+def public_post_like_count(cur, owner, post):
+    cur.execute("SELECT " + public_post_like_count_sql("%s"), (post, owner, owner))
+    return int(cur.fetchone()[0])
+
+
 def set_post_like(connection, account_id, payload):
     from .comment_service import _eligible
     if not isinstance(payload, dict) or set(payload) not in (
@@ -43,9 +57,7 @@ def set_post_like(connection, account_id, payload):
                            last_event_at=clock_timestamp() WHERE account_id=%s AND content_id=%s
                            AND feedback_type=%s AND is_active""",
                         (owner, post, "dislike" if kind == "like" else "like"))
-        cur.execute("""SELECT count(*) FROM feed_item_feedback
-                       WHERE content_id = %s AND feedback_type = 'like' AND is_active""", (post,))
-        count = int(cur.fetchone()[0])
+        count = public_post_like_count(cur, owner, post)
     liked = active and kind == "like"
     if liked and changed and author is not None and author != owner:
         emit_post_like(connection, author, owner, post)

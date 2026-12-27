@@ -76,3 +76,64 @@ class LibraryServiceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             library.reaction_state(self.connection, ACCOUNT, "file:///private")
         self.connection.cursor.assert_not_called()
+
+
+    def test_explicit_public_like_canonicalizes_and_marks_without_backfill(self):
+        self.cursor.fetchone.return_value = (0, False)
+        alias = "https://youtube.com/shorts/abcdefghijk"
+        library.change_entry(self.connection, ACCOUNT, "liked",
+            {"action":"put", "url":alias, "title":"Video", "publicReaction":True})
+        calls = self.cursor.execute.call_args_list
+        marked = next(call for call in calls if "public_reaction_key=EXCLUDED.public_reaction_key" in call.args[0])
+        self.assertEqual(marked.args[1][-1], "youtube:abcdefghijk")
+        self.assertTrue(any("AND (kind<>%s OR url_hash<>%s)" in call.args[0] for call in calls))
+        self.assertFalse(any(call.args[0].strip().startswith("UPDATE mobster_library_entry") for call in calls))
+
+    def test_public_remove_uses_canonical_identity_and_owner(self):
+        library.change_entry(self.connection, ACCOUNT, "liked",
+            {"action":"remove","url":"https://youtu.be/abcdefghijk","publicReaction":True})
+        sql, params = self.cursor.execute.call_args.args
+        self.assertIn("account_id=%s AND kind=%s",sql)
+        self.assertIn("url_hash=%s OR public_reaction_key=%s",sql)
+        self.assertEqual(params[-1],"youtube:abcdefghijk")
+
+    def test_public_reaction_state_only_reads_marked_votes_and_private_saved(self):
+        self.cursor.fetchall.return_value = [("liked",), ("saved",)]
+        result = library.reaction_state(self.connection, ACCOUNT, "https://youtu.be/abcdefghijk", public_reaction=True)
+        self.assertEqual(result, {"saved":True,"liked":True,"disliked":False})
+        sql,args=self.cursor.execute.call_args.args
+        self.assertIn("kind IN ('liked','disliked') AND public_reaction_key=%s",sql)
+        self.assertEqual(args[2],"youtube:abcdefghijk")
+
+    def test_old_private_reaction_never_sets_public_marker(self):
+        self.cursor.fetchone.return_value = (0, False)
+        library.change_entry(self.connection, ACCOUNT, "liked",
+            {"action":"put","url":"https://youtu.be/abcdefghijk","title":"Video"})
+        self.assertFalse(any("public_reaction_key" in c.args[0] for c in self.cursor.execute.call_args_list))
+
+    def test_invalid_public_flag_rejected(self):
+        for kind, payload in (("saved", {"action":"put","url":URL,"title":"T","publicReaction":True}),
+                              ("liked", {"action":"put","url":URL,"title":"T","publicReaction":False})):
+            with self.assertRaises(ValueError):
+                library.change_entry(self.connection,ACCOUNT,kind,payload)
+        self.connection.cursor.assert_not_called()
+
+    def test_public_aggregate_excludes_private_blocked_disabled_and_dislikes(self):
+        import sqlite3
+        db=sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.executescript("""
+            CREATE TABLE fluxhub_account(account_id TEXT,account_status TEXT);
+            CREATE TABLE account_block(blocker_account_id TEXT,blocked_account_id TEXT);
+            CREATE TABLE mobster_library_entry(account_id TEXT,kind TEXT,public_reaction_key TEXT);
+            INSERT INTO fluxhub_account VALUES ('viewer','active'),('a','active'),('b','active'),('c','disabled');
+            INSERT INTO mobster_library_entry VALUES
+                ('viewer','liked','youtube:v'),('a','liked','youtube:v'),
+                ('b','disliked','youtube:v'),('a','liked',NULL),('c','liked','youtube:v');
+        """)
+        class Adapter:
+            def execute(self, sql, args): self.cursor=db.execute(sql.replace("%s","?"),args)
+            def fetchone(self): return self.cursor.fetchone()
+        self.assertEqual(library.public_video_like_count(Adapter(),"viewer","youtube:v"),2)
+        db.execute("INSERT INTO account_block VALUES ('a','viewer')")
+        self.assertEqual(library.public_video_like_count(Adapter(),"viewer","youtube:v"),1)

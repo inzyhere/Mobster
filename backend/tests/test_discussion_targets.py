@@ -118,6 +118,37 @@ class DiscussionIntegrationTests(unittest.TestCase):
         self.db.execute("UPDATE mobster_post_comment SET state='removed' WHERE comment_id=%s",(root,))
         self.assertEqual(count(self.viewer),0)
 
+    def test_explicit_public_video_likes_count_once_across_aliases_and_private_stays_private(self):
+        from backend.mobster.library_service import change_entry, reaction_state
+        url = "https://youtu.be/abcdefghijk"
+        alias = "https://youtube.com/shorts/abcdefghijk"
+        def update(who, kind, u, action="put", public=True):
+            payload = {"action":action,"url":u}
+            if action == "put":
+                payload["title"] = "Video"
+            if public:
+                payload["publicReaction"] = True
+            return change_entry(self.db,who,kind,payload)
+        count = lambda who: discussion_count(self.db,who,{"url":alias})["likeCount"]
+        # An old library like remains private, even to a viewer of the same video.
+        update(self.author,"liked",url,public=False)
+        self.assertEqual(count(self.viewer),0)
+        self.assertFalse(reaction_state(self.db,self.author,url,public_reaction=True)["liked"])
+        update(self.viewer,"liked",url)
+        update(self.viewer,"liked",alias)
+        self.assertEqual(count(self.author),1)
+        self.assertTrue(reaction_state(self.db,self.viewer,url,public_reaction=True)["liked"])
+        self.assertEqual(self.db.execute("SELECT count(*) FROM mobster_library_entry WHERE public_reaction_key IS NOT NULL").fetchone()[0],1)
+        update(self.viewer,"disliked",url)
+        self.assertEqual(count(self.author),0)
+        self.assertTrue(reaction_state(self.db,self.viewer,alias,public_reaction=True)["disliked"])
+        update(self.viewer,"liked",alias)
+        self.assertEqual(count(self.author),1)
+        update(self.viewer,"liked",url,action="remove")
+        self.assertEqual(count(self.author),0)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM mobster_discussion_target").fetchone()[0],0)
+        self.assertTrue(reaction_state(self.db,self.author,url)["liked"])
+
     def test_external_discussion_uses_shared_comment_and_report_tables(self):
         first = resolve_discussion(self.db,self.author,{"url":"https://youtu.be/abcdefghijk"})
         second = resolve_discussion(self.db,self.viewer,{"url":"https://youtube.com/shorts/abcdefghijk"})
@@ -143,11 +174,11 @@ class DiscussionCountUnitTests(unittest.TestCase):
         from unittest.mock import MagicMock
         conn = MagicMock()
         cur = conn.cursor.return_value.__enter__.return_value
-        cur.fetchone.side_effect = [(1,), None]
+        cur.fetchone.side_effect = [(1,), (0,), None]
         owner = str(uuid.uuid4())
         self.assertEqual(discussion_count(conn, owner, {"url":"https://youtube.com/shorts/abcdefghijk"}),
-                         {"commentCount":0})
-        self.assertEqual(cur.execute.call_count,2)
+                         {"commentCount":0,"likeCount":0})
+        self.assertEqual(cur.execute.call_count,3)
         self.assertTrue(all(call.args[0].strip().startswith("SELECT ") for call in cur.execute.call_args_list))
         self.assertEqual(cur.execute.call_args.args[1],("youtube:abcdefghijk",))
 
@@ -156,8 +187,9 @@ class DiscussionCountUnitTests(unittest.TestCase):
         conn = MagicMock()
         cur = conn.cursor.return_value.__enter__.return_value
         owner, target = str(uuid.uuid4()), str(uuid.uuid4())
-        cur.fetchone.side_effect = [(1,), (target,), (3,)]
-        self.assertEqual(discussion_count(conn,owner,{"url":"https://youtu.be/abcdefghijk"}),{"commentCount":3})
+        cur.fetchone.side_effect = [(1,), (4,), (target,), (3,)]
+        self.assertEqual(discussion_count(conn,owner,{"url":"https://youtu.be/abcdefghijk"}),
+                         {"commentCount":3,"likeCount":4})
         sql, args = cur.execute.call_args.args
         self.assertEqual(args, (target, owner, owner, owner, owner))
         self.assertIn("m.state='approved'",sql)

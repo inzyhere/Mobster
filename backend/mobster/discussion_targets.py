@@ -81,6 +81,13 @@ def indexed_external_key(cur, raw):
     return "indexed:" + hashlib.sha256(row[0].encode("utf-8")).hexdigest()
 
 
+def external_discussion_key(cur, raw):
+    try:
+        return canonical_external_key(raw)
+    except ValueError:
+        return indexed_external_key(cur, raw)
+
+
 def resolve_discussion(connection, account_id, payload):
     owner = _id(account_id)
     if not isinstance(payload,dict) or set(payload) != {"url"}:
@@ -89,10 +96,7 @@ def resolve_discussion(connection, account_id, payload):
         cur.execute("SELECT 1 FROM fluxhub_account WHERE account_id=%s AND account_status='active'",(owner,))
         if not cur.fetchone():
             raise PermissionError("active account required")
-        try:
-            key = canonical_external_key(payload["url"])
-        except ValueError:
-            key = indexed_external_key(cur, payload["url"])
+        key = external_discussion_key(cur, payload["url"])
         cur.execute("""INSERT INTO mobster_discussion_target(target_id,external_key)
             VALUES (%s,%s) ON CONFLICT (external_key) DO NOTHING""", (str(uuid.uuid4()),key))
         cur.execute("SELECT target_id FROM mobster_discussion_target WHERE external_key=%s", (key,))
@@ -107,6 +111,8 @@ def discussion_count(connection, account_id, payload):
     no-longer-admitted URLs fail closed. No provider fetches or writes.
     """
     from .comment_service import _eligible, public_comment_count
+    from .community_reactions import public_post_like_count
+    from .library_service import public_video_like_count
     owner = _id(account_id)
     if not isinstance(payload, dict) or set(payload) not in ({"url"}, {"postId"}):
         raise ValueError("video URL or post ID required")
@@ -114,17 +120,17 @@ def discussion_count(connection, account_id, payload):
         if "postId" in payload:
             post = _id(payload["postId"])
             _eligible(cur, owner, post)
+            return {"commentCount": public_comment_count(cur, owner, post),
+                    "likeCount": public_post_like_count(cur, owner, post)}
         else:
             cur.execute("SELECT 1 FROM fluxhub_account WHERE account_id=%s AND account_status='active'", (owner,))
             if not cur.fetchone():
                 raise PermissionError("active account required")
-            try:
-                key = canonical_external_key(payload["url"])
-            except ValueError:
-                key = indexed_external_key(cur, payload["url"])
+            key = external_discussion_key(cur, payload["url"])
+            likes = public_video_like_count(cur, owner, key)
             cur.execute("SELECT target_id FROM mobster_discussion_target WHERE external_key=%s", (key,))
             row = cur.fetchone()
             if row is None:
-                return {"commentCount": 0}
+                return {"commentCount": 0, "likeCount": likes}
             post = str(row[0])
-        return {"commentCount": public_comment_count(cur, owner, post)}
+        return {"commentCount": public_comment_count(cur, owner, post), "likeCount": likes}

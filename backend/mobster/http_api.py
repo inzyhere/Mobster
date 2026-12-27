@@ -1208,9 +1208,11 @@ class FeedHttpApi:
                         return self._response(start_response, "405 Method Not Allowed",
                                               self._problem(request_id, 405, "method_not_allowed", "Method Not Allowed"))
                     payload = self._read_json(environ)
-                    if set(payload) != {"url"}:
+                    if not isinstance(payload, dict) or set(payload) not in ({"url"}, {"url","publicReaction"}) or (
+                            "publicReaction" in payload and payload["publicReaction"] is not True):
                         raise ValueError("video URL is required")
-                    result = reaction_state(connection, account_id, payload["url"])
+                    result = (reaction_state(connection, account_id, payload["url"], public_reaction=True)
+                              if "publicReaction" in payload else reaction_state(connection, account_id, payload["url"]))
                     return self._response(start_response, "200 OK", result)
                 kind = library_match.group(1)
                 if method == "GET":
