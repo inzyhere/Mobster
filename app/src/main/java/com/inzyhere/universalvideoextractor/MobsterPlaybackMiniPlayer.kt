@@ -163,6 +163,7 @@ internal fun MobsterPlaybackMiniPlayer(
                 .putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, original?.platform.orEmpty())
                 .putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_ID, original?.channelId.orEmpty())
                 .putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_URL, original?.channelUrl.orEmpty())
+                .putExtra(VideoRequest.EXTRA_PLAYER_CREATOR_AVATAR, original?.creatorAvatar.orEmpty())
                 .putExtra(VideoRequest.EXTRA_PLAYER_SURFACE, handoff?.surface ?: "home")
                 .putExtra(VideoRequest.EXTRA_MOBSTER_LIVE_STREAM_ID, handoff?.liveStreamId)
                 .putExtra(VideoRequest.EXTRA_MOBSTER_LIVE_PROVIDER, handoff?.liveProvider)

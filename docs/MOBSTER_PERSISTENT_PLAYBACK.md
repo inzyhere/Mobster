@@ -115,3 +115,10 @@ Remove the YouTube renderer and the social-provider playback dialog from the app
 ## Owner correction: YouTube-only official renderer (28 Dec)
 
 The native-only rule for video and Shorts now has one explicit exception: approved YouTube video identities may mount the official IFrame player **inside** the existing Mobster Watch and Shorts surfaces. All other direct and local playback remains native Media3. Music, download authorization, stream extraction, and account ownership rules are unchanged. There is no provider web-player fallback for other sources. The renderer requires a foreground visible viewport, retains provider controls and branding (including provider title and related-video UI), and uses `rel=0` to limit related items to the same channel, not disable them. No overlay or clipping may obscure provider functionality. Mobster title, engagement, and navigation remain outside the provider viewport. Embedded playback may be refused by the provider or rights holder. No claim of actual device playback is made from source checks alone.
+
+Playback creator photos use the existing authenticated Mobster shared-media identity and
+profile-asset grant, not a username initial. External Watch and Shorts retain provider
+creator-image metadata through queue and mini-player handoffs. Where a YouTube account
+is already authorized, the official channels metadata endpoint can supply a missing
+photo; otherwise a generic person icon is shown rather than a guessed image. No extra
+provider credential or avatar-media extraction is introduced.

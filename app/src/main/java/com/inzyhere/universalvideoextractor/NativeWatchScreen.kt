@@ -140,6 +140,7 @@ internal object VideoRequest {
     const val EXTRA_PLAYER_PLATFORM = "com.inzyhere.mobster.PLAYER_PLATFORM"
     const val EXTRA_PLAYER_CHANNEL_ID = "com.inzyhere.mobster.PLAYER_CHANNEL_ID"
     const val EXTRA_PLAYER_CHANNEL_URL = "com.inzyhere.mobster.PLAYER_CHANNEL_URL"
+    const val EXTRA_PLAYER_CREATOR_AVATAR = "com.inzyhere.mobster.PLAYER_CREATOR_AVATAR"
     const val EXTRA_PLAYER_HEADERS = "com.inzyhere.mobster.PLAYER_HEADERS"
     const val EXTRA_PLAYER_SURFACE = "com.inzyhere.mobster.PLAYER_SURFACE"
     const val EXTRA_PLAYER_QUEUE_JSON = "com.inzyhere.mobster.PLAYER_QUEUE_JSON"
@@ -220,6 +221,7 @@ internal object VideoRequest {
             platform = historyEntry.platform,
             channelId = channelId,
             channelUrl = channelUrl,
+            creatorAvatar = validatedPlaybackAvatar(intent.getStringExtra(EXTRA_PLAYER_CREATOR_AVATAR)),
             recommendationSurface = recommendationSurface,
             liveStreamId = mobsterLiveStreamId,
             liveProvider = mobsterLiveProvider,
@@ -280,7 +282,8 @@ internal data class PlayerQueueItem(
     val album: String = "",
     val genre: String = "",
     // Transient account-bound hint only; never a download credential.
-    val nativeDownloadAccount: String? = null
+    val nativeDownloadAccount: String? = null,
+    val creatorAvatar: String = ""
 )
 
 internal fun encodePlayerQueue(items: List<PlayerQueueItem>): String =
@@ -299,6 +302,7 @@ internal fun encodePlayerQueue(items: List<PlayerQueueItem>): String =
                         .put("platform", item.platform.take(80))
                         .put("channelId", item.channelId.take(128))
                         .put("channelUrl", item.channelUrl.take(2048))
+                        .put("creatorAvatar", validatedPlaybackAvatar(item.creatorAvatar))
                         .put("artist", item.artist.take(160))
                         .put("album", item.album.take(160))
                         .put("genre", item.genre.take(80))
@@ -327,7 +331,8 @@ internal fun parsePlayerQueue(raw: String): List<PlayerQueueItem> {
                     contentContext = CatalogContentContext.fromJson(item.optJSONObject("contentContext")),
                     artist = item.optString("artist").take(160),
                     album = item.optString("album").take(160),
-                    genre = item.optString("genre").take(80)
+                    genre = item.optString("genre").take(80),
+                    creatorAvatar = validatedPlaybackAvatar(item.optString("creatorAvatar"))
                 )
             )
         }
@@ -345,6 +350,7 @@ private fun PlayerScreen(
     platform: String,
     channelId: String,
     channelUrl: String,
+    creatorAvatar: String,
     recommendationSurface: String,
     liveStreamId: String?,
     liveProvider: String?,
@@ -477,6 +483,7 @@ private fun PlayerScreen(
             putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, item.platform)
             putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_ID, item.channelId)
             putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_URL, item.channelUrl)
+            putExtra(VideoRequest.EXTRA_PLAYER_CREATOR_AVATAR, item.creatorAvatar)
             item.contentContext?.let {
                 putExtra(VideoRequest.EXTRA_PLAYER_CONTENT_CONTEXT, it.toJson().toString())
             }
@@ -560,6 +567,7 @@ private fun PlayerScreen(
                                 .put("channel_id", item.channelId)
                                 .put("creator_id", item.channelId)
                                 .put("channel_url", item.channelUrl)
+                                .put("creator_avatar", item.creatorAvatar)
                         )
                     }
                 }
@@ -619,7 +627,7 @@ private fun PlayerScreen(
                     add(PlayerQueueItem(url = candidate, title = candidateTitle,
                         thumbnail = row.optString("thumbnail"), uploader = row.optString("uploader"),
                         platform = row.optString("platform"), channelId = row.optString("channel_id"),
-                        channelUrl = row.optString("channel_url")))
+                        channelUrl = row.optString("channel_url"), creatorAvatar = validatedPlaybackAvatar(row.optString("creator_avatar"))))
                 }
             }
             val ranked = rankPlayerRecommendations(candidates)
@@ -691,12 +699,12 @@ private fun PlayerScreen(
         motion.settle(false)
     }
 
-    LaunchedEffect(url, contentContext, title, thumbnail, uploader, platform, channelId, channelUrl,
+    LaunchedEffect(url, contentContext, title, thumbnail, uploader, platform, channelId, channelUrl, creatorAvatar,
         recommendationSurface, recommendationItems, liveStreamId, liveProvider, liveProviderStreamId) {
         MobsterVideoHandoff.rememberNative(
             PlayerQueueItem(url = url, title = title, thumbnail = thumbnail,
                 uploader = uploader, platform = platform, channelId = channelId,
-                channelUrl = channelUrl, contentContext = contentContext),
+                channelUrl = channelUrl, contentContext = contentContext, creatorAvatar = creatorAvatar),
             recommendationSurface, recommendationItems, liveStreamId, liveProvider, liveProviderStreamId,
             offlinePlan?.groupId, offlinePlan?.current?.position
         )
@@ -1010,19 +1018,7 @@ private fun PlayerScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Surface(
-                                modifier = Modifier.size(40.dp),
-                                shape = RoundedCornerShape(50),
-                                color = MaterialTheme.colorScheme.surfaceVariant
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        uploader.firstOrNull()?.uppercase() ?: "C",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
+                            MobsterPlaybackCreatorAvatar(url, channelId, creatorAvatar, 40.dp, active = expansion >= .99f)
                             Text(
                                 uploader.ifBlank { "Creator" },
                                 modifier = Modifier.weight(1f),

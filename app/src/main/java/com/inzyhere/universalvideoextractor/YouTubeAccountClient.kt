@@ -317,6 +317,25 @@ object YouTubeAccountClient {
             }
         }
 
+    /** Official metadata only; no stream resolution or new provider credential. */
+    suspend fun loadCreatorAvatar(accessToken: String, channelId: String, videoUrl: String): String? =
+        withContext(Dispatchers.IO) {
+            requireToken(accessToken)
+            val pattern = Regex("UC[A-Za-z0-9_-]{22}")
+            val id = channelId.takeIf(pattern::matches) ?: run {
+                val videoId = MobsterYouTubeEmbedContract.videoId(videoUrl) ?: return@withContext null
+                val videos = request("GET", "videos", mapOf("part" to "snippet", "id" to videoId), accessToken)
+                videos.optJSONArray("items")?.optJSONObject(0)?.takeIf { it.optString("id") == videoId }
+                    ?.optJSONObject("snippet")?.optString("channelId")?.takeIf(pattern::matches)
+            } ?: return@withContext null
+            val channels = request("GET", "channels", mapOf("part" to "snippet", "id" to id), accessToken)
+            val thumbs = channels.optJSONArray("items")?.optJSONObject(0)?.takeIf { it.optString("id") == id }
+                ?.optJSONObject("snippet")?.optJSONObject("thumbnails") ?: return@withContext null
+            listOf("medium", "default", "high").firstNotNullOfOrNull { quality ->
+                validatedPlaybackAvatar(thumbs.optJSONObject(quality)?.optString("url")).takeIf { it.isNotEmpty() }
+            }
+        }
+
     suspend fun loadSubscriberCounts(accessToken: String, channelIds: List<String>): Map<String, Long> =
         withContext(Dispatchers.IO) {
             requireToken(accessToken)

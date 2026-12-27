@@ -878,6 +878,7 @@ internal fun ShortsFeedScreen(
                             putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, video.platform)
                             putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_ID, video.channelId)
                             putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_URL, video.channelUrl)
+                            putExtra(VideoRequest.EXTRA_PLAYER_CREATOR_AVATAR, video.creatorAvatar)
                             putExtra(VideoRequest.EXTRA_PLAYER_SURFACE, "shorts")
                         })
                     }
@@ -1123,7 +1124,8 @@ private fun ShortVideoPage(
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
                 Text(video.title, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.titleMedium)
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MobsterPlaybackCreatorAvatar(video.url, video.channelId, video.creatorAvatar, 36.dp, active = isActive)
                     Text(video.uploader + " · YouTube", Modifier.weight(1f), color = Color.White.copy(alpha = .8f),
                         style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (creatorKey != null) TextButton(enabled = !creatorActionBusy, onClick = {
@@ -1294,17 +1296,7 @@ private fun ShortVideoPage(
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (video.creatorAvatar.isNotBlank()) {
-                    AsyncImage(model = video.creatorAvatar, contentDescription = "Creator avatar",
-                        modifier = Modifier.size(36.dp).clip(CircleShape), contentScale = ContentScale.Crop)
-                } else {
-                    Surface(modifier = Modifier.size(36.dp), shape = CircleShape,
-                        color = Color.White.copy(alpha = .2f)) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(video.uploader.firstOrNull()?.uppercase() ?: "•", color = Color.White)
-                        }
-                    }
-                }
+                MobsterPlaybackCreatorAvatar(video.url, video.channelId, video.creatorAvatar, 36.dp, active = isActive)
                 Column(Modifier.weight(1f)) {
                     Text(video.uploader.ifBlank { "Creator unavailable" }, color = Color.White,
                         modifier = Modifier.clickable(enabled = video.channelUrl.startsWith("https://") ||

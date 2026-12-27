@@ -47,6 +47,7 @@ internal object MobsterVideoHandoff {
         }?.copy(
             thumbnail = item.thumbnail.takeIf { it.startsWith("https://") && safe(it) }.orEmpty(),
             channelUrl = item.channelUrl.takeIf { it.startsWith("https://") && safe(it) }.orEmpty(),
+            creatorAvatar = validatedPlaybackAvatar(item.creatorAvatar).takeIf { safe(it) }.orEmpty(),
             nativeDownloadAccount = null
         )
         val active = safeItem(current.item) ?: run { clearNative(); return }
