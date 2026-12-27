@@ -2,6 +2,11 @@
 
 ## Video search handover, December 27, 2026
 
+The [queue release](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#publisher-queue-release-on-december-27)
+is live on the API at `b648258d`. Verify the current revision before
+deploying. Track maintenance deferrals and background progress under
+load alongside the time to the first relevant video.
+
 The [web beta](https://search.mobster.online/) is live. Start with the
 [deployment layout and checks](../web/search/README.md) and the
 [current index checkpoint](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#current-checkpoint-december-27-2026).
