@@ -9,7 +9,8 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
@@ -69,11 +70,14 @@ internal object MobsterKlipyClient {
         .followRedirects(false)
         .followSslRedirects(false)
         .retryOnConnectionFailure(false)
-        .callTimeout(5, TimeUnit.SECONDS)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .callTimeout(15, TimeUnit.SECONDS)
         .build()
 
     internal data class Page(val items: List<MobsterGif>, val nextPage: Int?,
-                             val nextKinds:Set<MobsterExpressionKind> = emptySet())
+                             val nextKinds:Set<MobsterExpressionKind> = emptySet(),
+                             val failedKinds:Set<MobsterExpressionKind> = emptySet())
 
     // A stable, provider-scoped pseudonym; not the Mobster UUID, session or username.
     internal fun customerId(owner: String): String =
@@ -101,7 +105,7 @@ internal object MobsterKlipyClient {
             val builder = Request.Builder().url(url).header("Accept", "application/json")
             if (body != null) builder.post(body.toString().toRequestBody("application/json".toMediaType()))
             http.newCall(builder.build()).execute().use { response ->
-                if (!response.isSuccessful) throw IOException("GIF provider temporarily unavailable")
+                if (!response.isSuccessful) throw ProviderHttpFailure(response.code)
                 val input = response.body?.byteStream() ?: throw IOException("Missing GIF response")
                 val data = ByteArrayOutputStream()
                 val buffer = ByteArray(8192)
@@ -117,6 +121,8 @@ internal object MobsterKlipyClient {
                 JSONObject(String(data.toByteArray(), Charsets.UTF_8))
             }
         }
+
+    private class ProviderHttpFailure(val status: Int): IOException("Media provider request failed")
 
     private fun hasAdvertisement(obj: JSONObject): Boolean {
         val ad = obj.opt("advertisement")
@@ -140,20 +146,25 @@ internal object MobsterKlipyClient {
             if (raw.optString("type")!=kind.wire && !(kind==MobsterExpressionKind.GIF && raw.optString("type").isEmpty()))
                 throw IOException("Unexpected media kind")
             val file = raw.optJSONObject("file")
-            fun format(size: String, kind: String): String? =
-                file?.optJSONObject(size)?.optJSONObject(kind)?.optString("url")?.takeIf { it.isNotBlank() }
-            // Clips have flat string URLs; image formats have nested size objects.
-            // Preserve every original URL and its tracking parameters exactly.
+            fun exactUrl(value:Any?, extensions:Set<String>):String? =
+                (value as? String)?.takeIf { validExpressionUrl("klipy",it,extensions) }
+            fun format(size:String,format:String):String? {
+                val extensions=if(format=="jpg") setOf(".jpg",".jpeg") else setOf(".$format")
+                return exactUrl(file?.optJSONObject(size)?.optJSONObject(format)?.opt("url"),extensions)
+            }
+            // Optional API variants may be null or absent. Choose another
+            // validated URL from the SAME row, never rewrite a provider URL.
             fun animation(vararg sizes:String):String?=sizes.firstNotNullOfOrNull { size ->
                 format(size,"webp") ?: format(size,"gif") ?:
                     if(kind in setOf(MobsterExpressionKind.STICKER,MobsterExpressionKind.MEME))
                         format(size,"png") ?: format(size,"jpg") else null
             }
             val clip=if(kind==MobsterExpressionKind.CLIP)
-                file?.optString("mp4")?.takeIf { it.isNotBlank() } ?: file?.optString("webm")?.takeIf { it.isNotBlank() }
+                exactUrl(file?.opt("mp4"),setOf(".mp4")) ?: exactUrl(file?.opt("webm"),setOf(".webm"))
                 ?: throw IOException("Clip unavailable") else null
             val media=if(kind==MobsterExpressionKind.CLIP)
-                file?.optString("webp")?.takeIf { it.isNotBlank() } ?: file?.optString("gif")?.takeIf { it.isNotBlank() }
+                exactUrl(file?.opt("webp"),setOf(".webp")) ?: exactUrl(file?.opt("gif"),setOf(".gif"))
+                ?: exactUrl(raw.opt("preview_url"),setOf(".gif",".webp"))
                 ?: throw IOException("Clip preview unavailable")
                 else animation("sm","md","xs","hd") ?: throw IOException("Media unavailable")
             val thumb=if(kind==MobsterExpressionKind.CLIP) media else animation("xs","sm","md","hd") ?: media
@@ -178,8 +189,7 @@ internal object MobsterKlipyClient {
         val kinds=MobsterExpressionKind.entries.filter { it in cap.kinds && (requestedKinds==null || it in requestedKinds) }
         if(kinds.isEmpty()) return Page(emptyList(),null)
         val locale=Locale.getDefault()
-        val pages=coroutineScope {
-            kinds.map { kind -> async {
+        val result=searchLanes(kinds) { kind ->
                 val url=endpoint(cap,if(query.isBlank()) "trending" else "search",kind=kind)
                     .addQueryParameter("page",(page+1).toString())
                     .addQueryParameter("per_page",if(kinds.size>1) "8" else pageSize.toString())
@@ -192,12 +202,35 @@ internal object MobsterKlipyClient {
                         if(query.isNotBlank()) addQueryParameter("q",query)
                     }.build()
                 parsePage(request(cap,url),page,query,kind)
-            } }.awaitAll()
         }
         cap.requireCurrent()
+        return result
+    }
+
+    // An unavailable category must never cancel successful category requests.
+    // Fail malformed pages independently; keep each returned sequence intact.
+    internal suspend fun searchLanes(kinds:List<MobsterExpressionKind>,
+                                     fetch:suspend (MobsterExpressionKind)->Page):Page {
+        val lanes=supervisorScope {
+            kinds.map { kind -> async {
+                val value=try { fetch(kind) }
+                catch (cancelled:CancellationException) { throw cancelled }
+                catch (failure:Exception) {
+                    // No URL, provider credential, exception body or search query in logs.
+                    val reason=if(failure is ProviderHttpFailure) "http-${failure.status}" else failure.javaClass.simpleName
+                    android.util.Log.w("MobsterKlipy","Media category ${kind.wire} unavailable ($reason)")
+                    null
+                }
+                kind to value
+            } }.awaitAll()
+        }
+        val failed=lanes.filter { it.second==null }.map { it.first }.toSet()
+        val pages=lanes.mapNotNull { it.second }
         val next=pages.flatMap { it.nextKinds }.toSet()
-        // Each section keeps its own upstream sequence. No cross-provider mixing.
-        return Page(pages.flatMap { it.items },if(next.isNotEmpty()) page+1 else null,next)
+        // Retrying a partial page restarts the query, never skips a failed page.
+        return Page(pages.flatMap { it.items },
+            if(failed.isEmpty()) pages.mapNotNull { it.nextPage }.minOrNull() else null,
+            if(failed.isEmpty()) next else emptySet(),failed)
     }
 
     suspend fun lookup(owner:String,ids:List<String>,useOwnerRecent:Boolean=false,

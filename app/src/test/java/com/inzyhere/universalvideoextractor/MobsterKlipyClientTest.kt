@@ -1,6 +1,8 @@
 package com.inzyhere.universalvideoextractor
 
 import java.io.IOException
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -131,4 +133,37 @@ class MobsterKlipyClientTest {
         assertEquals(MobsterExpressionKind.entries.toSet(),MobsterKlipyClient.kindsFromConfig(kinds))
     }
 
+
+    @Test fun oneFailedCategoryDoesNotEraseOtherResultsOrSkipAPage() = runBlocking {
+        val kinds=MobsterExpressionKind.entries.toList()
+        val result=MobsterKlipyClient.searchLanes(kinds) { kind ->
+            when(kind) {
+                MobsterExpressionKind.CLIP -> throw IOException("timeout")
+                MobsterExpressionKind.GIF -> MobsterKlipyClient.parsePage(response(gif("two"),gif("one"),gif("two")),0)
+                else -> MobsterKlipyClient.Page(emptyList(),null)
+            }
+        }
+        assertEquals(listOf("two","one","two"),result.items.map { it.id })
+        assertEquals(setOf(MobsterExpressionKind.CLIP),result.failedKinds)
+        assertNull(result.nextPage)
+        assertTrue(result.nextKinds.isEmpty())
+        val allFailed=MobsterKlipyClient.searchLanes(kinds) { throw IOException("unavailable") }
+        assertEquals(kinds.toSet(),allFailed.failedKinds)
+        assertTrue(allFailed.items.isEmpty())
+    }
+
+    @Test fun nullOrInvalidOptionalVariantFallsBackToExactOriginalUrl() {
+        val row=gif("reaction")
+        row.getJSONObject("file").getJSONObject("sm").put("webp",JSONObject.NULL)
+        assertEquals("https://static.klipy.com/a.gif?tracking=keep",
+            MobsterKlipyClient.parsePage(response(row),0).items.single().url)
+        row.getJSONObject("file").getJSONObject("sm").put("webp",JSONObject().put("url","https://bad.example/no.webp"))
+        assertEquals("https://static.klipy.com/a.gif?tracking=keep",
+            MobsterKlipyClient.parsePage(response(row),0).items.single().url)
+        val clip=JSONObject().put("slug","clip").put("type","clip")
+            .put("file",JSONObject().put("mp4","https://static.klipy.com/clip.mp4").put("webp",JSONObject.NULL))
+            .put("preview_url","https://static.klipy.com/preview.gif?tracking=keep")
+        val selected=MobsterKlipyClient.parsePage(response(clip),0,kind=MobsterExpressionKind.CLIP).items.single()
+        assertEquals("https://static.klipy.com/preview.gif?tracking=keep",selected.previewUrl)
+    }
 }
