@@ -9,6 +9,8 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.paging.compose.LazyPagingItems
+import androidx.paging.compose.itemKey
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -58,6 +60,7 @@ internal fun MobsterProfileMediaGrid(
     tail: Dp = 0.dp,
     header: @Composable () -> Unit,
     footer: (@Composable () -> Unit)? = null,
+    pagedPosts: LazyPagingItems<NativePost>? = null,
     onOpen: (NativePost) -> Unit
 ) {
     LazyVerticalGrid(columns = GridCells.Fixed(3), state = state, modifier = modifier,
@@ -67,7 +70,12 @@ internal fun MobsterProfileMediaGrid(
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) { header() }
         }
-        items(posts, key = { it.id }) { post ->
+        if (pagedPosts != null) items(pagedPosts.itemCount, key = pagedPosts.itemKey { it.id }) { index ->
+            val post = pagedPosts[index]
+            if (post != null) Box(Modifier.aspectRatio(1f).clickable { onOpen(post) }) {
+                MobsterV3NativeMedia(viewer, post, Modifier.fillMaxSize())
+            }
+        } else items(posts, key = { it.id }) { post ->
             Box(Modifier.aspectRatio(1f).clickable { onOpen(post) }) {
                 MobsterV3NativeMedia(viewer, post, Modifier.fillMaxSize())
             }
