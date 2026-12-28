@@ -27,6 +27,7 @@ internal fun MobsterNativeLibraryScreen(
     val scope = rememberCoroutineScope()
     val generation by MobsterSession.sessionGeneration.collectAsState()
     val changes by MobsterNativeLibrary.changes.collectAsState()
+    val syncFailure by MobsterLibraryOutbox.failures.collectAsState()
     val remoteRevision = MobsterRealtimeRevision(owner, "library")
     val latestRemote = rememberUpdatedState(remoteRevision)
     val repository = remember(owner, kind, generation) {
@@ -98,6 +99,8 @@ internal fun MobsterNativeLibraryScreen(
             if (kind == "history" && rows.itemCount > 0)
                 TextButton(enabled = !busy, onClick = { confirmClear = true }) { Text("Clear") }
         })
+        if (syncFailure != null && repository.current()) MobsterStateMessage("Library sync", syncFailure.orEmpty(),
+            actionLabel = "Dismiss", onAction = MobsterLibraryOutbox::dismissFailure)
         val message = failure ?: if (refresh is LoadState.Error) "Could not refresh your library." else null
         if (message != null) MobsterStateMessage("Library unavailable", message, actionLabel = "Retry", onAction = { if (!busy) rows.refresh() })
         if (rows.itemCount == 0 && refresh is LoadState.Loading)

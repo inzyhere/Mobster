@@ -9,6 +9,8 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.paging.compose.LazyPagingItems
+import androidx.paging.compose.itemKey
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -58,9 +60,20 @@ internal fun MobsterProfileMediaGrid(
     tail: Dp = 0.dp,
     header: @Composable () -> Unit,
     footer: (@Composable () -> Unit)? = null,
+    pagedPosts: LazyPagingItems<NativePost>? = null,
     onOpen: (NativePost) -> Unit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    fun open(post:NativePost) {
+        val currentPosts = pagedPosts?.itemSnapshotList?.items?.takeIf { candidates -> candidates.any { it.id==post.id } }
+            ?: posts.takeIf { candidates -> candidates.any { it.id==post.id } } ?: listOf(post)
+        if (post.public && post.isKnownShort && MobsterSession.accountId.value == viewer) {
+            launchNativeProfileShorts(context, currentPosts, post)
+        } else if (post.public && post.kind == "video" && !post.carousel &&
+            MobsterSession.accountId.value == viewer) {
+            launchMobsterAudioOrActivity(context,nativePostVideoIntent(post))
+        } else onOpen(post)
+    }
     LazyVerticalGrid(columns = GridCells.Fixed(3), state = state, modifier = modifier,
         contentPadding = PaddingValues(bottom = tail + 12.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -68,16 +81,14 @@ internal fun MobsterProfileMediaGrid(
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) { header() }
         }
-        items(posts, key = { it.id }) { post ->
-            Box(Modifier.aspectRatio(1f).clickable {
-                if (post.public && post.isKnownShort && MobsterSession.accountId.value == viewer) {
-                    launchNativeProfileShorts(context, posts, post)
-                } else if (post.public && post.kind == "video" && !post.carousel &&
-                    MobsterSession.accountId.value == viewer) {
-                    launchMobsterAudioOrActivity(context, nativePostVideoIntent(post))
-                } else onOpen(post)
-            }) {
-                MobsterV3NativeMedia(viewer, post, Modifier.fillMaxSize())
+        if (pagedPosts != null) items(pagedPosts.itemCount, key = pagedPosts.itemKey { it.id }) { index ->
+            val post=pagedPosts[index]
+            if(post!=null) Box(Modifier.aspectRatio(1f).clickable { open(post) }) {
+                MobsterV3NativeMedia(viewer,post,Modifier.fillMaxSize())
+            }
+        } else items(posts,key={it.id}) { post ->
+            Box(Modifier.aspectRatio(1f).clickable { open(post) }) {
+                MobsterV3NativeMedia(viewer,post,Modifier.fillMaxSize())
             }
         }
         if (footer != null) item(span = { GridItemSpan(maxLineSpan) }) { footer() }

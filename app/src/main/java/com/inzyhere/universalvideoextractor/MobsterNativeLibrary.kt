@@ -36,28 +36,34 @@ internal object MobsterNativeLibrary {
     }
     private data class LibraryWrite(
         val context: Context, val owner: String, val kind: String,
-        val body: JSONObject, val toggle: Boolean = false
+        val body: JSONObject, val generation: Long, val toggle: Boolean = false
     )
     private val queue = Channel<LibraryWrite>(32)
 
     init {
         scope.launch {
             for (write in queue) {
-                if (MobsterSession.accountId.value != write.owner) continue
+                if (MobsterSession.accountId.value != write.owner || MobsterSession.sessionGeneration.value != write.generation) continue
                 try {
-                    if (write.toggle) {
-                        writes.withLock {
+                    writes.withLock {
+                        val active = { MobsterSession.accountId.value == write.owner && MobsterSession.sessionGeneration.value == write.generation }
+                        if (!active()) return@withLock
+                        if (!write.toggle && MobsterLibraryOutbox.persist(write.owner, write.generation, write.kind, write.body))
+                            return@withLock
+                        check(MobsterLibraryOutbox.drain(write.owner, write.generation)) { "Pending library sync" }
+                        if (!active()) return@withLock
+                        if (write.toggle) {
                             val current = reactionState(write.owner, write.body.getString("url"))
                             val body = if (current.selected(write.kind))
                                 JSONObject().put("action", "remove").put("url", write.body.getString("url"))
                             else write.body
-                            performChange(write.owner, write.kind, body, write.body)
-                        }
-                    } else change(write.owner, write.kind, write.body)
+                            performChange(write.owner, write.kind, body, write.body, requestGuard = active)
+                        } else performChange(write.owner, write.kind, write.body, requestGuard = active)
+                    }
                 } catch (cancelled: CancellationException) {
-                    throw cancelled
+                    if (MobsterSession.accountId.value == write.owner && MobsterSession.sessionGeneration.value == write.generation) throw cancelled
                 } catch (_: Exception) {
-                    if (MobsterSession.accountId.value == write.owner)
+                    if (MobsterSession.accountId.value == write.owner && MobsterSession.sessionGeneration.value == write.generation)
                         Toast.makeText(write.context, "Library change could not sync. Try again.", Toast.LENGTH_SHORT).show()
                 }
             }
@@ -67,7 +73,9 @@ internal object MobsterNativeLibrary {
     suspend fun page(owner: String, kind: String, cursor: String? = null, requestGuard: (() -> Boolean)? = null): Page {
         require(kind in kinds)
         val query = "?limit=50" + (cursor?.let { "&cursor=" + Uri.encode(it) } ?: "")
+        val generation = MobsterSession.sessionGeneration.value
         val response = MobsterSession.authenticated("GET", "/me/library/" + kind + query, expectedId = owner, requestGuard = requestGuard)
+        if (requestGuard?.invoke() != false) MobsterLibraryOutbox.observeCapability(owner, generation, response.optBoolean("mutationReceiptsEnabled"))
         val rows = response.getJSONArray("items")
         val entries = List(rows.length()) { i -> entry(rows.getJSONObject(i)) }
         return Page(entries, if (response.isNull("nextCursor")) null else response.getString("nextCursor"))
@@ -86,7 +94,11 @@ internal object MobsterNativeLibrary {
 
     suspend fun change(owner: String, kind: String, body: JSONObject) {
         require(kind in kinds)
-        writes.withLock { performChange(owner, kind, body) }
+        val generation = MobsterSession.sessionGeneration.value
+        writes.withLock {
+            check(MobsterLibraryOutbox.drain(owner, generation)) { "Pending library sync" }
+            performChange(owner, kind, body, requestGuard = { MobsterSession.sessionGeneration.value == generation && MobsterSession.accountId.value == owner })
+        }
     }
 
     suspend fun reactToPost(owner: String, post: NativePost, action: String, wasDisliked: Boolean): JSONObject {
@@ -94,18 +106,28 @@ internal object MobsterNativeLibrary {
         val info = JSONObject().put("url", post.reference).put("title", post.title.take(300))
             .put("uploader", post.creator.take(200)).put("platform", "Mobster").put("action", "put")
         val body = if (action == "none") JSONObject().put("url", post.reference).put("action", "remove") else info
-        return writes.withLock { performChange(owner, kind, body, info) }
+        val generation = MobsterSession.sessionGeneration.value
+        return writes.withLock {
+            check(MobsterLibraryOutbox.drain(owner, generation)) { "Pending library sync" }
+            performChange(owner, kind, body, info, requestGuard = { MobsterSession.sessionGeneration.value == generation && MobsterSession.accountId.value == owner })
+        }
     }
 
-    private suspend fun performChange(owner: String, kind: String, body: JSONObject, metadata: JSONObject = body): JSONObject {
+    internal suspend fun drainOutbox(owner: String, generation: Long) = writes.withLock { MobsterLibraryOutbox.drain(owner, generation) }
+
+    internal suspend fun replay(owner: String, kind: String, body: JSONObject, id: String, guard: () -> Boolean): JSONObject =
+        performChange(owner, kind, body, idempotencyKey = id, requestGuard = guard)
+
+    private suspend fun performChange(owner: String, kind: String, body: JSONObject, metadata: JSONObject = body,
+                                      idempotencyKey: String? = null, requestGuard: (() -> Boolean)? = null): JSONObject {
         val url = body.optString("url")
         val request = if (kind in setOf("liked", "disliked")) {
             val reaction = JSONObject(body.toString())
             if (MobsterCommunityMedia.isReference(url)) reaction.put("postId", url.substringAfterLast('/'))
             else reaction.put("publicReaction", true)
         } else body
-        val result = MobsterSession.authenticated("POST", "/me/library/" + kind, request, expectedId = owner)
-        if (MobsterSession.accountId.value == owner) {
+        val result = MobsterSession.authenticated("POST", "/me/library/" + kind, request, expectedId = owner, idempotencyKey = idempotencyKey, requestGuard = requestGuard)
+        if (MobsterSession.accountId.value == owner && requestGuard?.invoke() != false) {
             MobsterNativeEngagement.confirmedLibraryChange(owner, kind, body, metadata)
             if (result.has("postId")) videoReactions.emit(owner to result)
             revision.value++
@@ -163,7 +185,7 @@ internal object MobsterNativeLibrary {
                         toggle: Boolean = false) {
         if (MobsterSession.accountId.value != owner) return
         val app = context.applicationContext
-        if (queue.trySend(LibraryWrite(app, owner, kind, body, toggle)).isFailure) {
+        if (queue.trySend(LibraryWrite(app, owner, kind, body, MobsterSession.sessionGeneration.value, toggle)).isFailure) {
             scope.launch { Toast.makeText(app, "Library sync is busy.", Toast.LENGTH_SHORT).show() }
         }
     }
