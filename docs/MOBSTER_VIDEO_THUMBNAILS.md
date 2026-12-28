@@ -24,3 +24,13 @@ Before production enablement, verify worker load, database lock duration, migrat
 Each thumbnail reserves 256 KiB against the existing account and global platform storage budgets, before any object write. This deliberately conservative upper bound remains charged after ambiguous writes and even if the source is physically deleted. Existing rows are backfilled with their creator and charged the same maximum. No upload limits or provider settings are increased.
 
 Set `MOBSTER_ENABLE_VIDEO_THUMBNAIL_CLEANUP=true` on the existing worker only after rehearsal. It examines one candidate per minute, marks stale or failed derivatives, waits 24 hours from first observation, and deletes only the exact deterministic poster key. A failed delete keeps the reservation. A terminal failed job retains a zero-byte tombstone while its source remains eligible so cleanup cannot restart its retry budget. Temporarily withdrawn content that returns to eligibility can recover its poster; grant issuance is suspended while marked stale. Both flags default to false. No bucket enumeration, original deletion, new worker provisioning, paid service or live activation is implied. Provider objects that were already orphaned before this ledger existed are not discoverable by this cleanup.
+
+## Free WSGI deployment alternative
+An opt-in demand relay can run the same existing poster job after a completed,
+authorized thumbnail request, at most one job per 15 minutes per API process.
+It remains disabled unless `MOBSTER_ENABLE_VIDEO_THUMBNAIL_RELAY=true` and
+FFmpeg is installed. The existing database job lock, bounded input size,
+verified immutable original and quota reservation remain mandatory. Do not
+enable it until runtime FFmpeg and resource capacity are confirmed; do not
+enable both the relay and dedicated worker unnecessarily. No extra service
+or deployment is created by the source change.

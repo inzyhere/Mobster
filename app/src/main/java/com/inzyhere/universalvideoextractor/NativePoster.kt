@@ -173,8 +173,8 @@ internal fun nativePoster(reference: String, audioOnly: Boolean = false): Bitmap
             val accountGeneration = generation
             if (!MobsterCommunityMedia.isReference(reference)) return@produceState
             try {
-                // Reauthorize every newly mounted card before using an in-memory frame.
-                val grant = MobsterCommunityMedia.grant(user, reference.substringAfterLast('/'),
+                // Reuse only a bounded, session-scoped preview authorization.
+                val grant = MobsterCommunityMedia.previewGrant(user, reference.substringAfterLast('/'),
                     "/assets/" in reference, includeThumbnail = true)
                 val kind = grant.optString("mediaType")
                 if (kind != "audio" && !nativePosterCanReadMedia(kind, audioOnly)) return@produceState

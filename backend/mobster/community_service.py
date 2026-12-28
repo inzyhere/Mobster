@@ -8,16 +8,8 @@ import uuid
 from datetime import datetime
 
 
-def list_text_posts(connection, account_id, *, own=False, limit=20, cursor=None, creator_id=None, details=False):
-    from .community_reactions import public_post_like_count_sql
-    account_id = str(uuid.UUID(str(account_id)))
-    if type(limit) is not int or not 1 <= limit <= 50:
-        raise ValueError("limit must be between 1 and 50")
-    if own:
-        where = "sp.creator_account_id = %s"
-        params = [account_id]
-    else:
-        where = """sp.visibility = 'public' AND ci.visibility = 'public'
+# Shared by public profile counts and the public listing.
+PUBLIC_POST_VISIBILITY = """sp.visibility = 'public' AND ci.visibility = 'public'
             AND (sp.post_type = 'text' OR (ci.rights_state = 'cleared' AND EXISTS (
                 SELECT 1 FROM content_item asset
                 WHERE asset.content_id = sp.attachment_content_id
@@ -35,6 +27,18 @@ def list_text_posts(connection, account_id, *, own=False, limit=20, cursor=None,
             AND NOT EXISTS (SELECT 1 FROM account_block b
                 WHERE (b.blocker_account_id = %s AND b.blocked_account_id = sp.creator_account_id)
                    OR (b.blocked_account_id = %s AND b.blocker_account_id = sp.creator_account_id))"""
+
+
+def list_text_posts(connection, account_id, *, own=False, limit=20, cursor=None, creator_id=None, details=False):
+    from .community_reactions import public_post_like_count_sql
+    account_id = str(uuid.UUID(str(account_id)))
+    if type(limit) is not int or not 1 <= limit <= 50:
+        raise ValueError("limit must be between 1 and 50")
+    if own:
+        where = "sp.creator_account_id = %s"
+        params = [account_id]
+    else:
+        where = PUBLIC_POST_VISIBILITY
         params = [account_id, account_id]
     if creator_id is not None:
         if own:

@@ -43,25 +43,6 @@ internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: (
     var headerVerified by remember(owner,target,generation) { mutableStateOf(false) }
     var denied by remember(owner,target,generation) { mutableStateOf(false) }
 
-    openPost?.let { post ->
-        BackHandler { openPost = null }
-        Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
-            MobsterV3SocialHeader("", onBack = { openPost = null }, close = true)
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                NativePostCard(owner, post) { openPost = null }
-            }
-        }
-        return
-    }
-    list?.let { kind ->
-        BackHandler { list = null }
-        key(kind) {
-            if (kind == "posts") MobsterNativeCommunityScreen(owner, onBack = { list = null }, creatorId = target)
-            else if (kind == "assets") MobsterNativeCreatorAssets(owner, target, onBack = { list = null })
-            else MobsterNativeRelationshipsScreen(owner, target, kind, onBack = { list = null })
-        }
-        return
-    }
     val remoteRevision=MobsterRealtimeRevision(owner,"relationships","profile","content")
     val latestRevision=rememberUpdatedState(remoteRevision)
     var remoteReload by remember(owner,target,generation) { mutableIntStateOf(0) }
@@ -101,6 +82,26 @@ internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: (
         } catch(_:Exception) { error="Profile unavailable." }
         finally { if(current())busy=false }
     }
+    openPost?.let { post ->
+        BackHandler { openPost = null }
+        Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+            MobsterV3SocialHeader("", onBack = { openPost = null }, close = true)
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                NativePostCard(owner, post) { openPost = null }
+            }
+        }
+        return
+    }
+    list?.let { kind ->
+        BackHandler { list = null }
+        key(kind) {
+            if (kind == "posts") MobsterNativeCommunityScreen(owner, onBack = { list = null }, creatorId = target)
+            else if (kind == "assets") MobsterNativeCreatorAssets(owner, target, onBack = { list = null })
+            else MobsterNativeRelationshipsScreen(owner, target, kind, onBack = { list = null })
+        }
+        return
+    }
+
     val contentBusy=content?.loadState?.refresh is LoadState.Loading
     val contentError=content?.loadState?.refresh is LoadState.Error
     fun run(action: suspend () -> Unit) {

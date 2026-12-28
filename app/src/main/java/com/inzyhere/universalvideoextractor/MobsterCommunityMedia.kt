@@ -2,6 +2,7 @@ package com.inzyhere.universalvideoextractor
 
 import android.net.Uri
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import java.util.UUID
 
@@ -55,6 +56,37 @@ internal object MobsterCommunityMedia {
         val url = Uri.parse(result.getString("url"))
         check(url.scheme == "https" && !url.host.isNullOrBlank() && url.userInfo == null && url.fragment == null)
         return result.put("native_session_generation", generation)
+    }
+
+    // Preview grants are short-lived, memory-only and scoped to the authenticated
+    // session and relevant server revision. Playback and download always reauthorize.
+    private data class PreviewKey(val owner: String, val generation: Long, val revision: Long,
+        val id: String, val asset: Boolean, val thumbnail: Boolean, val position: Int)
+    private data class PreviewEntry(val json: String, val deadline: Long)
+    private val previews = android.util.LruCache<PreviewKey, PreviewEntry>(128)
+    private val previewLocks = Array(8) { kotlinx.coroutines.sync.Mutex() }
+    private fun previewRevision(owner: String): Long = MobsterRealtime.view.value.let { view ->
+        if (view.owner == owner) listOf("content", "profile", "relationships").maxOf { view.revisions[it] ?: 0L }
+        else 0L
+    }
+    suspend fun previewGrant(owner: String, post: String, asset: Boolean = false,
+                             includeThumbnail: Boolean = false, position: Int = 0): JSONObject {
+        val generation = MobsterSession.sessionGeneration.value
+        val key = PreviewKey(owner, generation, previewRevision(owner), UUID.fromString(post).toString(),
+            asset, includeThumbnail, position)
+        val lock = previewLocks[(key.hashCode() and Int.MAX_VALUE) % previewLocks.size]
+        return lock.withLock {
+            fun current() = MobsterSession.accountId.value == owner &&
+                MobsterSession.sessionGeneration.value == generation && previewRevision(owner) == key.revision
+            check(current())
+            val started = android.os.SystemClock.elapsedRealtime()
+            previews.get(key)?.takeIf { it.deadline > started }?.let { return@withLock JSONObject(it.json) }
+            val result = grant(owner, post, asset, includeThumbnail = includeThumbnail, position = position)
+            check(current())
+            val ttl = result.optInt("expiresInSeconds", 0).coerceIn(0, 30) * 1000L
+            if (ttl > 0) previews.put(key, PreviewEntry(result.toString(), started + ttl))
+            result
+        }
     }
 
     suspend fun qualities(url: String): List<Int> {

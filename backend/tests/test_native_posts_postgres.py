@@ -607,3 +607,26 @@ class NativePosts(PostDatabase):
         self.assertCountEqual(seen,expected)
         add_suppressions(self.db,self.viewer,{"keys":["mobster:@id:"+self.author.encode().hex()]})
         self.assertFalse(self.repo.get_ranked_feed(account_id=self.viewer)["items"])
+
+
+class PublicProfileCounts(PostDatabase):
+    def test_visible_counts_match_lists_and_exclude_blocked_members(self):
+        from backend.mobster.relationship_service import public_profile, list_relationships
+        third = uid()
+        self.db.execute("INSERT INTO fluxhub_account(account_id,username) VALUES(%s,%s)",
+                        (third, "u"+third[:8]))
+        for source, destination in ((self.viewer, self.author), (third, self.author),
+                                    (self.author, third)):
+            self.db.execute("INSERT INTO account_follow(follower_account_id,followed_account_id) VALUES(%s,%s)",
+                            (source,destination))
+        self.repo.create_social_post(self.author, idempotency_key=uid(),post_type="text",body="Hello")
+        profile = public_profile(self.db,self.viewer,self.author)
+        self.assertEqual(profile["publishedCount"],len(list_text_posts(self.db,self.viewer,creator_id=self.author)["items"]))
+        self.assertEqual(profile["followerCount"],2)
+        self.assertEqual(profile["followingCount"],1)
+        self.db.execute("INSERT INTO account_block(blocker_account_id,blocked_account_id) VALUES(%s,%s)",
+                        (self.viewer,third))
+        profile = public_profile(self.db,self.viewer,self.author)
+        self.assertEqual(profile["followerCount"],len(list_relationships(self.db,self.viewer,self.author,"followers")["items"]))
+        self.assertEqual(profile["followingCount"],len(list_relationships(self.db,self.viewer,self.author,"following")["items"]))
+        self.assertEqual((profile["followerCount"],profile["followingCount"]),(1,0))
