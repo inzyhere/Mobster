@@ -98,6 +98,55 @@ def withdraw_post(connection, account_id, payload):
     return {"postId":post,"withdrawn":True}
 
 
+def delete_owned_content(connection, account_id, payload):
+    """Owner-only, idempotent logical delete. Retain storage for existing lifecycle/audit."""
+    owner = _id(account_id)
+    if not isinstance(payload, dict) or set(payload) not in ({"postId"}, {"assetId"}):
+        raise ValueError("postId or assetId required")
+    if "postId" in payload:
+        post = _id(payload["postId"])
+        # Reuse the authorized withdrawal and attachment policy, then tombstone.
+        withdraw_post(connection, owner, {"postId": post})
+        with connection.cursor() as cur:
+            cur.execute("""UPDATE content_item SET deleted_at=COALESCE(deleted_at,now()),
+                updated_at=now() WHERE content_id=%s AND creator_account_id=%s
+                AND source_type='social_post' AND deleted_at IS NULL""", (post,owner))
+            cur.execute("""UPDATE content_item c SET deleted_at=COALESCE(c.deleted_at,now()),updated_at=now()
+                FROM social_post p WHERE p.post_id=%s AND p.creator_account_id=%s
+                AND c.creator_account_id=p.creator_account_id AND c.post_job IS NOT NULL
+                AND c.deleted_at IS NULL AND (c.content_id=p.attachment_content_id
+                  OR c.content_id=ANY(p.extra_image_ids))""", (post,owner))
+        return {"postId":post,"deleted":True}
+
+    asset = _id(payload["assetId"])
+    with connection.cursor() as cur:
+        # A carousel's privately staged attachments are deleted through the parent.
+        # Do not race an in-flight uploader or invalidate the account's active avatar.
+        cur.execute("""SELECT c.deleted_at FROM content_item c
+            WHERE c.content_id=%s AND c.creator_account_id=%s
+              AND c.source_type='catalogue_asset' AND c.post_job IS NULL
+              FOR UPDATE OF c""", (asset,owner))
+        row = cur.fetchone()
+        if not row:
+            raise ValueError("asset unavailable")
+        if row[0] is not None:
+            return {"assetId":asset,"deleted":True}
+        cur.execute("""SELECT EXISTS (SELECT 1 FROM fluxhub_upload_session u
+              WHERE u.content_id=%s AND u.creator_account_id=%s
+                AND u.state IN ('created','uploading','uploaded','verification_pending')),
+            EXISTS (SELECT 1 FROM mobster_profile_avatar a
+              WHERE a.asset_id=%s AND a.account_id=%s)""", (asset,owner,asset,owner))
+        uploading, avatar = cur.fetchone()
+        if uploading:
+            raise ValueError("Upload in progress. Cancel the upload before deleting.")
+        if avatar:
+            raise ValueError("Remove or change your profile photo before deleting this upload.")
+        cur.execute("""UPDATE content_item SET publication_state='removed',
+            deleted_at=COALESCE(deleted_at,now()),updated_at=now()
+            WHERE content_id=%s AND creator_account_id=%s AND deleted_at IS NULL""", (asset,owner))
+    return {"assetId":asset,"deleted":True}
+
+
 def report_queue(connection, account_id, *, limit=25):
     from .comment_gifs import reference
     reviewer = _id(account_id)

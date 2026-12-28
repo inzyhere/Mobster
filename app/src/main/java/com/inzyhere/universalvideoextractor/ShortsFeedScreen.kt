@@ -922,6 +922,15 @@ internal fun ShortsFeedScreen(
                         surface = "shorts", duration = video.duration.toLong(), thumbnail = video.thumbnail) },
                     onDislike = { FeedEngagement.toggleReaction(context, "dislike", video.url, video.title, video.uploader, video.platform,
                         surface = "shorts", duration = video.duration.toLong(), thumbnail = video.thumbnail) },
+                    onDeleted = {
+                        playbackCoordinator.resetFeed()
+                        videos = videos.filterNot { it.url == video.url }
+                        requestGeneration++
+                        loading = false
+                        retryScheduled = false
+                        lastPage = -1
+                        navigationCache?.clear("shorts")
+                    },
                     onSave = { FeedEngagement.toggleSaved(context, video.url, video.title, video.uploader, video.platform,
                         surface = "shorts", duration = video.duration.toLong(), thumbnail = video.thumbnail) },
                     onNotInterested = { FeedEngagement.record(context, "not_interested", video.url, video.title, video.uploader, video.platform,
@@ -1011,13 +1020,20 @@ private fun ShortVideoPage(
     isActive: Boolean, shouldPrepare: Boolean,
     navTailClearance: androidx.compose.ui.unit.Dp,
     onLike: () -> Unit, onDislike: () -> Unit,
-    onSave: () -> Unit, onNotInterested: () -> Unit, onDownload: () -> Unit, onOpen: () -> Unit
+    onSave: () -> Unit, onNotInterested: () -> Unit, onDownload: () -> Unit, onOpen: () -> Unit,
+    onDeleted: () -> Unit
 ) {
     val context = LocalContext.current
     val accountToken by YouTubeAccountSession.accessToken.collectAsState()
     val accountProfileRevision by YouTubeAccountSession.profileRevision.collectAsState()
     val actionScope = rememberCoroutineScope()
     val nativeLibraryOwner by MobsterSession.accountId.collectAsState()
+    val deleteOwner=nativeLibraryOwner
+    val deleteTarget=MobsterOwnerDeleteTarget.fromReference(deleteOwner,video.channelId,video.url)
+    var deleting by remember(video.url,deleteOwner) { mutableStateOf(false) }
+    LaunchedEffect(isActive) { if (!isActive) deleting = false }
+    if (isActive && deleting && deleteOwner != null && deleteTarget != null)
+        MobsterOwnerDeleteDialog(deleteOwner,deleteTarget,onDismiss = { deleting = false },onDeleted = onDeleted)
     val subscriptions by MobsterExternalSubscriptions.state.collectAsState()
     val creatorKey=MobsterExternalSubscriptions.key(video.platform,video.channelId,video.channelUrl)
     var creatorActionBusy by remember(creatorKey,nativeLibraryOwner) { mutableStateOf(false) }
@@ -1462,6 +1478,10 @@ private fun ShortVideoPage(
                         text = { Text("Not interested") },
                         leadingIcon = { Icon(Icons.Outlined.Block, null) },
                         onClick = { moreExpanded = false; onNotInterested() }
+                    )
+                    if (deleteTarget != null) DropdownMenuItem(
+                        text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
+                        onClick = { moreExpanded = false; deleting = true }
                     )
                     if (!nativeUnavailable) DropdownMenuItem(
                         text = { Text("Download") },

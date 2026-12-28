@@ -90,6 +90,16 @@ class PosterLifecycleTests(unittest.TestCase):
         self.cid, self.owner = str(uuid.uuid4()), str(uuid.uuid4())
         self.digest = "a"*64
 
+    def test_targeted_large_poster_rejects_other_accounts_at_query_gate(self):
+        from backend.mobster.video_thumbnail import process_one
+        self.cur.fetchone.side_effect = [(True,), None]
+        self.assertFalse(process_one(self.db, self.storage, source_limit=96*1024**2,
+            preferred_asset=self.cid, preferred_owner=self.owner))
+        sql, params = self.cur.execute.call_args.args
+        self.assertIn("c.content_id=%s AND c.creator_account_id=%s", sql)
+        self.assertEqual(params, (96*1024**2, self.cid, self.owner))
+        self.storage.client.get_object.assert_not_called()
+
     def test_first_stale_observation_only_marks(self):
         from backend.mobster.video_thumbnail import cleanup_one
         self.cur.fetchone.side_effect = [(True,),

@@ -399,13 +399,13 @@ class FeedHttpApi:
         is_safety_queue_route = path == "/moderation/safety"
         preview_match = re.fullmatch(r"/moderation/preview/([0-9a-fA-F-]{36})",path)
         is_preview_route = preview_match is not None
-        is_withdraw_route = path in {"/me/posts/withdraw", "/me/posts/edit"}
+        is_withdraw_route = path in {"/me/posts/withdraw", "/me/posts/edit", "/me/content/delete"}
         is_post_like_route = path == "/community/likes"
         is_post_share_route = path == "/community/shares"
         asset_grant_match = re.fullmatch(r"/community/assets/([0-9a-fA-F-]{36})", path)
         is_asset_grant = asset_grant_match is not None
         is_avatar_route = path in {"/me/avatar", "/me/avatar/draft"}
-        profile_match = re.fullmatch(r"/community/profiles/([0-9a-fA-F-]{36})(?:/(followers|following|posts|assets))?", path)
+        profile_match = re.fullmatch(r"/community/profiles/([0-9a-fA-F-]{36})(?:/(followers|following|posts|assets|media))?", path)
         is_relationship_read = profile_match is not None or path == "/me/blocked"
         is_account_search = path == "/community/accounts/search"
         is_block_route = path == "/me/block"
@@ -971,6 +971,9 @@ class FeedHttpApi:
                 elif path == "/me/posts/edit":
                     from .community_service import edit_caption
                     result = edit_caption(connection, account_id, self._read_json(environ))
+                elif path == "/me/content/delete":
+                    from .report_service import delete_owned_content
+                    result = delete_owned_content(connection,account_id,self._read_json(environ))
                 elif is_withdraw_route:
                     result = withdraw_post(connection,account_id,self._read_json(environ))
                 elif method == "GET":
@@ -998,6 +1001,11 @@ class FeedHttpApi:
                     if result is None:
                         return self._response(start_response, "503 Service Unavailable",
                             self._problem(request_id, 503, "media_unavailable", "Media unavailable"))
+                if (is_asset_grant and environ.get("QUERY_STRING") == "thumbnail=1"
+                        and result.get("mediaType") == "video" and not result.get("thumbnailUrl")):
+                    # Internal WSGI hint, populated only after the authenticated
+                    # grant succeeded; the worker still checks exact ownership.
+                    environ["mobster.requested_video_poster"] = (asset_grant_match.group(1), account_id)
                 connection.commit()
                 return self._response(start_response, "200 OK", result)
 
@@ -1021,11 +1029,17 @@ class FeedHttpApi:
                     result = public_profile(connection, account_id, profile_match.group(1))
                 else:
                     query = parse_qs(environ.get("QUERY_STRING", ""), keep_blank_values=True)
-                    if set(query) - {"limit", "cursor"} or any(len(v) != 1 for v in query.values()):
-                        raise ValueError("invalid relationship query")
                     target = profile_match.group(1) if profile_match else account_id
                     kind = profile_match.group(2) if profile_match else "blocked"
-                    if kind == "assets":
+                    allowed_query = {"limit", "cursor", "tab"} if kind == "media" else {"limit", "cursor"}
+                    if set(query) - allowed_query or any(len(v) != 1 for v in query.values()):
+                        raise ValueError("invalid relationship query")
+                    if kind == "media":
+                        from .profile_media import list_profile_media
+                        result = list_profile_media(connection, account_id, target,
+                            tab=query.get("tab", ["posts"])[0], limit=int(query.get("limit", ["20"])[0]),
+                            cursor=query.get("cursor", [None])[0])
+                    elif kind == "assets":
                         from .creator_assets import list_assets
                         from .community_service import annotate_posts
                         result = list_assets(connection, account_id, target,
@@ -1959,7 +1973,7 @@ class FeedHttpApi:
                     return self._response(start_response, status, result)
                 payload = self._read_json(environ)
                 immediate = None
-                if set(payload) - {"videoMetadata", "customThumbnail", "postJob", "profileAvatar"} == {"sha256", "publishImmediately", "attested"}:
+                if set(payload) - {"videoMetadata", "customThumbnail", "automaticThumbnail", "postJob", "profileAvatar"} == {"sha256", "publishImmediately", "attested"}:
                     if payload["publishImmediately"] is not True or payload["attested"] is not True:
                         raise ValueError("public publication requires explicit attestation")
                     from .direct_publication import direct_storage_ready
@@ -1969,7 +1983,7 @@ class FeedHttpApi:
                 extra = {} if immediate is None else {
                     "immediate": immediate, "attestation": True, "repository": repository}
                 if "profileAvatar" in payload:
-                    if payload["profileAvatar"] is not True or immediate is None or set(payload) & {"postJob", "videoMetadata", "customThumbnail"}:
+                    if payload["profileAvatar"] is not True or immediate is None or set(payload) & {"postJob", "videoMetadata", "customThumbnail", "automaticThumbnail"}:
                         raise ValueError("invalid profile photo publication")
                     extra["profile_avatar"] = True
                 if "postJob" in payload:
@@ -1982,6 +1996,16 @@ class FeedHttpApi:
                 if "customThumbnail" in payload:
                     from .custom_video_thumbnail import normalize
                     extra["custom_thumbnail"] = normalize(payload["customThumbnail"], allow_square=True)
+                if "automaticThumbnail" in payload:
+                    if immediate is None or set(payload) & {"profileAvatar", "postJob", "customThumbnail"}:
+                        raise ValueError("invalid automatic video thumbnail")
+                    from .custom_video_thumbnail import normalize
+                    # Optional decoder output from the selected local video. Bad
+                    # or too-large derivative data must not block publication.
+                    try:
+                        extra["automatic_thumbnail"] = normalize(payload["automaticThumbnail"])
+                    except ValueError:
+                        pass
                 result = upload_coordinator.finalize(
                     account_id,
                     upload_finalize_match.group(1),

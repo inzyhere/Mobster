@@ -217,7 +217,16 @@ class NeonObjectStorage:
         try:
             if response.get("ContentLength") != size:
                 return False
-            data = body.read(size + 1)
+            # Streaming bodies can legally return a short read without EOF.
+            # Continue to the exact bound before comparing the verified hash.
+            data = bytearray()
+            while len(data) <= size:
+                chunk = body.read(min(8192, size + 1 - len(data)))
+                if not chunk:
+                    break
+                data.extend(chunk)
+                if len(data) > size:
+                    return False
         finally:
             body.close()
         if len(data) != size or hashlib.sha256(data).hexdigest() != digest:

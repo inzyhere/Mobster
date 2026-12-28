@@ -17,7 +17,7 @@ def list_creator_publications(connection, owner, *, limit):
             JOIN mobster_creator_multipart_session s ON s.upload_id=p.upload_id
             JOIN mobster_creator_multipart_intent i ON i.upload_id=s.upload_id
             LEFT JOIN content_item c ON c.content_id=p.content_id AND c.creator_account_id=s.owner_account_id
-            WHERE s.owner_account_id=%s AND (p.content_id IS NULL OR c.content_id IS NOT NULL)
+            WHERE s.owner_account_id=%s AND c.deleted_at IS NULL AND (p.content_id IS NULL OR c.content_id IS NOT NULL)
             ORDER BY s.created_at DESC,s.upload_id DESC LIMIT %s""",(owner,limit))
         rows=cur.fetchall()
     return [{"uploadId":str(x[0]),"contentId":str(x[1]) if x[1] else None,"fileName":x[2],

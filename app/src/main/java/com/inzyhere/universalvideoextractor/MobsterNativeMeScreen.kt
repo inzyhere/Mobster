@@ -60,7 +60,6 @@ internal fun MobsterNativeMeScreen(
     var profileMode by rememberSaveable(accountId, generation) { mutableStateOf(true) }
     var editing by remember(profileStamp) { mutableStateOf(false) }
     var selectedPost by remember(profileStamp) { mutableStateOf<NativePost?>(null) }
-    val gridState = rememberLazyGridState()
     val hubScroll = rememberScrollState()
     var profile by remember(profileStamp) { mutableStateOf(if (currentProfileScope())
         warmProfile.read(profileStamp, MobsterProfileSnapshot.OWN_ROUTE, Long.MIN_VALUE)?.payload?.let(MobsterProfileSnapshot::decode)
@@ -94,7 +93,6 @@ internal fun MobsterNativeMeScreen(
         MobsterOwnProfileRepository(context, accountId, generation, contentRevision = { latestContent.value },
             publicationRevision = { latestPublication.value })
     }
-    val postFlow = profileRepository.posts
     var signupPhoto by remember(profileStamp) { mutableStateOf<android.graphics.Bitmap?>(null) }
     var remotePhoto by remember(profileStamp) { mutableStateOf<android.graphics.Bitmap?>(null) }
     var selectedPhoto by remember(profileStamp) { mutableStateOf<android.graphics.Bitmap?>(null) }
@@ -163,17 +161,18 @@ internal fun MobsterNativeMeScreen(
         }
     }
 
-    // Keep the repository, its collector and revision bookkeeping mounted while
-    // showing profile details, the library or the edit screen. Re-entering a
-    // child must not create another Pager or re-run the header's first load.
-    var appliedContent by remember(profileRepository) { mutableLongStateOf(contentRevision) }
-    var appliedPublication by remember(profileRepository) { mutableLongStateOf(publicationRevision) }
-    var appliedRevision by remember(profileRepository) { mutableIntStateOf(revision) }
-    val posts = postFlow.collectAsLazyPagingItems()
-    LaunchedEffect(profileRepository,contentRevision,publicationRevision,revision) {
-        if (currentProfileScope() && (appliedContent != contentRevision || appliedPublication != publicationRevision || appliedRevision != revision)) {
-            appliedContent=contentRevision; appliedPublication=publicationRevision; appliedRevision=revision
-            posts.refresh()
+    // Own and visitor views share the same lazy, persistent media-tab model.
+    // The collectors remain mounted while child details/editor/library is open.
+    val media = rememberMobsterProfileContent(accountId, accountId, generation,
+        contentRevision, publicationRevision, revision, currentProfileScope())
+    val ownProfileRequest by MobsterOwnProfileNavigation.requests.collectAsState()
+    LaunchedEffect(ownProfileRequest,profileStamp) {
+        val request = ownProfileRequest ?: return@LaunchedEffect
+        if (MobsterOwnProfileNavigation.consume(request,accountId,generation)) {
+            collection = null
+            selectedPost = null
+            editing = false
+            profileMode = true
         }
     }
 
@@ -279,6 +278,10 @@ internal fun MobsterNativeMeScreen(
                                 if (current()) editError = "Photo uploaded, but selection was not confirmed. Tap Save to retry."
                                 return@launch
                             }
+                            catch (_: MobsterAvatarPublication.UploadRejected) {
+                                if (current()) editError = "Photo validation failed. Choose the photo again and retry."
+                                return@launch
+                            }
                             catch (_: Exception) {
                                 if (current()) editError = "Could not update your photo. Tap Save to retry."
                                 return@launch
@@ -378,9 +381,10 @@ internal fun MobsterNativeMeScreen(
     }
 
     if (profileMode) {
-        val postLoading = posts.loadState.refresh is LoadState.Loading
-        val postError = posts.loadState.refresh is LoadState.Error
-        MobsterProfileMediaGrid(accountId, gridState, emptyList(), modifier = Modifier.fillMaxSize(),
+        val posts=media.rows
+        val postLoading = posts?.loadState?.refresh is LoadState.Loading
+        val postError = posts?.loadState?.refresh is LoadState.Error
+        MobsterProfileMediaGrid(accountId, media.grid, emptyList(), modifier = Modifier.fillMaxSize(),
             pagedPosts = posts,
             tail = navigationTailClearance,
             header = {
@@ -394,22 +398,26 @@ internal fun MobsterNativeMeScreen(
                     }
                     MobsterProfileIdentity(accountId, profile, name, handle, avatar,
                         onStat = { field ->
-                            collection = when (field) { "publishedCount" -> "community"; "followerCount" -> "followers"; else -> "following" }
+                            when (field) {
+                                "publishedCount" -> media.select(MobsterProfileTab.Posts)
+                                "followerCount" -> collection = "followers"
+                                else -> collection = "following"
+                            }
                         }) {
                         FilledTonalButton(onClick = { openEditor() }, enabled = profile != null && !loading) { Text("Edit profile") }
                         FilledTonalButton(onClick = { collection = "uploads" }) { Text("Upload video") }
                     }
-                    if ((loading && profile == null) || (postLoading && posts.itemCount == 0)) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if ((loading && profile == null) || (postLoading && (posts?.itemCount ?: 0) == 0)) LinearProgressIndicator(Modifier.fillMaxWidth())
                     if (failed || postError) {
-                        Text(if (failed) "Could not load your profile." else "Could not load your posts.", color = MaterialTheme.colorScheme.error)
+                        Text(if (failed) "Could not load your profile." else "Could not load this tab.", color = MaterialTheme.colorScheme.error)
                         TextButton(onClick = { revision++ }) { Text("Retry") }
                     }
-                    Text("Posts", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    if (!postLoading && posts.itemCount == 0 && !postError) Text("No posts yet.",
+                    MobsterProfileTabs(media)
+                    if (!postLoading && (posts?.itemCount ?: 0) == 0 && !postError) Text("No "+media.tab.label.lowercase()+" yet.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             },
-            footer = if (posts.loadState.append is LoadState.Error) ({
-                TextButton(onClick = { posts.retry() }) { Text("Retry loading posts") }
+            footer = if (posts?.loadState?.append is LoadState.Error) ({
+                TextButton(onClick = { posts?.retry() }) { Text("Retry loading media") }
             }) else null,
             onOpen = { selectedPost = it })
     } else {
@@ -437,14 +445,13 @@ internal fun MobsterNativeMeScreen(
             NativeMeDestination(Icons.Outlined.MusicNote, "Saved music") { collection = "saved-music" }
             NativeMeDestination(Icons.Outlined.Person, "Subscriptions") { collection = "subscriptions" }
             NativeMeDestination(Icons.Outlined.CloudUpload, "My uploads") { collection = "uploads" }
-            NativeMeDestination(Icons.Outlined.Person, "Public profile") { openMobsterPublicProfile(context, accountId, accountId) }
             var showPreferences by remember(profileStamp) { mutableStateOf(false) }
             NativeMeDestination(Icons.Outlined.Tune, if (showPreferences) "Fewer account options" else "More account options") {
                 showPreferences = !showPreferences
             }
             if (showPreferences) {
                 NativeMeDestination(Icons.Outlined.PersonSearch, "Find people") { collection = "account-search" }
-                NativeMeDestination(Icons.Outlined.Forum, "Posts") { collection = "community" }
+                NativeMeDestination(Icons.Outlined.Forum, "My posts") { media.select(MobsterProfileTab.Posts); profileMode = true }
                 NativeMeDestination(Icons.Outlined.Groups, "Followers") { collection = "followers" }
                 NativeMeDestination(Icons.Outlined.Person, "Following") { collection = "following" }
                 NativeMeDestination(Icons.Outlined.ThumbUp, "Liked videos") { collection = "liked" }

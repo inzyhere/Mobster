@@ -88,10 +88,8 @@ internal object NativeMusicDownload {
                         val request = OneTimeWorkRequestBuilder<DownloadWorker>()
                             .setConstraints(DownloadWorker.networkConstraints(context))
                             .setInputData(data).addTag(DownloadWorker.TAG).addTag(tag).build()
-                        DownloadTaskManager.record(context, request.id, data)
                         check(MobsterSession.accountId.value == owner)
-                        manager.enqueueUniqueWork(unique, ExistingWorkPolicy.KEEP, request).result.get()
-                        true
+                        DownloadTaskManager.enqueue(context, request, data)
                     }
                 }
             }

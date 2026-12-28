@@ -235,7 +235,10 @@ class PostgresUploadCoordinator:
         }
 
     def finalize(self, creator_account_id, upload_id, *, idempotency_key, sha256,
-                 immediate=None, attestation=None, repository=None, video_hints=None, custom_thumbnail=None, post_job=None, profile_avatar=False):
+                 immediate=None, attestation=None, repository=None, video_hints=None, custom_thumbnail=None, post_job=None, profile_avatar=False, automatic_thumbnail=None):
+        if automatic_thumbnail is not None and (profile_avatar or post_job is not None or
+                custom_thumbnail is not None or immediate is None):
+            raise ValueError("invalid automatic video thumbnail")
         if profile_avatar and (immediate is None or attestation is not True or
                 post_job is not None or custom_thumbnail is not None or video_hints is not None):
             raise ValueError("invalid profile photo publication")
@@ -378,6 +381,18 @@ class PostgresUploadCoordinator:
                 if custom_thumbnail is not None:
                     from .custom_video_thumbnail import reserve_capacity
                     reserve_capacity(cur, creator_id, custom_thumbnail)
+                if automatic_thumbnail is not None and media_type == "video":
+                    from .custom_video_thumbnail import validate_shape, reserve_capacity
+                    try:
+                        validate_shape(automatic_thumbnail, declared_mime)
+                        reserve_capacity(cur, creator_id, automatic_thumbnail)
+                    except ValueError:
+                        # Automatic artwork is best-effort. A full poster ledger
+                        # cannot block user media publication; explicit custom
+                        # covers retain their existing request semantics.
+                        pass
+                    else:
+                        custom_thumbnail = automatic_thumbnail
                 if profile_avatar:
                     verify_avatar = getattr(self.storage, "verify_profile_avatar", None)
                     if not callable(verify_avatar):

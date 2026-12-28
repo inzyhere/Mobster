@@ -1,6 +1,8 @@
 from unittest import TestCase
 from unittest.mock import MagicMock, patch
-from backend.mobster.video_thumbnail_relay import VideoThumbnailRelay, RELAY_SOURCE_LIMIT, relay_capacity_available
+from backend.mobster.video_thumbnail_relay import (
+    VideoThumbnailRelay, RELAY_SOURCE_LIMIT, RELAY_REQUESTED_SOURCE_LIMIT,
+    relay_capacity_available)
 
 
 class VideoThumbnailRelayTests(TestCase):
@@ -38,6 +40,35 @@ class VideoThumbnailRelayTests(TestCase):
         process.assert_called_once_with(self.connect.return_value.__enter__.return_value,
                                         self.storage, source_limit=RELAY_SOURCE_LIMIT)
         self.assertFalse(self.relay._running)
+
+    @patch("backend.mobster.video_thumbnail_relay.shutil.which", return_value="/usr/bin/ffmpeg")
+    @patch("backend.mobster.video_thumbnail_relay.relay_capacity_available", return_value=True)
+    @patch("backend.mobster.video_thumbnail_relay.process_one", return_value=True)
+    def test_large_request_checks_exact_asset_and_owner_and_sets_cooldown(self, process, capacity, _):
+        asset = "22222222-2222-4222-8222-222222222222"
+        owner = "11111111-1111-4111-8111-111111111111"
+        self.relay._drain((asset, owner))
+        process.assert_called_once_with(self.connect.return_value.__enter__.return_value,
+            self.storage, source_limit=RELAY_REQUESTED_SOURCE_LIMIT,
+            preferred_asset=asset, preferred_owner=owner)
+        self.assertGreater(self.relay._next_requested, self.relay._next)
+
+    @patch("backend.mobster.video_thumbnail_relay.shutil.which", return_value="/usr/bin/ffmpeg")
+    def test_large_hint_requires_internal_authenticated_asset_match(self, _):
+        asset = "22222222-2222-4222-8222-222222222222"
+        owner = "11111111-1111-4111-8111-111111111111"
+        request = {"PATH_INFO": "/v1/community/assets/"+asset, "REQUEST_METHOD":"POST",
+                   "QUERY_STRING":"thumbnail=1", "HTTP_AUTHORIZATION":"Bearer test"}
+        self.relay.wake = MagicMock()
+        def app(env, start):
+            start("200 OK", [])
+            return [b"result"]
+        list(self.relay.wrap(app)(request, MagicMock()))
+        self.relay.wake.assert_called_once_with()
+        self.relay.wake.reset_mock()
+        request["mobster.requested_video_poster"] = (asset,owner)
+        list(self.relay.wrap(app)(request, MagicMock()))
+        self.relay.wake.assert_called_once_with((asset,owner))
 
     @patch("backend.mobster.video_thumbnail_relay.shutil.which", return_value="/usr/bin/ffmpeg")
     @patch("backend.mobster.video_thumbnail_relay.relay_capacity_available", return_value=False)

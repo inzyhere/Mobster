@@ -17,6 +17,15 @@ import androidx.compose.ui.Modifier
 internal fun openMobsterPublicProfile(context: Context, owner: String, target: String) {
     if (MobsterSession.accountId.value != owner) return
     val id = mobsterProfileId(target) ?: return
+    if (mobsterIsOwnProfile(owner, id)) {
+        // Return to the canonical Me destination, never stack a read-only self profile.
+        MobsterOwnProfileNavigation.request(owner, MobsterSession.sessionGeneration.value)
+        context.startActivity(Intent(context, MainActivity::class.java)
+            .putExtra(MainActivity.EXTRA_OPEN_TAB, 5)
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                (if (context is Activity) 0 else Intent.FLAG_ACTIVITY_NEW_TASK)))
+        return
+    }
     context.startActivity(Intent(context, MobsterPublicProfileActivity::class.java)
         .putExtra(MobsterPublicProfileActivity.EXTRA_OWNER, owner)
         .putExtra(MobsterPublicProfileActivity.EXTRA_TARGET, id)
@@ -38,8 +47,13 @@ internal class MobsterPublicProfileActivity : ComponentActivity() {
             finish()
             return
         }
+        if (mobsterIsOwnProfile(viewer, target)) {
+            openMobsterPublicProfile(this, requireNotNull(viewer), target)
+            finish()
+            return
+        }
         targets = savedInstanceState?.takeIf { it.getString(STATE_VIEWER) == viewer }
-            ?.getStringArrayList(STATE_TARGETS)?.mapNotNull(::mobsterProfileId)?.distinct()?.takeLast(MOBSTER_PROFILE_STACK_LIMIT)?.takeIf { it.isNotEmpty() }
+            ?.getStringArrayList(STATE_TARGETS)?.mapNotNull(::mobsterProfileId)?.filterNot { mobsterIsOwnProfile(viewer, it) }?.distinct()?.takeLast(MOBSTER_PROFILE_STACK_LIMIT)?.takeIf { it.isNotEmpty() }
             ?: listOf(target)
         setContent {
             MobsterAppTheme {
@@ -77,6 +91,11 @@ internal class MobsterPublicProfileActivity : ComponentActivity() {
         super.onNewIntent(intent)
         val target = mobsterProfileId(intent.getStringExtra(EXTRA_TARGET)) ?: return
         if (intent.getStringExtra(EXTRA_OWNER) != viewer || MobsterSession.accountId.value != viewer) {
+            finish()
+            return
+        }
+        if (mobsterIsOwnProfile(viewer, target)) {
+            openMobsterPublicProfile(this, requireNotNull(viewer), target)
             finish()
             return
         }

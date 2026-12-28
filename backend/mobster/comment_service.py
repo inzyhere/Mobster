@@ -368,7 +368,10 @@ def change_comment(connection, account_id, payload):
         with connection.cursor() as cur:
             cur.execute("""UPDATE mobster_post_comment SET state = 'removed', body = '', attachment_content_id=NULL, gallery_attachment_id=NULL,
                            external_gif_provider=NULL, external_gif_key=NULL, external_gif_delivery=NULL
-                           WHERE author_id = %s AND comment_id = %s""", (owner, identifier))
+                           WHERE author_id = %s AND comment_id = %s
+                           RETURNING comment_id""", (owner, identifier))
+            if cur.fetchone() is None:
+                raise ValueError("comment unavailable")
         return {"accepted": True}
     if action != "create" or set(payload) - {"parentId", "attachmentId", "gif", "replyToId"} != {"action","postId","commentId","body"}:
         raise ValueError("invalid comment action")

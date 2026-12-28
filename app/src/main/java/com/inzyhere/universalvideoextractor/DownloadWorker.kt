@@ -24,6 +24,8 @@ import com.arthenica.ffmpegkit.ReturnCode
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import androidx.core.app.NotificationManagerCompat
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
@@ -77,6 +79,10 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         var removeHeadersAfterFinish = false
         val progressFile = File(jobDir, "progress.json")
         val controlFile = File(jobDir, "control")
+        // OS interruption is a resumable checkpoint, not the user's Pause.
+        val systemCheckpoint = File(jobDir, "system-checkpoint")
+        systemCheckpoint.delete()
+        DownloadActionReceiver.clearNotifications(applicationContext, id, jobDir.path)
         // Preserve commands written while this work item is waiting in WorkManager's queue.
         suspend fun terminalControlResult(): Result? {
             val command = runCatching {
@@ -133,8 +139,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 }
                 if (foregroundStartBlocked || foregroundPublished) updateNotification(title, percent, message)
             }
-            publishDownloadStatus(0, "Preparing download")
-            setProgress(jobProgress(0, "Preparing download"))
+            val initialPercent = readProgress(progressFile).optInt("percent", 0).coerceIn(0, 99)
+            publishDownloadStatus(initialPercent, "Preparing download")
+            setProgress(jobProgress(initialPercent, "Preparing download"))
             // Honour a command sent while this job was waiting for a free slot.
             val queuedCommand = runCatching { controlFile.takeIf { it.exists() }?.readText()?.trim()?.lowercase() }.getOrNull()
             if (queuedCommand == "cancel") {
@@ -212,7 +219,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                     source.delete()
                 }
             }
-            if (!Python.isStarted()) Python.start(AndroidPlatform(applicationContext))
+            ensureVidzapPython(applicationContext)
             val playlistMode = inputData.getBoolean(KEY_PLAYLIST_MODE, false)
             val downloader = kotlinx.coroutines.CoroutineScope(currentCoroutineContext()).async(Dispatchers.IO) {
                 val module = Python.getInstance().getModule("ytdlp_bridge")
@@ -225,9 +232,10 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                         progressFile.absolutePath, controlFile.absolutePath, qjsPath, headersJson).toString()
                 }
             }
-            while (!downloader.isCompleted) {
+            try {
+              while (!downloader.isCompleted) {
                 val progress = readProgress(progressFile)
-                val percent = progress.optInt("percent", 0).coerceIn(0, 100)
+                val percent = progress.optInt("percent", 0).coerceIn(0, 99)
                 val speed = progress.optString("speed", "")
                 val status = progress.optString("status", "")
                 val downloadedBytes = progress.optLong("downloaded_bytes", 0L)
@@ -241,6 +249,15 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 setProgress(jobProgress(percent, line))
                 publishDownloadStatus(percent, line)
                 delay(800)
+              }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                // Signal before joining the blocking Python request. A later retry
+                // clears only this marker and retains any explicit user command.
+                withContext(NonCancellable + Dispatchers.IO) {
+                    systemCheckpoint.writeText("pause")
+                    downloader.join()
+                }
+                throw cancelled
             }
             val json = JSONObject(downloader.await())
             if (json.optBoolean("paused", false)) {
@@ -369,21 +386,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             val result = jobResult("completed", 100).putString("uri", uri.toString())
             return Result.success(result.build())
         } catch (e: kotlinx.coroutines.CancellationException) {
-            // WorkManager can cancel a worker because the OS is reclaiming its
-            // execution window, even when the user did not request deletion.
-            // Signal the Python/yt-dlp progress hooks to stop as a pause so they
-            // retain resumable fragments and range manifests. Never translate
-            // coroutine cancellation into a destructive cancel command.
-            runCatching {
-                controlFile.parentFile?.mkdirs()
-                if (!nativeTransfer && controlFile.takeIf { it.exists() }?.readText()?.trim() != "cancel") {
-                    controlFile.writeText("pause")
-                }
-            }.onFailure {
-                android.util.Log.w("MobsterDownload", "Could not signal the extractor to checkpoint before worker cancellation.", it)
-            }
-            // Keep request headers and partial transfer files so a later
-            // WorkManager retry/requeue can continue from the saved state.
+            // Do not persist a user pause on an OS stop. WorkManager may retry
+            // the same UUID automatically; Python and FFmpeg retain partial bytes.
+            NotificationManagerCompat.from(applicationContext).cancel(notificationId)
             throw e
         } catch (e: Exception) {
             val controlCommand = runCatching { controlFile.takeIf { it.exists() }?.readText()?.trim() }.getOrNull()
@@ -426,7 +431,12 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             removeHeadersAfterFinish = true
             return Result.failure(jobResult("failed", lastPercent).putString("error", reason).build())
         } finally {
-            if (removeHeadersAfterFinish) MediaRequestHeaders.deletePersisted(headersFile)
+            // Regular (non-foreground) WorkManager notifications are not removed by
+            // the OS. Terminal paths explicitly clear progress before posting.
+            if (removeHeadersAfterFinish) {
+                NotificationManagerCompat.from(applicationContext).cancel(notificationId)
+                MediaRequestHeaders.deletePersisted(headersFile)
+            }
         }
     }
 
@@ -516,6 +526,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         // WorkManager removes its foreground progress notification when the
         // worker returns success, so the terminal state uses a non-ongoing
         // notification ID. Only this completed notification remains visible.
+        clearProgressNotifications()
         val completedId = notificationId xor Int.MIN_VALUE
         val mimeType = applicationContext.contentResolver.getType(mediaUri)
             ?: when (mediaUri.lastPathSegment.orEmpty().substringAfterLast('.', "").lowercase()) {
@@ -531,7 +542,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             clipData = android.content.ClipData.newRawUri(title, mediaUri)
         }
-        val chooserIntent = Intent.createChooser(viewIntent, "Open video with").apply {
+        val chooserIntent = Intent.createChooser(viewIntent, "Open download with").apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         val openPendingIntent = PendingIntent.getActivity(
@@ -550,10 +561,10 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             }
         }.getOrNull()
         val completedBuilder = NotificationCompat.Builder(applicationContext, completedChannelId)
-            .setContentIntent(openPendingIntent)
+            .setContentIntent(downloadScreenIntent())
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentTitle(title.ifBlank { "Download completed" })
-            .setContentText("Saved · Tap Open video to choose an app")
+            .setContentText("Saved · View in Downloads")
             .setLargeIcon(thumbnail)
             .setAutoCancel(true)
             .setOngoing(false)
@@ -561,19 +572,19 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             .setProgress(0, 0, false)
             .addAction(
                 android.R.drawable.ic_media_play,
-                "Open video",
+                "Open file",
                 openPendingIntent
             )
         if (thumbnail != null) {
             completedBuilder.setStyle(
                 NotificationCompat.BigPictureStyle()
                     .bigPicture(thumbnail)
-                    .setSummaryText("Download completed · Open video with another app")
+                    .setSummaryText("Download completed · Open file with another app")
             )
         } else {
             completedBuilder.setStyle(
                 NotificationCompat.BigTextStyle()
-                    .bigText("Download completed. Tap Open video to choose an installed media app.")
+                    .bigText("Download completed. Tap Open file to choose an installed app.")
             )
         }
         postMobsterNotification(applicationContext, completedId, completedBuilder.build())
@@ -581,8 +592,10 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
     private fun postFailureNotification(title: String, reason: String) {
         // Keep terminal failures separate from WorkManager's foreground ID.
+        clearProgressNotifications()
         val failedId = notificationId xor 0x40000000
         val failed = NotificationCompat.Builder(applicationContext, failedChannelId)
+            .setContentIntent(downloadScreenIntent())
             .setSmallIcon(android.R.drawable.stat_notify_error)
             .setContentTitle("$title · Download failed")
             .setContentText(reason)
@@ -595,8 +608,17 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         postMobsterNotification(applicationContext, failedId, failed)
     }
 
+    private fun clearProgressNotifications() {
+        DownloadActionReceiver.clearNotifications(applicationContext, id,
+            inputData.getString(KEY_JOB_DIR) ?: id.toString())
+    }
+
+    private fun downloadScreenIntent(): PendingIntent =
+        DownloadActionReceiver.downloadScreenIntent(applicationContext, id)
+
     private fun notification(title: String, percent: Int, message: String) =
         NotificationCompat.Builder(applicationContext, channelId)
+            .setContentIntent(downloadScreenIntent())
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle(title)
             .setContentText(message)
@@ -624,6 +646,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     private fun actionPendingIntent(action: String): PendingIntent {
         val intent = Intent(applicationContext, DownloadActionReceiver::class.java).apply {
             this.action = action
+            putExtra(DownloadActionReceiver.EXTRA_WORK_ID, id.toString())
             putExtra(KEY_URL, inputData.getString(KEY_URL))
             putExtra(KEY_FORMAT, inputData.getString(KEY_FORMAT))
             putExtra(KEY_NATIVE_OWNER, inputData.getString(KEY_NATIVE_OWNER))
@@ -644,10 +667,12 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     }
 
     private fun postPausedNotification(title: String, percent: Int) {
+        clearProgressNotifications()
         val pausedId = DownloadActionReceiver.pausedNotificationId(
             inputData.getString(KEY_JOB_DIR) ?: id.toString()
         )
         val notification = NotificationCompat.Builder(applicationContext, channelId)
+            .setContentIntent(downloadScreenIntent())
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle(title)
             .setContentText("Paused · $percent% downloaded")
@@ -791,7 +816,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val command = "-y -i '${source.absolutePath}' -map 0:a:0 -map_metadata 0 -vn $encoder '${output.absolutePath}'"
         val completed = AtomicReference<com.arthenica.ffmpegkit.FFmpegSession?>(null)
         val session = FFmpegKit.executeAsync(command, { finished -> completed.set(finished) }, null, null)
-        while (completed.get() == null) {
+        try {
+          while (completed.get() == null) {
             val control = runCatching { controlFile.takeIf { it.exists() }?.readText()?.trim()?.lowercase() }.getOrNull()
             if (control == "pause" || control == "cancel") {
                 FFmpegKit.cancel(session.sessionId)
@@ -800,6 +826,14 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 throw IllegalStateException(if (control == "pause") "MOBSTER_PAUSE_REQUESTED" else "MOBSTER_CANCEL_REQUESTED")
             }
             kotlinx.coroutines.delay(250)
+          }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            withContext(NonCancellable) {
+                FFmpegKit.cancel(session.sessionId)
+                while (completed.get() == null) delay(100)
+                output.delete()
+            }
+            throw cancelled
         }
         val finished = completed.get() ?: session
         if (!ReturnCode.isSuccess(finished.returnCode) || !output.exists() || output.length() == 0L) {
@@ -843,9 +877,11 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 delay(250)
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            FFmpegKit.cancel(session.sessionId)
-            while (completed.get() == null) delay(100)
-            output.delete()
+            withContext(NonCancellable) {
+                FFmpegKit.cancel(session.sessionId)
+                while (completed.get() == null) delay(100)
+                output.delete()
+            }
             throw cancelled
         }
         val finished = completed.get() ?: session
@@ -880,9 +916,11 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 delay(250)
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            FFmpegKit.cancel(session.sessionId)
-            while (completed.get() == null) delay(100)
-            output.delete()
+            withContext(NonCancellable) {
+                FFmpegKit.cancel(session.sessionId)
+                while (completed.get() == null) delay(100)
+                output.delete()
+            }
             throw cancelled
         }
         val finished = completed.get() ?: session
@@ -904,7 +942,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             "-map 0:v:0 -map 1:a:0 -c copy '${output.absolutePath}'"
         val completed = AtomicReference<com.arthenica.ffmpegkit.FFmpegSession?>(null)
         val session = FFmpegKit.executeAsync(command, { finished -> completed.set(finished) }, null, null)
-        while (completed.get() == null) {
+        try {
+          while (completed.get() == null) {
             val control = runCatching { controlFile.takeIf { it.exists() }?.readText()?.trim()?.lowercase() }.getOrNull()
             if (control == "pause" || control == "cancel") {
                 FFmpegKit.cancel(session.sessionId)
@@ -913,6 +952,14 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 throw IllegalStateException(if (control == "pause") "MOBSTER_PAUSE_REQUESTED" else "MOBSTER_CANCEL_REQUESTED")
             }
             kotlinx.coroutines.delay(250)
+          }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            withContext(NonCancellable) {
+                FFmpegKit.cancel(session.sessionId)
+                while (completed.get() == null) delay(100)
+                output.delete()
+            }
+            throw cancelled
         }
         val finished = completed.get() ?: session
         if (!ReturnCode.isSuccess(finished.returnCode)) {

@@ -39,7 +39,26 @@ internal object MobsterPublicProfileCache {
         val safe=MobsterProfileSnapshot.encode(row)?.let(::JSONObject) ?: return null
         return safe.put("accountId",target).put("following",row.optBoolean("following"))
     }
-    fun projectMedia(target:String,tab:String,row:JSONObject):JSONObject? {
+    fun projectMedia(target:String,tab:String,row:JSONObject,owner:String?=null):JSONObject? {
+        val profileTab = MobsterProfileTab.entries.firstOrNull { it.cacheKey == tab }
+        if (profileTab != null) {
+            val asset = row.has("assetId")
+            val safe = if (asset) {
+                if (row.optString("creatorId") != target ||
+                    row.optString("visibility") != "public" ||
+                    row.optString("publicationState") != "published" ||
+                    row.optString("moderationState") != "approved") return null
+                projectMedia(target,"assets",row)
+            } else {
+                if (owner != target && (row.optString("visibility") != "public" ||
+                    row.optString("publicationState") != "published" ||
+                    row.optString("moderationState") != "approved" ||
+                    row.optBoolean("notInterested"))) return null
+                MobsterOwnProfileCache.project(target,row)
+            }
+            val post = safe?.let { runCatching { NativePost(it) }.getOrNull() } ?: return null
+            return safe.takeIf { profileTab.accepts(post) }
+        }
         if(tab=="posts") {
             if(row.optString("visibility")!="public" || row.optString("publicationState")!="published" ||
                 row.optString("moderationState")!="approved" || row.optBoolean("notInterested")) return null
@@ -62,19 +81,21 @@ internal class MobsterPublicProfileRepository(context:Context,private val owner:
     private val now:()->Long=System::currentTimeMillis,private val revision:()->Long={0L},
     private val active:()->Boolean={MobsterSession.accountId.value==owner && MobsterSession.sessionGeneration.value==generation},
     private val fetch:suspend(String?,()->Boolean)->JSONObject={cursor,guard->
-        MobsterSession.authenticated("GET","/community/profiles/"+Uri.encode(target)+"/"+tab+"?limit=20"+
+        val route = MobsterProfileTab.entries.firstOrNull { it.cacheKey == tab }
+        val path = if (route == null) "/"+tab+"?limit=20" else "/media?tab="+route.key+"&limit=20"
+        MobsterSession.authenticated("GET","/community/profiles/"+Uri.encode(target)+path+
             (cursor?.let { "&cursor="+Uri.encode(it) } ?: ""),expectedId=owner,requestGuard=guard)
     }) {
     private val key=MobsterPublicProfileCache.scope(owner)
     private val dao=db.visitorProfile()
-    init { require(UUID.fromString(target).toString()==target && tab in setOf("posts","assets")) }
+    init { require(UUID.fromString(target).toString()==target && tab in (setOf("posts","assets") + MobsterProfileTab.entries.map { it.cacheKey })) }
     private fun requireCurrent() { if(!active()) throw CancellationException("Viewer changed") }
     val posts=Pager(PagingConfig(pageSize=20,prefetchDistance=6,initialLoadSize=20,enablePlaceholders=false,maxSize=200),
         remoteMediator=Mediator()) { dao.pagingSource(key,target,tab) }.flow.map { page -> page.map { NativePost(JSONObject(it.metadata)) } }
 
     private suspend fun purgeTarget(id:String) {
         dao.clearHeader(key,id)
-        for(route in listOf("posts","assets")) { dao.clearRows(key,id,route); dao.clearPage(key,id,route) }
+        for(route in listOf("posts","assets") + MobsterProfileTab.entries.map { it.cacheKey }) { dao.clearRows(key,id,route); dao.clearPage(key,id,route) }
     }
     suspend fun readHeader():JSONObject? = MobsterPublicProfileCache.writes.withLock { db.metadataRoom.withTransaction {
         requireCurrent()
@@ -119,9 +140,9 @@ internal class MobsterPublicProfileRepository(context:Context,private val owner:
                 val result=fetch(cursor,guard)
                 val items=result.getJSONArray("items")
                 val rows=List(items.length()) { items.getJSONObject(it) }.mapNotNull {
-                    MobsterPublicProfileCache.projectMedia(target,tab,it)
+                    MobsterPublicProfileCache.projectMedia(target,tab,it,owner)
                 }.map { NativePost(it) }.distinctBy { it.id }
-                val next=MobsterOwnProfileCache.validCursor(result.optString("nextCursor")).takeIf { it!=cursor && rows.isNotEmpty() }
+                val next=MobsterOwnProfileCache.validCursor(result.optString("nextCursor")).takeIf { it!=cursor && items.length()>0 }
                 var end=false
                 MobsterPublicProfileCache.writes.withLock { db.metadataRoom.withTransaction {
                     if(!guard()) throw CancellationException("Profile changed")

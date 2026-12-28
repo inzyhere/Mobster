@@ -167,6 +167,7 @@ internal object MobsterBackgroundUploads {
             editor.putString("receipt:${item.id}",digest(encode(item)))
                 .putString("item:${item.id}",encode(item.copy(payload=JSONObject())))
             p.all.keys.filter { it.startsWith("sha:${item.id}:") }.forEach { editor.remove(it) }
+            editor.remove("autoPoster:${item.id}")
         }
         check(editor.commit())
         changed()
@@ -219,6 +220,26 @@ internal object MobsterBackgroundUploads {
         }
         return hash
     }
+    private suspend fun automaticPoster(context: Context, item: Item, file: MobsterNativeUpload.Selection,
+                                        shouldContinue: () -> Boolean): ByteArray? {
+        if (!file.mime.startsWith("video/")) return null
+        val p = prefs(context, item.owner)
+        val key = "autoPoster:${item.id}"
+        fun decode(value: String) = value.takeIf { it.isNotBlank() }?.let {
+            android.util.Base64.decode(it, android.util.Base64.NO_WRAP)
+        }
+        p.getString(key, null)?.let { return decode(it) }
+        check(shouldContinue())
+        val generated = MobsterUploadPoster.fromVideo(context, file.uri)
+        // Pin the exact chosen bytes (including "no usable poster") before
+        // the first request. A retry never changes the operation's metadata.
+        synchronized(gate) {
+            check(shouldContinue())
+            p.getString(key, null)?.let { return decode(it) }
+            check(p.edit().putString(key, MobsterUploadPoster.encoded(generated).orEmpty()).commit())
+        }
+        return generated
+    }
     internal suspend fun process(context:Context,item:Item,onProgress:(Float)->Unit,shouldContinue:()->Boolean):JSONObject {
         check(shouldContinue())
         if(item.kind=="post") return MobsterBackgroundPost.process(context,item,onProgress,shouldContinue)
@@ -250,8 +271,9 @@ internal object MobsterBackgroundUploads {
         val connection=p.optString("connection").takeIf { !p.isNull("connection") && it.isNotBlank() }
         if(connection==null) {
             val hash=fingerprint(context,item,file,shouldContinue)
+            val automatic = if (poster == null) automaticPoster(context,item,file,shouldContinue) else null
             return MobsterNativeUpload.upload(context,item.owner,file,item.title,poster,
-                shouldContinue=shouldContinue,expectedSha256=hash,onProgress=onProgress)
+                shouldContinue=shouldContinue,expectedSha256=hash,automaticPoster=automatic,onProgress=onProgress)
         }
         val entry=MobsterCreatorUploadRecovery.prepare(context,item.owner,connection,file.uri,file.bytes,file.mime,
             item.title,true,p.optBoolean("terabox"),poster,stableUploadId=item.id,shouldContinue=shouldContinue)
