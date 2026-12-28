@@ -28,16 +28,21 @@ internal class MobsterFeedDiskStore(
 
     data class Row(val key: String, val title: String, val creator: String, val platform: String,
                    val artwork: String = "", val duration: Int = 0, val width: Int = 0, val height: Int = 0)
-    data class Snapshot(val rows: List<Row>, val anchor: String?, val offset: Int, val page: Int)
+    data class Snapshot(val rows: List<Row>, val anchor: String?, val offset: Int, val page: Int,
+                        val isStale: Boolean = false)
 
     fun read(surface: String): Snapshot? = synchronized(lock) {
         if (!validScope(surface)) return@synchronized null
-        val raw = prefs.getString(surface, null) ?: return@synchronized null
+        val raw = prefs.getString(surface, null) ?: run {
+            report(surface, MobsterFeedMetrics.Metric.DISK_CACHE_MISS)
+            return@synchronized null
+        }
         val result = runCatching {
             require(raw.length <= MAX_CHARS)
             val json = JSONObject(raw)
             require(json.getInt("version") == 1)
-            require(fresh(System.currentTimeMillis(), json.getLong("writtenAt"), surface))
+            val age = MobsterFeedCacheAge.state(System.currentTimeMillis(), json.getLong("writtenAt"), surface)
+            require(age != MobsterFeedCacheAge.State.EXPIRED)
             val array = json.getJSONArray("rows")
             require(array.length() in 1..MAX_ROWS)
             val rows = (0 until array.length()).mapNotNull { i ->
@@ -49,9 +54,15 @@ internal class MobsterFeedDiskStore(
             require(rows.isNotEmpty())
             val anchor = json.optString("anchor").takeIf { value -> rows.any { it.key == value } }
             Snapshot(rows, anchor, if (anchor == null) 0 else json.optInt("offset").coerceIn(0, 100_000),
-                json.optInt("page").coerceIn(0, MAX_PAGE))
+                json.optInt("page").coerceIn(0, MAX_PAGE), age == MobsterFeedCacheAge.State.STALE)
         }.getOrNull()
-        if (result == null) prefs.edit().remove(surface).apply()
+        if (result == null) {
+            prefs.edit().remove(surface).apply()
+            report(surface, MobsterFeedMetrics.Metric.DISK_CACHE_MISS)
+        } else {
+            report(surface, MobsterFeedMetrics.Metric.DISK_CACHE_HIT)
+            if (result.isStale) report(surface, MobsterFeedMetrics.Metric.STALE_SERVED)
+        }
         result
     }
 
@@ -72,10 +83,21 @@ internal class MobsterFeedDiskStore(
         val oldTime = previous?.optLong("writtenAt", 0L) ?: 0L
         previous?.remove("writtenAt")
         val now = System.currentTimeMillis()
-        if (previous?.toString() == json.toString() && fresh(now, oldTime, surface) && now - oldTime < 30_000L)
-            return@synchronized
-        val raw = json.put("writtenAt", now).toString()
+        if (previous?.toString() == json.toString()) return@synchronized
+        // Saving a scroll anchor alone does not make older content fresh. A
+        // checkpoint of stale restored rows must not extend their lifetime.
+        val sameRows = previous?.optJSONArray("rows")?.toString() == json.getJSONArray("rows").toString()
+        val writtenAt = when {
+            (sameRows || snapshot.isStale) && oldTime in 1..now -> oldTime
+            snapshot.isStale -> return@synchronized
+            else -> now
+        }
+        val raw = json.put("writtenAt", writtenAt).toString()
         if (raw.length <= MAX_CHARS) prefs.edit().putString(surface, raw).apply()
+    }
+
+    private fun report(surface: String, metric: MobsterFeedMetrics.Metric) {
+        runCatching { MobsterFeedMetrics.record(MobsterFeedMetrics.surface(surface), metric, 1) }
     }
 
     fun clear(surface: String) = synchronized(lock) {
@@ -98,8 +120,7 @@ internal class MobsterFeedDiskStore(
         }
 
         internal fun fresh(now: Long, writtenAt: Long, surface: String): Boolean =
-            writtenAt > 0 && now >= writtenAt && now - writtenAt <=
-                if (surface == "live") 60_000L else 900_000L
+            MobsterFeedCacheAge.state(now, writtenAt, surface) == MobsterFeedCacheAge.State.FRESH
 
         internal fun sanitize(surface: String, row: Row): Row? {
             val allowed = if (surface == "music") MobsterMusicFeedApi.contentId(row.key)?.let {
