@@ -12,6 +12,35 @@ class DiscussionIdentityTests(unittest.TestCase):
                     "https://www.youtube-nocookie.com/embed/abcdefghijk"):
             self.assertEqual(canonical_external_key(url), "youtube:abcdefghijk")
 
+    def test_music_pages_share_public_provider_identity(self):
+        cases = {
+            "https://soundcloud.com/example-artist/example-track": "soundcloud:example-artist/example-track",
+            "https://www.soundcloud.com/example-artist/example-track/": "soundcloud:example-artist/example-track",
+            "https://example.bandcamp.com/track/example-track": "bandcamp:example/example-track",
+            "https://commons.wikimedia.org/wiki/File%3AExample%20Audio.ogg": "commons-audio:Example_Audio.ogg",
+            "https://commons.wikimedia.org/wiki/File:Example_Audio.ogg": "commons-audio:Example_Audio.ogg",
+        }
+        for url, expected in cases.items():
+            with self.subTest(url=url):
+                self.assertEqual(canonical_external_key(url), expected)
+
+    def test_music_private_or_delivery_urls_cannot_create_index_fallback(self):
+        from unittest.mock import Mock
+        from backend.mobster.discussion_targets import external_discussion_key
+        for url in (
+            "https://soundcloud.com/example/sets",
+            "https://soundcloud.com/example/track?secret_token=private",
+            "https://example.bandcamp.com/album/example",
+            "https://example.bandcamp.com/track/example?token=private",
+            "https://commons.wikimedia.org/wiki/File:Example.jpg",
+            "https://upload.wikimedia.org/wikipedia/commons/a/ab/Example.ogg",
+            "https://soundcloud.com/example/track?signature=private",
+        ):
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                cursor=Mock()
+                external_discussion_key(cursor,url)
+            cursor.execute.assert_not_called()
+
     def test_social_aliases_and_clip_identity(self):
         self.assertEqual(canonical_external_key("https://www.instagram.com/reel/AbCd_?igsh=hidden"),
                          canonical_external_key("https://instagram.com/p/AbCd_"))
@@ -99,6 +128,33 @@ class DiscussionIntegrationTests(unittest.TestCase):
         for owner in (self.author,self.viewer):
             self.db.execute("INSERT INTO fluxhub_account(account_id,username) VALUES(%s,%s)",
                             (owner,"u"+owner[:8]))
+
+    def test_music_provider_comments_replies_and_alias_counts(self):
+        from backend.mobster.comment_service import change_comment
+        from backend.mobster.discussion_targets import resolve_discussion, discussion_count
+        from backend.mobster.library_service import change_entry
+        for url, alias in (
+            ("https://soundcloud.com/example/track", "https://www.soundcloud.com/example/track/"),
+            ("https://example.bandcamp.com/track/example", "https://example.bandcamp.com/track/example/"),
+            ("https://commons.wikimedia.org/wiki/File:Example_Audio.ogg",
+             "https://commons.wikimedia.org/wiki/File%3AExample%20Audio.ogg"),
+        ):
+            with self.subTest(url=url):
+                first = resolve_discussion(self.db,self.author,{"url":url})
+                self.assertEqual(first,resolve_discussion(self.db,self.viewer,{"url":alias}))
+                post=first["postId"]
+                root,reply=str(uuid.uuid4()),str(uuid.uuid4())
+                change_comment(self.db,self.viewer,{"action":"create","postId":post,"commentId":root,"body":"Music comment"})
+                # Rehearse the existing moderation transition in the disposable
+                # database; provider threads must apply the same policy.
+                self.db.execute("UPDATE mobster_post_comment SET state='approved' WHERE comment_id=%s",(root,))
+                change_comment(self.db,self.author,{"action":"create","postId":post,"commentId":reply,
+                    "parentId":root,"body":"Reply"})
+                self.db.execute("UPDATE mobster_post_comment SET state='approved' WHERE comment_id=%s",(reply,))
+                change_entry(self.db,self.viewer,"liked",{"action":"put","url":alias,
+                    "title":"Synthetic audio metadata","publicReaction":True})
+                counts=discussion_count(self.db,self.author,{"url":url})
+                self.assertEqual((counts["commentCount"],counts["likeCount"]),(2,1))
 
     def test_count_never_creates_target_and_excludes_pending_and_inaccessible_replies(self):
         count = lambda who, url="https://youtu.be/abcdefghijk": discussion_count(self.db, who, {"url":url})["commentCount"]

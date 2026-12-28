@@ -2,7 +2,7 @@
 import hashlib
 import re
 import uuid
-from urllib.parse import urlsplit, parse_qs
+from urllib.parse import urlsplit, parse_qs, parse_qsl, quote, unquote
 from .notification_service import _id
 
 YT = re.compile(r"[A-Za-z0-9_-]{11}")
@@ -10,14 +10,31 @@ TOKEN = re.compile(r"[A-Za-z0-9_-]{1,128}")
 HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}")
 
 
-def canonical_external_key(raw):
-    if not isinstance(raw, str) or not 1 <= len(raw) <= 2048 or any(ord(c) <= 32 for c in raw):
-        raise ValueError("invalid video reference")
-    parsed = urlsplit(raw)
-    host = (parsed.hostname or "").lower().removeprefix("www.")
-    if (parsed.scheme != "https" or parsed.username is not None or parsed.password is not None
-            or parsed.port not in (None,443) or not HOST.fullmatch(host)):
+def _public_reference(raw):
+    """Validate URL shape without ever resolving, following or requesting it."""
+    from .video_search import public_url
+    url = public_url(raw)
+    if not url:
         raise ValueError("invalid public video reference")
+    parsed = urlsplit(url)
+    host = (parsed.hostname or "").lower().removeprefix("www.")
+    if not HOST.fullmatch(host):
+        raise ValueError("invalid public video reference")
+    # Signed delivery URLs and client credentials are not stable public
+    # discussion identities, even when a provider alias could ignore them.
+    for name, _ in parse_qsl(parsed.query, keep_blank_values=True, max_num_fields=64):
+        normalized = re.sub(r"[^a-z0-9]", "", name.casefold())
+        if (normalized in {"token","accesstoken","authtoken","session","sessionid",
+                           "sid","auth","authorization","password","secret","signature",
+                           "sig","expires","expiry","exp","key","apikey","credential",
+                           "policy","keypairid","jwt","h","hash"}
+                or normalized.startswith(("xamz", "xgoog"))):
+            raise ValueError("private or signed video reference")
+    return parsed, host
+
+
+def canonical_external_key(raw):
+    parsed, host = _public_reference(raw)
     parts = parsed.path.strip("/").split("/")
     if host in {"youtube.com","m.youtube.com","music.youtube.com","youtu.be","youtube-nocookie.com"}:
         ident = (parts[0] if host == "youtu.be" and len(parts) == 1 else
@@ -45,6 +62,32 @@ def canonical_external_key(raw):
         raise ValueError("invalid Facebook reference")
     if host == "archive.org" and len(parts) == 2 and parts[0] == "details" and re.fullmatch(r"[A-Za-z0-9_.-]{1,128}",parts[1]):
         return "archive:" + parts[1]
+    # Music discovery exposes explicit public track pages, not signed audio
+    # delivery URLs. The thread is metadata-only; never retrieve the audio.
+    if host == "soundcloud.com":
+        reserved = {"discover", "search", "stream", "charts", "you", "upload", "settings",
+                    "terms", "pages", "stations", "tracks", "sets", "albums", "reposts",
+                    "likes", "popular-tracks", "followers", "following"}
+        if (not parsed.query and len(parts) == 2 and all(re.fullmatch(r"[A-Za-z0-9_-]{1,128}", p) for p in parts)
+                and not any(p.casefold() in reserved for p in parts)):
+            return "soundcloud:" + "/".join(parts)
+        raise ValueError("invalid SoundCloud track reference")
+    if host.endswith(".bandcamp.com"):
+        artist = host.removesuffix(".bandcamp.com")
+        if (not parsed.query and re.fullmatch(r"[a-z0-9-]{1,63}", artist)
+                and len(parts) == 2 and parts[0] == "track" and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", parts[1])):
+            return "bandcamp:" + artist + "/" + parts[1]
+        raise ValueError("invalid Bandcamp track reference")
+    if host == "commons.wikimedia.org":
+        path = unquote(parsed.path, errors="strict")
+        if not parsed.query and path.startswith("/wiki/File:"):
+            name = path.removeprefix("/wiki/File:").replace(" ", "_")
+            if (name and not any(ch in name for ch in "/\\?#") and not any(ord(ch) < 32 for ch in name)
+                    and re.search(r"\.(mp3|ogg|opus|wav|flac|m4a|oga)$", name, re.I)):
+                encoded = quote(name, safe="_-.()")
+                if len(encoded) <= 480:
+                    return "commons-audio:" + encoded
+        raise ValueError("invalid Commons audio file reference")
     # Federated PeerTube UUID is namespaced by its public instance host.
     if len(parts) == 3 and parts[:2] in (["videos","watch"],["videos","embed"]):
         try:
@@ -60,15 +103,16 @@ def indexed_external_key(cur, raw):
     Store a digest rather than a URL/query string. Never fetch a client URL.
     """
     from .video_search import public_url, document_page, video_navigation_url, identity
+    _, host = _public_reference(raw)
     url = public_url(raw)
     if not url or document_page(url) or video_navigation_url(url):
         raise ValueError("unsupported external video reference")
     # Known providers must use their canonical forms, not a second index thread.
-    host = (urlsplit(url).hostname or "").removeprefix("www.")
     if host in {"youtube.com","m.youtube.com","music.youtube.com","youtu.be","youtube-nocookie.com",
                 "instagram.com","m.instagram.com","x.com","twitter.com","mobile.twitter.com",
-                "mobile.x.com","facebook.com","m.facebook.com","web.facebook.com","fb.watch"}:
-        raise ValueError("use a canonical provider video URL")
+                "mobile.x.com","facebook.com","m.facebook.com","web.facebook.com","fb.watch",
+                "soundcloud.com","bandcamp.com","commons.wikimedia.org","upload.wikimedia.org"} or host.endswith(".bandcamp.com"):
+        raise ValueError("use a canonical provider media URL")
     key = identity(url)
     if len(key) > 2048:
         raise ValueError("invalid index identity")
