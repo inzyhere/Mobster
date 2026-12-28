@@ -24,6 +24,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.paging.LoadState
+import androidx.paging.cachedIn
+import androidx.paging.compose.collectAsLazyPagingItems
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -63,10 +66,6 @@ internal fun MobsterNativeMeScreen(
     var profile by remember(profileStamp) { mutableStateOf(if (currentProfileScope())
         warmProfile.read(profileStamp, MobsterProfileSnapshot.OWN_ROUTE, Long.MIN_VALUE)?.payload?.let(MobsterProfileSnapshot::decode)
         else null) }
-    var posts by remember(profileStamp) { mutableStateOf<List<NativePost>>(emptyList()) }
-    var postCursor by remember(profileStamp) { mutableStateOf<String?>(null) }
-    var postLoading by remember(profileStamp) { mutableStateOf(false) }
-    var postError by remember(profileStamp) { mutableStateOf("") }
     var nameDraft by remember(profileStamp) { mutableStateOf("") }
     var bioDraft by remember(profileStamp) { mutableStateOf("") }
     var saveBusy by remember(profileStamp) { mutableStateOf(false) }
@@ -118,6 +117,15 @@ internal fun MobsterNativeMeScreen(
     var failed by remember(profileStamp) { mutableStateOf(false) }
     var revision by remember(profileStamp) { mutableIntStateOf(0) }
     val remoteRevision=MobsterRealtimeRevision(accountId,"profile")
+    val contentRevision=MobsterRealtimeRevision(accountId,"content","profile")
+    val publicationRevision by MobsterHomePublication.revision.collectAsState()
+    val latestContent = rememberUpdatedState(contentRevision)
+    val latestPublication = rememberUpdatedState(publicationRevision)
+    val profileRepository = remember(profileStamp) {
+        MobsterOwnProfileRepository(context, accountId, generation, contentRevision = { latestContent.value },
+            publicationRevision = { latestPublication.value })
+    }
+    val postFlow = remember(profileRepository) { profileRepository.posts.cachedIn(scope) }
     var signupPhoto by remember(profileStamp) { mutableStateOf<android.graphics.Bitmap?>(null) }
     var remotePhoto by remember(profileStamp) { mutableStateOf<android.graphics.Bitmap?>(null) }
     var selectedPhoto by remember(profileStamp) { mutableStateOf<android.graphics.Bitmap?>(null) }
@@ -140,6 +148,11 @@ internal fun MobsterNativeMeScreen(
     LaunchedEffect(profileStamp, revision, remoteRevision) {
         if (!currentProfileScope()) return@LaunchedEffect
         failed = false
+        if (profile == null && revision == 0) {
+            try { profileRepository.readHeader()?.takeIf { currentProfileScope() }?.let { profile = it } }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { /* Continue to network on database failure. */ }
+        }
         val cached = warmProfile.read(profileStamp, MobsterProfileSnapshot.OWN_ROUTE, remoteRevision)
         if (revision == 0 && cached?.fresh == true) {
             MobsterProfileSnapshot.decode(cached.payload)?.let { profile = it; loading = false; return@LaunchedEffect }
@@ -152,13 +165,19 @@ internal fun MobsterNativeMeScreen(
                 profile = result
                 MobsterProfileSnapshot.encode(result)?.let {
                     warmProfile.put(ticket, MobsterProfileSnapshot.OWN_ROUTE, remoteRevision, it, refresh = true)
+                    try { profileRepository.saveHeader(result) }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { /* Live profile remains displayed. */ }
                 }
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: AccountError) {
             if (currentProfileScope()) {
-                if (failure.status in setOf(401, 403, 404)) { invalidateProfile(); profile = null }
+                if (failure.status in setOf(401, 403, 404)) {
+                    invalidateProfile(); profile = null
+                    try { profileRepository.clearHeader() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {}
+                }
                 failed = true
             }
         } catch (_: Exception) {
@@ -168,28 +187,6 @@ internal fun MobsterNativeMeScreen(
         }
     }
 
-    suspend fun loadPosts(next: String? = null) {
-        val result = MobsterSession.authenticated("GET", "/me/posts?limit=20" +
-            (next?.let { "&cursor=" + android.net.Uri.encode(it) } ?: ""), expectedId = accountId)
-        if (!currentProfileScope()) return
-        val items = result.getJSONArray("items")
-        val page = List(items.length()) { items.getJSONObject(it) }.mapNotNull {
-            runCatching { NativePost(it) }.getOrNull()
-        }
-        posts = if (next == null) page else (posts + page).distinctBy { it.id }
-        postCursor = result.optString("nextCursor").takeIf {
-            !result.isNull("nextCursor") && it.isNotBlank() && it != next
-        }
-    }
-    LaunchedEffect(profileStamp, profileMode, revision, remoteRevision) {
-        if (!profileMode) return@LaunchedEffect
-        postLoading = true
-        postError = ""
-        try { loadPosts() }
-        catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { postError = "Could not load your posts." }
-        finally { postLoading = false }
-    }
     val avatar = profile?.optString("avatarAssetId")?.takeIf { it != "null" && it.isNotBlank() }
     val name = profile?.optString("displayName")?.takeIf { it.isNotBlank() } ?: "Mobster member"
     val handle = profile?.optString("username").orEmpty().takeUnless { it == "null" || it.startsWith("m_") }.orEmpty()
@@ -360,8 +357,21 @@ internal fun MobsterNativeMeScreen(
         return
     }
 
+    var appliedContent by remember(profileRepository) { mutableLongStateOf(contentRevision) }
+    var appliedPublication by remember(profileRepository) { mutableLongStateOf(publicationRevision) }
+    var appliedRevision by remember(profileRepository) { mutableIntStateOf(revision) }
     if (profileMode) {
-        MobsterProfileMediaGrid(accountId, gridState, posts, modifier = Modifier.fillMaxSize(),
+        val posts = postFlow.collectAsLazyPagingItems()
+        LaunchedEffect(profileRepository,contentRevision,publicationRevision,revision) {
+            if (currentProfileScope() && (appliedContent != contentRevision || appliedPublication != publicationRevision || appliedRevision != revision)) {
+                appliedContent=contentRevision; appliedPublication=publicationRevision; appliedRevision=revision
+                posts.refresh()
+            }
+        }
+        val postLoading = posts.loadState.refresh is LoadState.Loading
+        val postError = posts.loadState.refresh is LoadState.Error
+        MobsterProfileMediaGrid(accountId, gridState, emptyList(), modifier = Modifier.fillMaxSize(),
+            pagedPosts = posts,
             tail = navigationTailClearance,
             header = {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
@@ -379,26 +389,17 @@ internal fun MobsterNativeMeScreen(
                         FilledTonalButton(onClick = { openEditor() }, enabled = profile != null && !loading) { Text("Edit profile") }
                         FilledTonalButton(onClick = { collection = "uploads" }) { Text("Upload video") }
                     }
-                    if ((loading && profile == null) || (postLoading && posts.isEmpty())) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    if (failed || postError.isNotBlank()) {
-                        Text(if (failed) "Could not load your profile." else postError, color = MaterialTheme.colorScheme.error)
+                    if ((loading && profile == null) || (postLoading && posts.itemCount == 0)) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (failed || postError) {
+                        Text(if (failed) "Could not load your profile." else "Could not load your posts.", color = MaterialTheme.colorScheme.error)
                         TextButton(onClick = { revision++ }) { Text("Retry") }
                     }
                     Text("Posts", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    if (!postLoading && posts.isEmpty() && postError.isBlank()) Text("No posts yet.",
+                    if (!postLoading && posts.itemCount == 0 && !postError) Text("No posts yet.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             },
-            footer = if (postCursor != null) ({
-                TextButton(enabled = !postLoading, onClick = {
-                    val next = postCursor ?: return@TextButton
-                    postLoading = true
-                    scope.launch {
-                        try { loadPosts(next) }
-                        catch (cancelled: CancellationException) { throw cancelled }
-                        catch (_: Exception) { postError = "Could not load more posts." }
-                        finally { postLoading = false }
-                    }
-                }) { Text("Load more") }
+            footer = if (posts.loadState.append is LoadState.Error) ({
+                TextButton(onClick = { posts.retry() }) { Text("Retry loading posts") }
             }) else null,
             onOpen = { selectedPost = it })
     } else {
