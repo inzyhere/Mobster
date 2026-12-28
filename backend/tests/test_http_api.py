@@ -280,6 +280,34 @@ class FeedHttpApiTests(unittest.TestCase):
         raw = b"".join(self.app(environ, start_response))
         return captured, json.loads(raw.decode())
 
+    def test_automatic_video_thumbnail_is_optional_and_private_avatar_cannot_attach_it(self):
+        import base64
+        from PIL import Image
+        from unittest.mock import Mock, patch
+        self.app.upload_storage = Mock()
+        raw = io.BytesIO()
+        Image.new("RGB", (320, 180), "blue").save(raw, format="JPEG")
+        artwork = base64.b64encode(raw.getvalue()).decode()
+        path = "/uploads/22222222-2222-4222-8222-222222222222/finalize"
+        headers = {"Authorization":"Bearer valid","Idempotency-Key":"auto-poster-0001"}
+        payload = {"sha256":"a"*64, "publishImmediately":True, "attested":True,
+                   "automaticThumbnail":artwork}
+        with patch("backend.mobster.direct_publication.direct_storage_ready",return_value=True), \
+             patch("backend.mobster.http_api.PostgresUploadCoordinator.finalize",
+                   return_value={"state":"verified","publicationState":"published"}) as finalize:
+            response, _ = self.request(path,"POST",headers=headers,payload=payload)
+            self.assertEqual(response["status"],"200 OK")
+            with Image.open(io.BytesIO(finalize.call_args.kwargs["automatic_thumbnail"])) as image:
+                self.assertEqual(image.size,(320,180))
+            response, _ = self.request(path,"POST",headers=headers,
+                                       payload=dict(payload,automaticThumbnail="bad bytes"))
+            self.assertEqual(response["status"],"200 OK")
+            self.assertNotIn("automatic_thumbnail",finalize.call_args.kwargs)
+            response, _ = self.request(path,"POST",headers=headers,
+                                       payload=dict(payload,profileAvatar=True))
+            self.assertEqual(response["status"],"400 Bad Request")
+            self.assertEqual(finalize.call_count,2)
+
     def test_audio_cover_finalize_http_normalizes_square_art(self):
         import base64
         from PIL import Image

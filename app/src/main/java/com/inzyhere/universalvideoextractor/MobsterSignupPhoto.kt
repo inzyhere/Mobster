@@ -20,7 +20,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
 import java.io.File
 import android.util.Base64
 import org.json.JSONObject
@@ -102,12 +101,8 @@ internal suspend fun discardSignupPhoto(context: Context, accountId: String) =
 
 
 internal suspend fun signupPhotoPayload(photo: Bitmap): JSONObject = withContext(Dispatchers.Default) {
-    for (quality in listOf(85, 75, 65, 50, 35)) {
-        val bytes = ByteArrayOutputStream().apply { photo.compress(Bitmap.CompressFormat.JPEG, quality, this) }.toByteArray()
-        if (bytes.size <= 45 * 1024) return@withContext JSONObject()
-            .put("action", "upload").put("jpeg", Base64.encodeToString(bytes, Base64.NO_WRAP))
-    }
-    throw IllegalArgumentException("Profile photo too large")
+    val bytes = MobsterProfileJpeg.encode(photo)
+    JSONObject().put("action", "upload").put("jpeg", Base64.encodeToString(bytes, Base64.NO_WRAP))
 }
 
 internal fun decodeProfilePhotoDraft(value: JSONObject): Bitmap? = runCatching {

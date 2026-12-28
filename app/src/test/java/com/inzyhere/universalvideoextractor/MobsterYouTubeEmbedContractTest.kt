@@ -33,6 +33,33 @@ class MobsterYouTubeEmbedContractTest {
         assertTrue(watch.contains("visibilitychange"))
     }
 
+    @Test fun compactViewportKeepsProviderVisibleWithExternalHeader() {
+        for (large in listOf(false, true)) {
+            val viewport = MobsterYouTubeEmbedContract.compactViewport(336f, 664f, large)!!
+            assertTrue(MobsterYouTubeEmbedContract.canMount(viewport.width, viewport.height))
+            assertTrue(viewport.width <= 336f)
+            assertTrue(viewport.height + MobsterYouTubeEmbedContract.COMPACT_HEADER_HEIGHT <= 664f)
+            for (step in 0..100) {
+                val expansion = step / 100f
+                val width = viewport.width + (360f - viewport.width) * expansion
+                val height = viewport.height + (203f - viewport.height) * expansion
+                assertTrue(MobsterYouTubeEmbedContract.canMount(width, height))
+                assertTrue(MobsterYouTubeEmbedContract.shouldMountWatch(expansion, true, false))
+            }
+        }
+    }
+
+    @Test fun unsafeCompactAndModalStatesDoNotMountProvider() {
+        assertNull(MobsterYouTubeEmbedContract.compactViewport(199f, 1000f, false))
+        assertNull(MobsterYouTubeEmbedContract.compactViewport(320f, 247f, false))
+        assertNull(MobsterYouTubeEmbedContract.compactViewport(Float.NaN, 320f, false))
+        assertTrue(MobsterYouTubeEmbedContract.shouldMountWatch(1f, false, false))
+        assertFalse(MobsterYouTubeEmbedContract.shouldMountWatch(0f, false, false))
+        assertFalse(MobsterYouTubeEmbedContract.shouldMountWatch(.5f, false, false))
+        assertFalse(MobsterYouTubeEmbedContract.shouldMountWatch(1f, true, true))
+        assertFalse(MobsterYouTubeEmbedContract.shouldMountWatch(0f, true, true))
+    }
+
     @Test fun cannotInjectUntrustedUrlOrScript() {
         for (id in listOf("bad", "abcdefghijk'","<script>alert(1)</script>")) {
             assertThrows(IllegalArgumentException::class.java) {

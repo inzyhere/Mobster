@@ -117,15 +117,8 @@ def public_profile(connection, account_id, target_id):
                         " WHERE r." + anchor + " = %s AND a.account_status = 'active'" +
                         _PUBLIC_RELATION_FILTER, (target, owner, owner, target, target))
             counts[label] = int(cur.fetchone()[0])
-        from .community_service import PUBLIC_POST_VISIBILITY
-        cur.execute("""SELECT count(*) FROM social_post sp
-                   JOIN content_item ci ON ci.content_id=sp.post_id
-                   JOIN fluxhub_account a ON a.account_id=sp.creator_account_id
-                   WHERE sp.publication_state='published'
-                     AND mobster_gallery_ready(sp.creator_account_id,sp.extra_image_ids)
-                     AND ci.deleted_at IS NULL AND a.account_status='active'
-                     AND sp.creator_account_id=%s AND """ + PUBLIC_POST_VISIBILITY,
-                    (target, owner, owner))
+        from .profile_media import PROFILE_PUBLIC_COUNT_SQL, profile_public_params
+        cur.execute(PROFILE_PUBLIC_COUNT_SQL, profile_public_params(owner,target))
         counts["publishedCount"] = int(cur.fetchone()[0])
     from .creator_assets import avatar_id
     username = "" if row[1].startswith("m_") else row[1]

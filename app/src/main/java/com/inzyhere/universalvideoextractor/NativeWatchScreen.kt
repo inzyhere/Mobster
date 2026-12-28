@@ -750,9 +750,18 @@ private fun PlayerScreen(
             (maxHeight.value - bottomMargin.value - topMargin.value).coerceAtLeast(0f),
             layoutAspect, miniLarge
         )
-        val compactWidth = if (miniHidden) minOf(48.dp, maxWidth) else mini.width.dp
-        val smallVideoHeight = if (miniHidden) minOf(96.dp, maxHeight * .34f) else mini.height.dp
-        val smallHeight = smallVideoHeight
+        // An official provider cannot keep playing in the tiny native video tile:
+        // its player must retain a visible 200×200 (minimum) viewport and controls.
+        val compactEmbed = if (youtubeId != null) MobsterYouTubeEmbedContract.compactViewport(
+            maxWidth.value - 2f * sideMargin.value,
+            maxHeight.value - bottomMargin.value - topMargin.value,
+            miniLarge
+        ) else null
+        val compactEmbedHeader = if (compactEmbed != null)
+            MobsterYouTubeEmbedContract.COMPACT_HEADER_HEIGHT.dp else 0.dp
+        val compactWidth = if (miniHidden) minOf(48.dp, maxWidth) else (compactEmbed?.width ?: mini.width).dp
+        val smallVideoHeight = if (miniHidden) minOf(96.dp, maxHeight * .34f) else (compactEmbed?.height ?: mini.height).dp
+        val smallHeight = smallVideoHeight + compactEmbedHeader
         val moveHorizontal = with(LocalDensity.current) {
             (maxWidth - sideMargin * 2 - compactWidth).toPx().coerceAtLeast(0f)
         }
@@ -766,6 +775,10 @@ private fun PlayerScreen(
             minOf((maxHeight - embedHeader).coerceAtLeast(0.dp), maxOf(geometry.expandedVideoHeight.dp, 200.dp))
         else geometry.expandedVideoHeight.dp
         val videoHeight = smallVideoHeight + (expandedVideoHeight - smallVideoHeight) * expansion
+        val headerHeight = compactEmbedHeader + (embedHeader - compactEmbedHeader) * expansion
+        val mountOfficialEmbed = youtubeId != null && MobsterYouTubeEmbedContract.shouldMountWatch(
+            expansion, compactEmbed != null, watchCommentsOpen
+        )
         val travel = with(LocalDensity.current) { (maxHeight - smallHeight).toPx().coerceAtLeast(1f) }
         val margin = (1f - expansion)
         val miniShape = RoundedCornerShape(12.dp * margin)
@@ -776,36 +789,71 @@ private fun PlayerScreen(
                 IntOffset((-(1f - miniHorizontal) * moveHorizontal * margin).roundToInt(),
                     (-(1f - miniVertical) * moveVertical * margin).roundToInt())
             }
-            .then(if (youtubeId == null || expansion < .99f) Modifier.clip(miniShape) else Modifier)
+            .then(if (youtubeId == null || !mountOfficialEmbed) Modifier.clip(miniShape) else Modifier)
             .onGloballyPositioned { VideoPresentation.updateInteractiveBounds(context, it.boundsInWindow()) }
             .background(if (fullscreen) Color.Black else lerp(Color.Black,
                 MaterialTheme.colorScheme.background, expansion))) {
             // Mobster navigation is outside the official iframe, never on top of
             // its video, title, ads, branding or playback controls.
-            if (youtubeId != null && expansion > .05f) {
-                Row(Modifier.fillMaxWidth().height(embedHeader * expansion)
+            if (youtubeId != null && headerHeight > 0.dp) {
+                // This header, not the iframe, provides Mobster's expand/close
+                // and drag targets. Never put gesture or dismiss overlays over
+                // the provider's own controls, ads or branding.
+                val compactHeader = expansion < .05f && !motion.dragging
+                val headerDrag = if (compactHeader && compactEmbed != null) Modifier
+                    .pointerInput(url, moveHorizontal, moveVertical) {
+                        detectDragGestures { change, amount ->
+                            change.consume()
+                            miniHorizontal = mobsterMiniAnchor(miniHorizontal, amount.x, moveHorizontal)
+                            miniVertical = mobsterMiniAnchor(miniVertical, amount.y, moveVertical)
+                        }
+                    } else Modifier.mobsterPlayerDrag(motion, travelPx = travel)
+                Row(Modifier.fillMaxWidth().height(headerHeight)
                     .clipToBounds().padding(top = embedStatusInset * expansion)
-                    .mobsterPlayerDrag(motion, travelPx = travel),
+                    .background(Color.Black)
+                    .then(headerDrag),
                     verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(enabled = expansion > .9f, onClick = { minimizeVideo() }) {
-                        Icon(Icons.Outlined.KeyboardArrowDown, "Minimize player")
+                    if (compactHeader && compactEmbed != null) {
+                        IconButton(onClick = { motion.settle(true) }) {
+                            Icon(Icons.Outlined.Fullscreen, "Expand video", tint = Color.White)
+                        }
+                        Box(Modifier.weight(1f).fillMaxHeight().semantics {
+                            customActions = listOf(CustomAccessibilityAction(
+                                if (miniLarge) "Reduce mini-player" else "Enlarge mini-player"
+                            ) { miniLarge = !miniLarge; true })
+                        }.pointerInput(url) {
+                            detectTapGestures(onDoubleTap = { miniLarge = !miniLarge })
+                        }, contentAlignment = Alignment.Center) {
+                            Text(title, color = Color.White, style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        IconButton(onClick = { MobsterPlaybackService.stopForSurfaceChange(); onBack() }) {
+                            Icon(Icons.Outlined.Close, "Close video", tint = Color.White)
+                        }
+                    } else {
+                        IconButton(enabled = expansion > .9f, onClick = { minimizeVideo() }) {
+                            Icon(Icons.Outlined.KeyboardArrowDown, "Minimize player", tint = Color.White)
+                        }
                     }
                 }
             }
             // The native player retains its existing compact/fullscreen ownership.
-            Row(Modifier.fillMaxWidth().height(smallHeight + (expandedVideoHeight - smallHeight) * expansion), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().height(videoHeight), verticalAlignment = Alignment.CenterVertically) {
             Box(
                 modifier = Modifier.width(compactWidth + (watchWidth - compactWidth) * expansion)
-                    .height(videoHeight).then(if (youtubeId == null || expansion < .99f)
+                    .height(videoHeight).then(if (youtubeId == null || !mountOfficialEmbed)
                         Modifier.clip(RoundedCornerShape(7.dp * margin)).clipToBounds() else Modifier)
                     .background(Color.Black)
 
             ) {
                 androidx.compose.runtime.key(url, contentContext) {
                 if (youtubeId != null) {
-                    if (expansion >= .99f && !motion.dragging && !watchCommentsOpen) {
+                    MobsterWatchProviderSlot(videoId = youtubeId, mount = mountOfficialEmbed, player = {
+                        // Same keyed AndroidView throughout compact/expanded
+                        // motion; no destruction/reload, no seek or play reset.
                         MobsterOfficialYouTubePlayer(youtubeId, modifier = Modifier.fillMaxSize(),
                             active = true, fullscreenEnabled = true,
+                            onFullscreenStarting = { motion.snapExpanded() },
                             initialPositionMs = if (youtubeOpened) 0L else startPositionMs,
                             onPlaybackStarted = {
                                 if (!youtubeOpened) { youtubeOpened = true; onPlaybackStarted() }
@@ -815,11 +863,11 @@ private fun PlayerScreen(
                                 if (it) { ended = false; endSuggestionDismissed = false }
                             },
                             onEnded = { ended = true; advanceQueue() })
-                    } else {
-                        // An undersized compact tile is a poster and resume
-                        // target, never a hidden/background YouTube player.
+                    }, poster = {
+                        // If the window cannot fit a compliant compact iframe
+                        // (or a modal covers it), pause via disposal, show poster.
                         MobsterVideoPoster(url, thumbnail, title, Modifier.fillMaxSize())
-                    }
+                    })
                 } else ResolvedMediaPlayer(
                     pageUrl = url,
                     mediaTitle = title,
@@ -859,7 +907,7 @@ private fun PlayerScreen(
                 )
                 }
 
-                if (!nativeUnavailable && ended && !endSuggestionDismissed && expansion > .9f && !nextNavigationStarted) {
+                if (youtubeId == null && !nativeUnavailable && ended && !endSuggestionDismissed && expansion > .9f && !nextNavigationStarted) {
                     recommendationItems.firstOrNull()?.let { next ->
                         Surface(Modifier.fillMaxSize(), color = Color.Black.copy(alpha = .94f),
                             contentColor = Color.White) {
@@ -897,7 +945,7 @@ private fun PlayerScreen(
                 }
                 // Pulse is mounted only for an eligible currently-live session opened in Mobster.
                 // Ordinary VOD and third-party playback never receive this layer.
-                if (!nativeUnavailable && expansion > .9f && !motion.dragging && !liveStreamId.isNullOrBlank() &&
+                if (youtubeId == null && !nativeUnavailable && expansion > .9f && !motion.dragging && !liveStreamId.isNullOrBlank() &&
                     !liveProvider.isNullOrBlank() &&
                     !liveProviderStreamId.isNullOrBlank()
                 ) {
@@ -908,7 +956,7 @@ private fun PlayerScreen(
                         modifier = Modifier.fillMaxSize()
                     )
                 }
-                if (!fullscreen && expansion < .05f && !motion.dragging && miniHidden) {
+                if (compactEmbed == null && !fullscreen && expansion < .05f && !motion.dragging && miniHidden) {
                     Box(Modifier.matchParentSize().background(MaterialTheme.colorScheme.surfaceVariant)
                         .clickable { miniHidden = false
                             if (resumeOnReveal) MobsterPlaybackService.resumeHiddenVideo(url, contentContext)
@@ -917,7 +965,7 @@ private fun PlayerScreen(
                         Icon(Icons.Outlined.PlayArrow, "Show video mini-player",
                             tint = MaterialTheme.colorScheme.onSurface)
                     }
-                } else if (!fullscreen && expansion < .05f && !motion.dragging) {
+                } else if (compactEmbed == null && !fullscreen && expansion < .05f && !motion.dragging) {
                     val miniControlSize = minOf(44.dp, compactWidth / 2, smallHeight)
                     Box(Modifier.matchParentSize()
                         .semantics {
@@ -1105,7 +1153,10 @@ private fun PlayerScreen(
                         MobsterWatchAction(Icons.Outlined.Share, "Share", onClick = shareVideo)
                         MobsterWatchAction(Icons.Outlined.BookmarkBorder, if (saved) "Saved" else "Save",
                             selected = saved, onClick = toggleSave)
-                        WatchFeedback(url)
+                        WatchFeedback(url, channelId) {
+                            MobsterPlaybackService.stopForSurfaceChange()
+                            onBack()
+                        }
                     }
                     // Official playback has no downloadable stream; do not add a disabled
                     // action or repetitive explanation beneath the provider's visible UI.

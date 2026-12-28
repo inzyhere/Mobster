@@ -617,10 +617,7 @@ private fun ExtractorScreen(
         downloadScope.launch {
             val queued = runCatching {
                 withContext(Dispatchers.IO) {
-                    DownloadTaskManager.record(context, request.id, requestData)
-                    WorkManager.getInstance(context).enqueueUniqueWork(
-                        DownloadWorker.uniqueName(jobDir.name), ExistingWorkPolicy.REPLACE, request
-                    ).result.get()
+                    DownloadTaskManager.enqueue(context, request, requestData)
                 }
             }
             if (queued.isSuccess) {
@@ -851,7 +848,7 @@ private fun ExtractorScreen(
                 }
             }
         }
-        if (activeTab == 0 && clipboardUrl?.isNotBlank() == true &&
+        if (activeTab == 0 && !VideoPresentation.active && clipboardUrl?.isNotBlank() == true &&
             clipboardUrl != dismissedClipboardUrl
         ) {
             ClipboardDownloadPrompt(

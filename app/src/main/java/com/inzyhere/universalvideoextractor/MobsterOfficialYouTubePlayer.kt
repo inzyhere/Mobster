@@ -55,6 +55,21 @@ private fun openOriginalYouTube(context: Context, videoId: String) {
     }
 }
 
+/** Stable composition identity for the resizeable Watch provider surface. The
+ * caller owns the visibility/bounds policy; only a new identity or an unsafe
+ * window/covers-player state should dispose this foreground slot. */
+@Composable
+internal fun MobsterWatchProviderSlot(
+    videoId: String,
+    mount: Boolean,
+    player: @Composable () -> Unit,
+    poster: @Composable () -> Unit
+) {
+    androidx.compose.runtime.key(videoId) {
+        if (mount) player() else poster()
+    }
+}
+
 /** An in-app player, not a source webpage or a direct-stream extraction fallback.
  * Mount only while visible/resumed; destroy on dismissal to stop provider audio.
  * The bridge is restricted to the app-origin main frame, not third-party frames. */
@@ -71,7 +86,8 @@ internal fun MobsterOfficialYouTubePlayer(
     onPlaybackStarted: () -> Unit = {},
     onPlayingChanged: (Boolean) -> Unit = {},
     onEnded: () -> Unit = {},
-    onProgress: (Long, Long) -> Unit = { _, _ -> }
+    onProgress: (Long, Long) -> Unit = { _, _ -> },
+    onFullscreenStarting: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -88,6 +104,7 @@ internal fun MobsterOfficialYouTubePlayer(
     val latestEnded by rememberUpdatedState(onEnded)
     val latestProgress by rememberUpdatedState(onProgress)
     val latestActive by rememberUpdatedState(active && resumed)
+    val latestFullscreenStarting by rememberUpdatedState(onFullscreenStarting)
     val key = remember(videoId) { LocalPlaybackProgressStore.key("https://www.youtube.com/watch?v=$videoId", null) }
     var previouslyStarted by remember(videoId) { mutableStateOf(false) }
     var error by remember(videoId) { mutableStateOf<Int?>(null) }
@@ -160,7 +177,7 @@ internal fun MobsterOfficialYouTubePlayer(
                         webChromeClient = object : WebChromeClient() {
                             override fun onShowCustomView(view: View, callback: WebChromeClient.CustomViewCallback) {
                                 if (!fullscreenEnabled || !validView || !latestActive ||
-                                    fullscreenHost?.show(view, callback) != true) callback.onCustomViewHidden()
+                                    fullscreenHost?.show(view, callback) { latestFullscreenStarting() } != true) callback.onCustomViewHidden()
                             }
                             override fun onHideCustomView() { fullscreenHost?.hide() }
                         }
@@ -274,7 +291,7 @@ private class MobsterProviderFullscreen(private val activity: android.app.Activi
     var showing by mutableStateOf(false)
         private set
 
-    fun show(view: View, exit: WebChromeClient.CustomViewCallback): Boolean {
+    fun show(view: View, exit: WebChromeClient.CustomViewCallback, beforeRotation: () -> Unit): Boolean {
         if (showing || activity.isFinishing || activity.isDestroyed || view.parent != null) return false
         val root = activity.findViewById<ViewGroup>(android.R.id.content) ?: return false
         val frame = FrameLayout(activity).apply {
@@ -285,6 +302,7 @@ private class MobsterProviderFullscreen(private val activity: android.app.Activi
         callback = exit
         root.addView(frame, ViewGroup.LayoutParams(-1, -1))
         showing = true
+        beforeRotation()
         window.update(true)
         return true
     }

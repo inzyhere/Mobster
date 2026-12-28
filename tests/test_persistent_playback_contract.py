@@ -24,6 +24,23 @@ class PersistentPlaybackContract(unittest.TestCase):
         self.assertIn("ResolvedMediaPlayer(", watch)
         self.assertIn("ShortInlinePlayer(", shorts)
 
+    def test_visible_provider_watch_keeps_one_slot_in_compact_and_expanded_modes(self):
+        watch = (ROOT / "NativeWatchScreen.kt").read_text()
+        player = (ROOT / "MobsterOfficialYouTubePlayer.kt").read_text()
+        contract = (ROOT / "MobsterYouTubeEmbedContract.kt").read_text()
+        self.assertIn("MobsterYouTubeEmbedContract.compactViewport(", watch)
+        self.assertIn("MobsterWatchProviderSlot(videoId = youtubeId, mount = mountOfficialEmbed", watch)
+        self.assertIn("expansion, compactEmbed != null, watchCommentsOpen", watch)
+        self.assertIn("compactEmbed == null && !fullscreen && expansion < .05f", watch)
+        self.assertIn("onFullscreenStarting = { motion.snapExpanded() }", watch)
+        self.assertIn("beforeRotation()\n        window.update(true)", player)
+        self.assertIn("!commentsOpen && (compactFits || expansion >= .99f)", contract)
+        self.assertIn("availableHeight - COMPACT_HEADER_HEIGHT", contract)
+        self.assertIn("if (!canMount(availableWidth, videoHeight)) return null", contract)
+        self.assertIn("!active || !resumed || !MobsterYouTubeEmbedContract.canMount", player)
+        self.assertIn("web.stopLoading(); web.onPause()", player)
+        self.assertNotIn("if (expansion >= .99f && !motion.dragging && !watchCommentsOpen)", watch)
+
     def test_provider_denial_precedes_remote_resolution_and_music_reports_same_reason(self):
         resolver = (ROOT / "PlaybackStreamResolver.kt").read_text()
         start = resolver.index("if (NativePlaybackAccess.requiresAuthorizedStream(pageUrl))")

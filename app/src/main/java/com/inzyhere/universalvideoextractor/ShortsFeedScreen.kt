@@ -949,6 +949,15 @@ internal fun ShortsFeedScreen(
                         surface = "shorts", duration = video.duration.toLong(), thumbnail = video.thumbnail) },
                     onDislike = { FeedEngagement.toggleReaction(context, "dislike", video.url, video.title, video.uploader, video.platform,
                         surface = "shorts", duration = video.duration.toLong(), thumbnail = video.thumbnail) },
+                    onDeleted = {
+                        playbackCoordinator.resetFeed()
+                        videos = videos.filterNot { it.url == video.url }
+                        requestGeneration++
+                        loading = false
+                        retryScheduled = false
+                        lastPage = -1
+                        navigationCache?.clear("shorts")
+                    },
                     onSave = { FeedEngagement.toggleSaved(context, video.url, video.title, video.uploader, video.platform,
                         surface = "shorts", duration = video.duration.toLong(), thumbnail = video.thumbnail) },
                     onNotInterested = { FeedEngagement.record(context, "not_interested", video.url, video.title, video.uploader, video.platform,
@@ -1035,7 +1044,8 @@ private fun ShortVideoPage(
     providerTopClearance: androidx.compose.ui.unit.Dp,
     navTailClearance: androidx.compose.ui.unit.Dp,
     onLike: () -> Unit, onDislike: () -> Unit,
-    onSave: () -> Unit, onNotInterested: () -> Unit, onDownload: () -> Unit
+    onSave: () -> Unit, onNotInterested: () -> Unit, onDownload: () -> Unit,
+    onDeleted: () -> Unit
 ) {
     val context = LocalContext.current
     if (ShortsEntrypointPolicy.localUri(video.url)) {
@@ -1058,6 +1068,11 @@ private fun ShortVideoPage(
     LaunchedEffect(isActive) { if(!isActive) nativeShareOpen=false }
     val nativeShareId=video.url.takeIf(MobsterCommunityMedia::isReference)?.substringAfterLast('/')
     val shareOwner=nativeLibraryOwner
+    val deleteTarget = MobsterOwnerDeleteTarget.fromReference(shareOwner,video.channelId,video.url)
+    var deleting by remember(video.url, shareOwner) { mutableStateOf(false) }
+    LaunchedEffect(isActive) { if (!isActive) deleting = false }
+    if (isActive && deleting && shareOwner != null && deleteTarget != null)
+        MobsterOwnerDeleteDialog(shareOwner,deleteTarget,onDismiss = { deleting = false },onDeleted = onDeleted)
     if(nativeShareOpen && isActive && shareOwner!=null && nativeShareId!=null)
         MobsterNativeShareSheet(shareOwner,nativeShareId,video.title) { nativeShareOpen=false }
     val subscriptions by MobsterExternalSubscriptions.state.collectAsState()
@@ -1547,6 +1562,10 @@ private fun ShortVideoPage(
                         text = { Text("Not interested") },
                         leadingIcon = { Icon(Icons.Outlined.Block, null) },
                         onClick = { moreExpanded = false; onNotInterested() }
+                    )
+                    if (deleteTarget != null) DropdownMenuItem(
+                        text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
+                        onClick = { moreExpanded = false; deleting = true }
                     )
                     if (!nativeUnavailable && (!MobsterCommunityMedia.isReference(video.url) ||
                             (nativeLibraryOwner != null && nativeLibraryOwner == video.channelId))) DropdownMenuItem(

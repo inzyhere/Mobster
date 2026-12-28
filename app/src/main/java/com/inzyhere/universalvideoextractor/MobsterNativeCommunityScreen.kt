@@ -356,22 +356,11 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit, cre
                     onClick = { composing = true }) { Icon(Icons.Outlined.Edit, "Write a post") }
             })
             withdrawPost?.let { id ->
-                AlertDialog(onDismissRequest = { withdrawPost = null }, title = { Text("Withdraw post?") },
-                    text = { Text("This removes the post and its media from public view. Independently published uploads are retained.") },
-                    confirmButton = { TextButton(onClick = {
-                        withdrawPost = null
-                        posting = true
-                        scope.launch {
-                            try {
-                                MobsterSession.authenticated("POST","/me/posts/withdraw",
-                                    JSONObject().put("postId",id),expectedId = owner)
-                                if (MobsterSession.accountId.value == owner) { revision++; MobsterHomePublication.published() }
-                            } catch (cancelled: CancellationException) { throw cancelled }
-                            catch (_: Exception) { message = "Could not confirm withdrawal. Refresh and retry." }
-                            finally { posting = false }
-                        }
-                    }) { Text("Withdraw") } },
-                    dismissButton = { TextButton(onClick = { withdrawPost = null }) { Text("Cancel") } })
+                MobsterOwnerDeleteDialog(owner, MobsterOwnerDeleteTarget(id, false),
+                    onDismiss = { withdrawPost = null }, onDeleted = {
+                        posts = posts.filterNot { it.optString("postId") == id }
+                        revision++
+                    })
             }
             if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -393,7 +382,7 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit, cre
                     onFollow = if (item.creatorId == owner) null else ({
                         setFollowing(item.creatorId, !post.optBoolean("following"))
                     }),
-                    onWithdraw = if (own) ({ withdrawPost = item.id }) else null,
+                    onWithdraw = if (item.creatorId == owner) ({ withdrawPost = item.id }) else null,
                     socialLayout = true
                 ) { all ->
                     posts = posts.filterNot { it.optString("postId") == item.id ||

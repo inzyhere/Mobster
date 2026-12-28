@@ -1082,18 +1082,28 @@ def analyze_playlist(url, qjs_path=None, headers_json=None, limit=30, start=1):
         })
 
 
+def _download_control_command(control_path):
+    """OS checkpoint stops work without recording an explicit user Pause."""
+    if not control_path:
+        return ""
+    try:
+        with open(control_path, "r", encoding="utf-8") as control:
+            command = control.read().strip().lower()
+            if command in ("pause", "cancel"):
+                return command
+    except OSError:
+        pass
+    return "pause" if os.path.isfile(os.path.join(os.path.dirname(control_path),
+                                              "system-checkpoint")) else ""
+
+
 def _progress_hook(progress_path, control_path, stream_name=None, shared_state=None, shared_lock=None):
     def hook(data):
-        if os.path.isfile(control_path):
-            try:
-                with open(control_path, 'r', encoding='utf-8') as control:
-                    command = control.read().strip().lower()
-                    if command == 'pause':
-                        raise yt_dlp.utils.DownloadError('VIDZAP_PAUSE_REQUESTED')
-                    if command == 'cancel':
-                        raise yt_dlp.utils.DownloadError('VIDZAP_CANCEL_REQUESTED')
-            except OSError:
-                pass
+        command = _download_control_command(control_path)
+        if command == 'pause':
+            raise yt_dlp.utils.DownloadError('VIDZAP_PAUSE_REQUESTED')
+        if command == 'cancel':
+            raise yt_dlp.utils.DownloadError('VIDZAP_CANCEL_REQUESTED')
         if data.get('status') in ('downloading', 'finished'):
             total = data.get('total_bytes') or data.get('total_bytes_estimate') or 0
             downloaded = data.get('downloaded_bytes') or 0
@@ -1372,13 +1382,11 @@ def _try_segmented_http_download(url, output_dir, progress_path, control_path, h
                                     continue
                                 if received_bytes + len(data) > response_bytes_expected:
                                     raise _RangeUnsupported("A range response contained more bytes than declared.")
-                                if os.path.isfile(control_path):
-                                    with open(control_path, "r", encoding="utf-8") as control:
-                                        command = control.read().strip().lower()
-                                    if command == "pause":
-                                        raise RuntimeError("VIDZAP_PAUSE_REQUESTED")
-                                    if command == "cancel":
-                                        raise RuntimeError("VIDZAP_CANCEL_REQUESTED")
+                                command = _download_control_command(control_path)
+                                if command == "pause":
+                                    raise RuntimeError("VIDZAP_PAUSE_REQUESTED")
+                                if command == "cancel":
+                                    raise RuntimeError("VIDZAP_CANCEL_REQUESTED")
                                 output.write(data)
                                 received_bytes += len(data)
                                 with lock:
@@ -1605,14 +1613,7 @@ def _playlist_entry_fingerprint(entry):
 
 
 def _playlist_control_command(control_path):
-    if not control_path or not os.path.isfile(control_path):
-        return ""
-    try:
-        with open(control_path, "r", encoding="utf-8") as stream:
-            command = stream.read().strip().lower()
-        return command if command in ("pause", "cancel") else ""
-    except OSError:
-        return ""
+    return _download_control_command(control_path)
 
 
 def _write_playlist_manifest(output_dir, manifest):

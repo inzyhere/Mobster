@@ -96,11 +96,19 @@ def download_bounded(storage, key, destination, size, digest):
         body.close()
 
 
-def process_one(connection, storage, *, source_limit=DEFAULT_SOURCE_LIMIT):
+def process_one(connection, storage, *, source_limit=DEFAULT_SOURCE_LIMIT, preferred_asset=None, preferred_owner=None):
     if type(source_limit) is not int or not 1 <= source_limit <= 512*1024**2:
         raise ValueError("invalid poster source limit")
     if getattr(storage,"PROVIDER",None) != "neon_object_storage":
         raise ValueError("configured platform storage required")
+    selected = ""
+    params = (source_limit,)
+    if preferred_asset is not None or preferred_owner is not None:
+        import uuid
+        preferred_asset = str(uuid.UUID(str(preferred_asset)))
+        preferred_owner = str(uuid.UUID(str(preferred_owner)))
+        selected = " AND c.content_id=%s AND c.creator_account_id=%s "
+        params += (preferred_asset, preferred_owner)
     with connection.cursor() as cur:
         if not _worker_lock(cur):
             return False
@@ -113,11 +121,12 @@ def process_one(connection, storage, *, source_limit=DEFAULT_SOURCE_LIMIT):
             WHERE """ + SOURCE_GATE + """
               AND NOT EXISTS (SELECT 1 FROM mobster_custom_video_thumbnail custom WHERE custom.content_id=c.content_id)
               AND u.actual_size_bytes BETWEEN 1 AND %s
+              """ + selected + """
               AND (t.content_id IS NULL OR (t.source_sha256=u.verified_sha256 AND t.state='pending'
                     AND t.owner_id=c.creator_account_id AND t.reserved_bytes>0
                     AND t.attempts<3 AND t.next_attempt_at<=now()))
             ORDER BY (t.content_id IS NOT NULL) DESC,c.published_at DESC,c.content_id
-            LIMIT 1 FOR UPDATE OF c SKIP LOCKED""",(source_limit,))
+            LIMIT 1 FOR UPDATE OF c SKIP LOCKED""",params)
         row = cur.fetchone()
         if not row:
             return False

@@ -57,6 +57,18 @@ internal class MobsterPlayerMotion(initiallyExpanded: Boolean, private val scope
             after()
         }
     }
+    /** Provider fullscreen may rotate the window immediately; settle before
+     * geometry changes so its existing viewport cannot collapse below minimum. */
+    fun snapExpanded() {
+        if (disposed) return
+        animation?.cancel()
+        animation = null
+        dragging = false
+        origin = 1f
+        progress = 1f
+        downwardOverdrag = 0f
+    }
+
     fun end(dismissDistancePx: Float, onDismiss: (() -> Unit)? = null, onCollapsed: (() -> Unit)? = null, velocityDp: Float = 0f) {
         if (disposed) return
         if (onDismiss != null && mobsterShouldDismiss(origin, progress, downwardOverdrag, dismissDistancePx, velocityDp)) {

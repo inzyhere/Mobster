@@ -67,7 +67,8 @@ internal object MobsterOwnProfileCache {
             safe.put(key,row.getLong(key))
         val attachments = row.optJSONArray("attachmentContentIds")
         val types = row.optJSONArray("attachmentMediaTypes")
-        if (attachments != null) {
+        if (attachments != null && attachments.length() == 0 && kind != "text") return null
+        if (attachments != null && attachments.length() > 0) {
             if (attachments.length() !in 1..10 ||
                 (0 until attachments.length()).any { !id(attachments.optString(it)) }) return null
             safe.put("attachmentContentIds",JSONArray(List(attachments.length()) { attachments.getString(it) }))

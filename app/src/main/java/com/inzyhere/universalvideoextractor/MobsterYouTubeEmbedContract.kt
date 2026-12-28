@@ -27,6 +27,21 @@ internal object MobsterYouTubeEmbedContract {
     fun canMount(width: Float, height: Float): Boolean =
         width.isFinite() && height.isFinite() && width >= 200f && height >= 200f
 
+    // Official iframe controls remain usable only with the provider's minimum
+    // viewport. Keep the draggable Mobster header outside this viewport.
+    const val COMPACT_HEADER_HEIGHT = 48f
+
+    fun compactViewport(availableWidth: Float, availableHeight: Float, large: Boolean): MobsterVideoMiniSize? {
+        val videoHeight = availableHeight - COMPACT_HEADER_HEIGHT
+        if (!canMount(availableWidth, videoHeight)) return null
+        val width = minOf(availableWidth, if (large) 320f else 240f)
+        val height = minOf(videoHeight, maxOf(200f, width * 9f / 16f))
+        return MobsterVideoMiniSize(width, height)
+    }
+
+    fun shouldMountWatch(expansion: Float, compactFits: Boolean, commentsOpen: Boolean): Boolean =
+        !commentsOpen && (compactFits || expansion >= .99f)
+
     fun origin(packageName: String): String {
         require(packageName.matches(Regex("[a-zA-Z0-9]+(?:\\.[a-zA-Z0-9]+)+")))
         return "https://" + packageName.lowercase(java.util.Locale.ROOT)

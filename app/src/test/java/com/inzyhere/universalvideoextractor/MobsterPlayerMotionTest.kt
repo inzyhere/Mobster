@@ -49,6 +49,20 @@ class MobsterPlayerMotionTest {
         }
     }
 
+    @Test fun providerFullscreenSnapsExpandedBeforeRotationAndClearsDrag() {
+        val job = kotlinx.coroutines.Job()
+        val motion = MobsterPlayerMotion(false, kotlinx.coroutines.CoroutineScope(job))
+        motion.begin()
+        motion.drag(100f, 500f)
+        assertTrue(motion.dragging)
+        motion.snapExpanded()
+        assertFalse(motion.dragging)
+        assertEquals(1f, motion.progress, .001f)
+        assertEquals(0f, motion.downwardOverdrag, .001f)
+        motion.dispose()
+        job.cancel()
+    }
+
     @Test fun disposedMotionRejectsLateGestureCallbacks() {
         val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Job())
         val motion = MobsterPlayerMotion(false, scope)

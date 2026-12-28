@@ -207,10 +207,7 @@ class SearchActivity : ComponentActivity() {
                                     .setInputData(requestData)
                                     .addTag(DownloadWorker.TAG)
                                     .build()
-                                DownloadTaskManager.record(this@SearchActivity, request.id, requestData)
-                                WorkManager.getInstance(this@SearchActivity).enqueueUniqueWork(
-                                    "mobster-download-${jobDir.name}", ExistingWorkPolicy.REPLACE, request
-                                ).result.get()
+                                DownloadTaskManager.enqueue(this@SearchActivity, request, requestData)
                             }
                             Toast.makeText(
                                 this@SearchActivity,
@@ -320,10 +317,7 @@ class SearchActivity : ComponentActivity() {
                                     .addTag(DownloadWorker.TAG)
                                     .build()
                                 withContext(Dispatchers.IO) {
-                                    DownloadTaskManager.record(this@SearchActivity, request.id, requestData)
-                                    WorkManager.getInstance(this@SearchActivity).enqueueUniqueWork(
-                                        "mobster-download-${jobDir.name}", ExistingWorkPolicy.REPLACE, request
-                                    ).result.get()
+                                    DownloadTaskManager.enqueue(this@SearchActivity, request, requestData)
                                 }
                                 queuedCount++
                                 if (transferable) scheduledPrimary[transferIdentity] = entry.sourceIndex
@@ -378,10 +372,7 @@ class SearchActivity : ComponentActivity() {
                                     .setInputData(requestData)
                                     .addTag(DownloadWorker.TAG)
                                     .build()
-                                DownloadTaskManager.record(this@SearchActivity, request.id, requestData)
-                                WorkManager.getInstance(this@SearchActivity).enqueueUniqueWork(
-                                    DownloadWorker.uniqueName(jobDir.name), ExistingWorkPolicy.REPLACE, request
-                                ).result.get()
+                                DownloadTaskManager.enqueue(this@SearchActivity, request, requestData)
                             }
                             status = "Complete playlist download queued · the final output will be one MP4."
                             Toast.makeText(

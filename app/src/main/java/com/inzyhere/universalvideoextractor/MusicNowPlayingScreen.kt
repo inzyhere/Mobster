@@ -104,6 +104,7 @@ internal fun MusicNowPlayingScreen(
     socialComments: DiscussionCommentCounts? = null,
     reactionEnabled: Boolean = true,
     onComments: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
     onMinimize: (() -> Unit)? = null,
     headerDrag: Modifier? = null,
     creatorAction: (@Composable () -> Unit)? = null
@@ -200,6 +201,9 @@ internal fun MusicNowPlayingScreen(
                             onClick = { showMenu = false; onDislike() })
                         if (onDownload != null) DropdownMenuItem(text = { Text("Download audio") },
                             onClick = { showMenu = false; onDownload() })
+                        if (onDelete != null) DropdownMenuItem(
+                            text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
+                            onClick = { showMenu = false; onDelete() })
                         DropdownMenuItem(text = { Text("Track details") }, onClick = { showMenu = false; showInfo = true })
                     }
                 }

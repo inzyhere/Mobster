@@ -259,6 +259,39 @@ class NativePosts(PostDatabase):
                     dict(image="image/jpeg",video="video/mp4",audio="audio/mpeg")[kind], kind=="video"))
         return cid
 
+    def test_owner_delete_media_parent_comment_and_retry(self):
+        from backend.mobster.report_service import delete_owned_content
+        from backend.mobster.community_service import shared_post
+        from backend.mobster.creator_assets import list_assets
+        from backend.mobster.creator_profile_service import get_account_profile
+        image, song, video = (self.asset(kind) for kind in ("image","audio","video"))
+        parent=self.repo.create_social_post(self.author,idempotency_key=uid(),
+                           post_type="image",attachment_content_id=image)["postId"]
+        root,reply=uid(),uid()
+        change_comment(self.db,self.viewer,dict(action="create",postId=parent,commentId=root,body="Root"))
+        change_comment(self.db,self.author,dict(action="create",postId=parent,commentId=reply,body="Reply",parentId=root))
+        with self.assertRaisesRegex(ValueError,"comment unavailable"):
+            change_comment(self.db,self.viewer,dict(action="remove",commentId=reply))
+        for _ in range(2):
+            change_comment(self.db,self.author,dict(action="remove",commentId=reply))
+        self.assertEqual(list_comments(self.db,self.viewer,parent)["items"][0]["replyCount"],0)
+        with self.assertRaisesRegex(ValueError,"post unavailable"):
+            delete_owned_content(self.db,self.viewer,dict(postId=parent))
+        for _ in range(2):
+            self.assertTrue(delete_owned_content(self.db,self.author,dict(postId=parent))["deleted"])
+        with self.assertRaisesRegex(ValueError,"post unavailable"):
+            shared_post(self.db,self.viewer,parent)
+        self.assertIsNone(self.db.execute("SELECT deleted_at FROM content_item WHERE content_id=%s",(image,)).fetchone()[0])
+        for cid in (song,video,image):
+            with self.assertRaisesRegex(ValueError,"asset unavailable"):
+                delete_owned_content(self.db,self.viewer,dict(assetId=cid))
+            for _ in range(2):
+                self.assertTrue(delete_owned_content(self.db,self.author,dict(assetId=cid))["deleted"])
+            self.assertIsNotNone(self.db.execute("SELECT deleted_at FROM content_item WHERE content_id=%s",(cid,)).fetchone()[0])
+        self.assertEqual(list_assets(self.db,self.viewer,self.author)["items"],[])
+        self.assertEqual(get_account_profile(self.db,self.author)["posts"],[])
+        self.assertEqual(self.repo.get_ranked_feed(account_id=self.viewer)["items"],[])
+
     def test_short_identity_survives_profile_owned_list_and_shared_detail(self):
         from backend.mobster.community_service import shared_post
         from backend.mobster.creator_profile_service import get_account_profile

@@ -3,6 +3,7 @@ package com.inzyhere.universalvideoextractor
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.util.Base64
 import kotlinx.coroutines.Dispatchers
@@ -16,6 +17,41 @@ internal object MobsterUploadPoster {
     fun encoded(bytes: ByteArray?): String? = bytes?.let {
         require(it.size in 1..MAX_BYTES)
         Base64.encodeToString(it, Base64.NO_WRAP)
+    }
+
+    /** A bounded automatic poster for an already selected local video, not a
+     * remote discovery stream. Failure never prevents the underlying upload. */
+    suspend fun fromVideo(context: Context, uri: Uri): ByteArray? = withContext(Dispatchers.IO) {
+        require(uri.scheme == "content")
+        val reader = MediaMetadataRetriever()
+        try {
+            reader.setDataSource(context, uri)
+            val frame = reader.getScaledFrameAtTime(500_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 640, 640)
+                ?: reader.getScaledFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 640, 640)
+                ?: return@withContext null
+            try {
+                // An opaque letterboxed frame preserves the entire source rather than
+                // cropping away a portrait video's subject to make a 16:9 card.
+                val canvasBitmap = Bitmap.createBitmap(480, 270, Bitmap.Config.ARGB_8888)
+                try {
+                    val canvas = android.graphics.Canvas(canvasBitmap)
+                    canvas.drawColor(android.graphics.Color.BLACK)
+                    val scale = minOf(480f / frame.width, 270f / frame.height)
+                    val w = frame.width * scale; val h = frame.height * scale
+                    val rect = android.graphics.RectF((480 - w) / 2, (270 - h) / 2,
+                        (480 + w) / 2, (270 + h) / 2)
+                    canvas.drawBitmap(frame, null, rect, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+                    for (quality in listOf(85, 70, 55, 40, 30)) {
+                        val out = ByteArrayOutputStream()
+                        if (canvasBitmap.compress(Bitmap.CompressFormat.JPEG, quality, out) && out.size() in 1..MAX_BYTES)
+                            return@withContext out.toByteArray()
+                    }
+                    null
+                } finally { canvasBitmap.recycle() }
+            } finally { frame.recycle() }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (_: Exception) { null }
+        finally { runCatching { reader.release() } }
     }
 
     suspend fun fromUri(context: Context, uri: Uri, square: Boolean = false): ByteArray = withContext(Dispatchers.IO) {

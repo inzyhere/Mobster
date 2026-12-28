@@ -69,6 +69,38 @@ class ProfileAvatarPublicationTests(unittest.TestCase):
         storage.get_object_version.return_value="changed"
         self.assertFalse(storage.verify_profile_avatar("staging","0"*64,10,"version"))
 
+    def test_bounded_avatar_accepts_valid_short_stream_reads(self):
+        class PartialBody(BytesIO):
+            def read(self, n=-1):
+                return super().read(min(37, n) if n >= 0 else 37)
+        data = jpeg()
+        storage = object.__new__(NeonObjectStorage)
+        storage.bucket = "fixture"
+        storage.client = Mock()
+        storage.get_object_version = Mock(return_value="version")
+        body = PartialBody(data)
+        storage.client.get_object.return_value = {"ContentLength":len(data), "Body":body}
+        self.assertTrue(storage.verify_profile_avatar("staging",
+            hashlib.sha256(data).hexdigest(),len(data),"version"))
+        self.assertTrue(body.closed)
+
+    def test_mobile_encoder_icc_marker_rejected_and_clean_srgb_accepted(self):
+        import struct
+        data = jpeg()
+        # Model an Android wide-gamut encoder's ICC application segment; the
+        # original strict server gate must remain intact after the client fix.
+        marker = b"ICC_PROFILE\x00\x01\x01" + b"test color profile"
+        with_icc = data[:2] + b"\xff\xe2" + struct.pack(">H", len(marker) + 2) + marker + data[2:]
+        storage = object.__new__(NeonObjectStorage)
+        storage.bucket = "fixture"
+        storage.client = Mock()
+        storage.get_object_version = Mock(return_value="version")
+        for photo, valid in ((with_icc, False), (data, True)):
+            storage.client.get_object.return_value = {
+                "ContentLength": len(photo), "Body": BytesIO(photo)}
+            self.assertEqual(storage.verify_profile_avatar("staging",
+                hashlib.sha256(photo).hexdigest(), len(photo), "version"), valid)
+
     def test_thumbnail_draft_accepts_verified_email_but_never_publishes(self):
         conn = MagicMock()
         cur = conn.cursor.return_value.__enter__.return_value
@@ -111,6 +143,31 @@ class ProfileAvatarPublicationTests(unittest.TestCase):
         self.assertEqual(len(inserted),1)
         self.assertEqual(inserted[0][1][-1],"private")
         self.assertNotIn("social_post",inserted[0][0])
+
+    def test_automatic_video_poster_capacity_never_blocks_publication(self):
+        image = jpeg((320, 180))
+        digest = hashlib.sha256(b"synthetic video bytes").hexdigest()
+        for quota_full in (False, True):
+            conn=MagicMock()
+            cur=conn.cursor.return_value.__enter__.return_value
+            cur.rowcount=1
+            storage=Mock(PROVIDER="test")
+            cur.fetchone.return_value=("Clip","video/mp4",1000,"public","storage","staging",
+                "test","uploading",None,None,datetime.now(timezone.utc)+timedelta(hours=1),None)
+            storage.inspect_completed_upload.return_value={"actual_size_bytes":1000,"sha256":digest,
+                "detected_mime_type":"video/mp4","object_version":"version"}
+            repo=Mock()
+            repo.get_catalogue_asset_status.side_effect=[{"publicationState":"draft"},{"publicationState":"published","visibility":"public"}]
+            repo.submit_asset_rights_declaration.return_value={"declarationId":"declaration"}
+            service=PostgresUploadCoordinator(conn,storage)
+            with patch("mobster.direct_publication.promote_direct",return_value=("immutable","immutable-version")), \
+                 patch("mobster.storage_location_service.register_verified_upload_origin"), \
+                 patch("mobster.custom_video_thumbnail.reserve_capacity",side_effect=ValueError("full") if quota_full else None), \
+                 patch("mobster.custom_video_thumbnail.store") as store:
+                result=service.finalize(OWNER,UPLOAD,idempotency_key="auto-poster-0001",sha256=digest,
+                    immediate=True,attestation=True,repository=repo,automatic_thumbnail=image)
+                self.assertEqual(result["publicationState"],"published")
+                self.assertEqual(store.call_count, 0 if quota_full else 1)
 
     def test_profile_avatar_rejects_invalid_input_before_publication(self):
         conn=MagicMock()

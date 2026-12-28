@@ -23,7 +23,7 @@ class FakeCursor:
         self.calls += 1
 
     def fetchone(self):
-        if "FROM mobster_profile_avatar" in self.query:
+        if self.query.strip().startswith("SELECT c.content_id FROM mobster_profile_avatar"):
             return None
         return self.profile_row
 

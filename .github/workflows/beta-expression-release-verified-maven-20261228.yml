@@ -1,6 +1,6 @@
-name: Mobster verified dependency beta CI and signed APK
+name: Mobster overnight combined regression gate and signed APK
 
-# Owner-approved offline performance and unified expression media beta candidate. Compile, test and lint must all pass before assembly/signing.
+# Owner-authorized combined download, profiles, avatar, playback and delete candidate. Test and lint gates precede assembly/signing.
 
 on:
   push:
@@ -15,7 +15,43 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  backend-tests:
+    if: ${{ github.event.repository.id == 1462986075 && startsWith(github.event.head_commit.message, '[beta-expression-verified-maven-ci-build-once-20261228]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: mobster_test
+          POSTGRES_USER: mobster_test
+          POSTGRES_PASSWORD: disposable-ci-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U mobster_test -d mobster_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run offline backend and disposable PostgreSQL regressions
+        env:
+          MOBSTER_AUTH_TEST_DATABASE_URL: postgresql://mobster_test:disposable-ci-only@127.0.0.1:5432/mobster_test
+          MOBSTER_EXPRESSION_TEST_DATABASE_URL: postgresql://mobster_test:disposable-ci-only@127.0.0.1:5432/mobster_test
+          PYTHONPATH: backend
+        run: |
+          set -euo pipefail
+          python -m pip install -r backend/requirements.txt
+          python -m unittest discover -s backend/tests -v
   build:
+    needs: backend-tests
     if: ${{ github.event.repository.id == 1462986075 && startsWith(github.event.head_commit.message, '[beta-expression-verified-maven-ci-build-once-20261228]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 50
@@ -41,6 +77,10 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python -m pip install requests==2.32.5 yt-dlp==2026.10.26 ytmusicapi==1.12.4
+          python -m unittest discover -s tests -p 'test_download_checkpoint.py'
+          python -m unittest discover -s tests -p 'test_public_domain_video.py'
+          python -m unittest discover -s tests -p 'test_public_direct_video_transfer.py'
           python -m unittest discover -s tests -p 'test_playback_tls.py'
           python -m unittest discover -s tests -p 'test_playback_format_selector.py'
           python - <<'PYTEST'
@@ -273,7 +313,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag="v0.6.0-beta.20261228.${GITHUB_RUN_ID}"
+          tag="v0.6.0-beta.20261229.${GITHUB_RUN_ID}"
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "::error::Candidate draft already exists; refusing overwrite."
             exit 1
@@ -282,5 +322,25 @@ jobs:
           gh release create "$tag" signed-dist/Mobster-owner-signed.apk signed-dist/SHA256SUMS.txt signed-dist/SOURCE_COMMIT.txt \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease \
             --title "Mobster 0.6.0 beta candidate (${GITHUB_RUN_ID})" \
-            --notes "Owner-signed Android ARM64 candidate. Exact source: ${GITHUB_SHA}. Offline regressions, Android JVM tests, release lint and signature checks passed. Physical-device and production backend validation remain outstanding. Draft only, not publicly published."
+            --notes "Owner-signed Android ARM64 candidate. Exact source: ${GITHUB_SHA}. Offline regressions, disposable PostgreSQL tests, Android JVM tests, release lint and signature checks passed. Physical-device validation remains outstanding. Draft only, not publicly published."
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,isDraft,assets,targetCommitish
+      - name: Verify actual uploaded direct APK asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="v0.6.0-beta.20261229.${GITHUB_RUN_ID}"
+          verify="$RUNNER_TEMP/mobster-release-verification"
+          mkdir -p "$verify"
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$verify" --pattern 'Mobster-owner-signed.apk' --pattern 'SHA256SUMS.txt' --pattern 'SOURCE_COMMIT.txt'
+          (cd "$verify" && sha256sum -c SHA256SUMS.txt && unzip -tq Mobster-owner-signed.apk)
+          cmp signed-dist/Mobster-owner-signed.apk "$verify/Mobster-owner-signed.apk"
+          test "$(cat "$verify/SOURCE_COMMIT.txt")" = "$GITHUB_SHA"
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          signer="$(find "$sdk" -path '*/build-tools/*/apksigner' -type f | sort -V | tail -n 1)"
+          align="$(find "$sdk" -path '*/build-tools/*/zipalign' -type f | sort -V | tail -n 1)"
+          "$signer" verify --verbose --print-certs "$verify/Mobster-owner-signed.apk" > "$verify/signature.txt"
+          "$align" -c -P 16 4 "$verify/Mobster-owner-signed.apk"
+          echo "Verified re-downloaded direct signed APK; exact bytes match owner-signed output."
+          cat "$verify/SHA256SUMS.txt"
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,isDraft,assets,targetCommitish

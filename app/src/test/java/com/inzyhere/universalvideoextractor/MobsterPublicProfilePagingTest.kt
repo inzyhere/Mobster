@@ -58,4 +58,27 @@ class MobsterPublicProfilePagingTest {
             assertEquals(0,db.profile().count(scope,target,"posts"))
         } finally { db.close() }
     }
+
+    @Test fun profileTabsKeepExactIdentityVisibilityAndShortClassification() {
+        fun asset(kind:String, short:Boolean=false, duration:Long=0)=JSONObject()
+            .put("assetId",second).put("creatorId",target).put("mediaType",kind)
+            .put("visibility","public").put("publicationState","published").put("moderationState","approved")
+            .put("isShort",short).put("durationMs",duration)
+        fun project(tab:MobsterProfileTab,row:JSONObject,viewer:String=owner)=
+            MobsterPublicProfileCache.projectMedia(target,tab.cacheKey,row,viewer)
+        assertNotNull(project(MobsterProfileTab.Reels,asset("video",true,21154)))
+        assertNull(project(MobsterProfileTab.Reels,asset("video",true,181000)))
+        assertNotNull(project(MobsterProfileTab.Posts,asset("video",true,181000)))
+        assertNull(project(MobsterProfileTab.Posts,asset("video",true,21154)))
+        assertNotNull(project(MobsterProfileTab.Images,asset("image")))
+        assertNotNull(project(MobsterProfileTab.Songs,asset("audio")))
+        assertNull(project(MobsterProfileTab.Images,asset("image").put("creatorId",owner)))
+        assertNull(project(MobsterProfileTab.Images,asset("image").put("visibility","private"),target))
+        val text=post(first).put("attachmentContentIds",JSONArray()).put("attachmentMediaTypes",JSONArray())
+        assertNotNull(project(MobsterProfileTab.Posts,text))
+        val private=text.put("visibility","private")
+        assertNull(project(MobsterProfileTab.Posts,private,owner))
+        assertNotNull(project(MobsterProfileTab.Posts,private,target))
+        assertNull(project(MobsterProfileTab.Songs,private,target))
+    }
 }

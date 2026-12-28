@@ -7,6 +7,7 @@ import uuid
 
 from .auth_service import UsernameUnavailable
 from .community_service import native_catalogue_filter
+from .profile_media import PROFILE_PUBLIC_COUNT_SQL, profile_public_params
 
 
 def get_account_profile(connection, account_id):
@@ -22,22 +23,10 @@ def get_account_profile(connection, account_id):
                        WHERE f.followed_account_id = a.account_id) AS follower_count,
                       (SELECT count(*) FROM account_follow f
                        WHERE f.follower_account_id = a.account_id) AS following_count,
-                      (SELECT count(*) FROM content_item c
-                       LEFT JOIN social_post sp ON sp.post_id=c.content_id
-                       WHERE c.creator_account_id = a.account_id
-                         AND c.post_job IS NULL AND c.publication_state = 'published'
-                         AND c.visibility = 'public'
-                         AND (c.rights_state = 'cleared'
-                              OR (c.source_type = 'social_post' AND c.rights_state = 'pending'))
-                         AND c.moderation_state = 'approved'
-                         AND c.safety_state IN ('clean','unscanned')
-                         AND c.availability_state = 'available'
-                         AND c.deleted_at IS NULL
-                         AND mobster_gallery_ready(sp.creator_account_id,sp.extra_image_ids)
-                         """ + native_catalogue_filter + """) AS published_count
+                      (""" + PROFILE_PUBLIC_COUNT_SQL + """) AS published_count
                FROM fluxhub_account a
                WHERE a.account_id = %s AND a.account_status = 'active'""",
-            (account_id,),
+            profile_public_params(account_id,account_id) + (account_id,),
         )
         row = cur.fetchone()
         if not row:
@@ -48,6 +37,10 @@ def get_account_profile(connection, account_id):
                FROM content_item c LEFT JOIN social_post sp ON sp.post_id=c.content_id
                WHERE c.creator_account_id = %s
                  AND c.post_job IS NULL AND c.publication_state = 'published'
+                         AND c.source_type IN ('social_post','catalogue_asset')
+                         AND c.media_type IN ('text','image','video','audio')
+                         AND NOT EXISTS (SELECT 1 FROM mobster_profile_avatar av
+                             WHERE av.account_id=c.creator_account_id AND av.asset_id=c.content_id)
                  AND c.visibility = 'public'
                  AND (c.rights_state = 'cleared'
                       OR (c.source_type = 'social_post' AND c.rights_state = 'pending'))

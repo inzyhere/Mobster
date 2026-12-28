@@ -210,6 +210,11 @@ class CommentTests(unittest.TestCase):
         change_comment(self.conn, OWNER, {"action":"remove","commentId":COMMENT})
         self.assertEqual(self.cur.execute.call_args.args[1], (OWNER,COMMENT))
 
+    def test_foreign_comment_deletion_is_not_success(self):
+        self.cur.fetchone.return_value = None
+        with self.assertRaisesRegex(ValueError, "comment unavailable"):
+            change_comment(self.conn, OWNER, {"action":"remove","commentId":COMMENT})
+
     def test_review_requires_moderator(self):
         self.cur.fetchone.return_value = None
         with self.assertRaises(ModeratorAccessDenied):
