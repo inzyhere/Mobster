@@ -103,6 +103,17 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit, cre
         finally { loading = false }
     }
 
+    LaunchedEffect(owner) {
+        MobsterSocialOutbox.acknowledgements.collect { ack ->
+            if(ack.owner==owner && ack.generation==MobsterSession.sessionGeneration.value && ack.route=="/me/follow") {
+                posts=posts.map { post ->
+                    if(post.optString("authorId")==ack.target)
+                        JSONObject(post.toString()).put("following",ack.result.getBoolean("following"))
+                    else post
+                }
+            }
+        }
+    }
     fun setFollowing(target: String, following: Boolean) {
         if (followingBusy != null || loading || owner == target ||
             MobsterSession.accountId.value != owner) return
@@ -110,8 +121,13 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit, cre
         message = ""
         scope.launch {
             try {
-                val response = MobsterSession.authenticated("POST", "/me/follow",
-                    JSONObject().put("targetId", target).put("following", following), expectedId = owner)
+                val submission=MobsterSocialOutbox.submit(owner,"/me/follow",
+                    JSONObject().put("targetId",target).put("following",following))
+                if(submission is MobsterSocialOutbox.Submission.Queued) {
+                    message="Follow change queued."
+                    return@launch
+                }
+                val response=(submission as MobsterSocialOutbox.Submission.Committed).response
                 if (MobsterSession.accountId.value == owner && response.getString("targetId") == target) {
                     val selected = response.getBoolean("following")
                     posts = posts.map { post ->

@@ -75,7 +75,7 @@ internal object MobsterNativeLibrary {
         val query = "?limit=50" + (cursor?.let { "&cursor=" + Uri.encode(it) } ?: "")
         val generation = MobsterSession.sessionGeneration.value
         val response = MobsterSession.authenticated("GET", "/me/library/" + kind + query, expectedId = owner, requestGuard = requestGuard)
-        if (requestGuard?.invoke() != false) MobsterLibraryOutbox.observeCapability(owner, generation, response.optBoolean("mutationReceiptsEnabled"))
+        if (requestGuard?.invoke() != false) MobsterLibraryOutbox.observeCapability(owner, generation, response.optBoolean("mutationReceiptsEnabled"), response.optBoolean("socialMutationReceiptsEnabled"))
         val rows = response.getJSONArray("items")
         val entries = List(rows.length()) { i -> entry(rows.getJSONObject(i)) }
         return Page(entries, if (response.isNull("nextCursor")) null else response.getString("nextCursor"))
