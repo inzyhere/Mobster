@@ -241,7 +241,8 @@ internal fun ShortsFeedScreen(
         ShortsNavigationSnapshot(rows, saved.page, true, rows.firstOrNull { it.url == saved.anchor }?.let(::shortsDedupKey))
     }
     var videos by remember(initialVideos) { mutableStateOf(navigationSnapshot?.rows ?: initialVideos.distinctBy(::shortsDedupKey)) }
-    var loading by remember(initialVideos) { mutableStateOf(initialVideos.isEmpty() && (navigationSnapshot == null || diskSnapshot != null)) }
+    var loading by remember(initialVideos) { mutableStateOf(initialVideos.isEmpty() && (navigationSnapshot == null || diskSnapshot?.isStale == true)) }
+    var snapshotStale by remember { mutableStateOf(diskSnapshot?.isStale == true) }
     // Ignore stale network completions after a refresh or a newer feed request.
     var requestGeneration by remember { mutableIntStateOf(0) }
     var providerContinuation by remember { mutableStateOf("{}") }
@@ -284,7 +285,7 @@ internal fun ShortsFeedScreen(
         }
     DisposableEffect(navigationCache,initialVideos) {
         onDispose {
-            if(!loading && videos.isNotEmpty()) {
+            if(!loading && !snapshotStale && videos.isNotEmpty()) {
                 val saved=clipSnapshot(MobsterFeedRestore.MAX_ROWS, includeNative = true)
                 if(saved.rows.isNotEmpty()) navigationCache?.write("shorts",
                     ShortsNavigationSnapshot(saved.rows,page,hasMore,saved.anchor?.let(::shortsDedupKey)))
@@ -296,7 +297,7 @@ internal fun ShortsFeedScreen(
             val saved=clipSnapshot(MobsterFeedDiskStore.MAX_ROWS)
             if(saved.rows.isNotEmpty()) navigationCache?.disk?.write("shorts",MobsterFeedDiskStore.Snapshot(
                 saved.rows.map { row -> MobsterFeedDiskStore.Row(row.url,row.title,row.uploader,row.platform,
-                    row.thumbnail,row.duration,row.width,row.height) },saved.anchor?.url,0,page))
+                    row.thumbnail,row.duration,row.width,row.height) },saved.anchor?.url,0,page,snapshotStale))
         }
     }
     val musicActive by MobsterPlaybackService.musicSessionActive.collectAsState()
@@ -385,15 +386,16 @@ internal fun ShortsFeedScreen(
             val prefs = requestOwner.preferences(context, "mobster_shorts")
             val cacheKey = "shorts_page_v2_$nextPage"
             run {
-                val cached = if (append) null else withContext(Dispatchers.IO) { MobsterDiscoveryPageCache.read(prefs,cacheKey) }
+                val cached = if (append) null else withContext(Dispatchers.IO) { MobsterDiscoveryPageCache.readPage(prefs,cacheKey) }
                 if (!currentRequest()) return
-                if (!cached.isNullOrBlank()) runCatching {
-                    val cachedJson = JSONObject(cached)
+                if (cached != null) runCatching {
+                    val cachedJson = JSONObject(cached.payload)
                     // Stale-while-revalidate: show the last known Shorts page immediately,
                     // then refresh it in the background instead of a blank loading screen.
                     if (cachedJson.optBoolean("ok")) {
                         val restored = parseShortDiscoveryVideos(cachedJson)
                         if (restored.isNotEmpty()) {
+                            snapshotStale = cached.isStale
                             if (!append && feedBaseIndex != 0) {
                                 playbackCoordinator.resetFeed()
                                 feedBaseIndex = 0
@@ -601,6 +603,7 @@ internal fun ShortsFeedScreen(
                     hasMore = canRotateDiscovery && (
                         addedCount > 0 || consecutiveEmptyPages < 3
                     )
+                    if (addedCount > 0) snapshotStale = false
                     val durableItems = JSONArray().apply {
                         merged.asReversed().asSequence().filter { it.isClip && MobsterFeedRestore.publicPage(it.url) }
                             .take(64).toList().asReversed().forEach { item ->
@@ -674,7 +677,7 @@ internal fun ShortsFeedScreen(
         }
     }
 
-    var diskRefreshPending by remember { mutableStateOf(diskSnapshot != null) }
+    var diskRefreshPending by remember { mutableStateOf(diskSnapshot?.isStale == true) }
     LaunchedEffect(screenResumed, initialVideos) {
         if (!screenResumed || initialVideos.isNotEmpty()) return@LaunchedEffect
         if (diskRefreshPending) {

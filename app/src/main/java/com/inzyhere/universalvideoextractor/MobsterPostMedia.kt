@@ -144,6 +144,7 @@ internal fun PostMediaPage(owner: String, item: PostAttachment, index: Int, coun
     var failed by remember(key) { mutableStateOf(false) }
     var source by remember(key, attempt, playing) { mutableStateOf(item.file?.uri?.toString()) }
     var mime by remember(key) { mutableStateOf(item.file?.mime) }
+    var authorizedImageKey by remember(key, attempt) { mutableStateOf<String?>(null) }
     val resumed = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
     LaunchedEffect(active, resumed) { if (!active || !resumed) playing = false }
     if (owner != account) return
@@ -166,7 +167,13 @@ internal fun PostMediaPage(owner: String, item: PostAttachment, index: Int, coun
             if (parent != null && count > 1 && grant.has("attachmentContentId"))
                 check(grant.getString("attachmentContentId") == item.key)
             mime = grant.getString("mimeType")
-            source = grant.getString("url")
+            val grantedUrl = grant.getString("url")
+            val grantedAsset = grant.optString(if (parent == null) "assetId" else "attachmentContentId")
+            if (visual && grantedAsset == item.key && MobsterSession.accountId.value == owner &&
+                MobsterSession.sessionGeneration.value == generation) {
+                authorizedImageKey = mobsterImmutableImageKey(owner, generation, grantedAsset, grantedUrl, "full")
+            }
+            source = grantedUrl
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { failed = true }
     }
@@ -192,7 +199,11 @@ internal fun PostMediaPage(owner: String, item: PostAttachment, index: Int, coun
             }
             url == null -> CircularProgressIndicator(Modifier.size(24.dp))
             visual -> key(attempt) { AsyncImage(ImageRequest.Builder(context).data(url)
-                .diskCachePolicy(CachePolicy.DISABLED).memoryCachePolicy(CachePolicy.DISABLED).build(),
+                .diskCachePolicy(CachePolicy.DISABLED).apply {
+                    val imageKey = authorizedImageKey
+                    if (imageKey != null) memoryCacheKey(imageKey).memoryCachePolicy(CachePolicy.ENABLED)
+                    else memoryCachePolicy(CachePolicy.DISABLED)
+                }.build(),
                 label, Modifier.fillMaxSize(), contentScale = ContentScale.Fit,
                 onSuccess = { state ->
                     val d = state.result.drawable

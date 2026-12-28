@@ -192,6 +192,11 @@ private data class HomeNavigationSnapshot(
     val hasMore: Boolean, val anchor: String?, val offset: Int
 )
 
+/** Same-account, short-lived native feed reuse; never serialized to disk. */
+private data class NativeHomeNavigationSnapshot(
+    val rows: List<NativePost>, val page: NativePage, val publicationRevision: Long, val contentRevision: Long
+)
+
 private data class FeedPlaylist(
     val id: String,
     val title: String,
@@ -280,14 +285,16 @@ fun VideoDiscoverySection(
     }
     val navigationSnapshot = memorySnapshot ?: diskSnapshot?.let { saved ->
         HomeNavigationSnapshot(saved.rows.map { row ->
-            FeedVideo(row.key, row.title, row.key, row.artwork, row.creator, row.duration, row.platform)
+            FeedVideo(row.key, row.title, row.key, row.artwork, row.creator, row.duration, row.platform,
+                width = row.width, height = row.height)
         }, initialFeedQuery, saved.page, true, saved.anchor, saved.offset)
     }
     var query by remember { mutableStateOf(navigationSnapshot?.query ?: initialFeedQuery) }
     var feedQuery by remember { mutableStateOf(navigationSnapshot?.query ?: initialFeedQuery) }
     var videos by remember { mutableStateOf(navigationSnapshot?.rows.orEmpty().distinctBy { MobsterFeedIdentity.key(it.url) }) }
+    var snapshotStale by remember { mutableStateOf(diskSnapshot?.isStale == true) }
     var playlists by remember { mutableStateOf(emptyList<FeedPlaylist>()) }
-    var loading by remember { mutableStateOf(navigationSnapshot == null || diskSnapshot != null) }
+    var loading by remember { mutableStateOf(navigationSnapshot == null || diskSnapshot?.isStale == true) }
     // A newer refresh/search invalidates older in-flight results so slow providers
     // cannot overwrite the feed the user most recently requested.
     var showOpenDiscovery by remember(initialFeedQuery) { mutableStateOf(false) }
@@ -393,36 +400,63 @@ fun VideoDiscoverySection(
     LaunchedEffect(interestOwner, homeScreenResumed) {
         if (homeScreenResumed) interestOwner?.let { MobsterCreatorSuppression.refresh(context, it) }
     }
-    var nativeMedia by remember(interestOwner) { mutableStateOf<List<NativePost>>(emptyList()) }
     var nativeRefresh by remember(interestOwner) { mutableIntStateOf(0) }
     val publicationRevision by MobsterHomePublication.revision.collectAsState()
     val remoteContentRevision=MobsterRealtimeRevision(interestOwner,"content","relationships")
-    MobsterRealtimeRefresh(interestOwner,remoteContentRevision,!homeScreenResumed || liveSurface || communitySelection!=null) {
-        nativeRefresh++
-    }
-    var nativePageState by remember(interestOwner, feedQuery, publicationRevision, nativeRefresh) {
-        mutableStateOf<NativePage?>(null)
-    }
     val nativeEnabled = interestOwner != null && !liveSurface && isGenericHomeDiscoveryQuery(feedQuery)
+    val warmNative = remember(navigationCache, interestOwner, feedQuery) {
+        if (!nativeEnabled) null else navigationCache?.read("native-home",
+            NativeHomeNavigationSnapshot::class.java, 60_000L)?.takeIf {
+                it.publicationRevision == publicationRevision && it.contentRevision == remoteContentRevision
+            }
+    }
+    var nativeMedia by remember(interestOwner, feedQuery, navigationCache) {
+        mutableStateOf(warmNative?.rows.orEmpty())
+    }
+    MobsterRealtimeRefresh(interestOwner,remoteContentRevision,!homeScreenResumed || liveSurface || communitySelection!=null,
+        initialApplied = remoteContentRevision) { nativeRefresh++ }
+    var nativePageState by remember(interestOwner, feedQuery, publicationRevision, nativeRefresh) {
+        mutableStateOf(warmNative?.takeIf {
+            nativeRefresh == 0 && it.publicationRevision == publicationRevision &&
+                it.contentRevision == remoteContentRevision
+        }?.page)
+    }
+    var nativeLoading by remember(interestOwner, feedQuery, publicationRevision, nativeRefresh) { mutableStateOf(false) }
     suspend fun loadNative(previous: NativePage?) {
         val owner = interestOwner ?: return
+        if (nativeLoading) return
+        nativeLoading = true
+        val expected = MobsterFeedOwner.capture()
+        val expectedGeneration = requestGeneration
+        val expectedRefresh = nativeRefresh
+        val expectedPublication = publicationRevision
+        val expectedContent = remoteContentRevision
         try {
             val fresh = nativePage(owner, "home", previous)
-            if (MobsterSession.accountId.value == owner) {
+            if (expected.matchesCurrent() && MobsterSession.accountId.value == owner &&
+                expectedGeneration == requestGeneration && expectedRefresh == nativeRefresh &&
+                expectedPublication == publicationRevision && expectedContent == remoteContentRevision) {
                 nativePageState = fresh
                 nativeMedia = MobsterFeedIdentity.merge(if (previous == null) emptyList() else nativeMedia,
                     fresh.posts.filterNot { "native:"+it.id in retired || it.row.optBoolean("notInterested") ||
                         isCreatorSuppressed(FeedEngagement.hiddenCreators(context), "Mobster", it.creator, it.creatorId) }) { it.id }
+                // Cache only bounded public native metadata in this account's
+                // navigation holder; grants/continuations never reach disk.
+                if (nativeMedia.size <= MobsterFeedRestore.MAX_ROWS)
+                    navigationCache?.write("native-home", NativeHomeNavigationSnapshot(
+                        nativeMedia.toList(), fresh, expectedPublication, expectedContent))
+                else navigationCache?.clearMemory("native-home")
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-        catch (_: Exception) { /* Other sources remain usable. Pull to retry. */ }
+        catch (_: Exception) { /* Visible cached rows and other sources remain usable. */ }
+        finally { nativeLoading = false }
     }
     LaunchedEffect(nativeEnabled, interestOwner, feedQuery, homeScreenResumed, nativeRefresh, publicationRevision) {
         if (!nativeEnabled) nativeMedia = emptyList()
         else if (homeScreenResumed && nativePageState == null) loadNative(null)
     }
     MobsterAutomaticTail(listState, listOf(interestOwner, feedQuery, publicationRevision, nativeRefresh), 4,
-        candidate = { if (homeScreenResumed && nativeEnabled) nativePageState?.cursor else null }) {
+        candidate = { if (homeScreenResumed && nativeEnabled) nativePageState?.cursor.takeUnless { nativeLoading } else null }) {
         nativePageState?.let { loadNative(it) }
     }
     // All eligible formats enter one ranking pool. Only the already exposed
@@ -519,7 +553,7 @@ fun VideoDiscoverySection(
         if(anchor!=null && anchor==listState.layoutInfo.visibleItemsInfo.firstOrNull()?.key)
             listState.firstVisibleItemScrollOffset else 0
     val saveHomeMemory by rememberUpdatedState<()->Unit>({
-        if(!liveSurface && !loading && feedQuery==initialFeedQuery) {
+        if(!liveSurface && !loading && !snapshotStale && feedQuery==initialFeedQuery) {
             val saved=homeSnapshot(MobsterFeedRestore.MAX_ROWS)
             val anchor=saved.anchor?.url
             if(saved.rows.isNotEmpty()) navigationCache?.write(navigationKey,
@@ -535,7 +569,7 @@ fun VideoDiscoverySection(
             val anchor=saved.anchor?.url
             if(saved.rows.isNotEmpty()) navigationCache?.disk?.write(navigationKey,MobsterFeedDiskStore.Snapshot(
                 saved.rows.map { row -> MobsterFeedDiskStore.Row(row.url,row.title,row.uploader,row.platform,
-                    row.thumbnail,row.duration,row.width,row.height) },anchor,homeOffset(anchor),page))
+                    row.thumbnail,row.duration,row.width,row.height) },anchor,homeOffset(anchor),page,snapshotStale))
         }
     }
     fun openCommunityViewer(selected: String) {
@@ -780,12 +814,12 @@ fun VideoDiscoverySection(
         // A short TTL avoids treating cached discovery results as permanently fresh.
         run {
             val cached = if (liveSurface || force || append) null else withContext(Dispatchers.IO) {
-                MobsterDiscoveryPageCache.read(prefs,cacheKey)
+                MobsterDiscoveryPageCache.readPage(prefs,cacheKey)
             }
             if (!currentRequest()) return
-            if (!cached.isNullOrBlank()) {
+            if (cached != null) {
                 runCatching {
-                    val cachedJson = JSONObject(cached)
+                    val cachedJson = JSONObject(cached.payload)
                     if (cachedJson.optBoolean("ok")) {
                         val cachedArray = cachedJson.optJSONArray("videos")
                         val cachedVideos = buildList {
@@ -818,6 +852,7 @@ fun VideoDiscoverySection(
                         }
                         if (cachedPlaylists.isNotEmpty()) playlists = cachedPlaylists
                         if (cachedVideos.isNotEmpty() || cachedPlaylists.isNotEmpty()) {
+                            snapshotStale = cached.isStale
                             videos = (if (append) {
                                 if (refreshMode) cachedVideos + videos else videos + cachedVideos
                             } else cachedVideos).distinctBy { MobsterFeedIdentity.key(it.url) }
@@ -1023,6 +1058,7 @@ fun VideoDiscoverySection(
                         refreshing = false
                         refreshMode = false
                     }
+                    if (addedCount > 0) snapshotStale = false
                     page = requestedPage
                     val durableItems = org.json.JSONArray().apply {
                         videos.asReversed().asSequence().filter {
@@ -1119,6 +1155,7 @@ fun VideoDiscoverySection(
     fun refreshHomeFeed() {
         if (refreshing) return
         nativeRefresh++
+        navigationCache?.clearMemory("native-home")
         refreshing = true
         refreshMode = true
         requestGeneration += 1
@@ -1126,7 +1163,7 @@ fun VideoDiscoverySection(
         val nextLane = if (isGenericHomeDiscoveryQuery(feedQuery) && videos.isNotEmpty())
             (page.coerceIn(0, MobsterFeedDiskStore.MAX_PAGE) + 1) % (MobsterFeedDiskStore.MAX_PAGE + 1)
         else 0
-        navigationCache?.clear(navigationKey)
+        // Keep the last usable checkpoint during refresh, including on failure.
         scope.launch {
             consecutiveEmptyPages = 0
             retryScheduled = false
@@ -1151,6 +1188,7 @@ fun VideoDiscoverySection(
     LaunchedEffect(Unit) {
         if (memorySnapshot != null) return@LaunchedEffect
         if (diskSnapshot != null) {
+            if (!diskSnapshot.isStale && videos.isNotEmpty()) return@LaunchedEffect
             val next = (diskSnapshot.page + 1).coerceAtMost(MobsterFeedDiskStore.MAX_PAGE)
             // Disk snapshots have no signed session or cursor. Refresh discovery
             // from a fresh lane, retaining visible rows while loading.
@@ -1858,6 +1896,7 @@ fun VideoDiscoverySection(
                 interestOwner?.let { owner ->
                     NativePostCard(owner, post, videoCard = { footer, like -> VideoRow(footer, like) }) { all ->
                         nativeMedia = nativeMedia.filterNot { it.id == post.id || (all && it.creatorId == post.creatorId) }
+                        navigationCache?.clearMemory("native-home")
                     }
                 }
             } else Column {
