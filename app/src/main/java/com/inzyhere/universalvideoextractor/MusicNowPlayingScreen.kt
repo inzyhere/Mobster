@@ -550,7 +550,8 @@ private fun MusicQueuePanel(
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             Surface(Modifier.size(48.dp), shape = RoundedCornerShape(6.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant) {
-                                if (track.thumbnail.isNotBlank()) AsyncImage(track.thumbnail, null,
+                                val coverModel = musicArtworkModel(track.url, track.thumbnail)
+                                if (coverModel != null) AsyncImage(coverModel, null,
                                     Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                                 else Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.MusicNote, null) }
                             }

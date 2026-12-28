@@ -757,7 +757,8 @@ internal fun MobsterMusicLibrary(
                         if (leadNative) playRecommended(leadIndex) else playExternal(leadIndex)
                     }, shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
                         Box {
-                            if (lead.thumbnail.isNotBlank()) coil.compose.AsyncImage(lead.thumbnail, lead.title,
+                            val coverModel = musicArtworkModel(lead.url, lead.thumbnail)
+                            if (coverModel != null) coil.compose.AsyncImage(coverModel, lead.title,
                                 Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                             else Icon(Icons.Outlined.MusicNote, null, Modifier.align(Alignment.Center).size(60.dp))
                             Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(
@@ -795,7 +796,8 @@ internal fun MobsterMusicLibrary(
             Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(enabled = !cachedPreview) { playRecommended(index) }.padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Surface(Modifier.size(48.dp), shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-                    if (track.thumbnail.isNotBlank()) coil.compose.AsyncImage(track.thumbnail, null,
+                    val coverModel = musicArtworkModel(track.url, track.thumbnail)
+                    if (coverModel != null) coil.compose.AsyncImage(coverModel, null,
                         Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                     else Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.MusicNote, null) }
                 }
@@ -872,7 +874,8 @@ internal fun MobsterMusicLibrary(
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Surface(Modifier.size(48.dp), shape = RoundedCornerShape(8.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant) {
-                        if (track.thumbnail.isNotBlank()) coil.compose.AsyncImage(track.thumbnail, null,
+                        val coverModel = musicArtworkModel(track.url, track.thumbnail)
+                        if (coverModel != null) coil.compose.AsyncImage(coverModel, null,
                             Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                         else Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.MusicNote, null) }
                     }

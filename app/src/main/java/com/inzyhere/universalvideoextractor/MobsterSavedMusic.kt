@@ -150,7 +150,8 @@ internal fun MobsterSavedMusicScreen(owner: String, onBack: () -> Unit) {
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Surface(Modifier.size(44.dp), shape = androidx.compose.foundation.shape.RoundedCornerShape(7.dp),
                             color = MaterialTheme.colorScheme.background) {
-                            if (track.thumbnail.isNotBlank()) AsyncImage(track.thumbnail, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                            val coverModel = musicArtworkModel(track.url, track.thumbnail)
+                            if (coverModel != null) AsyncImage(coverModel, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                             else Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.MusicNote, null, tint = MaterialTheme.colorScheme.onBackground) }
                         }
                         Column(Modifier.weight(1f)) {

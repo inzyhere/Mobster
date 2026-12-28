@@ -238,8 +238,11 @@ internal fun MobsterPlaybackMiniPlayer(
                 readLocalMusicMetadata(context, uri)
             }
         }
-        val miniArtwork = remember(localMetadata?.artwork, session.track.thumbnail) {
-            localMetadata?.artwork ?: session.track.thumbnail.takeIf { it.isNotBlank() }?.let {
+        val coverOwner by MobsterSession.accountId.collectAsState()
+        val coverModel = if (session.feedOwner == coverOwner)
+            musicArtworkModel(session.track.url, session.track.thumbnail) else null
+        val miniArtwork = remember(localMetadata?.artwork, coverModel) {
+            (coverModel as? android.graphics.Bitmap) ?: localMetadata?.artwork ?: (coverModel as? String)?.let {
                 ImageRequest.Builder(context).data(it).allowHardware(false).crossfade(true).build()
             }
         }
