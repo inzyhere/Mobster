@@ -194,7 +194,7 @@ private data class HomeNavigationSnapshot(
 
 /** Same-account, short-lived native feed reuse; never serialized to disk. */
 private data class NativeHomeNavigationSnapshot(
-    val rows: List<NativePost>, val page: NativePage, val publicationRevision: Long, val contentRevision: Long
+    val rows: List<NativePost>, val page: NativePage, val publicationRevision: Long, val contentRevision: Long, val sessionGeneration:Long
 )
 
 private data class FeedPlaylist(
@@ -404,24 +404,29 @@ fun VideoDiscoverySection(
     val publicationRevision by MobsterHomePublication.revision.collectAsState()
     val remoteContentRevision=MobsterRealtimeRevision(interestOwner,"content","relationships")
     val nativeEnabled = interestOwner != null && !liveSurface && isGenericHomeDiscoveryQuery(feedQuery)
-    val warmNative = remember(navigationCache, interestOwner, feedQuery) {
+    val nativeSessionGeneration by MobsterSession.sessionGeneration.collectAsState()
+    val nativeDisk = remember(interestOwner,nativeSessionGeneration,nativeEnabled) {
+        interestOwner?.takeIf { nativeEnabled }?.let { MobsterNativeFeedRepository(context,it,nativeSessionGeneration,"home") }
+    }
+    var nativeDiskHydrated by remember(nativeDisk) { mutableStateOf(false) }
+    val warmNative = remember(navigationCache, interestOwner, feedQuery, nativeSessionGeneration) {
         if (!nativeEnabled) null else navigationCache?.read("native-home",
             NativeHomeNavigationSnapshot::class.java, 60_000L)?.takeIf {
-                it.publicationRevision == publicationRevision && it.contentRevision == remoteContentRevision
+                it.publicationRevision == publicationRevision && it.contentRevision == remoteContentRevision && it.sessionGeneration==nativeSessionGeneration
             }
     }
-    var nativeMedia by remember(interestOwner, feedQuery, navigationCache) {
+    var nativeMedia by remember(interestOwner, feedQuery, navigationCache, nativeSessionGeneration) {
         mutableStateOf(warmNative?.rows.orEmpty())
     }
     MobsterRealtimeRefresh(interestOwner,remoteContentRevision,!homeScreenResumed || liveSurface || communitySelection!=null,
         initialApplied = remoteContentRevision) { nativeRefresh++ }
-    var nativePageState by remember(interestOwner, feedQuery, publicationRevision, nativeRefresh) {
+    var nativePageState by remember(interestOwner, feedQuery, publicationRevision, nativeRefresh,nativeSessionGeneration) {
         mutableStateOf(warmNative?.takeIf {
             nativeRefresh == 0 && it.publicationRevision == publicationRevision &&
                 it.contentRevision == remoteContentRevision
         }?.page)
     }
-    var nativeLoading by remember(interestOwner, feedQuery, publicationRevision, nativeRefresh) { mutableStateOf(false) }
+    var nativeLoading by remember(interestOwner, feedQuery, publicationRevision, nativeRefresh,nativeSessionGeneration) { mutableStateOf(false) }
     suspend fun loadNative(previous: NativePage?) {
         val owner = interestOwner ?: return
         if (nativeLoading) return
@@ -431,11 +436,27 @@ fun VideoDiscoverySection(
         val expectedRefresh = nativeRefresh
         val expectedPublication = publicationRevision
         val expectedContent = remoteContentRevision
+        val expectedSession = nativeSessionGeneration
+        val guard = { expected.matchesCurrent() && MobsterSession.accountId.value == owner &&
+            MobsterSession.sessionGeneration.value==expectedSession &&
+            expectedGeneration == requestGeneration && expectedRefresh == nativeRefresh &&
+            expectedPublication == publicationRevision && expectedContent == remoteContentRevision }
         try {
+            if (previous==null && !nativeDiskHydrated && nativeRefresh==0) {
+                nativeDiskHydrated=true
+                if(nativeMedia.isEmpty()) {
+                    val restored=try { nativeDisk?.read().orEmpty() }
+                    catch(cancelled:kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch(_:Exception) { emptyList() }
+                    if(guard() && nativeMedia.isEmpty()) {
+                        val blocked=MobsterNativeFeedDiskCache.blocked(owner)
+                        nativeMedia=restored.filterNot {
+                        it.reference in blocked || "native:"+it.id in retired || isCreatorSuppressed(FeedEngagement.hiddenCreators(context),"Mobster",it.creator,it.creatorId)
+                    } }
+                }
+            }
             val fresh = nativePage(owner, "home", previous)
-            if (expected.matchesCurrent() && MobsterSession.accountId.value == owner &&
-                expectedGeneration == requestGeneration && expectedRefresh == nativeRefresh &&
-                expectedPublication == publicationRevision && expectedContent == remoteContentRevision) {
+            if (guard()) {
                 nativePageState = fresh
                 nativeMedia = MobsterFeedIdentity.merge(if (previous == null) emptyList() else nativeMedia,
                     fresh.posts.filterNot { "native:"+it.id in retired || it.row.optBoolean("notInterested") ||
@@ -444,14 +465,27 @@ fun VideoDiscoverySection(
                 // navigation holder; grants/continuations never reach disk.
                 if (nativeMedia.size <= MobsterFeedRestore.MAX_ROWS)
                     navigationCache?.write("native-home", NativeHomeNavigationSnapshot(
-                        nativeMedia.toList(), fresh, expectedPublication, expectedContent))
+                        nativeMedia.toList(), fresh, expectedPublication, expectedContent,expectedSession))
                 else navigationCache?.clearMemory("native-home")
+                try {
+                    nativeDisk?.save(fresh.posts.filterNot { "native:"+it.id in retired ||
+                        isCreatorSuppressed(FeedEngagement.hiddenCreators(context),"Mobster",it.creator,it.creatorId) },
+                        previous!=null,guard)
+                } catch(cancelled:kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch(_:Exception) { /* Keep the live response even when local storage fails. */ }
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (failure: AccountError) {
+            if(guard() && failure.status in setOf(401,403,404)) {
+                nativeMedia=emptyList(); nativePageState=null
+                navigationCache?.clearMemory("native-home")
+                try { nativeDisk?.clear() } catch(c:kotlinx.coroutines.CancellationException) { throw c } catch(_:Exception) {}
+            }
+        }
         catch (_: Exception) { /* Visible cached rows and other sources remain usable. */ }
         finally { nativeLoading = false }
     }
-    LaunchedEffect(nativeEnabled, interestOwner, feedQuery, homeScreenResumed, nativeRefresh, publicationRevision) {
+    LaunchedEffect(nativeEnabled, interestOwner, feedQuery, homeScreenResumed, nativeRefresh, publicationRevision,nativeSessionGeneration) {
         if (!nativeEnabled) nativeMedia = emptyList()
         else if (homeScreenResumed && nativePageState == null) loadNative(null)
     }
