@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1200 660" width="1200" height="660" role="img" aria-labelledby="title desc">
+<title id="title">Mobster — Android experience illustration</title>
+<desc id="desc">Three illustrated native Android screens: Discover feed, immersive Shorts and the Music player. Original scenery and album artwork, not actual screenshots or live content.</desc>
+<defs>
+  <radialGradient id="bg"><stop stop-color="#2B3036"/><stop offset="1" stop-color="#0C0F14"/></radialGradient>
+  <linearGradient id="sunset" x1="0" y1="0" x2="0.85" y2="1"><stop stop-color="#F5CDB6"/><stop offset=".43" stop-color="#BA7877"/><stop offset="1" stop-color="#263948"/></linearGradient>
+  <linearGradient id="short" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#3E7782"/><stop offset=".6" stop-color="#72918E"/><stop offset="1" stop-color="#D4C5A5"/></linearGradient>
+  <linearGradient id="cover" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#F6B4A2"/><stop offset=".48" stop-color="#985A70"/><stop offset="1" stop-color="#372943"/></linearGradient>
+  <linearGradient id="shade" x1="0" y1="0" x2="0" y2="1"><stop offset=".32" stop-color="#0C0F14" stop-opacity="0"/><stop offset="1" stop-color="#0C0F14" stop-opacity=".88"/></linearGradient>
+  <clipPath id="left"><rect x="92" y="100" width="278" height="478" rx="24"/></clipPath>
+  <clipPath id="middle"><rect x="460" y="54" width="280" height="540" rx="27"/></clipPath>
+  <clipPath id="right"><rect x="830" y="100" width="278" height="478" rx="24"/></clipPath>
+  <g id="logo"><rect width="32" height="32" rx="7" fill="#FA233B"/><path fill="#fff" d="M6 23V9h4.1l5.9 7.7L21.9 9H26v14h-4.1v-7.7L16 23l-5.9-7.7V23Z"/></g>
+  <g id="heart" fill="none" stroke="#f5f5f5" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M0 5c0-5 7-7 10-1 3-6 10-4 10 1 0 4-5 8-10 12C5 13 0 9 0 5Z"/></g>
+  <g id="chat" fill="none" stroke="#f5f5f5" stroke-width="2" stroke-linejoin="round"><path d="M1 2h19v13H9l-5 4v-4H1Z"/></g>
+  <g id="save" fill="none" stroke="#f5f5f5" stroke-width="2" stroke-linejoin="round"><path d="M3 1h14v18l-7-5-7 5Z"/></g>
+  <g id="search" stroke="#f5f5f5" stroke-width="2" fill="none" stroke-linecap="round"><circle cx="8" cy="8" r="6"/><path d="m13 13 5 5"/></g>
+  <g id="home" fill="none" stroke="#f5f5f5" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M0 9 10 1l10 8v10H0Z"/><path d="M7 19v-6h6v6"/></g>
+  <g id="music" fill="none" stroke="#f5f5f5" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 15V3l11-2v12M7 5l11-2"/><ellipse cx="3.5" cy="15.5" rx="3.5" ry="2.5"/><ellipse cx="14.5" cy="13.5" rx="3.5" ry="2.5"/></g>
+</defs>
+<rect width="1200" height="660" rx="32" fill="#0C0F14"/>
+<rect width="1200" height="660" rx="32" fill="url(#bg)" opacity=".72"/>
+<!-- Soft offset backdrop and phone shells -->
+<rect x="80" y="88" width="302" height="503" rx="30" fill="#05070a" opacity=".85"/>
+<rect x="86" y="94" width="290" height="490" rx="29" fill="#2B3036" stroke="#41464D" stroke-width="1.5"/>
+<rect x="448" y="42" width="304" height="564" rx="33" fill="#05070a" opacity=".85"/>
+<rect x="454" y="48" width="292" height="552" rx="32" fill="#2B3036" stroke="#41464D" stroke-width="1.5"/>
+<rect x="818" y="88" width="302" height="503" rx="30" fill="#05070a" opacity=".85"/>
+<rect x="824" y="94" width="290" height="490" rx="29" fill="#2B3036" stroke="#41464D" stroke-width="1.5"/>
+<!-- Discover screen -->
+<g clip-path="url(#left)" font-family="system-ui, sans-serif" fill="#F5F5F5">
+  <rect x="92" y="100" width="278" height="478" fill="#0C0F14"/>
+  <use xlink:href="#logo" x="107" y="116"/>
+  <text x="147" y="138" font-size="19" font-weight="750">Mobster</text>
+  <use xlink:href="#search" x="335" y="124"/>
+  <g font-size="11.5" font-weight="600">
+    <text x="108" y="172">For you</text><text x="172" y="172" fill="#B5B9BE">Music</text><text x="225" y="172" fill="#B5B9BE">Travel</text><text x="289" y="172" fill="#B5B9BE">Tech</text>
+  </g>
+  <path d="M105 182h45" stroke="#E5092A" stroke-width="3" stroke-linecap="round"/>
+  <rect x="104" y="197" width="254" height="143" rx="10" fill="url(#sunset)"/>
+  <circle cx="290" cy="234" r="25" fill="#FADDC1"/>
+  <path d="M104 294 151 244 186 283 239 218 295 282 325 253 358 293v47H104Z" fill="#425A66"/>
+  <path d="M104 310 178 276 235 309 309 267 358 300v40H104Z" fill="#263747"/>
+  <path d="M104 324 174 307 227 326 321 303 358 317v23H104Z" fill="#172734"/>
+  <path d="M225 283h18l-9 12Z" fill="#F5F5F5" opacity=".86" transform="rotate(-90 234 289)"/>
+  <circle cx="126" cy="361" r="12" fill="#2B3036"/><path d="M119 366c1-10 13-10 14 0" stroke="#F5F5F5" fill="none" stroke-width="1.5"/>
+  <text x="146" y="365" font-size="13.5" font-weight="700">A weekend in the hills</text>
+  <text x="146" y="382" font-size="10.5" fill="#B5B9BE">Travel stories</text>
+  <use xlink:href="#heart" x="112" y="400" transform="scale(.85) translate(20 71)"/>
+  <use xlink:href="#chat" x="178" y="400" transform="scale(.85) translate(32 71)"/>
+  <use xlink:href="#save" x="243" y="400" transform="scale(.85) translate(42 71)"/>
+  <path d="M106 431h250" stroke="#2B3036"/>
+  <rect x="104" y="444" width="254" height="93" rx="10" fill="#B5B9BE"/>
+  <path d="M104 444h254v93H104Z" fill="#364851"/>
+  <path d="M104 531 158 464l32 35 58-50 54 62 56-43v69H104Z" fill="#768C8A"/>
+  <path d="M104 522 157 497 225 515 292 478 358 517v20H104Z" fill="#405F68"/>
+  <rect x="106" y="531" width="250" height="33" rx="16.5" fill="#2B3036" fill-opacity=".92" stroke="#777D86" stroke-opacity=".24"/>
+  <use xlink:href="#home" x="121" y="538" transform="scale(.85) translate(22 95)"/><path d="M178 542h12v12h-12Z M181 545l6 3-6 3Z" fill="none" stroke="#F5F5F5" stroke-width="1.3"/>
+  <circle cx="231" cy="547" r="9" fill="#E5092A"/><path d="M227 547h8m-4-4v8" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/>
+  <use xlink:href="#music" x="267" y="538" transform="scale(.85) translate(48 95)"/>
+  <circle cx="326" cy="544" r="3.5" fill="none" stroke="#F5F5F5" stroke-width="1.5"/><path d="M320 553c0-7 12-7 12 0" fill="none" stroke="#F5F5F5" stroke-width="1.5"/>
+</g>
+<!-- Shorts screen -->
+<g clip-path="url(#middle)" font-family="system-ui, sans-serif" fill="#F5F5F5">
+  <rect x="460" y="54" width="280" height="540" fill="url(#short)"/>
+  <circle cx="666" cy="180" r="38" fill="#F2D0A8" opacity=".8"/>
+  <path d="M460 232 505 168 540 222 605 136 666 245 740 163v242H460Z" fill="#335F65"/>
+  <path d="M460 305 541 216 604 284 667 206 740 294v300H460Z" fill="#274D53"/>
+  <path d="M460 370 533 289 594 345 672 261 740 323v271H460Z" fill="#456C67"/>
+  <path d="M460 411 514 357 582 417 650 332 740 415v179H460Z" fill="#6E8B77"/>
+  <path d="M580 594 590 514 614 446 638 413 638 443 629 489 641 594Z" fill="#B5B39A"/>
+  <path d="M460 430h280v164H460Z" fill="url(#shade)"/>
+  <rect x="472" y="68" width="256" height="45" rx="14" fill="#0C0F14" opacity=".38"/>
+  <text x="484" y="96" font-size="21" font-weight="750">Shorts</text>
+  <use xlink:href="#search" x="699" y="81"/>
+  <circle cx="600" cy="300" r="28" fill="#0C0F14" opacity=".33"/><path d="m594 288 18 12-18 12Z" fill="#F5F5F5"/>
+  <g transform="translate(699 393)"><use xlink:href="#heart"/></g>
+  <g transform="translate(699 438)"><use xlink:href="#chat"/></g>
+  <g transform="translate(700 482)"><use xlink:href="#save"/></g>
+  <circle cx="488" cy="519" r="14" fill="#2B3036" stroke="#F5F5F5" stroke-opacity=".75"/>
+  <text x="511" y="522" font-size="12" font-weight="700">A little further</text>
+  <text x="477" y="553" font-size="15" font-weight="700">Take the scenic route.</text>
+  <path d="M478 576h244" stroke="#F5F5F5" stroke-opacity=".35" stroke-width="2"/><path d="M478 576h96" stroke="#E5092A" stroke-width="2"/>
+</g>
+<!-- Music screen -->
+<g clip-path="url(#right)" font-family="system-ui, sans-serif" fill="#F5F5F5">
+  <rect x="830" y="100" width="278" height="478" fill="#0C0F14"/>
+  <path d="M847 128l8 8 8-8" stroke="#F5F5F5" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <text x="969" y="137" text-anchor="middle" font-size="12" font-weight="650">Now playing</text>
+  <g fill="#F5F5F5"><circle cx="1080" cy="132" r="2"/><circle cx="1087" cy="132" r="2"/><circle cx="1094" cy="132" r="2"/></g>
+  <rect x="859" y="164" width="220" height="220" rx="12" fill="url(#cover)"/>
+  <circle cx="969" cy="274" r="72" fill="none" stroke="#F5D4D0" stroke-opacity=".64" stroke-width="1.6"/>
+  <circle cx="969" cy="274" r="56" fill="none" stroke="#F5D4D0" stroke-opacity=".55"/>
+  <circle cx="969" cy="274" r="40" fill="none" stroke="#F5D4D0" stroke-opacity=".44"/>
+  <circle cx="969" cy="274" r="12" fill="#F5D4D0"/>
+  <path d="M860 342c50-43 88-49 117-21 29 28 66 18 102-22v85H859Z" fill="#0C0F14" opacity=".45"/>
+  <path d="M862 357c46-35 85-37 116-16 31 21 67 15 100-17v60H859Z" fill="#0C0F14" opacity=".28"/>
+  <text x="859" y="416" font-size="19" font-weight="750">After the rain</text>
+  <text x="859" y="437" font-size="12" fill="#B5B9BE">Music library</text>
+  <use xlink:href="#heart" x="1056" y="407"/>
+  <path d="M860 458h218" stroke="#2B3036" stroke-width="4" stroke-linecap="round"/><path d="M860 458h89" stroke="#E5092A" stroke-width="4" stroke-linecap="round"/>
+  <circle cx="949" cy="458" r="4" fill="#F5F5F5"/>
+  <path d="M896 492h3v19h-3Zm22 0-16 9.5 16 9.5Z" fill="#F5F5F5"/>
+  <circle cx="969" cy="502" r="24" fill="#F5F5F5"/><path d="M963 492h4v20h-4Zm8 0h4v20h-4Z" fill="#0C0F14"/>
+  <path d="M1042 492h-3v19h3Zm-22 0 16 9.5-16 9.5Z" fill="#F5F5F5"/>
+  <path d="M885 547h168" stroke="#2B3036" stroke-width="3" stroke-linecap="round"/>
+  <path d="M885 547h115" stroke="#F5F5F5" stroke-opacity=".6" stroke-width="3" stroke-linecap="round"/>
+</g>
+<g fill="#F5F5F5" text-anchor="middle" font-family="system-ui, sans-serif">
+  <text x="231" y="624" font-size="15" font-weight="700" letter-spacing=".8">DISCOVER</text>
+  <text x="600" y="624" font-size="15" font-weight="700" letter-spacing=".8">SHORTS</text>
+  <text x="969" y="624" font-size="15" font-weight="700" letter-spacing=".8">MUSIC</text>
+</g>
+</svg>
