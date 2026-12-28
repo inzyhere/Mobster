@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import coil.imageLoader
 import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 
@@ -16,11 +17,7 @@ internal fun MobsterModeratorCommentPreview(owner: String, commentId: String, re
                                             onDismiss: () -> Unit) {
     val context = LocalContext.current
     val account by MobsterSession.accountId.collectAsState()
-    val loader = remember(context) {
-        coil.ImageLoader.Builder(context.applicationContext)
-            .components { add(coil.decode.ImageDecoderDecoder.Factory()) }.build()
-    }
-    DisposableEffect(loader) { onDispose { loader.shutdown() } }
+    val loader = context.applicationContext.imageLoader
     var retry by remember(owner, commentId, reportId) { mutableIntStateOf(0) }
     var url by remember(owner, commentId, reportId, retry) { mutableStateOf<String?>(null) }
     var failed by remember(owner, commentId, reportId, retry) { mutableStateOf(false) }
