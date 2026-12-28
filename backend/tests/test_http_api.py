@@ -790,6 +790,48 @@ class FeedHttpApiTests(unittest.TestCase):
         )])
         self.assertEqual(delivery.calls, [])
 
+    def test_native_metadata_only_feed_skips_unused_eager_grants(self):
+        for surface in ("home", "shorts"):
+            delivery = FakeInlineMediaDelivery({"media": "https://cdn.example.invalid/image.jpg"})
+            def never_batch(*args, **kwargs):
+                self.fail("metadata-only request must not call the media signer")
+            delivery.resolve_feed_page_urls = never_batch
+            app = FeedHttpApi(lambda: FakeConnection(), b"x" * 32, lambda token: None,
+                repository_factory=MediaFeedRepository, media_delivery=delivery)
+            result = self.request_with_app(app, "/feed", query="surface=" + surface,
+                headers={"X-Mobster-Feed-Metadata-Only": "1"})
+            self.assertEqual(result["feedSessionToken"], "new-session-token")
+            self.assertEqual(result["items"][0]["attachmentContentId"], "33333333-3333-4333-8333-333333333333")
+            self.assertIsNone(result["items"][0]["mediaUrl"])
+            self.assertIsNone(result["items"][0]["thumbnailUrl"])
+            self.assertEqual(delivery.inline_calls, [])
+            self.assertEqual(delivery.calls, [])
+
+    def test_metadata_only_opt_in_is_explicit_and_legacy_feed_keeps_grants(self):
+        delivery = FakeInlineMediaDelivery({"media": "https://cdn.example.invalid/image.jpg"})
+        app = FeedHttpApi(lambda: FakeConnection(), b"x" * 32, lambda token: None,
+            repository_factory=MediaFeedRepository, media_delivery=delivery)
+        result = self.request_with_app(app, "/feed", query="surface=home",
+            headers={"X-Mobster-Feed-Metadata-Only": "0"})
+        self.assertEqual(result["items"][0]["mediaUrl"], "https://cdn.example.invalid/image.jpg")
+        self.assertEqual(len(delivery.inline_calls), 1)
+
+    def test_metadata_only_header_does_not_change_music_cover_contract(self):
+        class MusicFeedRepository(MediaFeedRepository):
+            def get_ranked_feed(self, **kwargs):
+                result = super().get_ranked_feed(**kwargs)
+                result["items"][0].update(mediaType="audio", hasThumbnail=True, sourceType="catalogue_asset")
+                return result
+        cover = "https://cdn.example.invalid/cover.jpg"
+        delivery = FakeInlineMediaDelivery({"thumbnail": cover})
+        app = FeedHttpApi(lambda: FakeConnection(), b"x" * 32, lambda token: None,
+            repository_factory=MusicFeedRepository, media_delivery=delivery)
+        item = self.request_with_app(app, "/feed", query="surface=music",
+            headers={"X-Mobster-Feed-Metadata-Only": "1"})["items"][0]
+        self.assertEqual(item["thumbnailUrl"], cover)
+        self.assertEqual(delivery.inline_calls[0][1], ("thumbnail",))
+        self.assertIsNone(item["mediaUrl"])
+
     def test_feed_inline_delivery_failure_never_replays_individual_grants(self):
         for unavailable in (OSError("storage unavailable"), None, {}):
             delivery = FakeInlineMediaDelivery(unavailable)
@@ -855,11 +897,13 @@ class FeedHttpApiTests(unittest.TestCase):
             body = self.request_with_app(app, "/feed")
             self.assertIsNone(body["items"][0]["mediaUrl"])
 
-    def request_with_app(self, app, path):
+    def request_with_app(self, app, path, query="", headers=None):
         environ = {
-            "REQUEST_METHOD": "GET", "PATH_INFO": path, "QUERY_STRING": "",
+            "REQUEST_METHOD": "GET", "PATH_INFO": path, "QUERY_STRING": query,
             "CONTENT_LENGTH": "0", "CONTENT_TYPE": "", "wsgi.input": io.BytesIO(b""),
         }
+        for name, value in (headers or {}).items():
+            environ["HTTP_" + name.upper().replace("-", "_")] = value
         captured = {}
         def start_response(status, headers):
             captured["status"] = status

@@ -244,3 +244,16 @@ health requests to keep a sleeping free hosting service awake, or treat
 this trigger as a persistent Rust hosting solution. Monitor the worker's
 actual durable queue progress and search results. No new search engine,
 duplicate index, or manual indexing is required.
+
+### Metadata-first native Home and Shorts
+
+The optional request header `X-Mobster-Feed-Metadata-Only: 1` on
+`GET /v1/feed?surface=home|shorts` avoids generating inline media and
+thumbnail grants for clients whose cards explicitly obtain authorized grants
+when displayed. The server still performs the same feed/session, eligibility,
+ranking, reaction and creator checks; the response keeps the existing shape
+with `mediaUrl` and `thumbnailUrl` set to null. Existing clients, Music,
+and Live are unchanged. This is request-shaping, not a public cache or a
+grant bypass. The client must opt in only on a path audited to resolve media
+through the existing authenticated per-item grant. Do not claim production
+latency improvement until deployed and measured.

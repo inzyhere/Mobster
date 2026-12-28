@@ -1668,10 +1668,16 @@ class FeedHttpApi:
                 if surface in ("home", "shorts") and account_id:
                     from .community_service import annotate_posts
                     annotate_posts(connection, account_id, result.get("items", []))
+                # Native Home/Shorts cards obtain a fresh authorized grant when
+                # displayed. New clients may opt out of the unused eager grants
+                # without changing ranking, exposure, or eligibility checks.
+                # Older, music and Live clients keep their existing contracts.
+                metadata_only = (surface in ("home", "shorts") and
+                                 self._header(environ, "X-Mobster-Feed-Metadata-Only") == "1")
                 # Media bytes stay private at rest. A configured adapter may issue
                 # short-lived HTTPS delivery URLs only for published eligible assets.
                 page_items = result.get("items", [])
-                batch = getattr(self.media_delivery, "resolve_feed_page_urls", None)
+                batch = None if metadata_only else getattr(self.media_delivery, "resolve_feed_page_urls", None)
                 batch_urls = None
                 if callable(batch):
                     requests = []
@@ -1694,7 +1700,7 @@ class FeedHttpApi:
                 for index, item in enumerate(page_items):
                     item["mediaUrl"] = None
                     item["thumbnailUrl"] = None
-                    if self.media_delivery is None or item.get("mediaType") == "text":
+                    if metadata_only or self.media_delivery is None or item.get("mediaType") == "text":
                         continue
                     asset_id = item.get("attachmentContentId") or item.get("contentId")
                     if not asset_id:
