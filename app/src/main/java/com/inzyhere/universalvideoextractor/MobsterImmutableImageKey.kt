@@ -11,7 +11,7 @@ internal fun mobsterImmutableImageKey(owner: String, generation: Long, asset: St
                                       grantedUrl: String, rendition: String): String? {
     val assetId = runCatching { UUID.fromString(asset).toString() }.getOrNull()
         ?.takeIf { it == asset } ?: return null
-    if (owner.isBlank() || generation < 0 || rendition !in setOf("full", "grid")) return null
+    if (owner.isBlank() || generation < 0 || rendition !in setOf("full", "grid", "avatar")) return null
     val uri = runCatching { URI(grantedUrl) }.getOrNull() ?: return null
     if (uri.scheme != "https" || uri.host.isNullOrBlank() || uri.rawUserInfo != null ||
         uri.rawFragment != null || uri.port !in setOf(-1, 443)) return null
