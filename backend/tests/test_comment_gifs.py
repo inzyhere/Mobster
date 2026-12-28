@@ -178,6 +178,43 @@ class TestCommentGifs(unittest.TestCase):
                 "action": "create", "postId": identifier, "commentId": identifier, "body": "",
                 "attachmentId": identifier, "gif": {"provider": "klipy", "id": "thumbs-up"}})
 
+    @patch.dict(os.environ, {"MOBSTER_KLIPY_CLIENT_GIF_ENABLED":"1",
+                             "MOBSTER_KLIPY_PRODUCTION_CLIENT_APP_KEY":"prod-test-fixture"}, clear=True)
+    def test_expression_capability_is_explicit_and_public_after_activation(self):
+        account = "11111111-1111-4111-8111-111111111111"
+        other = "22222222-2222-4222-8222-222222222222"
+        self.assertNotIn("mediaKinds", gifs.klipy_client_config(account))
+        os.environ["MOBSTER_KLIPY_EXPRESSION_MEDIA_ENABLED"] = "1"
+        for viewer in (account, other):
+            self.assertEqual(gifs.klipy_client_config(viewer)["mediaKinds"], list(gifs.EXPRESSION_KINDS))
+        self.assertEqual(gifs.klipy_client_config(None), {"enabled": False})
+
+    def test_expression_delivery_preserves_exact_provider_urls_and_kind(self):
+        base = {"url":"https://static.klipy.com/test.webp?ref=keep",
+                "previewUrl":"https://static1.klipy.com/test.png",
+                "title":"Test reaction", "attribution":"Test creator"}
+        for kind in ("gif", "sticker", "static-meme"):
+            delivery = dict(base, kind=kind)
+            self.assertEqual(gifs.validate_delivery("klipy", delivery), delivery)
+            self.assertEqual(gifs.reference("klipy", "same", delivery)["delivery"], delivery)
+        clip=dict(base,kind="clip",clipUrl="https://static2.klipy.com/test.mp4?ref=keep")
+        self.assertEqual(gifs.validate_delivery("klipy",clip),clip)
+        for bad in (dict(clip,clipUrl="https://evil.test/test.mp4"),
+                    dict(clip,clipUrl="https://static.klipy.com/test.gif"),
+                    dict(base,kind="unknown"),dict(base,kind="sticker",clipUrl=clip["clipUrl"])):
+            with self.assertRaises(ValueError): gifs.validate_delivery("klipy",bad)
+        with self.assertRaises(ValueError): gifs.validate_delivery("klipy",dict(base,kind="clip"))
+
+    def test_recent_same_slug_in_different_kinds_not_conflated(self):
+        c=MagicMock()
+        cur=c.cursor.return_value.__enter__.return_value
+        delivery={"url":"https://static.klipy.com/test.webp","previewUrl":"https://static.klipy.com/test.webp",
+                  "title":"Test", "attribution":""}
+        cur.fetchall.return_value=[("same",dict(delivery,kind="sticker")),("same",delivery),
+                                  ("same",dict(delivery,kind="sticker"))]
+        result=comment_service.recent_comment_gifs(c,"00000000-0000-4000-8000-000000000001","klipy")
+        self.assertEqual([gifs.delivery_kind(item["delivery"]) for item in result["items"]],["sticker","gif"])
+
 
 if __name__ == "__main__":
     unittest.main()

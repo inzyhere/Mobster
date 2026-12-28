@@ -2061,7 +2061,7 @@ private fun MobsterSocialSection(
                                         busy = true
                                         try {
                                             MobsterApi.report(profile.username, reportReason, reportDetails)
-                                            if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) status = "Report submitted for review."
+                                            if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) status = "Report submitted."
                                         } catch (e: Exception) {
                                             if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) status = e.localizedMessage
                                         } finally {
