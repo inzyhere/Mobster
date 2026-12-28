@@ -127,7 +127,7 @@ def _notification_rows(connection, owner, boundary, params, limit):
                        n.comment_id, n.room_id,
                        (SELECT c.content_id FROM mobster_profile_avatar av JOIN content_item c
                         ON c.content_id=av.asset_id AND c.creator_account_id=av.account_id
-                        WHERE av.account_id=a.account_id AND """ + ASSET_GATE + " AND " + AVATAR_GATE + ") "
+                        WHERE av.account_id=a.account_id AND """ + AVATAR_GATE + ") "
                     + _VISIBLE_INBOX + boundary
                     + " ORDER BY n.created_at DESC, n.notification_id DESC LIMIT %s", params + [limit])
         return cur.fetchall()

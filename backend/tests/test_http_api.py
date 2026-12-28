@@ -280,6 +280,36 @@ class FeedHttpApiTests(unittest.TestCase):
         raw = b"".join(self.app(environ, start_response))
         return captured, json.loads(raw.decode())
 
+    def test_beta_profile_avatar_upload_routes_accept_only_private_bounded_jpeg(self):
+        from unittest.mock import Mock, patch
+        self.app.upload_storage = Mock()
+        headers = {"Authorization": "Bearer valid", "Idempotency-Key": "avatar-upload-0001"}
+        upload = "22222222-2222-4222-8222-222222222222"
+        payload = {"displayName": "Profile photo", "declaredMimeType": "image/jpeg",
+                   "sizeBytes": 2048, "visibility": "private", "publishImmediately": True,
+                   "profileAvatar": True}
+        with patch("backend.mobster.http_api.PostgresUploadCoordinator.create_session",
+                   return_value={"state": "created", "uploadId": upload}) as create:
+            response, _ = self.request("/uploads", "POST", headers=headers, payload=payload)
+            self.assertEqual(response["status"], "201 Created")
+            self.assertEqual(create.call_args.kwargs["visibility"], "private")
+            for bad in ({"visibility": "public"}, {"declaredMimeType": "image/png"},
+                        {"sizeBytes": 46081}, {"publishImmediately": False}, {"profileAvatar": False}):
+                response, _ = self.request("/uploads", "POST", headers=headers, payload=dict(payload, **bad))
+                self.assertEqual(response["status"], "400 Bad Request")
+            self.assertEqual(create.call_count, 1)
+        payload = {"sha256": "a" * 64, "publishImmediately": True, "attested": True, "profileAvatar": True}
+        with patch("backend.mobster.http_api.PostgresUploadCoordinator.finalize",
+                   return_value={"state": "verified", "publicationState": "published", "visibility": "private"}) as finalize:
+            response, body = self.request("/uploads/" + upload + "/finalize", "POST", headers=headers, payload=payload)
+            self.assertEqual(response["status"], "200 OK")
+            self.assertEqual(body["visibility"], "private")
+            self.assertTrue(finalize.call_args.kwargs["profile_avatar"])
+            for bad in ({"attested": False}, {"profileAvatar": False}, {"postJob": upload}):
+                response, _ = self.request("/uploads/" + upload + "/finalize", "POST", headers=headers, payload=dict(payload, **bad))
+                self.assertEqual(response["status"], "400 Bad Request")
+            self.assertEqual(finalize.call_count, 1)
+
     def test_audio_cover_finalize_http_normalizes_square_art(self):
         import base64
         from PIL import Image

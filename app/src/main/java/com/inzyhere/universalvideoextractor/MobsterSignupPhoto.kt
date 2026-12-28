@@ -27,7 +27,8 @@ import org.json.JSONObject
 import java.util.UUID
 
 @Composable
-internal fun MobsterSignupPhotoPicker(photo: Bitmap?, onPhoto: (Bitmap?) -> Unit, busy: Boolean) {
+internal fun MobsterSignupPhotoPicker(photo: Bitmap?, onPhoto: (Bitmap?) -> Unit, busy: Boolean,
+                                     pickLabel: String? = null, showPreviewAndRemove: Boolean = true) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var source by remember { mutableStateOf<Bitmap?>(null) }
@@ -50,11 +51,11 @@ internal fun MobsterSignupPhotoPicker(photo: Bitmap?, onPhoto: (Bitmap?) -> Unit
             catch (_: Exception) { error = "Could not open this image." }
         }
     }
-    photo?.let { Image(it.asImageBitmap(), "Profile photo preview", Modifier.size(96.dp).clip(CircleShape)) }
+    if (showPreviewAndRemove) photo?.let { Image(it.asImageBitmap(), "Profile photo preview", Modifier.size(96.dp).clip(CircleShape)) }
     TextButton(enabled = !busy, onClick = { picker.launch("image/*") }) {
-        Text(if (photo == null) "Add profile photo" else "Choose another photo")
+        Text(pickLabel ?: if (photo == null) "Add profile photo" else "Choose another photo")
     }
-    if (photo != null) TextButton(enabled = !busy, onClick = { onPhoto(null) }) { Text("Remove photo") }
+    if (showPreviewAndRemove && photo != null) TextButton(enabled = !busy, onClick = { onPhoto(null) }) { Text("Remove photo") }
     if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
     source?.let { image ->
         val preview = remember(image, zoom, x, y) { cropSignupPhoto(image, zoom, x, y) }
