@@ -235,7 +235,7 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
                     }
                     MobsterListRow(Icons.Outlined.Flag, title, subtitle =
                         if (selected.readOnly) row.optString("scanJobState").ifBlank { "Status" }
-                        else row.optString("contentState").takeIf { it.isNotBlank() && it != "null" } ?: "Pending review",
+                        else row.optString("contentState").takeIf { it.isNotBlank() && it != "null" } ?: "Pending",
                         trailing = {
                             TextButton(enabled = !busy && resumed, onClick = { reviewRow = id }) {
                                 Text(if (selected.readOnly) "Inspect" else "Review")

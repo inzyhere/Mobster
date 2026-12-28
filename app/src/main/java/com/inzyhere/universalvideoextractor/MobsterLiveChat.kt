@@ -162,7 +162,7 @@ internal fun MobsterLiveChat(owner:String,room:String,modifier:Modifier=Modifier
                     var menu by remember(msg.id) { mutableStateOf(false) }
                     Row(Modifier.fillMaxWidth().padding(vertical=3.dp),verticalAlignment=Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(msg.name.ifBlank {"Mobster member"}+if(msg.pending) " · Pending review" else "",
+                            Text(msg.name.ifBlank {"Mobster member"}+if(msg.pending) " · Only you can see this" else "",
                                 style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.SemiBold,
                                 maxLines=1,overflow=TextOverflow.Ellipsis)
                             Text(msg.body,style=MaterialTheme.typography.bodySmall)
@@ -191,7 +191,7 @@ internal fun MobsterLiveChat(owner:String,room:String,modifier:Modifier=Modifier
                         }
                     }
                 } else Column(Modifier.fillMaxWidth().padding(vertical=4.dp)) {
-                    Text(msg.name.ifBlank {"Mobster member"} + if(msg.pending) " · Pending review" else "",
+                    Text(msg.name.ifBlank {"Mobster member"} + if(msg.pending) " · Only you can see this" else "",
                         style=MaterialTheme.typography.labelMedium)
                     Text(msg.body)
                     if(msg.authorId==owner) TextButton(enabled=!busy,onClick={

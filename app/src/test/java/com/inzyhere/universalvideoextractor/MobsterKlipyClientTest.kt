@@ -96,4 +96,39 @@ class MobsterKlipyClientTest {
         assertEquals(stable, MobsterKlipyClient.customerId(owner))
         assertNotEquals(stable, MobsterKlipyClient.customerId("other"))
     }
+    @Test fun allExpressionFormatsPreserveOriginalDeliveryAndIdentity() {
+        val sticker=JSONObject().put("slug","same").put("type","sticker")
+            .put("file",JSONObject().put("sm",JSONObject().put("webp",
+                JSONObject().put("url","https://static.klipy.com/sticker.webp?track=exact"))))
+        val meme=JSONObject().put("slug","same").put("type","static-meme")
+            .put("file",JSONObject().put("sm",JSONObject().put("png",
+                JSONObject().put("url","https://static.klipy.com/meme.png"))))
+        val clip=JSONObject().put("slug","same").put("type","clip")
+            .put("file",JSONObject().put("mp4","https://static.klipy.com/test.mp4?token=keep")
+                .put("webp","https://static.klipy.com/preview.webp"))
+        val items=listOf(
+            MobsterKlipyClient.parsePage(response(sticker),0,kind=MobsterExpressionKind.STICKER).items.single(),
+            MobsterKlipyClient.parsePage(response(meme),0,kind=MobsterExpressionKind.MEME).items.single(),
+            MobsterKlipyClient.parsePage(response(clip),0,kind=MobsterExpressionKind.CLIP).items.single())
+        assertEquals(3,items.map { it.identity }.distinct().size)
+        items.forEach { value ->
+            val restored=requireNotNull(value.reference(true).gifFromReference())
+            assertEquals(value.kind,restored.kind)
+            assertEquals(value.url,restored.url)
+            assertEquals(value.clipUrl,restored.clipUrl)
+        }
+        assertThrows(IOException::class.java) {
+            MobsterKlipyClient.parsePage(response(clip),0,kind=MobsterExpressionKind.STICKER)
+        }
+        val forged=items.last().reference(true)
+        forged.getJSONObject("delivery").put("clipUrl","https://evil.test/a.mp4")
+        assertNull(forged.gifFromReference())
+    }
+
+    @Test fun olderCapabilityRemainsGifOnlyAndNewCapabilityAllowsKinds() {
+        assertEquals(setOf(MobsterExpressionKind.GIF),MobsterKlipyClient.kindsFromConfig(JSONObject()))
+        val kinds=JSONObject().put("mediaKinds",JSONArray(listOf("gif","sticker","clip","static-meme","invalid")))
+        assertEquals(MobsterExpressionKind.entries.toSet(),MobsterKlipyClient.kindsFromConfig(kinds))
+    }
+
 }

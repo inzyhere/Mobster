@@ -5,7 +5,7 @@ import json
 from .notification_service import _id
 from .creator_assets import ASSET_GATE, AVATAR_GATE
 from .feed_repository import ModeratorAccessDenied
-from .comment_gifs import active_provider, direct_klipy_enabled, lookup, reference, valid_ref, validate_delivery
+from .comment_gifs import delivery_kind, expression_media_enabled, active_provider, direct_klipy_enabled, lookup, reference, valid_ref, validate_delivery
 
 
 def _eligible(cur, owner, post):
@@ -342,12 +342,13 @@ def recent_comment_gifs(connection, account_id, provider):
         recent = {}
         for row in cur.fetchall():
             key, delivery = row[0], row[1] if len(row)>1 else None
-            if key not in recent:
-                recent[key] = delivery
-            elif recent[key] is None and delivery is not None:
-                recent[key] = delivery
+            identity = (key, delivery_kind(delivery))
+            if identity not in recent:
+                recent[identity] = delivery
+            elif recent[identity] is None and delivery is not None:
+                recent[identity] = delivery
         return {"items": [reference(provider, key, delivery)
-                          for key, delivery in list(recent.items())[:12]]}
+                          for (key, _), delivery in list(recent.items())[:12]]}
 
 
 def _lock_submission(cur, identifier):
@@ -386,8 +387,10 @@ def change_comment(connection, account_id, payload):
         if attachment or not isinstance(provider, str) or not valid_ref(provider, gif_key):
             raise ValueError("invalid GIF reference")
         if "delivery" in gif:
-            delivery = json.dumps(validate_delivery(provider, gif["delivery"]), ensure_ascii=False,
-                                  separators=(",", ":"))
+            projected = validate_delivery(provider, gif["delivery"])
+            if delivery_kind(projected) != "gif" and not expression_media_enabled(owner):
+                raise ValueError("Expressive media kind is not available")
+            delivery = json.dumps(projected, ensure_ascii=False, separators=(",", ":"))
     if not body and not attachment and not gif_key:
         raise ValueError("comment requires text or an attachment")
     parent = _id(payload["parentId"]) if "parentId" in payload else None

@@ -16,6 +16,7 @@ HOSTS = {
 }
 KEYS = {"gifs_so": "MOBSTER_GIFS_SO_KEY"}
 PAGE = 16
+EXPRESSION_KINDS = ("gif", "sticker", "clip", "static-meme")
 
 
 class GifProviderUnavailable(RuntimeError):
@@ -69,8 +70,15 @@ def klipy_client_config(account_id):
     key = _klipy_client_key(account_id)
     if key is None:
         return {"enabled": False}
-    return {"enabled": True, "source": "klipy", "directClient": True,
-            "clientAppKey": key}
+    result = {"enabled": True, "source": "klipy", "directClient": True,
+              "clientAppKey": key}
+    if expression_media_enabled(account_id):
+        result["mediaKinds"] = list(EXPRESSION_KINDS)
+    return result
+
+def expression_media_enabled(account_id=None):
+    return (os.getenv("MOBSTER_KLIPY_EXPRESSION_MEDIA_ENABLED", "").strip() == "1"
+            and direct_klipy_enabled(account_id))
 
 def _enabled(provider, account_id=None):
     return direct_klipy_enabled(account_id) if provider == "klipy" else bool(_key(provider))
@@ -235,20 +243,42 @@ def lookup(provider, key):
 
 
 def validate_delivery(provider, value):
-    """Original direct-client delivery metadata is a reference, not a fetch grant."""
-    if provider != "klipy" or not isinstance(value, dict) or set(value) != {
-            "url", "previewUrl", "title", "attribution"}:
-        raise ValueError("invalid GIF delivery reference")
-    media = _media(provider, value["url"], (".gif", ".webp"))
-    preview = _media(provider, value["previewUrl"], (".gif", ".webp", ".jpg", ".jpeg", ".png"))
+    """Preserve original client delivery references; never fetch or copy media."""
+    if provider != "klipy" or not isinstance(value, dict):
+        raise ValueError("invalid expressive media delivery reference")
+    required = {"url", "previewUrl", "title", "attribution"}
+    kind = value.get("kind", "gif")
+    if not isinstance(kind, str) or kind not in EXPRESSION_KINDS:
+        raise ValueError("invalid expressive media kind")
+    allowed = required | ({"kind"} if "kind" in value else set()) | ({"clipUrl"} if kind == "clip" else set())
+    if set(value) != allowed:
+        raise ValueError("invalid expressive media delivery fields")
+    image_ext = (".gif", ".webp", ".jpg", ".jpeg", ".png")
+    full_ext = (".gif", ".webp") if kind in {"gif", "clip"} else image_ext
+    media = _media(provider, value["url"], full_ext)
+    preview = _media(provider, value["previewUrl"], image_ext)
     if not media or not preview:
-        raise ValueError("invalid GIF delivery URL")
+        raise ValueError("invalid GIF delivery URL" if kind == "gif" else "invalid expressive media delivery URL")
     for field in ("title", "attribution"):
         if not isinstance(value[field], str) or len(value[field]) > 320 or any(
                 ord(ch) < 32 for ch in value[field]):
-            raise ValueError("invalid GIF delivery label")
-    return {"url": media, "previewUrl": preview, "title": value["title"],
-            "attribution": value["attribution"]}
+            raise ValueError("invalid expressive media delivery label")
+    result = {"url": media, "previewUrl": preview, "title": value["title"],
+              "attribution": value["attribution"]}
+    if "kind" in value:
+        result["kind"] = kind
+    if kind == "clip":
+        clip = _media(provider, value["clipUrl"], (".mp4", ".webm"))
+        if not clip:
+            raise ValueError("invalid clip delivery URL")
+        result["clipUrl"] = clip
+    return result
+
+
+def delivery_kind(delivery):
+    if isinstance(delivery, dict) and delivery.get("kind") in EXPRESSION_KINDS:
+        return delivery["kind"]
+    return "gif"
 
 
 def reference(provider, key, delivery=None):

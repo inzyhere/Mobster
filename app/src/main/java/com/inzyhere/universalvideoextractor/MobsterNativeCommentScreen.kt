@@ -385,7 +385,7 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
                 if (!rootVerified && (row.optJSONObject("attachment") != null || row.optJSONObject("gif") != null))
                     Text("Media", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (row.optString("state") == "pending") Text(
-                    "Awaiting review · not public yet. Likes and replies become available after approval.",
+                    "Only you can see this for now.",
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 val target = MobsterCommentReplyTarget.select(id,
                     row.optString("parentId").takeUnless { row.isNull("parentId") },
@@ -566,7 +566,7 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
                         }
                     })
             IconButton(enabled = !busy, onClick = { gifError = ""; gifPicker = true; showEmoji = false }) {
-                Icon(Icons.Outlined.Gif, "Search GIFs")
+                Icon(Icons.Outlined.Gif, "Search media")
             }
             IconButton(enabled = !busy, onClick = { sourceMime = MobsterCommentGallery.imageTypes }) {
                 Icon(Icons.Outlined.Image, "Add attachment")
@@ -617,7 +617,7 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
                         replyTarget = null
                         val noun = if (thread != null) "Reply" else "Comment"
                         message = if (response.optString("state") == "approved") "$noun posted."
-                            else "$noun submitted for review."
+                            else "$noun submitted."
                         try { if (thread != null) refreshReplyThread(thread) else load() }
                         catch (cancelled: CancellationException) { throw cancelled }
                         catch (_: Exception) { message = "$noun submitted. Refresh to see it." }
@@ -639,7 +639,7 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
                 val thread = parent.takeIf { target != null }
                 if (target != null && thread?.optString("commentId") != target.rootId) return@MobsterCommentGifPicker
                 val parentId = target?.rootId
-                val key = "${gif.provider}:${gif.id}:${parentId.orEmpty()}:${target?.childId.orEmpty()}"
+                val key = "${gif.identity}:${parentId.orEmpty()}:${target?.childId.orEmpty()}"
                 val submission = gifPending?.takeIf { it.first == key } ?: Triple(key, UUID.randomUUID().toString(), gif)
                 gifPending = submission
                 gifError = ""
@@ -657,7 +657,7 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Exception) {
-                        gifError = "Could not confirm the GIF. Tap the same GIF to retry."
+                        gifError = "Could not confirm the media. Tap the same item to retry."
                         return@run
                     }
                     // Record the explicit share only after Mobster confirms submission.
@@ -673,12 +673,12 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
                     if (currentDiscussion()) {
                         gifPicker = false
                         gifPending = null
-                        message = if (response.optString("state") == "approved") "GIF posted."
-                            else "GIF submitted for review."
+                        message = if (response.optString("state") == "approved") "Media posted."
+                            else "Media submitted."
                         // The GIF is its own comment; a text or Gallery draft remains untouched.
                         try { if (thread != null) refreshReplyThread(thread) else load() }
                         catch (cancelled: CancellationException) { throw cancelled }
-                        catch (_: Exception) { message = "GIF submitted. Refresh to see it." }
+                        catch (_: Exception) { message = "Media submitted. Refresh to see it." }
                     }
                 }
             }
