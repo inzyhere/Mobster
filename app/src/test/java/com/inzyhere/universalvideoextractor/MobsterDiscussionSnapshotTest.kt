@@ -3,7 +3,10 @@ package com.inzyhere.universalvideoextractor
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 
+@RunWith(RobolectricTestRunner::class)
 class MobsterDiscussionSnapshotTest {
     private fun row() = JSONObject().put("commentId", "comment-1").put("authorId", "actor-1")
         .put("state", "approved").put("body", "hello").put("username", "user").put("liked",true)
