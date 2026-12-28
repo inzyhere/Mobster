@@ -4,6 +4,8 @@ Bearer verification remains injected by the host. Password and passkey handlers
 are available only when their trusted backend services are configured.
 """
 import json
+import hashlib
+import hmac
 import logging
 import os
 import re
@@ -188,6 +190,47 @@ class FeedHttpApi:
             headers.append(("X-Request-ID", payload["requestId"]))
         start_response(status, headers)
         return [body]
+
+    @staticmethod
+    def _conditional_metadata_response(start_response, environ, account_id, route, payload):
+        """Only complete, already-authorized metadata projections may use validators.
+        No grants or credentials; the validator is bound to account and representation."""
+        canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+        tag = '"' + hashlib.sha256(str(account_id).encode() + b"\0" + route.encode() + b"\0" + canonical).hexdigest() + '"'
+        headers = [("Cache-Control", "private, no-store"), ("ETag", tag),
+                   ("Vary", "Authorization"), ("X-Content-Type-Options", "nosniff")]
+        candidate = FeedHttpApi._header(environ, "If-None-Match")
+        if re.fullmatch(r'"[0-9a-f]{64}"', candidate) and hmac.compare_digest(candidate, tag):
+            start_response("304 Not Modified", headers)
+            return []
+        headers.extend([("Content-Type", "application/json; charset=utf-8"),
+                        ("Content-Length", str(len(canonical)))])
+        start_response("200 OK", headers)
+        return [canonical]
+
+    def _social_write_response(self, start_response, environ, connection, account_id, route, payload, handler, request_id):
+        from .social_mutation_receipts import enabled, change_once
+        from .library_service import LibraryMutationConflict, LibraryMutationReceiptLimit
+        key = self._header(environ, "Idempotency-Key")
+        if key and not enabled():
+            self._rollback(connection)
+            return self._response(start_response, "503 Service Unavailable",
+                                  self._problem(request_id,503,"social_outbox_disabled","Durable social sync unavailable"))
+        try:
+            if key:
+                result, _ = change_once(connection, account_id, route, payload, key, handler)
+            else:
+                result = handler(connection, account_id, payload)
+        except LibraryMutationConflict:
+            self._rollback(connection)
+            return self._response(start_response, "409 Conflict",
+                                  self._problem(request_id,409,"idempotency_conflict","Mutation ID already used"))
+        except LibraryMutationReceiptLimit:
+            self._rollback(connection)
+            return self._response(start_response, "429 Too Many Requests",
+                                  self._problem(request_id,429,"social_mutation_capacity","Try again later"))
+        connection.commit()
+        return self._response(start_response,"200 OK",result)
 
     @staticmethod
     def _problem(request_id, status, code, title, detail=None, retryable=False):
@@ -1060,8 +1103,11 @@ class FeedHttpApi:
                 else:
                     payload = self._read_json(environ)
                     try:
-                        result = (review_comment(connection, account_id, payload, storage=self.upload_storage)
-                                  if is_comment_review_route else change_comment(connection, account_id, payload))
+                        if is_comment_review_route:
+                            result = review_comment(connection, account_id, payload, storage=self.upload_storage)
+                        else:
+                            return self._social_write_response(start_response, environ, connection, account_id,
+                                path, payload, change_comment, request_id)
                     except GifProviderUnavailable:
                         connection.rollback()
                         return self._response(start_response, "503 Service Unavailable",
@@ -1081,17 +1127,15 @@ class FeedHttpApi:
                 if not account_id:
                     raise PermissionError("sign-in is required")
                 from .community_reactions import set_post_like
-                result = set_post_like(connection, account_id, self._read_json(environ))
-                connection.commit()
-                return self._response(start_response, "200 OK", result)
+                return self._social_write_response(start_response,environ,connection,account_id,path,
+                    self._read_json(environ),set_post_like,request_id)
 
             if is_follow_route:
                 if not account_id:
                     raise PermissionError("sign-in is required")
                 from .relationship_service import set_follow
-                result = set_follow(connection, account_id, self._read_json(environ))
-                connection.commit()
-                return self._response(start_response, "200 OK", result)
+                return self._social_write_response(start_response,environ,connection,account_id,path,
+                    self._read_json(environ),set_follow,request_id)
 
             if is_notification_route:
                 if not account_id:
@@ -1243,6 +1287,8 @@ class FeedHttpApi:
                                               limit=int(query.get("limit", ["50"])[0]),
                                               cursor=query.get("cursor", [None])[0])
                         result["mutationReceiptsEnabled"] = mutation_receipts_enabled
+                        from .social_mutation_receipts import enabled as social_receipts_enabled
+                        result["socialMutationReceiptsEnabled"] = social_receipts_enabled()
                 else:
                     try:
                         payload = self._read_json(environ)
@@ -1308,6 +1354,10 @@ class FeedHttpApi:
                     raise PermissionError("sign-in is required")
                 from .creator_profile_service import get_account_profile, update_account_profile
                 if method == "GET":
+                    if parse_qs(environ.get("QUERY_STRING", ""), keep_blank_values=True) == {"view": ["header"]}:
+                        result = get_account_profile(connection, account_id, header_only=True)
+                        connection.commit()
+                        return self._conditional_metadata_response(start_response, environ, account_id, "/me/profile?view=header", result)
                     result = get_account_profile(connection, account_id)
                 else:
                     payload = self._read_json(environ)

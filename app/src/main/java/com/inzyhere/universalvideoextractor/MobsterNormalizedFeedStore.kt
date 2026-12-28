@@ -6,6 +6,7 @@ import com.inzyhere.universalvideoextractor.data.local.FeedCheckpoint
 import com.inzyhere.universalvideoextractor.data.local.FeedEntity
 import com.inzyhere.universalvideoextractor.data.local.FeedMembership
 import com.inzyhere.universalvideoextractor.data.local.MobsterCacheDatabase
+import com.inzyhere.universalvideoextractor.data.local.FeedMetadataStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,7 +21,7 @@ import kotlinx.coroutines.withContext
  * Current mixed-feed ranking/player ownership keeps its existing contracts. */
 internal class MobsterNormalizedFeedStore(
     context: Context, nativeOwner: String?, legacyOwner: String?,
-    private val database: (() -> MobsterCacheDatabase)? = null,
+    private val database: (() -> FeedMetadataStore)? = null,
     private val stillCurrent: () -> Boolean
 ) : MobsterFeedCheckpointStore {
     private val app = context.applicationContext
@@ -38,7 +39,7 @@ internal class MobsterNormalizedFeedStore(
         writerLock.withLock {
             if (prepared || !stillCurrent()) return@withLock
             try {
-                val restored = db.withTransaction {
+                val restored = db.metadataRoom.withTransaction {
                     checkCurrent()
                     val dao = db.feed()
                     dao.purgeOtherMembership(owner)
@@ -140,7 +141,7 @@ internal class MobsterNormalizedFeedStore(
                 if (!current(surface, revision)) return@withLock
                 try {
                     if (legacyOnly) legacy.write(surface, saved)
-                    else db.withTransaction { checkCurrent(); persist(surface, saved); checkCurrent() }
+                    else db.metadataRoom.withTransaction { checkCurrent(); persist(surface, saved); checkCurrent() }
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { /* In-memory snapshot remains useful; no fake durable success. */ }
             }
@@ -158,7 +159,7 @@ internal class MobsterNormalizedFeedStore(
                 if (!current(surface, revision)) return@withLock
                 try {
                     if (legacyOnly) legacy.clear(surface)
-                    else db.withTransaction {
+                    else db.metadataRoom.withTransaction {
                         checkCurrent()
                         db.feed().removeMembership(owner, surface)
                         db.feed().removeCheckpoint(owner, surface)

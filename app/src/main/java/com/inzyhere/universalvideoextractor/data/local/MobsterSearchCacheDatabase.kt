@@ -29,14 +29,10 @@ internal data class CachedSearchCheckpoint(val scope:String,val queryKey:String,
 }
 
 @Database(entities=[CachedIndexedVideo::class,CachedSearchCheckpoint::class],version=1,exportSchema=true)
-internal abstract class MobsterSearchCacheDatabase:RoomDatabase() {
-    abstract fun search():MobsterSearchCacheDao
+internal abstract class MobsterSearchCacheDatabase:RoomDatabase(), SearchMetadataStore {
+    override val metadataRoom: RoomDatabase get() = this
+    abstract override fun search():MobsterSearchCacheDao
     companion object {
-        @Volatile private var singleton:MobsterSearchCacheDatabase?=null
-        fun get(context:Context)=singleton ?: synchronized(this) {
-            singleton ?: Room.databaseBuilder(context.applicationContext,MobsterSearchCacheDatabase::class.java,
-                File(context.noBackupFilesDir,"mobster_indexed_search_cache.db").absolutePath)
-                .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING).build().also { singleton=it }
-        }
+        fun get(context: Context): SearchMetadataStore = MobsterMetadataDatabase.get(context)
     }
 }

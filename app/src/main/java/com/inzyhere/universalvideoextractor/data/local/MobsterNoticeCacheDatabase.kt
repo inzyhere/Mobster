@@ -30,14 +30,10 @@ internal data class NoticeCheckpoint(@PrimaryKey val scope: String, val writtenA
 }
 
 @Database(entities=[CachedActivityNotice::class,NoticeCheckpoint::class],version=1,exportSchema=true)
-internal abstract class MobsterNoticeCacheDatabase : RoomDatabase() {
-    abstract fun notices(): MobsterNoticeCacheDao
+internal abstract class MobsterNoticeCacheDatabase : RoomDatabase(), NoticeMetadataStore {
+    override val metadataRoom: RoomDatabase get() = this
+    abstract override fun notices(): MobsterNoticeCacheDao
     companion object {
-        @Volatile private var singleton: MobsterNoticeCacheDatabase? = null
-        fun get(context: Context): MobsterNoticeCacheDatabase = singleton ?: synchronized(this) {
-            singleton ?: Room.databaseBuilder(context.applicationContext,MobsterNoticeCacheDatabase::class.java,
-                File(context.noBackupFilesDir,"mobster_notice_cache.db").absolutePath)
-                .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING).build().also { singleton=it }
-        }
+        fun get(context: Context): NoticeMetadataStore = MobsterMetadataDatabase.get(context)
     }
 }

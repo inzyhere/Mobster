@@ -42,14 +42,11 @@ internal data class CachedOwnProfileHeader(@PrimaryKey val scope: String, val di
 
 @Database(entities = [CachedOwnPost::class, OwnProfileCheckpoint::class, CachedOwnProfileHeader::class],
     version = 1, exportSchema = true)
-internal abstract class MobsterOwnProfileDatabase : RoomDatabase() {
+internal abstract class MobsterOwnProfileDatabase : RoomDatabase(), OwnProfileMetadataStore {
+    override val metadataRoom: RoomDatabase get() = this
     abstract fun profile(): MobsterOwnProfileDao
+    override fun ownProfile(): MobsterOwnProfileDao = profile()
     companion object {
-        @Volatile private var instance: MobsterOwnProfileDatabase? = null
-        fun get(context: Context): MobsterOwnProfileDatabase = instance ?: synchronized(this) {
-            instance ?: Room.databaseBuilder(context.applicationContext, MobsterOwnProfileDatabase::class.java,
-                File(context.noBackupFilesDir, "mobster_own_profile_cache.db").absolutePath)
-                .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING).build().also { instance = it }
-        }
+        fun get(context: Context): OwnProfileMetadataStore = MobsterMetadataDatabase.get(context)
     }
 }

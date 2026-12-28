@@ -45,14 +45,11 @@ internal data class VisitorProfileCheckpoint(val scope:String,val target:String,
 }
 
 @Database(entities=[CachedVisitorHeader::class,CachedVisitorMedia::class,VisitorProfileCheckpoint::class],version=1,exportSchema=true)
-internal abstract class MobsterPublicProfileDatabase:RoomDatabase() {
-    abstract fun profile():MobsterPublicProfileDao
+internal abstract class MobsterPublicProfileDatabase:RoomDatabase(), VisitorProfileMetadataStore {
+    override val metadataRoom: RoomDatabase get() = this
+    abstract fun profile(): MobsterPublicProfileDao
+    override fun visitorProfile(): MobsterPublicProfileDao = profile()
     companion object {
-        @Volatile private var singleton:MobsterPublicProfileDatabase?=null
-        fun get(context:Context)=singleton ?: synchronized(this) {
-            singleton ?: Room.databaseBuilder(context.applicationContext,MobsterPublicProfileDatabase::class.java,
-                File(context.noBackupFilesDir,"mobster_public_profile_cache.db").absolutePath)
-                .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING).build().also { singleton=it }
-        }
+        fun get(context: Context): VisitorProfileMetadataStore = MobsterMetadataDatabase.get(context)
     }
 }

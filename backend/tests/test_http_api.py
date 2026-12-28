@@ -278,7 +278,72 @@ class FeedHttpApiTests(unittest.TestCase):
             captured["status"] = status
             captured["headers"] = dict(response_headers)
         raw = b"".join(self.app(environ, start_response))
-        return captured, json.loads(raw.decode())
+        return captured, json.loads(raw.decode()) if raw else None
+
+    def test_profile_header_projection_etag_is_account_scoped_and_returns_empty_304(self):
+        from unittest.mock import patch
+        account = "11111111-1111-4111-8111-111111111111"
+        payload = {"accountId": account, "displayName": "Creator", "username": "creator", "bio": "",
+                   "avatarAssetId": None, "publishedCount": 2, "followerCount": 1, "followingCount": 0}
+        path = "/me/profile"
+        with patch("backend.mobster.creator_profile_service.get_account_profile", return_value=payload) as profile:
+            response, body = self.request(path, query="view=header", headers={"Authorization": "Bearer valid"})
+            self.assertEqual(response["status"], "200 OK")
+            self.assertEqual(body, payload)
+            self.assertEqual(response["headers"]["Cache-Control"], "private, no-store")
+            tag = response["headers"]["ETag"]
+            self.assertRegex(tag, r'^"[0-9a-f]{64}"$')
+            profile.assert_called_with(self.connections[-1], account, header_only=True)
+            response, body = self.request(path, query="view=header", headers={"Authorization": "Bearer valid", "If-None-Match": tag})
+            self.assertEqual(response["status"], "304 Not Modified")
+            self.assertIsNone(body)
+            self.assertEqual(response["headers"]["ETag"], tag)
+            response, body = self.request(path, query="view=header", headers={"If-None-Match": tag})
+            self.assertEqual(response["status"], "401 Unauthorized")
+            payload["followerCount"] = 2
+            response, body = self.request(path, query="view=header", headers={"Authorization": "Bearer valid", "If-None-Match": tag})
+            self.assertEqual(response["status"], "200 OK")
+            self.assertEqual(body["followerCount"], 2)
+            self.assertNotEqual(response["headers"]["ETag"], tag)
+            # Existing clients do not opt into a header-only representation.
+            response, _ = self.request(path, headers={"Authorization": "Bearer valid"})
+            self.assertEqual(response["status"], "200 OK")
+            profile.assert_called_with(self.connections[-1], account)
+            self.assertNotIn("ETag", response["headers"])
+
+    def test_conditional_metadata_does_not_reuse_validator_between_accounts(self):
+        captured = {}
+        def start_response(status, headers):
+            captured["status"], captured["headers"] = status, dict(headers)
+        payload = {"displayName": "same"}
+        FeedHttpApi._conditional_metadata_response(start_response, {}, "owner-a", "header", payload)
+        tag = captured["headers"]["ETag"]
+        body = FeedHttpApi._conditional_metadata_response(start_response, {"HTTP_IF_NONE_MATCH": tag}, "owner-b", "header", payload)
+        self.assertEqual(captured["status"], "200 OK")
+        self.assertNotEqual(captured["headers"]["ETag"], tag)
+        self.assertTrue(body)
+
+    def test_social_receipts_are_explicitly_disabled_and_legacy_writes_remain(self):
+        import os
+        from unittest.mock import patch
+        payload={"targetId":"22222222-2222-4222-8222-222222222222","following":True}
+        headers={"Authorization":"Bearer valid","Idempotency-Key":"12345678-1234-4234-9234-123456789abc"}
+        result=dict(payload)
+        with patch.dict(os.environ,{"MOBSTER_LIBRARY_OUTBOX_ENABLED":"true","MOBSTER_SOCIAL_OUTBOX_ENABLED":"false"}), \
+             patch("backend.mobster.relationship_service.set_follow",return_value=result) as handler:
+            response,body=self.request("/me/follow",method="POST",headers=headers,payload=payload)
+            self.assertEqual(response["status"],"503 Service Unavailable")
+            self.assertEqual(body["code"],"social_outbox_disabled")
+            handler.assert_not_called()
+            response,body=self.request("/me/follow",method="POST",headers={"Authorization":"Bearer valid"},payload=payload)
+            self.assertEqual(response["status"],"200 OK")
+            self.assertEqual(body,result)
+        with patch.dict(os.environ,{"MOBSTER_LIBRARY_OUTBOX_ENABLED":"true","MOBSTER_SOCIAL_OUTBOX_ENABLED":"true"}), \
+             patch("backend.mobster.social_mutation_receipts.change_once",return_value=(result,True)) as receipt:
+            response,body=self.request("/me/follow",method="POST",headers=headers,payload=payload)
+            self.assertEqual(response["status"],"200 OK")
+            self.assertEqual(body,result)
+            receipt.assert_called_once()
 
     def test_native_push_status_is_auth_scoped_readonly_and_reports_server_flags(self):
         import os
