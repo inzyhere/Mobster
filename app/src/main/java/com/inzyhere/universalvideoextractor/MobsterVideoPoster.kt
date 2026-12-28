@@ -25,8 +25,9 @@ internal fun MobsterVideoPoster(
     contentScale: ContentScale = ContentScale.Fit,
     fallback: @Composable BoxScope.() -> Unit = {}
 ) {
-    val posters: List<Any> = if (MobsterCommunityMedia.isReference(sourceUrl)) {
-        listOfNotNull(nativePoster(sourceUrl))
+    val nativeReference = nativeMusicCoverReference(sourceUrl, BuildConfig.MOBSTER_ACCOUNT_API_URL)
+    val posters: List<Any> = if (nativeReference != null) {
+        listOfNotNull(nativePoster(nativeReference, audioOnly = sourceUrl.startsWith("mobster-audio:")))
     } else {
         remember(sourceUrl, providerPoster) {
             MobsterPlaybackRouter.publicPosterCandidates(sourceUrl, providerPoster)

@@ -137,45 +137,64 @@ private object NativePosterMemory {
 }
 
 @Composable
-internal fun nativePoster(reference: String): Bitmap? {
+internal fun nativePoster(reference: String, audioOnly: Boolean = false): Bitmap? {
     val owner by MobsterSession.accountId.collectAsState()
-    val poster by produceState<Bitmap?>(null, owner, reference) {
-        value = null
-        val user = owner ?: return@produceState
-        if (!MobsterCommunityMedia.isReference(reference)) return@produceState
-        try {
-            // Reauthorize every newly mounted card before using an in-memory frame.
-            val grant = MobsterCommunityMedia.grant(user, reference.substringAfterLast('/'),
-                "/assets/" in reference, includeThumbnail = true)
-            if (grant.optString("mediaType") != "video") return@produceState
-            val cacheKey = "$user:$reference"
-            val frame = NativePosterMemory.get(cacheKey) ?: withContext(Dispatchers.IO) {
-                NativePosterMemory.slots.withPermit {
-                    NativePosterMemory.get(cacheKey) ?: run {
-                        val thumbnail = grant.optString("thumbnailUrl").takeIf {
-                            it.isNotBlank() && it != "null"
-                        }
-                        val serverFrame = thumbnail?.let {
-                            try { fetchNativePoster(it) }
-                            catch (cancelled: CancellationException) { throw cancelled }
-                            catch (_: Exception) { null }
-                        }
-                        if (serverFrame != null) return@run serverFrame
-                        val reader = MediaMetadataRetriever()
-                        val source = PosterSource(URL(grant.getString("url")))
-                        try {
-                            reader.setDataSource(source)
-                            reader.getScaledFrameAtTime(500_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 640, 640)
-                                ?: reader.getScaledFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 640, 640)
-                        } finally {
-                            try { reader.release() } finally { source.close() }
-                        }
-                    }?.also { NativePosterMemory.put(cacheKey, it) }
+    val generation by MobsterSession.sessionGeneration.collectAsState()
+    return key(owner, generation, reference, audioOnly) {
+        val poster by produceState<Bitmap?>(null, owner, generation, reference, audioOnly) {
+            value = null
+            val user = owner ?: return@produceState
+            val accountGeneration = generation
+            if (!MobsterCommunityMedia.isReference(reference)) return@produceState
+            try {
+                // Reauthorize every newly mounted card before using an in-memory frame.
+                val grant = MobsterCommunityMedia.grant(user, reference.substringAfterLast('/'),
+                    "/assets/" in reference, includeThumbnail = true)
+                val kind = grant.optString("mediaType")
+                if (kind != "audio" && !nativePosterCanReadMedia(kind, audioOnly)) return@produceState
+                // A missing or withdrawn audio cover must not use a stale cached frame.
+                if (kind == "audio" && grant.optString("thumbnailUrl").let { it.isBlank() || it == "null" }) return@produceState
+                val cacheKey = "$user:$accountGeneration:$reference"
+                val frame = NativePosterMemory.get(cacheKey) ?: withContext(Dispatchers.IO) {
+                    NativePosterMemory.slots.withPermit {
+                        NativePosterMemory.get(cacheKey) ?: run {
+                            val thumbnail = grant.optString("thumbnailUrl").takeIf {
+                                it.isNotBlank() && it != "null"
+                            }
+                            val serverFrame = thumbnail?.let {
+                                try { fetchNativePoster(it) }
+                                catch (cancelled: CancellationException) { throw cancelled }
+                                catch (_: Exception) { null }
+                            }
+                            if (serverFrame != null) return@run serverFrame
+                            // Do not fetch or decode audio bytes to infer cover artwork.
+                            if (!nativePosterCanReadMedia(kind, audioOnly)) return@run null
+                            val reader = MediaMetadataRetriever()
+                            val source = PosterSource(URL(grant.getString("url")))
+                            try {
+                                reader.setDataSource(source)
+                                reader.getScaledFrameAtTime(500_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 640, 640)
+                                    ?: reader.getScaledFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 640, 640)
+                            } finally {
+                                try { reader.release() } finally { source.close() }
+                            }
+                        }?.also { NativePosterMemory.put(cacheKey, it) }
+                    }
                 }
-            }
-            if (MobsterSession.accountId.value == user) value = frame
-        } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { /* A source without usable range access retains the play affordance. */ }
+                if (MobsterSession.accountId.value == user && MobsterSession.sessionGeneration.value == accountGeneration) value = frame
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { /* A source without usable range access retains the play affordance. */ }
+        }
+        poster
     }
-    return poster
+}
+
+/** Only the current authenticated viewer can renew native artwork. Keep the
+ * decoded image in memory, not the signed grant in playback/history metadata. */
+@Composable
+internal fun musicArtworkModel(media: String, fallback: String): Any? {
+    val owner by MobsterSession.accountId.collectAsState()
+    val reference = nativeMusicCoverReference(media, BuildConfig.MOBSTER_ACCOUNT_API_URL)
+    return if (reference != null && owner != null) nativePoster(reference, audioOnly = true)
+    else fallback.takeIf { it.isNotBlank() }
 }
