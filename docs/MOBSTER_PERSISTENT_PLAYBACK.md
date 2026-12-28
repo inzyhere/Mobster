@@ -110,3 +110,19 @@ not active; that is distinct from keeping three hardware decoding pipelines aliv
 ## Owner correction: native-only player surfaces (26 Dec)
 
 Remove the YouTube renderer and the social-provider playback dialog from the app playback routes. The common native watch and Shorts surfaces present an accurate unavailable state without a fake play/seek control or a new player. A shared source-access check runs before resolution, including Music prewarming. Existing local and independent native URLs remain supported. Public YouTube discovery/metadata is not native stream authorization; YouTube items unavailable in native mode remain a known coverage limitation rather than an embedded fallback. Preserve audio queue, account scope, navigation, and the existing motion system. Physical interaction and real-device playback remain necessary to verify visual and gesture parity.
+
+## Carousel inline video controls (29 Dec)
+
+Published carousel clips and composer previews already borrow the exclusive
+foreground lease of `MobsterPlaybackService`; their default Media3 controller
+made the same decoder look and behave like an unrelated player. The attachment
+surface now disables the default controller and reuses `MobsterPlayerChrome`,
+`MobsterPlayerTopActions`, the common visibility timer and clamped ten-second
+seek gestures. Single taps reveal/hide controls; horizontal drags still belong
+to the carousel and the seek strip handles explicit scrubbing. Attachment index,
+parent-scoped grants and the in-memory playback position stay isolated. There
+is no new decoder, fake playlist navigation or full-screen route for a protected
+attachment. Speed, mute and available captions remain contextual, and the
+music queue and mini-player implementation are unchanged. Local Compose tests
+cover play controls, both double-tap directions and horizontal paging; handset
+playback/visibility verification is still required.
