@@ -95,16 +95,44 @@ def _visible(cur, owner, target):
     return row
 
 
+_PUBLIC_RELATION_FILTER = """ AND NOT EXISTS (SELECT 1 FROM account_block b
+                        WHERE (b.blocker_account_id = %s AND b.blocked_account_id = a.account_id)
+                           OR (b.blocked_account_id = %s AND b.blocker_account_id = a.account_id))
+                        AND NOT EXISTS (SELECT 1 FROM account_block b
+                        WHERE (b.blocker_account_id = %s AND b.blocked_account_id = a.account_id)
+                           OR (b.blocked_account_id = %s AND b.blocker_account_id = a.account_id))"""
+
+
 def public_profile(connection, account_id, target_id):
     owner, target = _id(account_id), _id(target_id)
     with connection.cursor() as cur:
         row = _visible(cur, owner, target)
+        counts = {}
+        for label, anchor, member in (
+            ("followerCount", "followed_account_id", "follower_account_id"),
+            ("followingCount", "follower_account_id", "followed_account_id"),
+        ):
+            cur.execute("SELECT count(*) FROM account_follow r "
+                        "JOIN fluxhub_account a ON a.account_id = r." + member +
+                        " WHERE r." + anchor + " = %s AND a.account_status = 'active'" +
+                        _PUBLIC_RELATION_FILTER, (target, owner, owner, target, target))
+            counts[label] = int(cur.fetchone()[0])
+        from .community_service import PUBLIC_POST_VISIBILITY
+        cur.execute("""SELECT count(*) FROM social_post sp
+                   JOIN content_item ci ON ci.content_id=sp.post_id
+                   JOIN fluxhub_account a ON a.account_id=sp.creator_account_id
+                   WHERE sp.publication_state='published'
+                     AND mobster_gallery_ready(sp.creator_account_id,sp.extra_image_ids)
+                     AND ci.deleted_at IS NULL AND a.account_status='active'
+                     AND sp.creator_account_id=%s AND """ + PUBLIC_POST_VISIBILITY,
+                    (target, owner, owner))
+        counts["publishedCount"] = int(cur.fetchone()[0])
     from .creator_assets import avatar_id
     username = "" if row[1].startswith("m_") else row[1]
     return {"accountId": str(row[0]), "username": username,
             "avatarAssetId": avatar_id(connection, target),
             "displayName": row[2] or username or "Mobster member",
-            "bio": row[3] or "", "following": bool(row[4])}
+            "bio": row[3] or "", "following": bool(row[4]), **counts}
 
 
 def list_relationships(connection, account_id, target_id, kind, *, limit=30, cursor=None):
@@ -124,12 +152,7 @@ def list_relationships(connection, account_id, target_id, kind, *, limit=30, cur
     params = [target]
     filters = ""
     if kind != "blocked":
-        filters += """ AND NOT EXISTS (SELECT 1 FROM account_block b
-                        WHERE (b.blocker_account_id = %s AND b.blocked_account_id = a.account_id)
-                           OR (b.blocked_account_id = %s AND b.blocker_account_id = a.account_id))
-                        AND NOT EXISTS (SELECT 1 FROM account_block b
-                        WHERE (b.blocker_account_id = %s AND b.blocked_account_id = a.account_id)
-                           OR (b.blocked_account_id = %s AND b.blocker_account_id = a.account_id))"""
+        filters += _PUBLIC_RELATION_FILTER
         params.extend([owner, owner, target, target])
     if cursor is not None:
         filters += " AND a.account_id > %s"

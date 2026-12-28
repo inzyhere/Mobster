@@ -294,3 +294,7 @@ app = UploadMaintenanceRelay(connect_database, upload_storage).wrap(app)
 # Opt-in, expiring operator-only external scan bridge; never a user endpoint.
 from mobster.remote_upload_worker import RemoteUploadWorker
 app = RemoteUploadWorker(connect_database, upload_storage).wrap(app)
+
+# Optional bounded poster generation for free deployments without a dedicated worker.
+from mobster.video_thumbnail_relay import VideoThumbnailRelay
+app = VideoThumbnailRelay(connect_database, upload_storage).wrap(app)

@@ -35,7 +35,7 @@ internal fun MobsterProfileAvatar(owner: String, asset: String?, size: Dp = 56.d
         cacheKey = null
         if (asset != null && activeOwner == owner) {
             try {
-                val grant = MobsterCommunityMedia.grant(owner, asset, asset = true)
+                val grant = MobsterCommunityMedia.previewGrant(owner, asset, asset = true)
                 if (grant.optString("mediaType") == "image" && grant.optString("assetId") == asset &&
                     MobsterSession.accountId.value == owner && MobsterSession.sessionGeneration.value == generation) {
                     val url = grant.getString("url")
