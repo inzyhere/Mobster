@@ -7,6 +7,9 @@ import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
@@ -36,7 +39,14 @@ internal object MobsterKlipyClient {
 
     // No retained instance across operations or sessions. Reject in-flight
     // results after account replacement, including re-login to the same UUID.
-    private class Capability(val owner: String, val generation: Long, val key: String) {
+    internal fun kindsFromConfig(body:JSONObject):Set<MobsterExpressionKind> {
+        val rows=body.optJSONArray("mediaKinds") ?: return setOf(MobsterExpressionKind.GIF)
+        return (0 until rows.length()).mapNotNull { MobsterExpressionKind.parse(rows.optString(it)) }.toSet()
+            .ifEmpty { setOf(MobsterExpressionKind.GIF) }
+    }
+
+    private class Capability(val owner: String, val generation: Long, val key: String,
+                             val kinds:Set<MobsterExpressionKind>) {
         fun requireCurrent() {
             if (MobsterSession.accountId.value != owner ||
                 MobsterSession.sessionGeneration.value != generation)
@@ -52,7 +62,7 @@ internal object MobsterKlipyClient {
         if (MobsterSession.accountId.value != owner ||
             MobsterSession.sessionGeneration.value != generation)
             throw IOException("GIF account changed")
-        return clientKeyFromConfig(config)?.let { Capability(owner, generation, it) }
+        return clientKeyFromConfig(config)?.let { Capability(owner,generation,it,kindsFromConfig(config)) }
     }
 
     private val http = OkHttpClient.Builder()
@@ -62,7 +72,8 @@ internal object MobsterKlipyClient {
         .callTimeout(5, TimeUnit.SECONDS)
         .build()
 
-    internal data class Page(val items: List<MobsterGif>, val nextPage: Int?)
+    internal data class Page(val items: List<MobsterGif>, val nextPage: Int?,
+                             val nextKinds:Set<MobsterExpressionKind> = emptySet())
 
     // A stable, provider-scoped pseudonym; not the Mobster UUID, session or username.
     internal fun customerId(owner: String): String =
@@ -70,11 +81,12 @@ internal object MobsterKlipyClient {
             .digest(("mobster-klipy-v1:" + owner).toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it.toInt() and 255) }
 
-    private fun endpoint(cap: Capability, operation: String, slug: String? = null): HttpUrl.Builder {
+    private fun endpoint(cap:Capability,operation:String,slug:String?=null,
+                         kind:MobsterExpressionKind=MobsterExpressionKind.GIF):HttpUrl.Builder {
         cap.requireCurrent()
         return HttpUrl.Builder().scheme("https").host("api.klipy.com")
             .addPathSegment("api").addPathSegment("v1").addPathSegment(cap.key)
-            .addPathSegment("gifs").addPathSegment(operation).apply {
+            .addPathSegment(kind.endpoint).addPathSegment(operation).apply {
                 if (slug != null) {
                     require(slugPattern.matches(slug))
                     addPathSegment(slug)
@@ -112,7 +124,8 @@ internal object MobsterKlipyClient {
             (ad != null && ad != JSONObject.NULL && ad != false)
     }
 
-    internal fun parsePage(body: JSONObject, page: Int, query: String = ""): Page {
+    internal fun parsePage(body:JSONObject,page:Int,query:String="",
+                           kind:MobsterExpressionKind=MobsterExpressionKind.GIF):Page {
         if (hasAdvertisement(body)) throw IOException("GIF provider returned an unexpected ad")
         if (!body.optBoolean("result")) throw IOException("GIF provider response unavailable")
         val data = body.optJSONObject("data") ?: throw IOException("Invalid GIF response")
@@ -124,18 +137,27 @@ internal object MobsterKlipyClient {
         val items = List(rows.length()) { i ->
             val raw = rows.optJSONObject(i) ?: throw IOException("Invalid GIF row")
             if (hasAdvertisement(raw)) throw IOException("GIF provider returned an unexpected ad")
-            if (raw.optString("type") !in setOf("", "gif")) throw IOException("Unexpected GIF content")
+            if (raw.optString("type")!=kind.wire && !(kind==MobsterExpressionKind.GIF && raw.optString("type").isEmpty()))
+                throw IOException("Unexpected media kind")
             val file = raw.optJSONObject("file")
             fun format(size: String, kind: String): String? =
                 file?.optJSONObject(size)?.optJSONObject(kind)?.optString("url")?.takeIf { it.isNotBlank() }
-            // Use upstream animated renditions for both picker and comments.
-            // Preserve exact URLs, including any provider tracking parameters.
-            fun animation(vararg sizes: String): String? = sizes.firstNotNullOfOrNull {
-                format(it, "webp") ?: format(it, "gif")
+            // Clips have flat string URLs; image formats have nested size objects.
+            // Preserve every original URL and its tracking parameters exactly.
+            fun animation(vararg sizes:String):String?=sizes.firstNotNullOfOrNull { size ->
+                format(size,"webp") ?: format(size,"gif") ?:
+                    if(kind in setOf(MobsterExpressionKind.STICKER,MobsterExpressionKind.MEME))
+                        format(size,"png") ?: format(size,"jpg") else null
             }
-            val media = animation("sm", "md", "xs", "hd") ?: throw IOException("GIF media unavailable")
-            val thumb = animation("xs", "sm", "md", "hd") ?: media
-            val title = raw.optString("title").replace(Regex("\\s+"), " ").trim().take(160).ifBlank { "Reaction GIF" }
+            val clip=if(kind==MobsterExpressionKind.CLIP)
+                file?.optString("mp4")?.takeIf { it.isNotBlank() } ?: file?.optString("webm")?.takeIf { it.isNotBlank() }
+                ?: throw IOException("Clip unavailable") else null
+            val media=if(kind==MobsterExpressionKind.CLIP)
+                file?.optString("webp")?.takeIf { it.isNotBlank() } ?: file?.optString("gif")?.takeIf { it.isNotBlank() }
+                ?: throw IOException("Clip preview unavailable")
+                else animation("sm","md","xs","hd") ?: throw IOException("Media unavailable")
+            val thumb=if(kind==MobsterExpressionKind.CLIP) media else animation("xs","sm","md","hd") ?: media
+            val title=raw.optString("title").replace(Regex("\\s+")," ").trim().take(160).ifBlank { "Reaction" }
             val creator = raw.optString("username").ifBlank { raw.optJSONObject("user")?.optString("username").orEmpty() }
                 .replace(Regex("\\s+"), " ").trim().take(160)
             val source = Uri.parse(raw.optString("sourceUrl").ifBlank { raw.optString("url") }).host
@@ -143,36 +165,48 @@ internal object MobsterKlipyClient {
             JSONObject().put("provider", "klipy").put("id", raw.optString("slug"))
                 .put("url", media).put("previewUrl", thumb).put("title", title)
                 .put("attribution", listOf(creator, source).filter { it.isNotBlank() }.distinct().joinToString(" · "))
+                .put("kind",kind.wire).apply { if(clip!=null) put("clipUrl",clip) }
                 .gifOrNull()?.copy(searchQuery = query) ?: throw IOException("Invalid GIF reference")
         }
-        return Page(items, if (data.optBoolean("has_next") && page < 30) page + 1 else null)
+        val next=data.optBoolean("has_next") && page<30
+        return Page(items,if(next) page+1 else null,if(next) setOf(kind) else emptySet())
     }
 
-    suspend fun search(owner: String, query: String, page: Int): Page? {
-        require(query.length <= 100 && page in 0..30)
-        val cap = capability(owner) ?: return null
-        val locale = Locale.getDefault()
-        val url = endpoint(cap, if (query.isBlank()) "trending" else "search")
-            .addQueryParameter("page", (page + 1).toString())
-            .addQueryParameter("per_page", pageSize.toString())
-            .addQueryParameter("customer_id", customerId(owner))
-            .addQueryParameter("content_filter", "high")
-            .addQueryParameter("format_filter", "gif,webp,jpg").apply {
-                if (locale.language.length == 2 && locale.country.length == 2)
-                    addQueryParameter("locale", locale.language.lowercase(Locale.ROOT) + "_" +
-                        locale.country.uppercase(Locale.ROOT))
-                if (query.isNotBlank()) addQueryParameter("q", query)
-            }.build()
-        val parsed = parsePage(request(cap, url), page, query)
+    suspend fun search(owner:String,query:String,page:Int,requestedKinds:Set<MobsterExpressionKind>?=null):Page? {
+        require(query.length<=100 && page in 0..30)
+        val cap=capability(owner) ?: return null
+        val kinds=MobsterExpressionKind.entries.filter { it in cap.kinds && (requestedKinds==null || it in requestedKinds) }
+        if(kinds.isEmpty()) return Page(emptyList(),null)
+        val locale=Locale.getDefault()
+        val pages=coroutineScope {
+            kinds.map { kind -> async {
+                val url=endpoint(cap,if(query.isBlank()) "trending" else "search",kind=kind)
+                    .addQueryParameter("page",(page+1).toString())
+                    .addQueryParameter("per_page",if(kinds.size>1) "8" else pageSize.toString())
+                    .addQueryParameter("customer_id",customerId(owner))
+                    .addQueryParameter("content_filter","high").apply {
+                        if(kind in setOf(MobsterExpressionKind.GIF,MobsterExpressionKind.STICKER))
+                            addQueryParameter("format_filter","gif,webp,jpg")
+                        if(locale.language.length==2 && locale.country.length==2)
+                            addQueryParameter("locale",locale.language.lowercase(Locale.ROOT)+"_"+locale.country.uppercase(Locale.ROOT))
+                        if(query.isNotBlank()) addQueryParameter("q",query)
+                    }.build()
+                parsePage(request(cap,url),page,query,kind)
+            } }.awaitAll()
+        }
         cap.requireCurrent()
-        return parsed
+        val next=pages.flatMap { it.nextKinds }.toSet()
+        // Each section keeps its own upstream sequence. No cross-provider mixing.
+        return Page(pages.flatMap { it.items },if(next.isNotEmpty()) page+1 else null,next)
     }
 
-    suspend fun lookup(owner: String, ids: List<String>, useOwnerRecent: Boolean = false): List<MobsterGif> {
+    suspend fun lookup(owner:String,ids:List<String>,useOwnerRecent:Boolean=false,
+                       kind:MobsterExpressionKind=MobsterExpressionKind.GIF):List<MobsterGif> {
         require(ids.size in 1..12 && ids.all { slugPattern.matches(it) })
-        val cap = capability(owner) ?: return emptyList()
+        val cap=capability(owner) ?: return emptyList()
+        if(kind !in cap.kinds) return emptyList()
         val rows = try {
-            parsePage(request(cap, endpoint(cap, "items").addQueryParameter("slugs", ids.joinToString(",")).build()), 0)
+            parsePage(request(cap,endpoint(cap,"items",kind=kind).addQueryParameter("slugs",ids.joinToString(",")).build()),0,kind=kind)
                 .items.associateBy { it.id }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
@@ -187,8 +221,8 @@ internal object MobsterKlipyClient {
         // provider recents request can restore the author's exact previously
         // shared item without guessing slug aliases or fetching media server-side.
         val recent = try {
-            parsePage(request(cap, endpoint(cap, "recent", customerId(owner))
-                .addQueryParameter("page", "1").addQueryParameter("per_page", "16").build()), 0)
+            parsePage(request(cap,endpoint(cap,"recent",customerId(owner),kind)
+                .addQueryParameter("page","1").addQueryParameter("per_page","16").build()),0,kind=kind)
                 .items.associateBy { it.id }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
@@ -200,7 +234,8 @@ internal object MobsterKlipyClient {
     suspend fun share(owner: String, gif: MobsterGif) {
         if (gif.provider != "klipy") return
         val cap = capability(owner) ?: return
-        request(cap, endpoint(cap, "share", gif.id).build(),
+        if(gif.kind !in cap.kinds) return
+        request(cap, endpoint(cap, "share", gif.id,gif.kind).build(),
             JSONObject().put("customer_id", customerId(owner)).put("q", gif.searchQuery))
     }
 
@@ -213,7 +248,9 @@ internal object MobsterKlipyClient {
             "violence", "harassment", "spam" -> reason
             else -> "other"
         }
-        request(cap, endpoint(cap, "report", reference.optString("id")).build(),
+        val kind=reference.expressionKindOrNull() ?: return
+        if(kind !in cap.kinds) return
+        request(cap, endpoint(cap, "report", reference.optString("id"),kind).build(),
             JSONObject().put("customer_id", customerId(owner)).put("reason", mapped))
     }
 }
