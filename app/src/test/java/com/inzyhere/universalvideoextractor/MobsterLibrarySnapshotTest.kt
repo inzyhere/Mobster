@@ -2,7 +2,10 @@ package com.inzyhere.universalvideoextractor
 
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 
+@RunWith(RobolectricTestRunner::class)
 class MobsterLibrarySnapshotTest {
     private val safe = "https://youtu.be/abcdefghijk"
     private fun row(url: String = safe, art: String = "") = MobsterLibrarySnapshot.Row(url,"Video",art,"Creator","YouTube",1234)
