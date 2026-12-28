@@ -35,6 +35,29 @@ class ActivityReuseContract(unittest.TestCase):
         self.assertNotIn('Text("Edit profile")', visitor)
         self.assertNotIn('Text("Upload video")', visitor)
 
+    def test_own_profile_keeps_projection_and_paging_before_child_returns(self):
+        owner = self.text("MobsterNativeMeScreen.kt")
+        child = owner.index("    collection?.let { kind ->")
+        detail = owner.index("    selectedPost?.let { post ->")
+        editor = owner.index("    if (editing) {")
+        root = owner.index("    if (profileMode) {")
+        for marker in ("val profileRepository = remember(profileStamp)",
+                       "LaunchedEffect(profileStamp, revision, remoteRevision)",
+                       "val posts = postFlow.collectAsLazyPagingItems()",
+                       "var appliedContent by remember(profileRepository)",
+                       "LaunchedEffect(profileRepository,contentRevision,publicationRevision,revision)"):
+            self.assertLess(owner.index(marker), min(child, detail, editor, root), marker)
+        self.assertEqual(owner.count("postFlow.collectAsLazyPagingItems()"), 1)
+        self.assertIn("if (currentProfileScope() && (appliedContent != contentRevision", owner)
+        self.assertIn("posts.refresh()", owner)
+
+    def test_visitor_profile_keeps_acknowledgement_collector_before_child_returns(self):
+        visitor = self.text("MobsterNativeRelationshipsScreen.kt")
+        collection = visitor.index("MobsterSocialOutbox.acknowledgements.collect")
+        self.assertLess(collection, visitor.index("    openPost?.let { post ->"))
+        self.assertLess(collection, visitor.index("    list?.let { kind ->"))
+        self.assertIn("LaunchedEffect(owner,target,generation)", visitor[:collection])
+
     def test_all_profile_entry_points_share_route(self):
         for name in ["MobsterNativeMeScreen.kt", "MobsterNativeAccountSearch.kt",
                      "MobsterNativeCommunityScreen.kt", "MobsterHomeAsset.kt",

@@ -82,6 +82,19 @@ internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: (
         } catch(_:Exception) { error="Profile unavailable." }
         finally { if(current())busy=false }
     }
+    // Collect follow acknowledgements even while a profile child is visible.
+    LaunchedEffect(owner,target,generation) {
+        MobsterSocialOutbox.acknowledgements.collect { ack ->
+            if(current() && ack.owner==owner && ack.generation==MobsterSession.sessionGeneration.value &&
+                ack.route=="/me/follow" && ack.target==target) {
+                profile?.let { value ->
+                    profile=JSONObject(value.toString()).put("following",ack.result.getBoolean("following"))
+                    try { profile?.let { repository.saveHeader(it) } }
+                    catch(c:CancellationException) { throw c } catch(_:Exception) {}
+                }
+            }
+        }
+    }
     openPost?.let { post ->
         BackHandler { openPost = null }
         Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
@@ -113,18 +126,6 @@ internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: (
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { error = "Could not confirm the action. Refresh and retry." }
             finally { busy = false }
-        }
-    }
-    LaunchedEffect(owner,target) {
-        MobsterSocialOutbox.acknowledgements.collect { ack ->
-            if(current() && ack.owner==owner && ack.generation==MobsterSession.sessionGeneration.value &&
-                ack.route=="/me/follow" && ack.target==target) {
-                profile?.let { value ->
-                    profile=JSONObject(value.toString()).put("following",ack.result.getBoolean("following"))
-                    try { profile?.let { repository.saveHeader(it) } }
-                    catch(c:CancellationException) { throw c } catch(_:Exception) {}
-                }
-            }
         }
     }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
