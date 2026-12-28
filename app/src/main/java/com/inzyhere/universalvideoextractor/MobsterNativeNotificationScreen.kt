@@ -15,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -25,9 +26,12 @@ internal fun MobsterNativeNotificationScreen(owner: String, launchId: String? = 
     val generation by MobsterSession.sessionGeneration.collectAsState()
     val stamp = remember(owner, generation) { MobsterSurfaceMemoryCache.Scope(owner, generation) }
     val cache = MobsterWarmSurfaceCache.memory
+    val disk = remember(stamp) { MobsterNoticeRepository(context,owner,generation) }
+    var diskEpoch by remember(stamp) { mutableLongStateOf(0L) }
     fun current() = MobsterSession.accountId.value == owner && MobsterSession.sessionGeneration.value == stamp.generation
     var selectedLive by remember(stamp) { mutableStateOf<MobsterNativeLiveApi.Room?>(null) }
     val revision = MobsterRealtimeRevision(owner,"notifications","relationships","content","comments")
+    val latestRevision=rememberUpdatedState(revision)
     val initial = remember(stamp) { if (current()) cache.read(stamp, MobsterNotificationSnapshot.ROUTE, revision) else null }
     val restored = remember(stamp) { initial?.payload?.let(MobsterNotificationSnapshot::decode) }
     var items by remember(stamp) { mutableStateOf(restored?.rows.orEmpty()) }
@@ -36,29 +40,57 @@ internal fun MobsterNativeNotificationScreen(owner: String, launchId: String? = 
     var error by remember(stamp) { mutableStateOf("") }
     var loaded by remember(stamp) { mutableStateOf(restored != null) }
 
-    fun invalidate() { if (current()) cache.invalidate(stamp, MobsterNotificationSnapshot.ROUTE) }
+    suspend fun invalidate() {
+        if (!current()) return
+        diskEpoch++
+        cache.invalidate(stamp, MobsterNotificationSnapshot.ROUTE)
+        try { disk.clear() } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { /* Live authorization remains mandatory. */ }
+    }
 
     suspend fun load(next: String? = null) {
         if (!current()) return
         val ticket = cache.ticket(stamp)
-        val requestRevision = revision
+        val requestRevision = latestRevision.value
+        val observedEpoch=diskEpoch
         val path = "/me/notifications?limit=20" + (next?.let { "&cursor=" + Uri.encode(it) } ?: "")
         val result = MobsterSession.authenticated("GET", path, expectedId = owner)
         val rows = result.getJSONArray("items")
-        if (!current()) return
+        if (!current() || observedEpoch!=diskEpoch) return
         val incoming = List(rows.length()) { rows.getJSONObject(it) }
         items = if (next == null) incoming else (items + incoming).distinctBy { it.getString("id") }
         cursor = result.optString("nextCursor").takeIf { !result.isNull("nextCursor") && it.isNotBlank() && it != next }
         loaded = true
         MobsterNotificationSnapshot.encode(items, cursor)?.let { payload ->
             if (current()) cache.put(ticket, MobsterNotificationSnapshot.ROUTE, requestRevision, payload, refresh = next == null)
-        } ?: invalidate()
+        } ?: cache.invalidate(stamp, MobsterNotificationSnapshot.ROUTE)
+        try { disk.save(items, next==null) { current() && observedEpoch==diskEpoch && latestRevision.value==requestRevision } }
+        catch (cancelled: CancellationException) {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            // A superseding local action invalidated the disk write, not the screen.
+        } catch (_: Exception) { }
     }
 
     LaunchedEffect(stamp) {
         if (restored != null && initial?.fresh == true && initial.revision == revision) return@LaunchedEffect
-        try { load(); error="" }
+        try {
+            if (restored==null) {
+                val observed=diskEpoch
+                try {
+                    val saved=disk.read()
+                    if (saved!=null && current() && diskEpoch==observed && !loaded) {
+                        items=saved; loaded=true
+                    }
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { /* Continue with network. */ }
+            }
+            load(); error=""
+        }
         catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: AccountError) {
+            if (current() && failure.status in setOf(401,403,404)) { invalidate(); items=emptyList(); loaded=false }
+            error="Could not load notifications."
+        }
         catch (_: Exception) { error = "Could not load notifications." }
         finally { busy = false }
     }
