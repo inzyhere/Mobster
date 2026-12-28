@@ -30,6 +30,21 @@ class MobsterLibraryOutboxTest {
             JSONObject().put("action", "clear").put("url", unsafe)).toString())
     }
 
+    @Test fun playableReactionIsPendingUntilItsExactReceiptArrives() {
+        val tracker=MobsterNativeLibrary.ReactionReceipt("mine")
+        val response=JSONObject().put("liked",true).put("likeCount",3)
+        tracker.accept("earlier",response)
+        assertSame(MobsterNativeLibrary.PostReactionSubmission.Queued,tracker.result())
+        tracker.reject("earlier",IllegalStateException("different"))
+        assertSame(MobsterNativeLibrary.PostReactionSubmission.Queued,tracker.result())
+        tracker.accept("mine",response)
+        val confirmed=tracker.result() as MobsterNativeLibrary.PostReactionSubmission.Confirmed
+        assertEquals(3,confirmed.result.getInt("likeCount"))
+        val rejected=MobsterNativeLibrary.ReactionReceipt("mine")
+        rejected.reject("mine",IllegalStateException("denied"))
+        assertEquals("denied",runCatching { rejected.result() }.exceptionOrNull()?.message)
+    }
+
     @Test fun actualRoomQueueSurvivesReopenMaintainsOrderAndPurgesOtherSessions() = runBlocking {
         val context = RuntimeEnvironment.getApplication()
         val path = File(context.noBackupFilesDir, "test-outbox-${System.nanoTime()}.db")
