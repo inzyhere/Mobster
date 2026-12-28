@@ -167,18 +167,18 @@ def _hints(items, field, *, structured_video=False, public_web_pages=False, subm
             yield prioritize(hit, item)
 
 
-def google(word):
+def google(word, *, public_metadata=False):
     # Programmable Search is web, not a Google Videos API. Restrict results
     # to structured video hints and check the original publisher independently.
-    params = urlencode({'q': word+' more:pagemap:videoobject', 'safe': 'active',
+    params = urlencode({'q': word+' more:pagemap:videoobject', 'safe': 'off' if public_metadata else 'active',
                         'cx': os.environ['MOBSTER_GOOGLE_CX'], 'num': 10})
     data = _request('https://customsearch.googleapis.com/customsearch/v1?'+params,
                     {'X-Goog-Api-Key': os.environ['MOBSTER_GOOGLE_SEARCH_KEY']})
     return _hints(data.get('items', []), 'link', structured_video=True, submitted=word)
 
 
-def brave(word):
-    params = urlencode({'q': word, 'safesearch': 'strict', 'count': 12})
+def brave(word, *, public_metadata=False):
+    params = urlencode({'q': word, 'safesearch': 'off' if public_metadata else 'strict', 'count': 12})
     data = _request('https://api.search.brave.com/res/v1/videos/search?'+params,
                     {'X-Subscription-Token': os.environ['MOBSTER_BRAVE_SEARCH_KEY']})
     return _hints(data['results'], 'url', submitted=word)
@@ -400,22 +400,24 @@ def tavily(word):
 
 def providers(*, video_paths=False, public_index=False):
     # Key presence alone is never authorization to use credits or retain URLs.
+    from functools import partial
     from . import video_metasearch
     grants = set(os.getenv('MOBSTER_FREE_URL_DISCOVERY', '').split(','))
-    if (public_index and 'searxng' in grants and video_metasearch.installed()
-            and os.getenv('MOBSTER_WEB_STRICT_ADMISSION', 'false').lower() != 'true'):
+    public = public_index and os.getenv('MOBSTER_WEB_STRICT_ADMISSION', 'false').lower() != 'true'
+    if public and 'searxng' in grants and video_metasearch.installed():
         # SearXNG already searches Sepia. Never send a second copy of the phrase.
         yield Provider('searxng', video_metasearch.videos, 8, web_hints=True,
                        lookup_seconds=video_metasearch.PROCESS_SECONDS + 1)
     else:
-        yield Provider('sepia', lambda w: peertube_page(_client(), w, 0, 20, evidence=True)[0], 5)
+        yield Provider('sepia', lambda w: peertube_page(_client(), w, 0, 20, evidence=True,
+                                                        public_metadata=public)[0], 5)
     yield Provider('archive', lambda w: archive_page(_client(), w, 0, 20, discovery_recall=True)[0], 5)
     for name, method, required in (
         ('google', google, ('MOBSTER_GOOGLE_CX', 'MOBSTER_GOOGLE_SEARCH_KEY')),
         ('brave', brave, ('MOBSTER_BRAVE_SEARCH_KEY',)),
     ):
         if name in grants and all(os.getenv(k) for k in required):
-            yield Provider(name, method, 3600, web_hints=True)
+            yield Provider(name, partial(method, public_metadata=public), 3600, web_hints=True)
     if 'firecrawl' in grants:
         yield Provider('firecrawl', lambda word: firecrawl(word, video_paths=video_paths), 60, web_hints=True)
     if 'freeserp' in grants:

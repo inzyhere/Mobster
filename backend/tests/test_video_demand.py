@@ -714,6 +714,28 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(list(parser.external_links),[video])
         self.assertIsNone(parser.observation(public_metadata=True))
 
+    def test_public_provider_fallback_and_optional_searches_request_all_audiences(self):
+        from urllib.parse import parse_qs,urlsplit
+        from backend.mobster import video_discovery_providers as inputs
+        from backend.tests.test_video_provider_admission import metadata
+        env={'MOBSTER_FREE_URL_DISCOVERY':'brave,google','MOBSTER_GOOGLE_CX':'fixture',
+             'MOBSTER_GOOGLE_SEARCH_KEY':'fixture','MOBSTER_BRAVE_SEARCH_KEY':'fixture'}
+        for public,strict in ((True,False),(False,False),(True,True)):
+            opened=public and not strict
+            with patch.dict(os.environ,{**env,'MOBSTER_WEB_STRICT_ADMISSION':str(strict)},clear=True), \
+                 patch.object(inputs,'_request',return_value={'items':[],'results':[]}) as request, \
+                 patch('backend.mobster.video_search.read_json',return_value={
+                     'data':[metadata(nsfw=True,licence=None),metadata(privacy={'id':2})],
+                     'total':2}) as sepia:
+                sources={p.name:p for p in providers(public_index=public)}
+                self.assertEqual(len(sources['sepia'].fetch('ocean')),int(opened))
+                self.assertEqual(parse_qs(urlsplit(sepia.call_args.args[1]).query)['nsfw'],
+                                 ['both' if opened else 'false'])
+                for name,key,default in [('brave','safesearch','strict'),('google','safe','active')]:
+                    sources[name].fetch('ocean')
+                    self.assertEqual(parse_qs(urlsplit(request.call_args.args[0]).query)[key],
+                                     ['off' if opened else default])
+
     def test_google_structured_video_hint_routes_opaque_public_page_only(self):
         from backend.mobster.video_discovery_providers import google, _hints
         url = ORIGIN + '/programs/ocean-current'
@@ -2183,6 +2205,52 @@ class DurableTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*) FROM mobster_general_video_search_document WHERE watch_url=%s",(url,)).fetchone(),(0,))
             self.assertEqual(db.execute("SELECT enabled,watch_allowed,editorial_ratings FROM mobster_video_crawl_source WHERE origin=%s",('https://new.example.org',)).fetchone(),(True,True,False))
             self.assertEqual(db.execute("SELECT watch_url FROM mobster_video_watch_job WHERE watch_url=%s",(url,)).fetchone(),(url,))
+
+    def test_public_peer_api_finds_creator_without_creating_editorial_trust(self):
+        from backend.mobster import video_provider_admission as admission
+        from backend.tests.test_video_provider_admission import metadata, HIT
+        hit=row('Morning song',HIT['url'],provider='PeerTube')
+        hit.update(HIT)
+        self.service.public_index=True
+        self.service.sources=(Provider('searxng',lambda _:[hit],10,web_hints=True),)
+        with self.connect() as db:
+            ticket=self.service.consider(db,'ocean studio')[1]
+        def fetch(url,*args,**kwargs):
+            if url.endswith('/robots.txt'):
+                return b'User-agent: *'
+            return json.dumps(metadata(name='Morning song',licence=None,
+                              account={'displayName':'Ocean Studio'})).encode()
+        verify=admission.verify_peer
+        with patch.object(admission,'verify_peer',side_effect=lambda item,**opts:
+                verify(item,fetcher=fetch,sleeper=lambda _:None,**opts)), \
+             patch.object(admission,'publisher_video_registry',return_value=[]):
+            self.assertEqual(self.service.discover(*ticket),'partial')
+        self.assertEqual([r['url'] for r in self.search('ocean studio',kind='refresh')['results']],[hit['url']])
+        with self.connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM mobster_video_search_safety_review").fetchone(),(0,))
+            self.assertEqual(db.execute("SELECT count(*) FROM mobster_general_video_search_document").fetchone(),(0,))
+
+    def test_repeat_public_query_checks_new_catalogue_entries_in_same_two_calls(self):
+        from backend.mobster import video_provider_admission as admission
+        hits=[row('Ocean currents '+suffix,'https://archive.org/details/ocean-'+suffix,
+                  provider='archive') for suffix in ('one','two','three','four')]
+        self.service.public_index=True
+        self.service.sources=(Provider('archive',lambda _:hits,10),)
+        calls=[]
+        def verify(hit):
+            url=hit['url']
+            calls.append(url)
+            return (identity(url),url,'https://archive.org/metadata/'+url.split('/')[-1],
+                    'archive.org',hit['title'],'https://archive.org/cover.jpg',180,None,None,None)
+        with patch.object(admission,'verify_archive',side_effect=verify):
+            for i in range(2):
+                with self.connect() as db:
+                    db.execute('DELETE FROM mobster_video_demand')
+                    db.execute('DELETE FROM mobster_video_provider_budget')
+                    ticket=self.service.consider(db,'ocean currents')[1]
+                self.assertEqual(self.service.discover(*ticket),'partial')
+                self.assertEqual(len(calls),2*(i+1))
+        self.assertEqual(set(calls),{hit['url'] for hit in hits})
 
     def test_disabled_catalogue_origins_are_skipped_before_publisher_verification(self):
         uid = '550e8400-e29b-41d4-a716-446655440000'

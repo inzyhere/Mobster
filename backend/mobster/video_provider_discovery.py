@@ -65,20 +65,30 @@ def text(value, size):
 
 
 def normalize_video(row, surface):
-    if not isinstance(row, dict) or row.get("nsfw") is not False:
+    # The search catalogue links to public publisher pages. Feed admission
+    # and reuse decisions remain independent of a search listing.
+    listing = surface == "search"
+    if not isinstance(row, dict) or (not listing and row.get("nsfw") is not False):
         return None
     privacy = row.get("privacy")
     licence = row.get("licence")
     if (not isinstance(privacy, dict) or type(privacy.get("id")) is not int
-            or privacy["id"] != 1 or not isinstance(licence, dict)
-            or type(licence.get("id")) is not int or licence["id"] not in LICENSES):
+            or privacy["id"] != 1 or row.get("blacklisted") or row.get("passwordProtected")):
+        return None
+    licence_id = licence.get("id") if isinstance(licence,dict) else None
+    label = LICENSES.get(licence_id) if type(licence_id) is int else None
+    if not listing and not label:
         return None
     # The provider index can be stale. Only explicit state evidence identifies
     # live candidates; never represent that evidence as a verified stream.
     state = row.get("state")
     state_id = state.get("id") if isinstance(state, dict) else None
     is_live = row.get("isLive")
-    if surface == "live":
+    if listing:
+        if type(is_live) is not bool or type(state_id) is not int or state_id != 1:
+            return None
+        live_state = "live" if is_live else "none"
+    elif surface == "live":
         if is_live is not True or type(state_id) is not int or state_id not in (1, 4):
             return None
         live_state = "live" if state_id == 1 else "upcoming"
@@ -105,7 +115,7 @@ def normalize_video(row, surface):
             "creatorUrl": source_url(account.get("url")) if isinstance(account,dict) else None,
             "mediaType": "video", "liveState": live_state,
             "availabilityState": "unknown", "playbackPolicy": "source_page_only",
-            "license": LICENSES[licence["id"]], "licenseVerified": False}
+            "license": label, "licenseVerified": False}
 
 
 def fetch_page(term, page, *, opener=None):
