@@ -49,3 +49,11 @@ class OwnerDeleteHttpTests(unittest.TestCase):
             self.assertEqual(result["status"],"400 Bad Request")
             self.assertEqual(con.commits,0)
             self.assertGreater(con.rollbacks,0)
+
+
+class OwnerDeleteRateLimitTests(unittest.TestCase):
+    def test_owner_delete_reuses_content_management_bucket(self):
+        from backend.mobster.rate_limit import DatabaseRateLimitMiddleware
+        policy = DatabaseRateLimitMiddleware._policy
+        self.assertEqual(policy("/me/content/delete", "POST"), ("content-management", 30, 60))
+        self.assertEqual(policy("/me/content/delete", "POST"), policy("/me/posts/withdraw", "POST"))
