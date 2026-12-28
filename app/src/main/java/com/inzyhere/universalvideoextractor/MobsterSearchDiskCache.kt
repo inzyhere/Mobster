@@ -24,9 +24,9 @@ internal object MobsterSearchDiskCache {
         pendingClear=true
         io.launch { writes.withLock {
             try {
-                if(java.io.File(context.noBackupFilesDir,"mobster_indexed_search_cache.db").exists()) {
+                if(MobsterMetadataDatabase.exists(context)) {
                     val db=MobsterSearchCacheDatabase.get(context)
-                    db.withTransaction { db.search().clearAllRows(); db.search().clearAllCheckpoints() }
+                    db.metadataRoom.withTransaction { db.search().clearAllRows(); db.search().clearAllCheckpoints() }
                 }
                 if(epoch.get()==version) pendingClear=false
             } catch(_:Exception) { /* Fail closed: hide old cache until a later successful purge. */ }
@@ -37,10 +37,10 @@ internal object MobsterSearchDiskCache {
     fun purge(owner:String?) {
         val context=app ?: return
         io.launch { writes.withLock {
-            if(MobsterSession.accountId.value!=owner || !java.io.File(context.noBackupFilesDir,"mobster_indexed_search_cache.db").exists()) return@withLock
+            if(MobsterSession.accountId.value!=owner || !MobsterMetadataDatabase.exists(context)) return@withLock
             runCatching {
                 val db=MobsterSearchCacheDatabase.get(context)
-                db.withTransaction {
+                db.metadataRoom.withTransaction {
                     if(MobsterSession.accountId.value!=owner) throw CancellationException("Search account changed")
                     val dao=db.search()
                     if(owner==null) { dao.clearAllRows(); dao.clearAllCheckpoints() }
@@ -53,7 +53,7 @@ internal object MobsterSearchDiskCache {
 }
 
 internal class MobsterSearchDiskRepository(context:Context,ownerScope:String, digest:String,
-    private val db:MobsterSearchCacheDatabase=MobsterSearchCacheDatabase.get(context),
+    private val db: SearchMetadataStore = MobsterSearchCacheDatabase.get(context),
     private val now:()->Long=System::currentTimeMillis,
     private val active:()->Boolean) {
     private val scope=MobsterSearchDiskCache.scope(ownerScope)
@@ -63,7 +63,7 @@ internal class MobsterSearchDiskRepository(context:Context,ownerScope:String, di
     init { require(digest.matches(Regex("[0-9a-f]{64}"))) }
     private fun requireCurrent() { if(!active() || !MobsterSearchDiskCache.current(epoch)) throw CancellationException("Search changed") }
 
-    suspend fun read():List<MobsterSearchSnapshot.Row> = MobsterSearchDiskCache.writes.withLock { db.withTransaction {
+    suspend fun read():List<MobsterSearchSnapshot.Row> = MobsterSearchDiskCache.writes.withLock { db.metadataRoom.withTransaction {
         requireCurrent()
         dao.purgeOtherRows(scope); dao.purgeOtherCheckpoints(scope)
         val checkpoint=dao.checkpoint(scope,key) ?: return@withTransaction emptyList()
@@ -78,7 +78,7 @@ internal class MobsterSearchDiskRepository(context:Context,ownerScope:String, di
         rows
     } }
 
-    suspend fun save(payload:String,refresh:Boolean) = MobsterSearchDiskCache.writes.withLock { db.withTransaction {
+    suspend fun save(payload:String,refresh:Boolean) = MobsterSearchDiskCache.writes.withLock { db.metadataRoom.withTransaction {
         requireCurrent()
         dao.purgeOtherRows(scope); dao.purgeOtherCheckpoints(scope)
         val prior=dao.checkpoint(scope,key)
@@ -94,7 +94,7 @@ internal class MobsterSearchDiskRepository(context:Context,ownerScope:String, di
         requireCurrent()
     } }
 
-    suspend fun clear()=MobsterSearchDiskCache.writes.withLock { db.withTransaction {
+    suspend fun clear()=MobsterSearchDiskCache.writes.withLock { db.metadataRoom.withTransaction {
         requireCurrent(); dao.clearRows(scope,key); dao.clearCheckpoint(scope,key); requireCurrent()
     } }
     companion object { const val RETAIN_MS=60L*60*1000 }

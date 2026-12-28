@@ -25,10 +25,10 @@ internal object MobsterLibraryPagingCache {
         val context = app ?: return
         io.launch {
             writeLock.withLock {
-                if (!java.io.File(context.noBackupFilesDir, "mobster_private_library_cache.db").exists()) return@withLock
+                if (!MobsterMetadataDatabase.exists(context)) return@withLock
                 runCatching {
                     val db = MobsterLibraryCacheDatabase.get(context)
-                    db.withTransaction { db.library().clearAllRows(); db.library().clearAllCheckpoints() }
+                    db.metadataRoom.withTransaction { db.library().clearAllRows(); db.library().clearAllCheckpoints() }
                 }
             }
         }
@@ -38,9 +38,9 @@ internal object MobsterLibraryPagingCache {
         io.launch {
             writeLock.withLock {
                 if (MobsterSession.accountId.value != owner ||
-                    !java.io.File(context.noBackupFilesDir, "mobster_private_library_cache.db").exists()) return@withLock
+                    !MobsterMetadataDatabase.exists(context)) return@withLock
                 val db = MobsterLibraryCacheDatabase.get(context)
-                runCatching { db.withTransaction {
+                runCatching { db.metadataRoom.withTransaction {
                     if (MobsterSession.accountId.value != owner) throw CancellationException("Account changed")
                     db.library().purgeOtherRows(scope(owner)); db.library().purgeOtherCheckpoints(scope(owner))
                 } }
@@ -54,7 +54,7 @@ internal object MobsterLibraryPagingCache {
 internal class MobsterLibraryPagingRepository(
     context: Context, private val owner: String, private val kind: String,
     private val generation: Long,
-    private val db: MobsterLibraryCacheDatabase = MobsterLibraryCacheDatabase.get(context),
+    private val db: LibraryMetadataStore =  MobsterLibraryCacheDatabase.get(context),
     private val now: () -> Long = System::currentTimeMillis,
     private val remoteRevision: () -> Long = { 0L },
     private val active: () -> Boolean = { MobsterSession.accountId.value == owner &&
@@ -85,7 +85,7 @@ internal class MobsterLibraryPagingRepository(
     internal inner class Mediator : RemoteMediator<Int, CachedLibraryRow>() {
         override suspend fun initialize(): InitializeAction = MobsterLibraryPagingCache.writeLock.withLock {
             requireCurrent()
-            db.withTransaction {
+            db.metadataRoom.withTransaction {
                 requireCurrent()
                 dao.purgeOtherRows(scope); dao.purgeOtherCheckpoints(scope)
                 val saved = dao.checkpoint(scope, kind)
@@ -115,7 +115,7 @@ internal class MobsterLibraryPagingRepository(
                 val next = page.nextCursor?.takeIf { it != cursor && it.length <= 256 && page.entries.isNotEmpty() }
                 var end = false
                 MobsterLibraryPagingCache.writeLock.withLock {
-                    db.withTransaction {
+                    db.metadataRoom.withTransaction {
                         if (!guard()) throw CancellationException("Library changed")
                         if (loadType == LoadType.REFRESH) { dao.clearRows(scope, kind); dao.clearCheckpoint(scope, kind) }
                         val available = (limit - dao.count(scope, kind)).coerceAtLeast(0)
@@ -133,7 +133,7 @@ internal class MobsterLibraryPagingRepository(
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) {
                 if (failure is AccountError && failure.status in setOf(401, 403, 404) && active()) {
-                    MobsterLibraryPagingCache.writeLock.withLock { db.withTransaction {
+                    MobsterLibraryPagingCache.writeLock.withLock { db.metadataRoom.withTransaction {
                         requireCurrent(); dao.clearRows(scope, kind); dao.clearCheckpoint(scope, kind)
                     } }
                 }
@@ -153,7 +153,7 @@ internal class MobsterLibraryPagingRepository(
         return entry?.takeIf { MobsterLibraryPagingCache.key(it.url) == row.entryKey }
     }
     suspend fun removeLocal(key: String?) = MobsterLibraryPagingCache.writeLock.withLock {
-        db.withTransaction {
+        db.metadataRoom.withTransaction {
             requireCurrent()
             if (key == null) dao.clearRows(scope, kind) else dao.remove(scope, kind, key)
             dao.clearCheckpoint(scope, kind)
