@@ -42,28 +42,36 @@ internal fun MobsterNativeMeScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var collection by rememberSaveable(accountId) { mutableStateOf<String?>(null) }
+    val generation by MobsterSession.sessionGeneration.collectAsState()
+    val profileStamp = remember(accountId, generation) { MobsterSurfaceMemoryCache.Scope(accountId, generation) }
+    val warmProfile = MobsterWarmSurfaceCache.memory
+    fun currentProfileScope() = MobsterSession.accountId.value == accountId &&
+        MobsterSession.sessionGeneration.value == profileStamp.generation
+    fun invalidateProfile() { if (currentProfileScope()) warmProfile.invalidate(profileStamp, MobsterProfileSnapshot.OWN_ROUTE) }
+    var collection by rememberSaveable(accountId, generation) { mutableStateOf<String?>(null) }
     LaunchedEffect(openUploads,accountId) {
         if(openUploads && MobsterSession.accountId.value==accountId) {
             collection="uploads"
             onUploadsOpened()
         }
     }
-    var profileMode by rememberSaveable(accountId) { mutableStateOf(true) }
-    var editing by remember(accountId) { mutableStateOf(false) }
-    var selectedPost by remember(accountId) { mutableStateOf<NativePost?>(null) }
+    var profileMode by rememberSaveable(accountId, generation) { mutableStateOf(true) }
+    var editing by remember(profileStamp) { mutableStateOf(false) }
+    var selectedPost by remember(profileStamp) { mutableStateOf<NativePost?>(null) }
     val gridState = rememberLazyGridState()
     val hubScroll = rememberScrollState()
-    var profile by remember(accountId) { mutableStateOf<JSONObject?>(null) }
-    var posts by remember(accountId) { mutableStateOf<List<NativePost>>(emptyList()) }
-    var postCursor by remember(accountId) { mutableStateOf<String?>(null) }
-    var postLoading by remember(accountId) { mutableStateOf(false) }
-    var postError by remember(accountId) { mutableStateOf("") }
-    var nameDraft by remember(accountId) { mutableStateOf("") }
-    var bioDraft by remember(accountId) { mutableStateOf("") }
-    var saveBusy by remember(accountId) { mutableStateOf(false) }
-    var editError by remember(accountId) { mutableStateOf("") }
-    var confirmDiscard by remember(accountId) { mutableStateOf(false) }
+    var profile by remember(profileStamp) { mutableStateOf(if (currentProfileScope())
+        warmProfile.read(profileStamp, MobsterProfileSnapshot.OWN_ROUTE, Long.MIN_VALUE)?.payload?.let(MobsterProfileSnapshot::decode)
+        else null) }
+    var posts by remember(profileStamp) { mutableStateOf<List<NativePost>>(emptyList()) }
+    var postCursor by remember(profileStamp) { mutableStateOf<String?>(null) }
+    var postLoading by remember(profileStamp) { mutableStateOf(false) }
+    var postError by remember(profileStamp) { mutableStateOf("") }
+    var nameDraft by remember(profileStamp) { mutableStateOf("") }
+    var bioDraft by remember(profileStamp) { mutableStateOf("") }
+    var saveBusy by remember(profileStamp) { mutableStateOf(false) }
+    var editError by remember(profileStamp) { mutableStateOf("") }
+    var confirmDiscard by remember(profileStamp) { mutableStateOf(false) }
     LaunchedEffect(accountId, collection, editing, selectedPost) {
         onRootSurfaceChanged(collection == null && !editing && selectedPost == null)
     }
@@ -97,56 +105,73 @@ internal fun MobsterNativeMeScreen(
         }
         return
     }
-    var canModerate by remember(accountId) { mutableStateOf(false) }
-    LaunchedEffect(accountId) {
+    var canModerate by remember(profileStamp) { mutableStateOf(false) }
+    LaunchedEffect(profileStamp) {
         try {
             val access = MobsterSession.authenticated("GET", "/moderation/access", expectedId = accountId)
-            if (MobsterSession.accountId.value == accountId)
+            if (currentProfileScope())
                 canModerate = access.optBoolean("content") || access.optBoolean("rights")
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { canModerate = false }
     }
-    var loading by remember(accountId) { mutableStateOf(true) }
-    var failed by remember(accountId) { mutableStateOf(false) }
-    var revision by remember(accountId) { mutableIntStateOf(0) }
+    var loading by remember(profileStamp) { mutableStateOf(profile == null) }
+    var failed by remember(profileStamp) { mutableStateOf(false) }
+    var revision by remember(profileStamp) { mutableIntStateOf(0) }
     val remoteRevision=MobsterRealtimeRevision(accountId,"profile")
-    var signupPhoto by remember(accountId) { mutableStateOf<android.graphics.Bitmap?>(null) }
-    var remotePhoto by remember(accountId) { mutableStateOf<android.graphics.Bitmap?>(null) }
-    var selectedPhoto by remember(accountId) { mutableStateOf<android.graphics.Bitmap?>(null) }
-    var removePhoto by remember(accountId) { mutableStateOf(false) }
-    var savedPhotoMenu by remember(accountId) { mutableStateOf(false) }
-    LaunchedEffect(accountId, revision) {
+    var signupPhoto by remember(profileStamp) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var remotePhoto by remember(profileStamp) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var selectedPhoto by remember(profileStamp) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var removePhoto by remember(profileStamp) { mutableStateOf(false) }
+    var savedPhotoMenu by remember(profileStamp) { mutableStateOf(false) }
+    LaunchedEffect(profileStamp, editing, revision) {
+        if (!editing || !currentProfileScope()) return@LaunchedEffect
         signupPhoto = readSignupPhoto(context, accountId)
         try {
             val result = MobsterSession.authenticated("POST", "/me/avatar/draft",
                 JSONObject().put("action", "get"), expectedId = accountId)
-            if (MobsterSession.accountId.value == accountId) remotePhoto = decodeProfilePhotoDraft(result)
+            if (currentProfileScope()) remotePhoto = decodeProfilePhotoDraft(result)
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { }
     }
     val manageAccount = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
-    ) { revision++ }
+    ) { invalidateProfile(); revision++ }
 
-    LaunchedEffect(accountId, revision, remoteRevision) {
-        loading = true
+    LaunchedEffect(profileStamp, revision, remoteRevision) {
+        if (!currentProfileScope()) return@LaunchedEffect
         failed = false
+        val cached = warmProfile.read(profileStamp, MobsterProfileSnapshot.OWN_ROUTE, remoteRevision)
+        if (revision == 0 && cached?.fresh == true) {
+            MobsterProfileSnapshot.decode(cached.payload)?.let { profile = it; loading = false; return@LaunchedEffect }
+        }
+        loading = true
+        val ticket = warmProfile.ticket(profileStamp)
         try {
             val result = MobsterSession.authenticated("GET", "/me/profile", expectedId = accountId)
-            if (MobsterSession.accountId.value == accountId) profile = result
+            if (currentProfileScope()) {
+                profile = result
+                MobsterProfileSnapshot.encode(result)?.let {
+                    warmProfile.put(ticket, MobsterProfileSnapshot.OWN_ROUTE, remoteRevision, it, refresh = true)
+                }
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (failure: AccountError) {
+            if (currentProfileScope()) {
+                if (failure.status in setOf(401, 403, 404)) { invalidateProfile(); profile = null }
+                failed = true
+            }
         } catch (_: Exception) {
-            if (MobsterSession.accountId.value == accountId) failed = true
+            if (currentProfileScope()) failed = true
         } finally {
-            if (MobsterSession.accountId.value == accountId) loading = false
+            if (currentProfileScope()) loading = false
         }
     }
 
     suspend fun loadPosts(next: String? = null) {
         val result = MobsterSession.authenticated("GET", "/me/posts?limit=20" +
             (next?.let { "&cursor=" + android.net.Uri.encode(it) } ?: ""), expectedId = accountId)
-        if (MobsterSession.accountId.value != accountId) return
+        if (!currentProfileScope()) return
         val items = result.getJSONArray("items")
         val page = List(items.length()) { items.getJSONObject(it) }.mapNotNull {
             runCatching { NativePost(it) }.getOrNull()
@@ -156,7 +181,7 @@ internal fun MobsterNativeMeScreen(
             !result.isNull("nextCursor") && it.isNotBlank() && it != next
         }
     }
-    LaunchedEffect(accountId, profileMode, revision, remoteRevision) {
+    LaunchedEffect(profileStamp, profileMode, revision, remoteRevision) {
         if (!profileMode) return@LaunchedEffect
         postLoading = true
         postError = ""
@@ -200,6 +225,7 @@ internal fun MobsterNativeMeScreen(
             MobsterV3SocialHeader("Edit profile", onBack = { closeEditor() }, trailing = {
                 TextButton(enabled = !saveBusy && dirty, onClick = {
                     saveBusy = true
+                    invalidateProfile()
                     editError = ""
                     val photo = selectedPhoto
                     val generation = MobsterSession.sessionGeneration.value
@@ -353,7 +379,7 @@ internal fun MobsterNativeMeScreen(
                         FilledTonalButton(onClick = { openEditor() }, enabled = profile != null && !loading) { Text("Edit profile") }
                         FilledTonalButton(onClick = { collection = "uploads" }) { Text("Upload video") }
                     }
-                    if (loading || postLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if ((loading && profile == null) || (postLoading && posts.isEmpty())) LinearProgressIndicator(Modifier.fillMaxWidth())
                     if (failed || postError.isNotBlank()) {
                         Text(if (failed) "Could not load your profile." else postError, color = MaterialTheme.colorScheme.error)
                         TextButton(onClick = { revision++ }) { Text("Retry") }
@@ -391,7 +417,7 @@ internal fun MobsterNativeMeScreen(
                 }
                 IconButton(onClick = onOpenSettings) { Icon(Icons.Outlined.Settings, "Settings") }
             }
-            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (loading && profile == null) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (failed) TextButton(onClick = { revision++ }) { Text("Could not load profile · Retry") }
             NativeMeDestination(Icons.Outlined.History, "History", onOpenHistory)
             NativeMeDestination(Icons.Outlined.Download, "Downloads", onOpenDownloads)
@@ -401,7 +427,7 @@ internal fun MobsterNativeMeScreen(
             NativeMeDestination(Icons.Outlined.Person, "Subscriptions") { collection = "subscriptions" }
             NativeMeDestination(Icons.Outlined.CloudUpload, "My uploads") { collection = "uploads" }
             NativeMeDestination(Icons.Outlined.Person, "Public profile") { openMobsterPublicProfile(context, accountId, accountId) }
-            var showPreferences by remember(accountId) { mutableStateOf(false) }
+            var showPreferences by remember(profileStamp) { mutableStateOf(false) }
             NativeMeDestination(Icons.Outlined.Tune, if (showPreferences) "Fewer account options" else "More account options") {
                 showPreferences = !showPreferences
             }
