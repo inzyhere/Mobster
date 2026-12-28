@@ -18,6 +18,8 @@ import android.os.Environment
 import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.*
@@ -46,6 +48,7 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -209,18 +212,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (MobsterSession.accountId.value != null && android.os.Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            val prefs = getSharedPreferences("mobster_notification_permission", MODE_PRIVATE)
-            if (!prefs.getBoolean("requested", false)) {
-                prefs.edit().putBoolean("requested", true).apply()
-                notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-            }
-        }
-        MobsterSession.accountId.value?.let { owner ->
-            if (MobsterNativePush.permitted(this) && MobsterNativePush.binding(owner) == null)
-                MobsterNativePush.schedule()
-        }
         clipboardManager = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboardManager?.addPrimaryClipChangedListener(clipboardListener)
         refreshClipboardLink()
@@ -268,6 +259,27 @@ class MainActivity : ComponentActivity() {
         incomingNotificationId = (if (nativeTap) intent.getStringExtra("native_notification_id") else intent.getStringExtra("mobster_notification_id"))
             ?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{16,80}")) }
         if (incomingNotificationId != null) notificationLaunchSequence++
+        // Native session changes while this activity is already resumed must
+        // also request the system permission once and reconcile registration.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                MobsterSession.accountId.collect { owner ->
+                    if (owner != null) {
+                        val prefs = getSharedPreferences("mobster_notification_permission", MODE_PRIVATE)
+                        if (shouldPromptForNativePush(android.os.Build.VERSION.SDK_INT,
+                                checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+                                    android.content.pm.PackageManager.PERMISSION_GRANTED,
+                                prefs.getBoolean("requested", false))) {
+                            MobsterPermissionPolicy.recordNotificationPrompt(this@MainActivity)
+                            notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                        // Also reconcile when the OS permission has been revoked;
+                        // the worker never registers a token without permission.
+                        MobsterNativePush.schedule()
+                    }
+                }
+            }
+        }
         setContent {
             ExtractorApp(
                 incomingAnalyzeUrl, clipboardLink, incomingNotificationId, notificationLaunchSequence,

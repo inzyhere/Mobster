@@ -1,12 +1,6 @@
 package com.inzyhere.universalvideoextractor
 
 import android.net.Uri
-import android.Manifest
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.compose.currentStateAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.Alignment
@@ -37,31 +31,6 @@ internal fun MobsterNativeNotificationScreen(owner: String, launchId: String? = 
     var busy by remember(owner) { mutableStateOf(true) }
     var error by remember(owner) { mutableStateOf("") }
     var loaded by remember(owner) { mutableStateOf(false) }
-    val registrationRevision by MobsterNativePush.registrationChanges.collectAsState()
-    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
-    val resumed = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
-    var registrationRetry by remember(owner) { mutableIntStateOf(0) }
-    var pushStatus by remember(owner) { mutableStateOf<JSONObject?>(null) }
-    var statusChecked by remember(owner) { mutableStateOf(false) }
-    val permissionGranted = MobsterNativePush.permitted(context)
-    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        registrationRetry++
-        MobsterNativePush.schedule(followUp = true)
-    }
-    LaunchedEffect(owner, registrationRevision, registrationRetry, resumed) {
-        if (!resumed) return@LaunchedEffect
-        statusChecked = false
-        try {
-            val result = MobsterSession.authenticated("GET","/me/notifications/devices",expectedId=owner)
-            if (MobsterSession.accountId.value == owner) pushStatus = result
-        } catch (cancelled:CancellationException) { throw cancelled }
-        catch (_:Exception) { pushStatus = null }
-        finally { statusChecked = true }
-    }
-    val pushReady = permissionGranted && pushStatus?.optBoolean("registered") == true &&
-        pushStatus?.optBoolean("deliveryEnabled") == true && MobsterNativePush.binding(owner) != null
-
-
     suspend fun load(next: String? = null) {
         val path = "/me/notifications?limit=20" + (next?.let { "&cursor=" + Uri.encode(it) } ?: "")
         val result = MobsterSession.authenticated("GET", path, expectedId = owner)
@@ -131,30 +100,6 @@ internal fun MobsterNativeNotificationScreen(owner: String, launchId: String? = 
         MobsterV3SocialHeader("Notifications", onBack, trailing = {
             IconButton(enabled = !busy, onClick = { run { load() } }) { Icon(Icons.Outlined.Refresh, "Refresh") }
         })
-        if (!pushReady) {
-            val serviceDisabled = pushStatus?.let { !it.optBoolean("registrationEnabled") || !it.optBoolean("deliveryEnabled") } == true
-            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Outlined.Notifications, contentDescription = null)
-                Text(when {
-                    !permissionGranted -> "System notifications are off"
-                    serviceDisabled -> "Push delivery is unavailable"
-                    !statusChecked -> "Checking system notifications"
-                    else -> "This device is not confirmed for push"
-                }, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                TextButton(onClick = {
-                    if (!permissionGranted) {
-                        if (MobsterPermissionPolicy.notificationRequiresRuntimePrompt(context)) {
-                            MobsterPermissionPolicy.recordNotificationPrompt(context)
-                            permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        } else runCatching { context.startActivity(MobsterPermissionPolicy.notificationSettings(context)) }
-                    } else {
-                        registrationRetry++
-                        MobsterNativePush.schedule(followUp = true)
-                    }
-                }) { Text(if (!permissionGranted) "Enable" else "Retry") }
-            }
-        }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (error.isNotBlank()) MobsterStateMessage("Notifications unavailable", error,
             actionLabel = "Retry", onAction = { if (!busy) run { load() } })
