@@ -26,10 +26,10 @@ import org.json.JSONObject
 @Composable
 internal fun MobsterProfileAvatar(owner: String, asset: String?, size: Dp = 56.dp) {
     val context = LocalContext.current
-    val activeOwner by MobsterSession.accountId.collectAsState()
-    val generation by MobsterSession.sessionGeneration.collectAsState()
-    var source by remember(owner, asset, generation) { mutableStateOf<String?>(null) }
-    var cacheKey by remember(owner, asset, generation) { mutableStateOf<String?>(null) }
+    val activeOwner = MobsterSession.accountId.collectAsState().value
+    val generation = MobsterSession.sessionGeneration.collectAsState().value
+    var source by remember(owner, asset, activeOwner, generation) { mutableStateOf<String?>(null) }
+    var cacheKey by remember(owner, asset, activeOwner, generation) { mutableStateOf<String?>(null) }
     LaunchedEffect(owner, asset, activeOwner, generation) {
         source = null
         cacheKey = null
@@ -51,7 +51,8 @@ internal fun MobsterProfileAvatar(owner: String, asset: String?, size: Dp = 56.d
         modifier = Modifier.size(size)) {
         Box(contentAlignment = Alignment.Center) {
             Icon(Icons.Outlined.Person, contentDescription = null, modifier = Modifier.size(size * .5f))
-            if (activeOwner == owner && MobsterSession.sessionGeneration.value == generation) source?.let {
+            // The source is reset when owner or observed session generation changes.
+            if (activeOwner == owner) source?.let {
                 AsyncImage(model = ImageRequest.Builder(context).data(it).size(168)
                     .diskCachePolicy(CachePolicy.DISABLED).apply {
                         val immutable = cacheKey
