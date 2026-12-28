@@ -104,6 +104,26 @@ class NativePostTest {
         compose.onNodeWithText("2/3").assertIsDisplayed()
     }
 
+    @Test fun uploadedShortClassificationSurvivesProfileProjection() {
+        val id = "11111111-1111-4111-8111-111111111111"
+        fun asset(kind: String = "video", duration: Long = 21_154L, short: Any? = true): NativePost {
+            val row = JSONObject().put("assetId", id).put("mediaType", kind).put("durationMs", duration)
+            if (short != null) row.put("isShort", short)
+            return NativePost(row)
+        }
+        assertTrue(asset().isKnownShort)
+        assertFalse(asset(duration = 180_001L).isKnownShort)
+        assertFalse(asset(short = null).isKnownShort)
+        assertFalse(asset(short = false).isKnownShort)
+        assertFalse(asset(short = "true").isKnownShort)
+        assertFalse(asset(kind = "audio").isKnownShort)
+        val carousel = NativePost(JSONObject().put("postId", id).put("postType", "video")
+            .put("isShort", true).put("durationMs", 21_154L)
+            .put("attachmentContentIds", org.json.JSONArray(listOf(id, "22222222-2222-4222-8222-222222222222")))
+            .put("attachmentMediaTypes", org.json.JSONArray(listOf("video", "image"))))
+        assertFalse(carousel.isKnownShort)
+    }
+
     @Test fun nativeRowsAndIdentities() {
         val asset = NativePost(JSONObject().put("assetId","11111111-1111-4111-8111-111111111111")
             .put("title","VID_123.MP4").put("mediaType","video").put("username","ana"))

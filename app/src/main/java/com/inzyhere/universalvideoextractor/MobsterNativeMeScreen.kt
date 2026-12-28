@@ -73,36 +73,6 @@ internal fun MobsterNativeMeScreen(
     LaunchedEffect(accountId, collection, editing, selectedPost) {
         onRootSurfaceChanged(collection == null && !editing && selectedPost == null)
     }
-    collection?.let { kind ->
-        BackHandler { collection = null }
-        key(kind) {
-            when (kind) {
-                "community" -> MobsterNativeCommunityScreen(accountId, onBack = { collection = null })
-                "notifications" -> MobsterNativeNotificationScreen(accountId, onBack = { collection = null })
-                "uploads" -> MobsterNativeUploadsScreen(accountId, onBack = { collection = null })
-                "saved-playlists" -> MobsterSavedPlaylistsScreen("native:" + accountId, onBack = { collection = null })
-                "saved-music" -> MobsterSavedMusicScreen("native:" + accountId, onBack = { collection = null })
-                "moderation" -> MobsterNativeReportQueue(accountId, onBack = { collection = null })
-                "account-search" -> MobsterNativeAccountSearch(accountId, onBack = { collection = null })
-                "hidden-creators" -> MobsterHiddenCreatorsScreen(accountId, onBack = { collection = null })
-                "subscriptions" -> MobsterExternalSubscriptionsScreen(accountId, onBack = { collection = null })
-                "followers", "following", "blocked" -> MobsterNativeRelationshipsScreen(
-                    accountId, accountId, kind, onBack = { collection = null })
-                else -> MobsterNativeLibraryScreen(accountId, kind, onBack = { collection = null })
-            }
-        }
-        return
-    }
-    selectedPost?.let { post ->
-        BackHandler { selectedPost = null }
-        Column(Modifier.fillMaxSize()) {
-            MobsterV3SocialHeader("", onBack = { selectedPost = null }, close = true)
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                NativePostCard(accountId, post, socialLayout = true) { selectedPost = null }
-            }
-        }
-        return
-    }
     var canModerate by remember(profileStamp) { mutableStateOf(false) }
     LaunchedEffect(profileStamp) {
         try {
@@ -193,6 +163,50 @@ internal fun MobsterNativeMeScreen(
         }
     }
 
+    // Keep the repository, its collector and revision bookkeeping mounted while
+    // showing profile details, the library or the edit screen. Re-entering a
+    // child must not create another Pager or re-run the header's first load.
+    var appliedContent by remember(profileRepository) { mutableLongStateOf(contentRevision) }
+    var appliedPublication by remember(profileRepository) { mutableLongStateOf(publicationRevision) }
+    var appliedRevision by remember(profileRepository) { mutableIntStateOf(revision) }
+    val posts = postFlow.collectAsLazyPagingItems()
+    LaunchedEffect(profileRepository,contentRevision,publicationRevision,revision) {
+        if (currentProfileScope() && (appliedContent != contentRevision || appliedPublication != publicationRevision || appliedRevision != revision)) {
+            appliedContent=contentRevision; appliedPublication=publicationRevision; appliedRevision=revision
+            posts.refresh()
+        }
+    }
+
+    collection?.let { kind ->
+        BackHandler { collection = null }
+        key(kind) {
+            when (kind) {
+                "community" -> MobsterNativeCommunityScreen(accountId, onBack = { collection = null })
+                "notifications" -> MobsterNativeNotificationScreen(accountId, onBack = { collection = null })
+                "uploads" -> MobsterNativeUploadsScreen(accountId, onBack = { collection = null })
+                "saved-playlists" -> MobsterSavedPlaylistsScreen("native:" + accountId, onBack = { collection = null })
+                "saved-music" -> MobsterSavedMusicScreen("native:" + accountId, onBack = { collection = null })
+                "moderation" -> MobsterNativeReportQueue(accountId, onBack = { collection = null })
+                "account-search" -> MobsterNativeAccountSearch(accountId, onBack = { collection = null })
+                "hidden-creators" -> MobsterHiddenCreatorsScreen(accountId, onBack = { collection = null })
+                "subscriptions" -> MobsterExternalSubscriptionsScreen(accountId, onBack = { collection = null })
+                "followers", "following", "blocked" -> MobsterNativeRelationshipsScreen(
+                    accountId, accountId, kind, onBack = { collection = null })
+                else -> MobsterNativeLibraryScreen(accountId, kind, onBack = { collection = null })
+            }
+        }
+        return
+    }
+    selectedPost?.let { post ->
+        BackHandler { selectedPost = null }
+        Column(Modifier.fillMaxSize()) {
+            MobsterV3SocialHeader("", onBack = { selectedPost = null }, close = true)
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                NativePostCard(accountId, post, socialLayout = true) { selectedPost = null }
+            }
+        }
+        return
+    }
     val avatar = profile?.optString("avatarAssetId")?.takeIf { it != "null" && it.isNotBlank() }
     val name = profile?.optString("displayName")?.takeIf { it.isNotBlank() } ?: "Mobster member"
     val handle = profile?.optString("username").orEmpty().takeUnless { it == "null" || it.startsWith("m_") }.orEmpty()
@@ -363,17 +377,7 @@ internal fun MobsterNativeMeScreen(
         return
     }
 
-    var appliedContent by remember(profileRepository) { mutableLongStateOf(contentRevision) }
-    var appliedPublication by remember(profileRepository) { mutableLongStateOf(publicationRevision) }
-    var appliedRevision by remember(profileRepository) { mutableIntStateOf(revision) }
     if (profileMode) {
-        val posts = postFlow.collectAsLazyPagingItems()
-        LaunchedEffect(profileRepository,contentRevision,publicationRevision,revision) {
-            if (currentProfileScope() && (appliedContent != contentRevision || appliedPublication != publicationRevision || appliedRevision != revision)) {
-                appliedContent=contentRevision; appliedPublication=publicationRevision; appliedRevision=revision
-                posts.refresh()
-            }
-        }
         val postLoading = posts.loadState.refresh is LoadState.Loading
         val postError = posts.loadState.refresh is LoadState.Error
         MobsterProfileMediaGrid(accountId, gridState, emptyList(), modifier = Modifier.fillMaxSize(),
