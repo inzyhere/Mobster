@@ -168,6 +168,8 @@ internal fun MobsterAudioContent(service: MobsterPlaybackService.LocalBinder, in
             readLocalMusicMetadata(context, uri)
         }
     }
+    val coverModel = if (current == null || current.feedOwner == owner)
+        musicArtworkModel(track.url, track.thumbnail) else null
     val savedOwner = rememberMusicLibraryOwner()
     val revision by MobsterSavedMusic.changes.collectAsState()
     val libraryTrack = track.copy(
@@ -205,8 +207,8 @@ internal fun MobsterAudioContent(service: MobsterPlaybackService.LocalBinder, in
     val attached = current != null && service.currentPlaybackKey == current.playbackKey && service.isAudioOnlyPlayback
     MusicNowPlayingScreen(
         modifier = modifier, onMinimize = onMinimize, headerDrag = headerDrag, title = localMetadata?.title?.takeIf { it.isNotBlank() } ?: track.title,
-        artist = localMetadata?.artist?.takeIf { it.isNotBlank() } ?: track.artist.ifBlank { track.uploader.ifBlank { "Mobster Music" } }, artworkUrl = track.thumbnail,
-        localArtwork = localMetadata?.artwork,
+        artist = localMetadata?.artist?.takeIf { it.isNotBlank() } ?: track.artist.ifBlank { track.uploader.ifBlank { "Mobster Music" } }, artworkUrl = coverModel as? String ?: "",
+        localArtwork = (coverModel as? android.graphics.Bitmap) ?: localMetadata?.artwork,
         creatorAction = if (current != null && current.localUri == null && current.feedOwner == owner) ({
             MobsterCreatorFollowAction(track.platform,track.channelId,track.channelUrl,
                 track.uploader.ifBlank { track.artist },allowNative=MobsterMusicFeedApi.contentId(track.url)!=null)

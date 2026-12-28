@@ -2014,7 +2014,8 @@ private fun MusicSearchTrackRow(item: DiscoverySearchResult, queueTrack: PlayerQ
     Row(Modifier.fillMaxWidth().clickable(onClick = onPlay).padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Surface(Modifier.size(64.dp), shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-            if (item.thumbnail.isNotBlank()) AsyncImage(model = item.thumbnail, contentDescription = null,
+            val coverModel = musicArtworkModel(queueTrack.url, item.thumbnail)
+            if (coverModel != null) AsyncImage(model = coverModel, contentDescription = null,
                 modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             else Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.MusicNote, contentDescription = null) }
         }
