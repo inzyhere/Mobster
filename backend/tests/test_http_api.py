@@ -280,6 +280,28 @@ class FeedHttpApiTests(unittest.TestCase):
         raw = b"".join(self.app(environ, start_response))
         return captured, json.loads(raw.decode())
 
+    def test_native_push_status_is_auth_scoped_readonly_and_reports_server_flags(self):
+        import os
+        from unittest.mock import patch
+        path = "/me/notifications/devices"
+        headers = {"Authorization": "Bearer valid"}
+        self.assertEqual(self.request(path)[0]["status"], "401 Unauthorized")
+        self.assertEqual(self.request(path, headers=headers, query="accountId=other")[0]["status"], "400 Bad Request")
+        with patch("backend.mobster.push_devices.registration_status", return_value={"registered": False}) as status, \
+             patch.dict(os.environ, {"MOBSTER_NATIVE_PUSH_REGISTRATION_ENABLED": "true", "MOBSTER_NATIVE_PUSH_DELIVERY_ENABLED": "true"}):
+            result, body = self.request(path, headers=headers)
+            self.assertEqual(result["status"], "200 OK")
+            self.assertEqual(result["headers"]["Cache-Control"], "no-store")
+            self.assertEqual(body, {"registered": False, "registrationEnabled": True, "deliveryEnabled": True})
+            status.assert_called_once_with(self.connections[-1], "11111111-1111-4111-8111-111111111111", "valid")
+        with patch("backend.mobster.push_devices.register", return_value={"registered": True, "bindingId": "binding"}) as register, \
+             patch.dict(os.environ, {"MOBSTER_NATIVE_PUSH_REGISTRATION_ENABLED": "true"}):
+            request = {"action": "register", "token": "opaque-sample"}
+            result, body = self.request(path, "POST", headers=headers, payload=request)
+            self.assertEqual(result["status"], "200 OK")
+            self.assertTrue(body["registered"])
+            register.assert_called_once_with(self.connections[-1], "11111111-1111-4111-8111-111111111111", "valid", request)
+
     def test_beta_profile_avatar_upload_routes_accept_only_private_bounded_jpeg(self):
         from unittest.mock import Mock, patch
         self.app.upload_storage = Mock()

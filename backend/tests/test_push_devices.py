@@ -1,7 +1,7 @@
 import hashlib
 import unittest
 from unittest.mock import MagicMock
-from backend.mobster.push_devices import register, revoke
+from backend.mobster.push_devices import register, revoke, registration_status
 
 ACCOUNT = "10000000-0000-4000-8000-000000000001"
 SESSION = "10000000-0000-4000-8000-000000000002"
@@ -57,3 +57,19 @@ class PushDeviceTests(unittest.TestCase):
         sql, args = self.cur.execute.call_args.args
         self.assertIn("session_id=%s AND binding_id=%s", sql)
         self.assertEqual(args, (SESSION,BINDING))
+
+    def test_status_is_current_session_only_and_no_token_or_binding_disclosed(self):
+        for registered in (True, False):
+            self.cur.reset_mock()
+            self.cur.fetchone.side_effect = [(SESSION,), (registered,)]
+            self.assertEqual(registration_status(self.db, ACCOUNT, BEARER), {"registered": registered})
+            self.assertEqual(self.cur.execute.call_args.args[1], (SESSION,))
+            self.assertIn("WHERE session_id=%s", self.cur.execute.call_args.args[0])
+            self.assertNotIn("registration_token", self.cur.execute.call_args.args[0])
+        self.db.commit.assert_not_called()
+
+    def test_status_rejects_stale_session_before_query(self):
+        self.cur.fetchone.return_value = None
+        with self.assertRaises(PermissionError):
+            registration_status(self.db, ACCOUNT, BEARER)
+        self.assertEqual(self.cur.execute.call_count, 1)

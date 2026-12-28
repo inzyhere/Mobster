@@ -16,6 +16,8 @@ import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
@@ -31,6 +33,7 @@ import coil.request.SuccessResult
 import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -39,6 +42,7 @@ import java.util.concurrent.TimeUnit
 internal object MobsterNativePush {
     private lateinit var context: Context
     private const val WORK = "mobster-native-push-sync"
+    private const val RECONCILE = "mobster-native-push-reconcile"
     private const val CHANNEL = "mobster_native_activity"
     private var generation = 0L
     private var foreground = false
@@ -178,20 +182,51 @@ internal object MobsterNativePush {
         (Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(context,Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED) &&
             NotificationManagerCompat.from(context).areNotificationsEnabled()
 
+    /** Start one serialized registration chain, plus a durable low-frequency
+     * reconciliation trigger. No extra app confirmation is needed. */
     fun schedule(followUp: Boolean = false) {
-        if (!::context.isInitialized || MobsterSession.accountId.value==null) return
-        val request=OneTimeWorkRequestBuilder<MobsterNativePushWorker>()
-            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL,30,TimeUnit.SECONDS)
-            .build()
-        runCatching { WorkManager.getInstance(context).enqueueUniqueWork(WORK,if(followUp) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP,request) }
+        enqueue(followUp, periodic = true)
     }
+
+    fun reconcile(): Boolean = enqueue(followUp = false, periodic = false)
+
+    private fun enqueue(followUp: Boolean, periodic: Boolean): Boolean {
+        if (!::context.isInitialized || MobsterSession.accountId.value == null) return true
+        val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+        return runCatching {
+            val manager = WorkManager.getInstance(context)
+            val request = OneTimeWorkRequestBuilder<MobsterNativePushWorker>()
+                .setConstraints(constraints)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+                .build()
+            manager.enqueueUniqueWork(WORK,
+                if (followUp) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP, request)
+            if (periodic) {
+                val reconcile = PeriodicWorkRequestBuilder<MobsterNativePushReconcileWorker>(6, TimeUnit.HOURS)
+                    .setConstraints(constraints).setInitialDelay(6, TimeUnit.HOURS).build()
+                manager.enqueueUniquePeriodicWork(RECONCILE, ExistingPeriodicWorkPolicy.KEEP, reconcile)
+            }
+            true
+        }.getOrElse {
+            // No token, account identifier, exception message or credentials in logs.
+            android.util.Log.w("MobsterNativePush", "registration_schedule_failed class=" + it.javaClass.simpleName)
+            false
+        }
+    }
+
+}
+
+/** Periodic work only enqueues the unique chain; it never registers concurrently. */
+class MobsterNativePushReconcileWorker(context: Context, params: WorkerParameters): CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result = if (MobsterNativePush.reconcile()) Result.success() else Result.retry()
 }
 
 class MobsterNativePushWorker(context: Context, params: WorkerParameters): CoroutineWorker(context,params) {
     override suspend fun doWork(): Result {
         val owner=MobsterSession.accountId.value ?: return Result.success()
         val epoch=MobsterNativePush.snapshot()
+        fun retryRegistration(): Result = if (runAttemptCount < 5) Result.retry() else Result.failure()
+        var stage = "permission"
         try {
             val guard={ MobsterNativePush.current(owner,epoch) }
             if(!MobsterNativePush.current(owner,epoch)) return Result.success()
@@ -203,14 +238,24 @@ class MobsterNativePushWorker(context: Context, params: WorkerParameters): Corou
                     requestGuard={MobsterNativePush.current(owner,disabledEpoch)})
                 return Result.success()
             }
+            stage = "firebase_client"
             val messaging=FirebaseMessaging.getInstance()
             if(MobsterNativePush.rotationRequired()) {
-                messaging.deleteToken().await()
+                stage = "token_rotation"
+                if (withTimeoutOrNull(30_000L) { messaging.deleteToken().await(); true } != true) {
+                    android.util.Log.w("MobsterNativePush", "registration_timeout stage=" + stage)
+                    return retryRegistration()
+                }
                 if(!MobsterNativePush.rotated(owner,epoch)) return Result.success()
             }
             if(!MobsterNativePush.tokenRequested(owner,epoch)) return Result.success()
-            val token=messaging.token.await()
+            stage = "firebase_token"
+            val token = withTimeoutOrNull(30_000L) { messaging.token.await() } ?: run {
+                android.util.Log.w("MobsterNativePush", "registration_timeout stage=" + stage)
+                return retryRegistration()
+            }
             if(!MobsterNativePush.current(owner,epoch)) return Result.success()
+            stage = "server_registration"
             val result=MobsterSession.authenticated("POST","/me/notifications/devices",
                 JSONObject().put("action","register").put("token",token),expectedId=owner,requestGuard=guard)
             if(!MobsterNativePush.current(owner,epoch)) return Result.success()
@@ -221,15 +266,20 @@ class MobsterNativePushWorker(context: Context, params: WorkerParameters): Corou
                 // Generate a new provider token rather than taking over a session.
                 MobsterNativePush.invalidateCurrent(owner,epoch) ?: return Result.success()
                 return if(runAttemptCount<5) Result.retry() else Result.failure()
-            } else MobsterNativePush.invalidateCurrent(owner,epoch)
+            } else {
+                MobsterNativePush.invalidateCurrent(owner,epoch)
+                return retryRegistration()
+            }
             return Result.success()
         } catch(cancelled:CancellationException) {
             throw cancelled
         } catch(failure:AccountError) {
-            if(failure.status==401 || failure.status==400 || failure.code=="push_unavailable" || failure.code=="stale_push_request") return Result.success()
-            return if(runAttemptCount<5) Result.retry() else Result.failure()
-        } catch(_:Exception) {
-            return if(runAttemptCount<5) Result.retry() else Result.failure()
+            android.util.Log.w("MobsterNativePush", "registration_failed stage=" + stage + " status=" + failure.status)
+            if (!nativePushRetryable(failure.status, failure.code)) return Result.success()
+            return retryRegistration()
+        } catch(failure:Exception) {
+            android.util.Log.w("MobsterNativePush", "registration_failed stage=" + stage + " class=" + failure.javaClass.simpleName)
+            return retryRegistration()
         }
     }
 }

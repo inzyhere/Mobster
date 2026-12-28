@@ -1097,16 +1097,22 @@ class FeedHttpApi:
                 if not account_id:
                     raise PermissionError("sign-in is required")
                 if path == "/me/notifications/devices":
-                    from .push_devices import register, revoke
-                    if method != "POST":
+                    from .push_devices import register, revoke, registration_status
+                    if method not in {"GET", "POST"}:
                         return self._response(start_response, "405 Method Not Allowed",
                             self._problem(request_id, 405, "method_not_allowed", "Method Not Allowed"))
                     if environ.get("QUERY_STRING"):
                         raise ValueError("invalid device query")
-                    payload = self._read_json(environ, max_body_bytes=8192)
                     match = re.fullmatch(r"Bearer\s+([^\s]+)", self._header(environ, "Authorization"), flags=re.IGNORECASE)
                     if not match:
                         raise PermissionError("sign-in is required")
+                    if method == "GET":
+                        result = registration_status(connection, account_id, match.group(1))
+                        result["registrationEnabled"] = os.getenv("MOBSTER_NATIVE_PUSH_REGISTRATION_ENABLED", "false").lower() == "true"
+                        result["deliveryEnabled"] = os.getenv("MOBSTER_NATIVE_PUSH_DELIVERY_ENABLED", "false").lower() == "true"
+                        connection.commit()
+                        return self._response(start_response, "200 OK", result)
+                    payload = self._read_json(environ, max_body_bytes=8192)
                     if payload.get("action") == "revoke":
                         result = revoke(connection, account_id, match.group(1), payload)
                     else:
