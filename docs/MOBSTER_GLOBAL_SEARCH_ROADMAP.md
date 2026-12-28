@@ -70,6 +70,22 @@ fresh submissions. The index is changing throughout. A short sample cannot
 establish global coverage. The rollback point is `116d29c3` and its matching
 public adapter source. No provider grant, billing or schema change is needed.
 
+### Keeping discoveries until the publisher check on December 28
+
+At `13f3997f` a live search found an embedded video after the initial poll.
+The provider batch had reset the reservation to 30 seconds. Only nine seconds
+remained for the linked video, which missed its publisher slot. For public
+partial searches with outstanding checks, keep one 90-second publisher
+interval from batch completion. Leave empty retries at 30 seconds. A late
+worker cannot revive expired demand. Treat a ready, untried metadata child
+as pending until claimed. Keep each publisher's actual wait intact.
+
+If a page declares one official metadata target, its public title terms
+can help a later submission find that pending URL again. Do not transfer
+them to other links, use them as ranking evidence, store the query in a
+job, or return an unverified result. Roll back this queue change alone by
+restoring the dispatcher and frontier from `13f3997f`. No schema changes.
+
 ### Live checks and tutorial relevance on December 28
 
 [PR 254](https://github.com/inzyhere/Mobster/pull/254) went live on Render

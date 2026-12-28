@@ -280,12 +280,12 @@ def pending_metadata_fallback():
     """SQL shared by the worker and refresh, scoped to the joined demand.
 
     A landing page can be the only way to discover a watch link. Its
-    priority-one job may outlive the poll window but must still fit the
-    current demand. No background jobs, failed attempts or HTML revisits.
+    priority-one job may outlive the poll window. Include the moment the
+    slot becomes ready, until the worker claims it or the demand expires.
+    No background jobs, failed attempts or HTML revisits.
     """
     return f"""(j.priority=1 AND j.outcome IS NULL AND j.lease_id IS NULL
         AND NOT ({html_origin_predicate('s.origin')})
-        AND s.watch_after>now()
         AND greatest(j.due,s.watch_after,s.lease_until)<d.expires_at)"""
 
 
@@ -498,6 +498,7 @@ def expand_demand_links(connect, job, error, *, public_metadata=False):
              if open_web_target(url,metadata_evidence=url in declarations)}
     endpoint_hints = {url:hint_title(url,anchor=title) for url,title in error.links.items()
                       if public_metadata and target(url) and metadata_only_origin(url)}
+    declared_endpoints = declarations.intersection(endpoint_hints)
     try:
         with connect() as db:
             requests = db.execute("""SELECT v.fingerprint, d.generation, j.hint_terms
@@ -518,7 +519,7 @@ def expand_demand_links(connect, job, error, *, public_metadata=False):
                 topic=set((terms or '').split())
                 options=landing_shortlist(hints,topic,declarations,6)
                 endpoint_options=landing_shortlist(endpoint_hints,topic,declarations,3)
-                batches.append((key,options,endpoint_options))
+                batches.append((key,options,endpoint_options,terms))
                 related.update('https://'+urlsplit(u).hostname
                                for u in options+endpoint_options)
             # Existing origin locks use one deterministic order. If a concurrent
@@ -530,13 +531,20 @@ def expand_demand_links(connect, job, error, *, public_metadata=False):
             if not finish(db,job,None,error.delay if exhausted else 120,
                           failed=not exhausted,page_delay=error.delay):
                 return False
-            for key,options,endpoint_options in batches:
+            for key,options,endpoint_options,terms in batches:
                 if options:
                     nominate_open_web(db,options,metadata_evidence=True)
                     count=enqueue(db,options,1,key,metadata_evidence=True,hint_titles=hints)
                     logging.info('Landing page host=%s queued_children=%d',urlsplit(job[0]).hostname,count)
                 if endpoint_options:
-                    count=enqueue_metadata_only(db,endpoint_options,1,key,hint_titles=endpoint_hints)
+                    # The one embedded video can omit the creator's name.
+                    # Keep public page terms for queue rediscovery only.
+                    # Never copy the query or use these terms as evidence.
+                    labels=endpoint_hints
+                    if terms and len(declared_endpoints)==1:
+                        child=next(iter(declared_endpoints))
+                        labels={**endpoint_hints,child:terms[:150]+' '+(endpoint_hints[child] or '')[:149]}
+                    count=enqueue_metadata_only(db,endpoint_options,1,key,hint_titles=labels)
                     logging.info('Landing page host=%s queued_metadata_children=%d',
                                  urlsplit(job[0]).hostname,count)
             return True
