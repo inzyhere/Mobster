@@ -117,7 +117,7 @@ def indexed_external_key(cur, raw):
     if host in {"youtube.com","m.youtube.com","music.youtube.com","youtu.be","youtube-nocookie.com",
                 "instagram.com","m.instagram.com","x.com","twitter.com","mobile.twitter.com",
                 "mobile.x.com","facebook.com","m.facebook.com","web.facebook.com","fb.watch",
-                "soundcloud.com","bandcamp.com","commons.wikimedia.org"} or host.endswith(".bandcamp.com"):
+                "soundcloud.com","bandcamp.com","commons.wikimedia.org","upload.wikimedia.org"} or host.endswith(".bandcamp.com"):
         raise ValueError("use a canonical provider video URL")
     key = identity(url)
     if len(key) > 2048:
