@@ -15,7 +15,8 @@ import time
 import unicodedata
 import uuid
 
-from .video_discovery_providers import Provider, WebShortlist, crawlable_hint, lookup_phrase, providers, public_words
+from .video_discovery_providers import (Provider, WebShortlist, crawlable_hint, lookup_phrase,
+                                        media_priority, providers, public_words)
 from .video_frontier import (available_web_hints, enqueue, enqueue_indexed, nominate_metadata_only,
                              pending_metadata_fallback, promote_discovery_hints,
                              run_one, validation_delay, watch_origin_gate)
@@ -53,9 +54,9 @@ def discovery_candidates(query, rows, *, expand=False):
     """Separate crawl nomination from serving relevance.
 
     Search-index titles/snippets are hints and often omit intent terms.
-    Keep strong candidates first, then a bounded one-per-other-publisher
-    shortlist ordered by topic overlap. Actual publisher evidence and the
-    unchanged serving ranker remain mandatory for returned videos.
+    Keep strong candidates first, then give new publishers an early turn.
+    Retain additional partial video matches behind them. Returning a video
+    still requires publisher evidence and the normal serving ranker.
     """
     # Transient coverage can break ties for crawl nominations only.
     rows = list(rows)
@@ -72,13 +73,17 @@ def discovery_candidates(query, rows, *, expand=False):
         video_hints.sort(key=lambda hit: hit.get('_web_page_hint') is True)
     if not expand:
         return rank(query, video_hints)
-    # Weak partial titles must share the same publisher turn as other
-    # fallback hints, even when many repeat the same two common words.
+    # Start with the same complete matches as the live gateway.
     ranked = rank_discoveries(query, video_hints)
     from urllib.parse import urlsplit
     known = {identity(hit['url']) for hit in ranked}
     represented = {urlsplit(hit['url']).hostname.removeprefix('www.') for hit in ranked}
     topic = set(tokens(topic_query(query)))
+    # Crawl order only. Reserve early checks for likely media pages among
+    # complete titles, while the exact title stays first. Serving rank never
+    # uses the search provider's labels or the page path as evidence.
+    if any(hit.get('_web_page_hint') for hit in video_hints):
+        ranked.sort(key=lambda hit: (hit['relevance_tier'] < 95, not media_priority(hit,topic)))
     def hint_score(hit):
         title_count = len(topic.intersection(tokens(hit['title'])))
         coverage = min(len(topic), support.get(hit['url'],0)) if title_count else 0
@@ -101,8 +106,7 @@ def discovery_candidates(query, rows, *, expand=False):
         if previous is None or score > previous[0]:
             buckets[host] = (score, hit)
     # Try publishers not yet represented by the strong title matches first.
-    # One additional candidate per publisher prevents a dominant source
-    # from consuming the fallback budget even when every title is weak.
+    # This is an ordering pass. Further topical videos remain eligible.
     ordered = sorted(buckets.items(), key=lambda item:
         (item[0] in represented, -item[1][0]))
     result = ranked + [hit for _, (_, hit) in ordered[:6]]
@@ -120,7 +124,17 @@ def discovery_candidates(query, rows, *, expand=False):
         if host not in landings or score>landings[host][0]:
             landings[host]=(score,hit)
     selected=sorted(landings.items(),key=lambda item:(item[0] in represented,-item[1][0]))
-    return result + [hit for _,(_,hit) in selected[:4]]
+    result.extend(hit for _,(_,hit) in selected[:4])
+    chosen = {identity(hit['url']) for hit in result}
+    # Preserve additional topic-bearing leads from the same response. They
+    # share the ordinary frontier batch, leases and per-origin cooldowns.
+    for hit in sorted(video_hints, key=hint_score, reverse=True):
+        key = identity(hit['url'])
+        if key not in chosen and hint_score(hit) and target(
+                hit['url'],metadata_evidence=crawlable_hint(hit)):
+            chosen.add(key)
+            result.append(hit)
+    return result
 
 
 def ready_lookups(tasks, timeout=None):
@@ -697,6 +711,7 @@ class Discovery:
                         ordered = [r['url'] for r in matches if r['url'] in eligible]
                         queued = enqueue(db,ordered,2,key,metadata_evidence=True,
                                          discovery_landing=allow_landing,deferred_metadata=metadata,
+                                         public_results=allow_landing,
                                          hint_titles={r['url']:r['title'] for r in matches if r['url'] in eligible})
                     else:
                         queued = enqueue(db, urls, 2, key)

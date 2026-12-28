@@ -163,7 +163,7 @@ class WatchTests(unittest.TestCase):
         self.assertFalse(rank(query,hints))
         self.assertFalse(discovery_candidates(query,hints,expand=False))
         picked=discovery_candidates(query,hints,expand=True)
-        self.assertEqual([r['url'] for r in picked],[data[1]['url']])
+        self.assertEqual([r['url'] for r in picked],[data[1]['url'],data[0]['url']])
         self.assertNotIn('_hint_coverage',picked[0])
         self.assertNotIn('_publisher_description',picked[0])
         self.assertFalse(rank(query,picked))
@@ -654,6 +654,39 @@ class WatchTests(unittest.TestCase):
         self.assertIsNone(read(tag,'<script type="application/ld+json">'
             '{"@type":"WebPage","isAccessibleForFree":false}</script>'))
 
+    def test_share_and_lazy_embeds_nominate_only_canonical_videos(self):
+        from backend.mobster.video_discovery_urls import canonical_public_embed_watch
+        base = 'https://www.youtube.com/embed/abcdefghijk'
+        canonical = 'https://www.youtube.com/watch?v=abcdefghijk'
+        player = base + '?si=Qw1234567890AB_-&rel=0'
+        self.assertEqual(canonical_public_embed_watch(player), canonical)
+        for bad in (player+'&list=videos',player+'&si=another',player+'&token=private',
+                    base+'?si=../secret','https://player.vimeo.com/video/12345?si=Qw1234567890AB_-'):
+            self.assertIsNone(canonical_public_embed_watch(bad))
+        parser = WatchPage(URL)
+        parser.feed(f'<iframe src="about:blank" data-litespeed-src="{player}" title="Tour"></iframe>'
+                    f'<iframe rel="nofollow" data-litespeed-src="{base[:-1]}0"></iframe>'
+                    f'<iframe src="https://example.org/other" data-src="{base[:-1]}1"></iframe>'
+                    f'<template><iframe data-src="{base[:-1]}2"></iframe></template>')
+        self.assertEqual(parser.declared_links, {canonical:'Tour'})
+
+    def test_late_video_and_creator_pages_survive_matching_directory_titles(self):
+        from backend.mobster.video_discovery_providers import _web_shortlist
+        from backend.mobster.video_demand import discovery_candidates
+        items = [{'url': f'https://p{i}.example.org/artist/profile', 'title':'Ocean Band biography'}
+                 for i in range(29)]
+        better = [
+            {'url':'https://events.example.org/tour/ocean-band-podcast-concert',
+             'title':'Ocean Band on tour'},
+            {'url':'https://recordings.example.org/watch/ocean-band', 'title':'Ocean Band playing live'},
+            {'url':'https://recordings.example.org/watch/second', 'title':'Ocean Band interview'}]
+        shortlist = _web_shortlist(items+better, 'ocean band')
+        candidates = discovery_candidates('ocean band',shortlist,expand=True)
+        top = [r['url'] for r in candidates[:8]]
+        self.assertTrue(all(r['url'] in top for r in better))
+        self.assertEqual(len(set(top)),len(top))
+        self.assertEqual(len(shortlist),12)
+
     def test_web_provider_single_video_hints(self):
         from backend.mobster.video_discovery_providers import _hints
         canonical = 'https://www.youtube.com/watch?v=abcdefghijk'
@@ -1061,7 +1094,7 @@ class WatchTests(unittest.TestCase):
         with patch.dict(os.environ,{},clear=True):
             self.assertNotIn('firecrawl',[p.name for p in providers()])
 
-    def test_adaptive_general_web_diversity_uses_one_ordinary_filter_then_resets(self):
+    def test_general_web_never_excludes_a_publisher_on_repeat_queries(self):
         def response(hosts):
             return {'success':True,'data':{'web':[
                 {'url':'https://'+host+'/watch/item-'+str(i),'title':'Video lesson '+str(i)}
@@ -1078,29 +1111,13 @@ class WatchTests(unittest.TestCase):
                 self.assertEqual(len(list(provider.lookup(q))),size)
             self.assertEqual(request.call_count,5)
             bodies=[json.loads(c.args[2]) for c in request.call_args_list]
-            self.assertNotIn('excludeDomains',bodies[0])
-            self.assertEqual(bodies[1]['excludeDomains'],['unseen.example.org'])
-            self.assertNotIn('excludeDomains',bodies[2])
-            self.assertNotIn('excludeDomains',bodies[3])
-            self.assertNotIn('excludeDomains',bodies[4]) # explicit publisher name
+            self.assertTrue(all('excludeDomains' not in b and b['safe'] is False for b in bodies))
             self.assertEqual([b['query'] for b in bodies],[q+' video' for q in queries])
             self.assertTrue(all(c.args[1]=={'Content-Type':'application/json'} for c in request.call_args_list))
             self.assertTrue(all('includeDomains' not in b and 'scrapeOptions' not in b for b in bodies))
 
-    def test_dominant_publisher_never_filters_an_unrelated_search(self):
-        from backend.mobster.video_discovery_providers import AdaptiveFirecrawl
-        lookup=AdaptiveFirecrawl()
-        hits=[{'url':ORIGIN+'/watch/'+str(i)} for i in range(6)]
-        with patch('backend.mobster.video_discovery_providers.firecrawl',return_value=hits) as source:
-            lookup('ceramic pottery')
-            self.assertNotIn('ceramic pottery',str(lookup.pending))
-            lookup('weather forecasting')
-            self.assertEqual(source.call_args.kwargs['exclude_domains'],())
-            lookup('weather forecasting')
-            self.assertEqual(source.call_args.kwargs['exclude_domains'],('media.example.org',))
-
-    def test_adaptive_diversity_requires_distinct_dominant_hints_and_does_not_retry(self):
-        from backend.mobster.video_discovery_providers import AdaptiveFirecrawl
+    def test_one_lookup_per_request_even_after_duplicate_and_dominant_responses(self):
+        from backend.mobster.video_discovery_providers import firecrawl
         shared_url='https://publisher.example.org/watch/video'
         duplicate={'success':True,'data':{'web':[{'url':shared_url,'title':'Lesson'}]*5}}
         mixed={'success':True,'data':{'web':[
@@ -1109,7 +1126,7 @@ class WatchTests(unittest.TestCase):
         dominant={'success':True,'data':{'web':[
             {'url':'https://publisher.example.org/watch/video-'+str(i),'title':'Lesson'}
             for i in range(5)]}}
-        lookup=AdaptiveFirecrawl()
+        lookup=firecrawl
         with patch('backend.mobster.video_discovery_providers._request',
                    side_effect=[duplicate,mixed,dominant,TimeoutError(),mixed]) as request:
             for q in ('ocean','guitar','forest'):
@@ -1120,7 +1137,7 @@ class WatchTests(unittest.TestCase):
             lookup('art history')
             bodies=[json.loads(c.args[2]) for c in request.call_args_list]
             self.assertTrue(all('excludeDomains' not in b for b in bodies[:3]))
-            self.assertEqual(bodies[3]['excludeDomains'],['publisher.example.org'])
+            self.assertNotIn('excludeDomains',bodies[3])
             self.assertNotIn('excludeDomains',bodies[4])
 
     def test_keyless_independent_index_grant_and_untrusted_hint_boundary(self):
@@ -1281,7 +1298,7 @@ class WatchTests(unittest.TestCase):
         self.assertEqual([h['url'] for h in _web_shortlist(items,'ocean currents')],
                          [item['url'] for item in items[:12]])
 
-    def test_partial_titles_share_the_weak_publisher_budget(self):
+    def test_partial_titles_share_first_turn_without_suppressing_same_site_videos(self):
         from backend.mobster.video_demand import discovery_candidates
         query = 'porto street food'
         partial = [row('Street food in Lima', ORIGIN+'/watch/lima'+str(i),provider='web')
@@ -1294,10 +1311,10 @@ class WatchTests(unittest.TestCase):
         hints = [*partial, alternate, other, *complete]
         shortlisted = discovery_candidates(query, hints, expand=True)
         self.assertEqual([x['url'] for x in shortlisted],
-                         [x['url'] for x in [*complete, other, alternate]])
+                         [x['url'] for x in [*complete, other, alternate, *partial]])
         self.assertNotIn('_hint_coverage', repr(shortlisted))
         self.assertEqual(alternate['_hint_coverage'], 3)
-        self.assertEqual(len(discovery_candidates(query, partial, expand=True)), 1)
+        self.assertEqual(len(discovery_candidates(query, partial, expand=True)), len(partial))
         self.assertEqual(len(discovery_candidates(query, partial, expand=False)), len(partial))
 
     def test_weak_direct_hint_wins_only_a_topic_tie(self):
@@ -1941,11 +1958,11 @@ class DurableTests(unittest.TestCase):
             self.assertEqual(before,after)
             promotions=db.execute("""SELECT watch_url,hint_terms FROM mobster_video_watch_job
                 JOIN mobster_video_validation USING(watch_url) WHERE fingerprint=%s""",(ticket[0],)).fetchall()
-            self.assertCountEqual(promotions,[(url,'ocean currents') for url in new[:12]])
-            self.assertEqual(db.execute("SELECT count(*) FROM mobster_video_watch_job").fetchone(),(24,))
+            self.assertCountEqual(promotions,[(url,'ocean currents') for url in new])
+            self.assertEqual(db.execute("SELECT count(*) FROM mobster_video_watch_job").fetchone(),(len(old)+len(new),))
             self.assertEqual(db.execute("SELECT count(*) FROM mobster_public_video_search_document").fetchone(),(0,))
 
-    def test_firecrawl_keeps_backups_through_adaptive_lookup_and_dispatch(self):
+    def test_firecrawl_keeps_backups_through_lookup_and_dispatch(self):
         from backend.mobster import video_discovery_providers as inputs
         old = [ORIGIN+'/watch/old'+str(i) for i in range(12)]
         new = [ORIGIN+'/watch/new'+str(i) for i in range(8)]
@@ -1983,7 +2000,7 @@ class DurableTests(unittest.TestCase):
         with self.connect() as db:
             enqueue_metadata_only(db,[meta],0)
             db.execute("UPDATE mobster_video_watch_job SET due=now()+interval '1 hour',outcome='retry'")
-            self.assertIs(available_web_hints(db,hints),hints)
+            self.assertEqual([h['url'] for h in available_web_hints(db,hints)], [meta,*pages])
             db.execute("UPDATE mobster_video_watch_job SET outcome='withdrawn'")
             self.assertEqual([h['url'] for h in available_web_hints(db,hints)],pages)
 
@@ -2592,6 +2609,28 @@ class DurableTests(unittest.TestCase):
             self.assertEqual(enqueue(db, [*urls, URL], 2), 1)
             self.assertEqual(db.execute("SELECT watch_url FROM mobster_video_watch_job").fetchone(), (URL,))
 
+    def test_public_engine_pages_keep_thirty_candidates_through_the_queue(self):
+        from backend.mobster.video_metasearch import parse_leads
+        sites = [f'https://node{i}.example.org' for i in range(2)]
+        data = [['dailymotion','https://www.dailymotion.com/video/x'+str(100000+i),
+                 'Ocean currents'] for i in range(20)]
+        for i in range(10):
+            data.append(['sepiasearch', sites[i%2]+'/videos/watch/00000000-1111-2222-3333-'+str(100000000000+i),
+                         'Ocean currents'])
+        hits=parse_leads(json.dumps(data).encode())
+        self.assertEqual(len(hits),30)
+        with self.assertRaises(ValueError):
+            parse_leads(json.dumps(data+data[:1]).encode())
+        self.service.public_index=True
+        self.service.sources=(Provider('external-web',lambda _:hits,10,web_hints=True),)
+        with self.connect() as db:
+            ticket=self.service.consider(db,'ocean currents')[1]
+        self.service.discover(*ticket)
+        with self.connect() as db:
+            jobs={r[0] for r in db.execute('SELECT watch_url FROM mobster_video_validation')}
+            self.assertEqual(jobs,{d[1] for d in data})
+            self.assertEqual(db.execute('SELECT count(*) FROM mobster_public_video_search_document').fetchone(),(0,))
+
     def test_watch_queue_preserves_ranked_candidate_limit(self):
         urls = [ORIGIN+'/watch/'+str(i) for i in range(100, 130)]
         urls.reverse()
@@ -3081,6 +3120,40 @@ class DurableTests(unittest.TestCase):
         with patch.object(self.service,'start'):
             self.assertEqual([r['url'] for r in self.search('ocean currents')['results']],[child])
 
+    def test_late_embed_link_lives_until_demand_expiry_without_extending_it(self):
+        from backend.mobster.video_frontier import expand_demand_links
+        from backend.mobster.video_watch import DiscoveryLanding
+        url='https://www.youtube.com/watch?v=abcdefghijk'
+        for expired in (True,False):
+            with self.connect() as db:
+                key=self.service.consider(db,'late music' if expired else 'later music')[1][0]
+                parent=ORIGIN+'/watch/show'+str(expired)
+                enqueue(db,[parent],2,key)
+                db.execute("UPDATE mobster_video_validation SET deadline=now()-interval '5 seconds'")
+                if expired:
+                    db.execute("UPDATE mobster_video_demand SET expires_at=now()-interval '1 second'")
+                expiry=db.execute('SELECT expires_at FROM mobster_video_demand WHERE fingerprint=%s',(key,)).fetchone()
+                job=claim(db,public_metadata=True)
+                self.assertEqual(job[0],parent)
+            page=WatchPage(parent)
+            page.feed('<iframe data-litespeed-src="https://www.youtube.com/embed/abcdefghijk?feature=oembed"></iframe>')
+            self.assertTrue(expand_demand_links(self.connect,job,DiscoveryLanding(page,0),public_metadata=True))
+            with self.connect() as db:
+                self.assertEqual(db.execute('SELECT expires_at FROM mobster_video_demand WHERE fingerprint=%s',(key,)).fetchone(),expiry)
+                self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_watch_job WHERE watch_url=%s',(url,)).fetchone(),(int(not expired),))
+                self.assertEqual(db.execute('SELECT count(*) FROM mobster_public_video_search_document').fetchone(),(0,))
+
+    def test_ready_untried_direct_links_precede_old_failed_pages_without_resetting_waits(self):
+        with self.connect() as db:
+            key=self.service.consider(db,'tour concerts')[1][0]
+            older=ORIGIN+'/watch/older'
+            enqueue(db,[older,URL],2,key)
+            db.execute("UPDATE mobster_video_watch_job SET outcome='retry',due=now()-interval '4 hours' WHERE watch_url=%s",(older,))
+            with db.transaction(force_rollback=True):
+                self.assertEqual(claim(db,public_metadata=True)[0],URL)
+            db.execute("UPDATE mobster_video_watch_job SET due=now()+interval '1 hour' WHERE watch_url=%s",(URL,))
+            self.assertEqual(claim(db,public_metadata=True)[0],older)
+
     def test_discovered_embed_routes_metadata_only_watch_without_player_fetch(self):
         from backend.mobster.video_discovery_providers import _hints
         parent='https://education.example.org/articles/ocean-currents'
@@ -3203,6 +3276,36 @@ class DurableTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*) FROM mobster_video_watch_job WHERE outcome='review'").fetchone(),(2,))
         with patch.object(self.service,'start'):
             self.assertEqual({r['url'] for r in self.search()['results']},set(urls))
+
+    def test_verified_oembed_creator_retrieves_video_with_unrelated_title(self):
+        from backend.mobster.video_provider_admission import verify_video_response, persist_public_watch
+        self.service.public_index=True
+        query='Ocean Band'
+        payload=dict(type='video',version='1.0',title='A day on tour',author_name=query,
+                     width=800,height=600,thumbnail_url=ORIGIN+'/tour.jpg',
+                     author_url='https://profile.example.org/not-a-hint',html='<iframe></iframe>')
+        def verify():
+            return verify_video_response(URL,ORIGIN+'/oembed',
+                fetcher=lambda *args,**kw:json.dumps(payload).encode(),
+                sleeper=lambda _:None,policy=(lambda _:True,[],2))
+        with self.connect() as db:
+            self.assertTrue(persist_public_watch(db,verify()))
+        result=self.search(query,kind='refresh')['results']
+        self.assertEqual([r['url'] for r in result],[URL])
+        self.assertEqual(result[0]['title'],payload['title'])
+        self.assertNotIn('_publisher_description',repr(result))
+        self.assertNotIn('profile.example.org',repr(result))
+        payload.update(description='Filmed outdoors')
+        self.assertIn(query,verify()[10])
+        self.assertIn('Filmed outdoors',verify()[10])
+        for invalid in (None,3,'Z'*161,'https://profile.example.org/', 'name\x00name'):
+            payload['author_name']=invalid
+            self.assertEqual(verify()[10],'Filmed outdoors')
+        payload['author_name']='New publisher'
+        with self.connect() as db:
+            self.assertTrue(persist_public_watch(db,verify()))
+        self.assertEqual(self.search(query,kind='refresh')['results'],[])
+        self.assertEqual(len(self.search('new publisher',kind='refresh')['results']),1)
 
     def test_publisher_head_context_reaches_the_index_only_after_verification(self):
         self.service.public_index=True

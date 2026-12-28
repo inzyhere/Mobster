@@ -450,6 +450,25 @@ class MetadataWithdrawn(ValueError):
     """Publisher explicitly denies retention or public access."""
 
 
+def oembed_context(obj):
+    """Keep the verified public byline searchable even when absent from the title.
+
+    Only the publisher's display name and description belong in the bounded
+    context field. Never copy author URLs, player HTML or discovery snippets.
+    """
+    from .crawled_video_snapshot import normalized_description
+    description = normalized_description(obj.get('description'))
+    name = normalized_description(obj.get('author_name'))
+    if (not name or len(name)>160 or not name.isprintable()
+            or any(c in name for c in ('/', '<', '>')) or not any(c.isalnum() for c in name)):
+        return description
+    if not description:
+        return name
+    if name.casefold() == description.casefold():
+        return description
+    return (name+'\n'+description).encode('utf-8')[:1024].decode('utf-8','ignore').rstrip()
+
+
 def verify_video_response(url, endpoint, *, fetcher=fetch, sleeper=time.sleep,
                           policy=None, withdrawal_errors=False):
     """Fetch only the publisher JSON endpoint. Never render the HTML field.
@@ -496,7 +515,6 @@ def verify_video_response(url, endpoint, *, fetcher=fetch, sleeper=time.sleep,
             or not thumb or urlsplit(thumb).query or not specific_video_metadata(title,url,thumb)
             or len(title)>300):
         return None
-    from .crawled_video_snapshot import normalized_description
     return (identity(url),url,endpoint,urlsplit(url).hostname,title.strip(),thumb,
             duration_seconds(obj.get('duration')) or None,None,*(episode(title) or (None,None)),
-            normalized_description(obj.get('description')))
+            oembed_context(obj))

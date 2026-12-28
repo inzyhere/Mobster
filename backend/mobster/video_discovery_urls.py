@@ -8,6 +8,7 @@ from urllib.parse import parse_qsl, urljoin, urlsplit
 from .video_search import public_url, document_page, watch_page, video_navigation_url
 
 _YOUTUBE = {'youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be'}
+_YOUTUBE_EMBED = (_YOUTUBE - {'youtu.be'}) | {'youtube-nocookie.com','www.youtube-nocookie.com'}
 _VIDEO_ID = re.compile(r'[A-Za-z0-9_-]{11}')
 
 
@@ -137,7 +138,7 @@ def canonical_public_embed_watch(value):
         match=re.fullmatch(r'/embed/video/(x[a-z0-9]{5,15})/?',p.path)
         if match:
             return 'https://www.dailymotion.com/video/'+match.group(1)
-    # Strip only known numeric presentation settings, never identity,
+    # Strip only recognized presentation or sharing settings, never identity,
     # access or session parameters (including Vimeo unlisted h hashes).
     flags = {'autoplay', 'mute', 'muted', 'controls', 'rel', 'playsinline',
              'modestbranding', 'fs', 'loop', 'title', 'byline', 'portrait', 'dnt'}
@@ -145,12 +146,12 @@ def canonical_public_embed_watch(value):
     if len({k for k, _ in pairs}) != len(pairs) or any(
             not (k in flags and v in ('0', '1') or
                  k in times and re.fullmatch(r'[0-9]{1,6}', v) or
+                 k == 'si' and p.netloc in _YOUTUBE_EMBED and re.fullmatch(r'[A-Za-z0-9_-]{8,64}',v) or
                  k == 'feature' and v == 'oembed' or
                  k == 'wmode' and v == 'opaque')
             for k, v in pairs):
         return None
-    if p.netloc in {'youtube.com', 'www.youtube.com', 'm.youtube.com',
-                    'youtube-nocookie.com', 'www.youtube-nocookie.com'}:
+    if p.netloc in _YOUTUBE_EMBED:
         match = re.fullmatch(r'/embed/([A-Za-z0-9_-]{11})/?', p.path)
         if match:
             return canonical_youtube_watch('https://www.youtube.com/watch?v='+match.group(1))

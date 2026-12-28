@@ -47,13 +47,17 @@ def available_web_hints(db, hints):
            OR (j.due > statement_timestamp() AND
                (({html_origin_predicate('s.origin')}) OR coalesce(j.outcome,'retry')<>'retry'))""",
         (urls, origins))}
-    if not any(hit['url'] in blocked for hit in hints):
-        return hints
-    return [hit for hit in choices if hit['url'] not in blocked][:len(hints)]
+    eligible = [hit for hit in choices if hit['url'] not in blocked]
+    # The first dozen also contains articles and directories. Use the rest
+    # of the existing 24-job batch for direct watch links already found in
+    # the provider response, even when they all share the same publisher.
+    selected = eligible[:len(hints)]
+    selected.extend(hit for hit in eligible[len(hints):] if target(hit['url']))
+    return selected[:24] if selected != hints else hints
 
 
 def enqueue(db, urls, priority, fingerprint=None, *, metadata_evidence=False, hint_titles=None,
-            discovery_landing=False, deferred_metadata=()):
+            discovery_landing=False, deferred_metadata=(), public_results=False):
     pending = 0
     with db.cursor() as cur:
         # Retain relevance order when choosing the bounded candidate set.
@@ -68,8 +72,11 @@ def enqueue(db, urls, priority, fingerprint=None, *, metadata_evidence=False, hi
             WHERE origin=ANY(%s) AND enabled AND watch_allowed
             ORDER BY origin FOR UPDATE""", (origins,))
         permitted = {origin for origin, in cur.fetchall()}
+        # Two public engine pages can contain 20 + 10 video identities.
+        # Keep other callers on their established page size.
+        limit = 30 if public_results and fingerprint and priority == 2 else 24
         selected = [url for url in candidates
-                    if "https://" + urlsplit(url).hostname in permitted][:24]
+                    if "https://" + urlsplit(url).hostname in permitted][:limit]
         # A fresh public API observation can also arrive as a link, a
         # catalogue hint or a backfill in this very scan. Give it the same
         # revisit as a completed watch job. Never postpone an existing job,
@@ -339,6 +346,10 @@ def claim(db, *, public_metadata=False):
                 WHEN live.polling IS FALSE AND j.priority>0 AND j.outcome IS NULL
                     AND NOT ({html_origin_predicate('s.origin')}) THEN 2*j.priority-1
                 ELSE 0 END DESC,
+              -- Repeated submissions often bring back a whole batch of
+              -- failed sites. Try new leads before those retries at the
+              -- same live priority. Never bypass the source or job waits.
+              CASE WHEN live.polling AND j.outcome='retry' THEN 1 ELSE 0 END,
               j.due - j.priority*interval '30 minutes',
               j.watch_url
             LIMIT 1 FOR UPDATE OF s,j SKIP LOCKED""")
@@ -475,7 +486,11 @@ def landing_shortlist(hints, topic, declarations, limit):
 
 
 def expand_demand_links(connect, job, error, *, public_metadata=False):
-    """Atomically retain bounded first-hop children before retiring the parent."""
+    """Retain first-hop children for the active demand, even after the UI poll.
+
+    The 20-second client deadline does not expire the 90-second reservation.
+    The parent must still be linked, leased and direct. Do not extend demand.
+    """
     from .video_crawl_runner import nominate_open_web, open_web_target
     from .video_snapshot_hints import hint_title
     declarations = getattr(error,'metadata_links',set())
@@ -488,8 +503,10 @@ def expand_demand_links(connect, job, error, *, public_metadata=False):
             requests = db.execute("""SELECT v.fingerprint, d.generation, j.hint_terms
                 FROM mobster_video_validation v JOIN mobster_video_demand d USING(fingerprint)
                 JOIN mobster_video_watch_job j USING(watch_url)
-                WHERE j.watch_url=%s AND j.priority=2 AND v.deadline>now()
-                  AND d.expires_at>now() ORDER BY v.fingerprint LIMIT 4""",(job[0],)).fetchall()
+                WHERE j.watch_url=%s AND j.priority=2
+                  AND (v.deadline>now() OR %s)
+                  AND d.expires_at>now() ORDER BY v.fingerprint LIMIT 4""",
+                (job[0],public_metadata)).fetchall()
             batches=[]
             related={job[1]}
             # Lock demand rows before origin rows, matching the dispatcher.

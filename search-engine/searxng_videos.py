@@ -23,20 +23,9 @@ def global_request(request):
 
 
 def video_leads(hits):
-    """Use spare slots on the same page without displacing Sepia's ten leads."""
-    rows = [[hit.engine, hit.url, hit.title[:300]] for hit in hits
-            if hit.engine in ENGINES and hit.url and len(hit.url) <= 2048 and hit.title]
-    remaining = 20 - min(10, sum(row[0] == 'sepiasearch' for row in rows))
-    selected = []
-    for row in rows:
-        if row[0] == 'dailymotion':
-            if not remaining:
-                continue
-            remaining -= 1
-        selected.append(row)
-        if len(selected) == 20:
-            break
-    return selected
+    """Retain both upstream pages in order, including repeat publishers."""
+    return [[hit.engine, hit.url, hit.title[:300]] for hit in hits
+            if hit.engine in ENGINES and hit.url and len(hit.url) <= 2048 and hit.title][:30]
 
 
 def load_search():
@@ -55,8 +44,6 @@ def load_search():
         config = dict(entry, timeout=8.0, retries=0, impersonate='none',
                       headers={'User-Agent': 'MobsterVideoBot/1.0 (+https://search.mobster.online/)'})
         if entry['name'] == 'dailymotion':
-            # Keep the family filter. A general search is not a kids-only catalogue.
-            config['safesearch_params'] = {0: {}, 1: {}, 2: {}}
             config['page_size'] = 20
         engines.append(config)
     settings['outgoing']['request_timeout'] = 8.0
@@ -68,7 +55,7 @@ def load_search():
 
     def search(phrase):
         query = SearchQuery(phrase, [EngineRef(name, 'videos') for name in ENGINES],
-                            lang='all', safesearch=1)
+                            lang='all', safesearch=0)
         with app.test_request_context():
             results = Search(query).search()
         hits = results.get_ordered_results()

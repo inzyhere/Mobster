@@ -41,6 +41,6 @@ class GlobalLeadTests(unittest.TestCase):
         for count in (0, 3, 10):
             result = cli['video_leads']([hit('other', 42), *direct, *peers[:count]])
             self.assertEqual([url for _,url,_ in result],
-                             [h.url for h in direct[:20-count]+peers[:count]])
-            self.assertEqual(len(result), 20)
+                             [h.url for h in direct+peers[:count]])
+            self.assertEqual(len(result), 20+count)
             self.assertTrue(all(len(title)==300 for _,_,title in result))

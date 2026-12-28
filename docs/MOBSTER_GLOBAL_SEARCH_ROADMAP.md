@@ -34,6 +34,42 @@ later unrelated changes. No migration or Android build is needed. Measure
 first and refreshed results separately, including empty searches. Domain
 counts and candidate URLs alone cannot establish global coverage.
 
+### Public creator and publisher discovery on December 28
+
+For public video search, keep every relevant verified result eligible for
+pagination across topics, languages and publishers. Use publisher diversity
+to order work. Do not exclude a site on repeat searches. Keep private
+phrases local, respect publisher permissions and remove withdrawn items.
+The feed and the reviewed general-audience catalogue remain separate.
+
+The public SearXNG request selects all languages and turns off optional
+family filtering. It keeps the private and password exclusions. Carry both
+engine pages through the adapter and verification queue, up to 30 links
+per batch. Firecrawl also requests unrestricted public results without a
+domain exclusion. On a full web page, check media-specific links early,
+then fill unused places with other direct watch pages. A second partial
+match from a publisher stays eligible behind the first round of leads.
+New checks precede old retries at equal live priority. Host waits, API
+budgets, privacy decisions and explicit denials still apply.
+
+An embedded video can qualify independently of the article containing
+it. Recognize unambiguous lazy iframe sources and discard share parameters
+when deriving canonical watch links. Public first-hop discovery can finish
+after the short UI poll while its original demand remains active. Check
+the publisher's official metadata separately. Store the public oEmbed
+author name with the bounded search context so a creator query can match
+a video whose title omits their name. Keep the original title. Never use
+an article title or snippet as publisher evidence. Existing videos acquire
+the new context on their normal recheck.
+
+Before this change a creator query returned three videos on two domains.
+The old queue later reached ten on those same two domains. Seven warm
+queries returned 30 distinct IDs across three domains, with only one query
+reaching all three. Compare against this warm baseline as well as measuring
+fresh submissions. The index is changing throughout. A short sample cannot
+establish global coverage. The rollback point is `116d29c3` and its matching
+public adapter source. No provider grant, billing or schema change is needed.
+
 ### Live checks and tutorial relevance on December 28
 
 [PR 254](https://github.com/inzyhere/Mobster/pull/254) went live on Render
