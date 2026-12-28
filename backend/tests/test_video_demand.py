@@ -1643,13 +1643,22 @@ class DurableTests(unittest.TestCase):
 
     def test_empty_live_wait_respects_budget_and_never_serves_hints(self):
         checkpoint = Future()
+        dispatched = []
+        dispatch = self.service.dispatch
+        def capture(ticket):
+            dispatched.append(dispatch(ticket))
+            return dispatched[-1]
         with patch.object(self.service,'start'), \
+                patch.object(self.service,'dispatch',side_effect=capture), \
                 patch.object(self.service,'watch_checkpoint',return_value=checkpoint), \
                 patch('backend.mobster.search_gateway.LIVE_WAIT_SECONDS',0.15):
             start = time.monotonic()
             first = self.search(live_wait=True)
             self.assertLess(time.monotonic() - start, 2)
             self.assertEqual((first['discovery'], first['results']), ('discovering', []))
+            # The bounded response can precede the queue transaction's commit.
+            self.assertEqual(len(dispatched), 1)
+            self.assertEqual(dispatched[0].result(timeout=5), 'partial')
             self.assertEqual(len(self.calls), 1)
             with self.connect() as db:
                 self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_validation').fetchone(), (1,))
@@ -3451,6 +3460,51 @@ class DurableTests(unittest.TestCase):
             self.assertIsNone(claim(db))
             self.assertEqual(claim(db,public_metadata=True)[0],hint)
 
+    def test_public_completion_preserves_publisher_turn_only_for_pending_checks(self):
+        self.service.public_index=True
+        with self.connect() as db:
+            pending, empty, expired=[self.service.consider(db,q)[1] for q in
+                                     ('ocean currents','wind energy','canyon lake')]
+            enqueue(db,[URL],2,pending[0])
+            enqueue(db,[URL],2,expired[0])
+            db.execute("UPDATE mobster_video_demand SET expires_at=now()-interval '1 second' WHERE fingerprint=%s",
+                       (expired[0],))
+        for ticket in (pending,empty,expired):
+            self.service.done(*ticket[:2],'partial')
+        with self.connect() as db:
+            left=dict(db.execute('SELECT fingerprint,extract(epoch from expires_at-now()) FROM mobster_video_demand'))
+            self.assertGreater(left[pending[0]],80)
+            self.assertLessEqual(left[pending[0]],90)
+            self.assertLessEqual(left[empty[0]],30)
+            self.assertLess(left[expired[0]],0)
+            self.assertIsNone(self.service.consider(db,'ocean currents')[1])
+
+    def test_single_declared_video_can_be_rediscovered_by_public_page_terms(self):
+        from backend.mobster.video_frontier import expand_demand_links
+        from backend.mobster.video_watch import DiscoveryLanding
+        self.service.public_index=True
+        child='https://www.youtube.com/watch?v=abcdefghijk'
+        unrelated='https://www.youtube.com/watch?v=12345678901'
+        with self.connect() as db:
+            key=self.service.consider(db,'ocean currents backstage')[1][0]
+            enqueue(db,[URL],2,key,hint_titles={URL:'Ocean Currents interviews'})
+            job=claim(db,public_metadata=True)
+        page=WatchPage(URL)
+        page.feed('<iframe title="Morning song" src="https://www.youtube.com/embed/abcdefghijk"></iframe>'
+                  f'<a href="{unrelated}">Another show</a>')
+        self.assertTrue(expand_demand_links(self.connect,job,DiscoveryLanding(page,2),public_metadata=True))
+        with self.connect() as db:
+            terms=dict(db.execute('SELECT watch_url,hint_terms FROM mobster_video_watch_job'))
+            self.assertIn('morning song',terms[child])
+            self.assertNotIn('backstage',terms[child])
+            self.assertNotIn('ocean',terms[unrelated])
+            db.execute('DELETE FROM mobster_video_demand')
+            ticket=self.service.consider(db,'ocean currents')[1]
+        self.assertEqual(self.service.prioritize(*ticket),1)
+        with self.connect() as db:
+            self.assertEqual(db.execute('SELECT watch_url FROM mobster_video_validation').fetchall(),[(child,)])
+            self.assertEqual(self.search(kind='refresh')['results'],[])
+
     def test_child_only_metadata_slot_survives_short_poll_window_for_active_demand(self):
         from backend.mobster.video_frontier import enqueue_metadata_only, validation_delay
         host = 'https://www.youtube.com'
@@ -3478,6 +3532,8 @@ class DurableTests(unittest.TestCase):
                 FROM mobster_video_validation v JOIN mobster_video_watch_job j USING(watch_url)
                 WHERE v.fingerprint=%s""",(key,)).fetchall(),[(1,True)])
             db.execute("UPDATE mobster_video_crawl_source SET watch_after=now()")
+            self.assertEqual(self.service.progress(db,'ocean currents')[1],10)
+            self.assertEqual(validation_delay(db,60,public_metadata=True),1)
             self.assertEqual(claim(db,public_metadata=True)[0],child)
             self.assertIsNone(claim(db,public_metadata=True))
 

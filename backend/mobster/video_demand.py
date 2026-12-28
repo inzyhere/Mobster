@@ -373,11 +373,20 @@ class Discovery:
         return future
 
     def done(self, key, generation, state):
+        # Search engines can finish before the first publisher slot opens.
+        # Allow one publisher interval for pending public work. Neither a
+        # refresh nor a late child may renew the completed generation.
+        pending_public = (state == 'partial' and self.public_index and
+                          os.getenv('MOBSTER_WEB_STRICT_ADMISSION', 'false').lower() != 'true')
         with self.connect() as db, db.cursor() as cur:
-            cur.execute("""UPDATE mobster_video_demand SET state=%s,
-                expires_at=now()+%s*interval '1 second'
-                WHERE fingerprint=%s AND generation=%s""",
-                (state, 300 if state in ('complete', 'limited') else 30, key, generation))
+            cur.execute("""UPDATE mobster_video_demand d SET state=%s,
+                expires_at=now()+CASE WHEN %s AND EXISTS (
+                    SELECT 1 FROM mobster_video_validation v WHERE v.fingerprint=d.fingerprint
+                ) THEN interval '90 seconds' ELSE %s*interval '1 second' END
+                WHERE fingerprint=%s AND generation=%s
+                    AND state='discovering' AND expires_at>now()""",
+                (state, pending_public, 300 if state in ('complete', 'limited') else 30,
+                 key, generation))
 
     def renew(self, key, generation):
         # One bounded validation attempt may need two publisher fetches.
