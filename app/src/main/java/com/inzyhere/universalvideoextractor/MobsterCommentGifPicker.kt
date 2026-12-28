@@ -385,6 +385,7 @@ internal fun MobsterCommentGifPicker(
                 results = results + data.items
                 nextPage = data.nextPage
                 nextKinds=data.nextKinds
+                failed=data.failedKinds.isNotEmpty()
             } else {
                 val data = MobsterSession.authenticated("GET",
                     "$GifPath/search?q=${Uri.encode(submitted)}&page=$page", expectedId = owner)
@@ -445,8 +446,9 @@ internal fun MobsterCommentGifPicker(
             if (busy || postBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (postError.isNotBlank()) Text(postError, color = MaterialTheme.colorScheme.error)
             if (failed) Row {
-                Text("Media isn't available right now.", Modifier.weight(1f))
-                TextButton(enabled = !postBusy, onClick = { retry++ }) { Text("Retry") }
+                Text(if(results.isNotEmpty()) "Some media couldn't load." else "Media isn't available right now.",
+                    Modifier.weight(1f))
+                TextButton(enabled = !postBusy && !busy, onClick = { page = 0; retry++ }) { Text("Retry") }
             } else if (!busy && results.isEmpty() && recent.isEmpty() && recentResolved.isEmpty()) {
                 Text(if (!enabled) "Online media isn't available yet." else "No results found.",
                     style = MaterialTheme.typography.bodyMedium)
