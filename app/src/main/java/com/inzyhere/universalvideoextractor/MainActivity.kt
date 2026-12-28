@@ -456,6 +456,7 @@ private fun ExtractorScreen(
     var lastVideoNavigationTab by remember { mutableIntStateOf(activeTab) }
     LaunchedEffect(activeTab) {
         if (lastVideoNavigationTab != activeTab) {
+            VideoPresentation.cancelPendingSourceLookup()
             // A watched video remains available while browsing ordinary app tabs.
             // Shorts, Music and creation own separate media surfaces.
             if (!VideoPresentation.active || activeTab in setOf(2, 12, 13)) {

@@ -8,6 +8,8 @@ import android.view.MotionEvent
 import android.widget.FrameLayout
 import androidx.compose.ui.geometry.Rect
 import androidx.activity.ComponentActivity
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.ComposeView
 import java.lang.ref.WeakReference
@@ -45,10 +47,14 @@ internal object VideoPresentation {
         val window = MobsterWatchWindow(activity)
     }
     private var current: Session? = null
+    private var requestEpoch = 0L
     var active by mutableStateOf(false)
         private set
 
+    fun cancelPendingSourceLookup() { requestEpoch++ }
+
     fun close() {
+        cancelPendingSourceLookup()
         val previous = current
         current = null
         active = false
@@ -82,6 +88,25 @@ internal object VideoPresentation {
     }
 
     fun open(context: Context, request: Intent) {
+        val activity = audioHostActivity(context) as? ComponentActivity ?: return
+        if (activity.isFinishing || activity.isDestroyed) return
+        val ticket = ++requestEpoch
+        val owner = MobsterFeedOwner.capture()
+        val captured = Intent(request)
+        if (MobsterPublicDomainMirror.eligible(captured)) {
+            activity.lifecycleScope.launch {
+                val original = captured.getStringExtra(VideoRequest.EXTRA_PLAYER_URL) ?: return@launch
+                val page = MobsterPublicDomainMirror.find(context, original)
+                if (ticket != requestEpoch || !owner.matchesCurrent() || activity.isFinishing || activity.isDestroyed ||
+                    !activity.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return@launch
+                openResolved(context, if (page != null) MobsterPublicDomainMirror.rewrite(captured, page) else captured)
+            }
+            return
+        }
+        openResolved(context, captured)
+    }
+
+    private fun openResolved(context: Context, request: Intent) {
         val activity = audioHostActivity(context) as? ComponentActivity ?: return
         if (activity.isFinishing || activity.isDestroyed) return
         val url = request.getStringExtra(VideoRequest.EXTRA_PLAYER_URL) ?: return
