@@ -270,7 +270,9 @@ class AdaptiveFirecrawl:
         excluded = (host,) if host and not publisher_named(word, host) else ()
         if excluded:
             logging.info('Web discovery diversity provider=firecrawl temporary_exclusion=%s', host)
-        rows = list(firecrawl(word, exclude_domains=excluded,video_paths=self.video_paths))
+        # Preserve the same-page alternatives for the dispatcher's due-time
+        # check. Only the selected links count towards publisher dominance.
+        rows = firecrawl(word, exclude_domains=excluded, video_paths=self.video_paths)
         # Always return to a general lookup after a diversity attempt, even if
         # the remote provider ignores the filter or returns zero candidates.
         if not excluded:
@@ -323,13 +325,16 @@ def _web_shortlist(items, word, *, page_limit=40):
             break
     # A dominant first page can hide independent programme pages or
     # articles with video links. Use only the same response and replace
-    # at most three repeated hosts from the tail. Prefer full title matches
+    # at most three entries from the tail. Prefer full title matches
     # before support from the temporary snippet coverage count.
     if len(selected)==12 and terms:
         hosts = Counter(r['domain'].removeprefix('www.') for r in selected.values())
+        def complete(hit):
+            return terms.issubset(tokens(hit['title'])) or hit.get('_hint_coverage') == len(terms)
+
         backups = [r for r in rows if
                    (target(r['url']) or r.get('_web_page_hint') or r.get('_landing_page_hint'))
-                   and (terms.issubset(tokens(r['title'])) or r.get('_hint_coverage')==len(terms))]
+                   and complete(r)]
         replacements = 0
         # A direct watch page beyond the three initial reservations can
         # still improve publisher breadth without growing the frontier.
@@ -345,7 +350,15 @@ def _web_shortlist(items, word, *, page_limit=40):
             key = next((key for key in reversed(selected)
                         if hosts[selected[key]['domain'].removeprefix('www.')]>1),None)
             if key is None:
-                break
+                # Twelve different directories can still miss the subject.
+                # Only a direct watch link with full title evidence can take
+                # a sole slot from an incomplete, indirect result.
+                if not target(alternate['url']) or not terms.issubset(tokens(alternate['title'])):
+                    continue
+                key = next((key for key in reversed(selected)
+                            if not target(selected[key]['url']) and not complete(selected[key])), None)
+                if key is None:
+                    break
             hosts[selected.pop(key)['domain'].removeprefix('www.')] -= 1
             hosts[host] = 1
             selected[candidate] = alternate

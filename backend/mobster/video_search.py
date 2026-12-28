@@ -195,8 +195,10 @@ def peertube_page(opener,query,page,count,*,evidence=False):
 
 
 def archive_page(opener,query,page,count,*,discovery_recall=False):
-    # Escape Lucene syntax; do not accept a caller-supplied provider expression.
-    literal=re.sub(r"[^\w\s]"," ",query,flags=re.UNICODE).strip()
+    # Only tokens() output is interpolated in the quoted title clauses.
+    # A preliminary \w filter would split words at Indic vowel signs and
+    # Arabic combining marks before the shared tokenizer can preserve them.
+    literal=unicodedata.normalize("NFKC",query).strip()
     if not literal: return [],False
     # Archive movie items are a media catalogue, not article hits. Public
     # item pages only: no file resolution or claims about downloadable rights.
