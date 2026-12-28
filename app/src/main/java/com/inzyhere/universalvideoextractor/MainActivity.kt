@@ -403,6 +403,13 @@ private fun ExtractorScreen(
     val context = LocalContext.current
     val downloadScope = rememberCoroutineScope()
     val nativeFeedOwner by MobsterSession.accountId.collectAsState()
+    val socialFailure by MobsterSocialOutbox.failures.collectAsState()
+    LaunchedEffect(nativeFeedOwner,socialFailure) {
+        if(nativeFeedOwner!=null && socialFailure!=null) {
+            Toast.makeText(context,socialFailure,Toast.LENGTH_LONG).show()
+            MobsterSocialOutbox.clearStatus()
+        }
+    }
     MobsterRealtimeLease(nativeFeedOwner)
     val legacyAuth = remember { com.google.firebase.auth.FirebaseAuth.getInstance() }
     var legacyFeedOwner by remember(legacyAuth) { mutableStateOf(legacyAuth.currentUser?.uid) }

@@ -241,6 +241,14 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
             if (viewer == owner && result.optString("postId") == post.id) applyReaction(result)
         }
     }
+    LaunchedEffect(owner,post.id) {
+        MobsterSocialOutbox.acknowledgements.collect { ack ->
+            if(ack.owner==owner && ack.generation==MobsterSession.sessionGeneration.value &&
+                ack.route=="/community/likes" && ack.target==post.id) {
+                if(ack.result.optBoolean("notInterested")) onHide(false) else applyReaction(ack.result)
+            }
+        }
+    }
     fun react(action: String) {
         if (busy) return
         busy = true
@@ -250,7 +258,13 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
                 if (action == "not_interested") body.put("notInterested", true) else body.put("reaction", action)
                 val libraryVote = playable && action != "not_interested"
                 val result = if (libraryVote) MobsterNativeLibrary.reactToPost(owner, post, action, disliked)
-                    else MobsterSession.authenticated("POST", "/community/likes", body, expectedId = owner)
+                    else when(val queued=MobsterSocialOutbox.submit(owner,"/community/likes",body)) {
+                        is MobsterSocialOutbox.Submission.Committed -> queued.response
+                        MobsterSocialOutbox.Submission.Queued -> {
+                            Toast.makeText(context,"Feedback queued.",Toast.LENGTH_SHORT).show()
+                            return@launch
+                        }
+                    }
                 check(result.getString("postId") == post.id && MobsterSession.accountId.value == owner)
                 if (!libraryVote) FeedEngagement.record(context, if (action == "none") (if (liked) "unlike" else "undislike") else action,
                     post.reference, post.title, post.creator, "Mobster",surface=recommendationSurface,mediaType=post.kind)
