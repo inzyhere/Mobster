@@ -101,15 +101,43 @@ internal object MobsterNativeLibrary {
         }
     }
 
-    suspend fun reactToPost(owner: String, post: NativePost, action: String, wasDisliked: Boolean): JSONObject {
+    sealed interface PostReactionSubmission {
+        data class Confirmed(val result:JSONObject):PostReactionSubmission
+        data object Queued:PostReactionSubmission
+    }
+
+    internal class ReactionReceipt(private val mutationId:String) {
+        private var receipt:JSONObject?=null
+        private var failure:Exception?=null
+        fun accept(id:String,result:JSONObject) { if(id==mutationId) receipt=result }
+        fun reject(id:String,error:Exception) { if(id==mutationId) failure=error }
+        fun result():PostReactionSubmission {
+            failure?.let { throw it }
+            return receipt?.let { PostReactionSubmission.Confirmed(it) } ?: PostReactionSubmission.Queued
+        }
+    }
+
+    suspend fun reactToPost(owner: String, post: NativePost, action: String, wasDisliked: Boolean): PostReactionSubmission {
+        require(action in setOf("like","dislike","none"))
         val kind = if (action == "dislike" || (action == "none" && wasDisliked)) "disliked" else "liked"
         val info = JSONObject().put("url", post.reference).put("title", post.title.take(300))
             .put("uploader", post.creator.take(200)).put("platform", "Mobster").put("action", "put")
         val body = if (action == "none") JSONObject().put("url", post.reference).put("action", "remove") else info
         val generation = MobsterSession.sessionGeneration.value
         return writes.withLock {
-            check(MobsterLibraryOutbox.drain(owner, generation)) { "Pending library sync" }
-            performChange(owner, kind, body, info, requestGuard = { MobsterSession.sessionGeneration.value == generation && MobsterSession.accountId.value == owner })
+            val active={ MobsterSession.sessionGeneration.value==generation && MobsterSession.accountId.value==owner }
+            if(!active()) throw CancellationException("Library session changed")
+            val mutationId=MobsterLibraryOutbox.persistWithId(owner,generation,kind,body)
+            if(mutationId==null) {
+                check(MobsterLibraryOutbox.drain(owner,generation)) { "Pending library sync" }
+                return@withLock PostReactionSubmission.Confirmed(
+                    performChange(owner,kind,body,info,requestGuard=active))
+            }
+            if(MobsterLibraryOutbox.networkKnownUnavailable()) return@withLock PostReactionSubmission.Queued
+            val receipt=ReactionReceipt(mutationId)
+            MobsterLibraryOutbox.drain(owner,generation,onReceipt=receipt::accept,onRejected=receipt::reject)
+            if(!active()) throw CancellationException("Library session changed")
+            receipt.result()
         }
     }
 

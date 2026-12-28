@@ -1,6 +1,7 @@
 package com.inzyhere.universalvideoextractor
 
 import android.content.Context
+import android.net.ConnectivityManager
 import android.util.AtomicFile
 import androidx.room.withTransaction
 import androidx.work.*
@@ -136,10 +137,18 @@ internal object MobsterLibraryOutbox {
     }
 
     /** Called under the native library serial writer mutex. Return true only after durable insert. */
-    suspend fun persist(owner: String, generation: Long, kind: String, body: JSONObject): Boolean {
-        if (!::app.isInitialized || binding?.enabled != true) return false
+    suspend fun persist(owner:String,generation:Long,kind:String,body:JSONObject):Boolean =
+        persistWithId(owner,generation,kind,body)!=null
+
+    internal fun networkKnownUnavailable():Boolean = ::app.isInitialized && runCatching {
+        app.getSystemService(ConnectivityManager::class.java)?.activeNetwork==null
+    }.getOrDefault(false)
+
+    suspend fun persistWithId(owner: String, generation: Long, kind: String, body: JSONObject): String? {
+        if (!::app.isInitialized || binding?.enabled != true) return null
         val scope = scopeFor(owner, generation) ?: throw CancellationException("Library session changed")
-        val safe = safePayload(kind, body) ?: return false
+        val safe = safePayload(kind, body) ?: return null
+        val mutationId=UUID.randomUUID().toString()
         dbLock.withLock {
             val db = MobsterLibraryOutboxDatabase.get(app)
             db.withTransaction {
@@ -147,17 +156,19 @@ internal object MobsterLibraryOutbox {
                 val dao = db.outbox()
                 dao.purgeOther(scope)
                 check(dao.count(scope) < MAX_ROWS) { "Library sync queue is full" }
-                dao.insert(LibraryOutboxRow(scope = scope, mutationId = UUID.randomUUID().toString(),
+                dao.insert(LibraryOutboxRow(scope = scope, mutationId = mutationId,
                     kind = kind, payload = safe.toString(), createdAt = System.currentTimeMillis()))
                 if (scopeFor(owner, generation) != scope) throw CancellationException("Library session changed")
             }
         }
         schedule()
-        return true
+        return mutationId
     }
 
     /** Called under the same serial writer mutex. A later non-durable write cannot overtake queued writes. */
-    suspend fun drain(owner: String, generation: Long, limit: Int = 32): Boolean {
+    suspend fun drain(owner:String,generation:Long,limit:Int=32,
+                      onReceipt:(String,JSONObject)->Unit={_,_->},
+                      onRejected:(String,Exception)->Unit={_,_->}):Boolean {
         if (!::app.isInitialized) return true
         val scope = scopeFor(owner, generation) ?: return true
         if (!File(app.noBackupFilesDir, "mobster_library_outbox.db").exists()) return true
@@ -170,14 +181,17 @@ internal object MobsterLibraryOutbox {
             if (age !in 0 until MAX_AGE) {
                 if (active()) {
                     dao.delete(scope, row.mutationId)
-                    if (active()) failureMessage.value = "An offline library change expired. Apply it again."
+                    if (active()) {
+                        failureMessage.value = "An offline library change expired. Apply it again."
+                        onRejected(row.mutationId,IllegalStateException("Library change expired"))
+                    }
                 }
                 return@repeat
             }
             if (binding?.enabled != true) return false
             val payload = JSONObject(row.payload)
             if (safePayload(row.kind, payload)?.toString() != payload.toString()) return false
-            try {
+            val receipt=try {
                 MobsterNativeLibrary.replay(owner, row.kind, payload, row.mutationId, active)
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: AccountError) {
@@ -186,11 +200,15 @@ internal object MobsterLibraryOutbox {
                 if (failure.status !in setOf(400, 404, 409, 422)) return false
                 if (failure.code == "stale_push_request") return false
                 dao.delete(scope, row.mutationId)
-                if (active()) failureMessage.value = "An offline library change was rejected. Apply it again."
+                if (active()) {
+                    failureMessage.value = "An offline library change was rejected. Apply it again."
+                    onRejected(row.mutationId,failure)
+                }
                 return@repeat
             } catch (_: Exception) { return false }
             if (!active()) return true
             dao.delete(scope, row.mutationId)
+            if(active()) onReceipt(row.mutationId,receipt)
         }
         return dao.first(scope) == null
     }

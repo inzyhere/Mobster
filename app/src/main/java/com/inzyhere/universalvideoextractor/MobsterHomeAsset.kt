@@ -271,8 +271,13 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
                 val body = JSONObject().put("postId", post.id)
                 if (action == "not_interested") body.put("notInterested", true) else body.put("reaction", action)
                 val libraryVote = playable && action != "not_interested"
-                val result = if (libraryVote) MobsterNativeLibrary.reactToPost(owner, post, action, disliked)
-                    else when(val queued=MobsterSocialOutbox.submit(owner,"/community/likes",body)) {
+                val result = if (libraryVote) when(val submission=MobsterNativeLibrary.reactToPost(owner,post,action,disliked)) {
+                    is MobsterNativeLibrary.PostReactionSubmission.Confirmed -> submission.result
+                    MobsterNativeLibrary.PostReactionSubmission.Queued -> {
+                        Toast.makeText(context,"Feedback queued.",Toast.LENGTH_SHORT).show()
+                        return@launch
+                    }
+                } else when(val queued=MobsterSocialOutbox.submit(owner,"/community/likes",body)) {
                         is MobsterSocialOutbox.Submission.Committed -> queued.response
                         MobsterSocialOutbox.Submission.Queued -> {
                             Toast.makeText(context,"Feedback queued.",Toast.LENGTH_SHORT).show()
