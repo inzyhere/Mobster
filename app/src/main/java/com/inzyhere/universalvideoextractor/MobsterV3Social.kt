@@ -66,13 +66,13 @@ internal fun MobsterV3NativeMedia(owner: String, post: NativePost, modifier: Mod
     var authorizedImageKey by remember(owner, generation, post.id, post.kind, post.public) { mutableStateOf<String?>(null) }
     if (post.kind in setOf("image","audio") && post.public && owner == activeOwner) LaunchedEffect(owner, generation, post.id, post.kind, post.public) {
         try {
-            val grant = MobsterCommunityMedia.grant(owner, post.id, post.asset, includeThumbnail = post.kind=="audio")
+            val grant = MobsterCommunityMedia.previewGrant(owner, post.id, post.asset, includeThumbnail = post.kind=="audio")
             if (grant.optString("mediaType") == post.kind && MobsterSession.accountId.value == owner &&
                 MobsterSession.sessionGeneration.value == generation) {
                 val url = if (post.kind == "audio") grant.optString("thumbnailUrl").takeIf { it.startsWith("https://") }
                     else grant.getString("url")
                 val asset = grant.optString(if (post.asset) "assetId" else "attachmentContentId")
-                authorizedImageKey = if (post.kind == "image" && post.pages.firstOrNull()?.key == asset && url != null)
+                authorizedImageKey = if (post.kind == "image" && (post.pages.firstOrNull()?.key == asset || (!post.carousel && post.row.optString("attachmentContentId") == asset)) && url != null)
                     mobsterImmutableImageKey(owner, generation, asset, url, "grid") else null
                 imageUrl = url
             }
