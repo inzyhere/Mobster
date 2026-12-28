@@ -54,7 +54,21 @@ internal fun mobsterLocalAudioIntent(context: Context, item: SavedMediaItem,
             }
         }.toString())
 
-private data class MusicNavigationSnapshot(val rows: List<PlayerQueueItem>, val anchor: String?, val offset: Int)
+internal data class MusicNavigationSnapshot(
+    val rows:List<PlayerQueueItem>,val anchor:String?,val offset:Int,
+    val cursor:String?=null,val feedback:Map<String,MobsterMusicFeedApi.Feedback> = emptyMap(),
+    val verifiedAt:Long=-1,val marker:String?=null,val publicationRevision:Long=-1,
+    val feedbackRevision:Long=-1,val remoteRevision:Long=-1
+) {
+    fun fresh(now:Long,currentMarker:String?,publication:Long,feedbackVersion:Long,remote:Long)=
+        rows.isNotEmpty() && verifiedAt>=0 && now-verifiedAt in 0..60_000L &&
+            marker!=null && marker==currentMarker && publicationRevision==publication &&
+            feedbackRevision==feedbackVersion && remoteRevision==remote
+}
+internal data class ExternalMusicNavigationSnapshot(val rows:List<PlayerQueueItem>,val page:Int,
+    val continuation:String,val more:Boolean,val emptyPages:Int,val verifiedAt:Long) {
+    fun fresh(now:Long)=rows.isNotEmpty() && verifiedAt>=0 && now-verifiedAt in 0..60_000L
+}
 
 @Composable
 internal fun MobsterMusicLibrary(
@@ -152,7 +166,11 @@ internal fun MobsterMusicLibrary(
         finally { playlistBusy = false }
     }
     val navigationCache = LocalMobsterFeedNavigation.current
-    val navigationSnapshot = remember(navigationCache, owner, collection) {
+    val sessionGeneration by MobsterSession.sessionGeneration.collectAsState()
+    val publicationRevision by MobsterHomePublication.revision.collectAsState()
+    val musicFeedbackRevision by MobsterMusicFeedApi.feedbackRevision.collectAsState()
+    val remoteMusicRevision=MobsterRealtimeRevision(owner,"content","relationships")
+    val navigationSnapshot = remember(navigationCache, owner, collection,sessionGeneration) {
         if (collection == "feed") {
             navigationCache?.read("music", MusicNavigationSnapshot::class.java)
                 ?: navigationCache?.disk?.read("music")?.let { saved ->
@@ -162,14 +180,24 @@ internal fun MobsterMusicLibrary(
                 }
         } else null
     }
-    var cachedPreview by remember(owner, collection) { mutableStateOf(navigationSnapshot != null) }
-    var recommendations by remember(owner, collection) { mutableStateOf(navigationSnapshot?.rows.orEmpty()) }
-    var nextCursor by remember(owner, collection) { mutableStateOf<String?>(null) }
-    var feedBusy by remember(owner, collection) { mutableStateOf(true) }
+    fun snapshotFresh()=navigationSnapshot?.fresh(android.os.SystemClock.elapsedRealtime(),
+        MobsterMusicFeedApi.sessionMarker(owner),publicationRevision,musicFeedbackRevision,remoteMusicRevision)==true
+    val warmFresh=snapshotFresh()
+    var cachedPreview by remember(owner,collection,sessionGeneration) { mutableStateOf(navigationSnapshot!=null && !warmFresh) }
+    var recommendations by remember(owner,collection,sessionGeneration) { mutableStateOf(navigationSnapshot?.rows.orEmpty()) }
+    var nextCursor by remember(owner,collection,sessionGeneration) { mutableStateOf(navigationSnapshot?.cursor.takeIf { warmFresh }) }
+    var feedBusy by remember(owner,collection,sessionGeneration) { mutableStateOf(!warmFresh) }
+    var verifiedAt by remember(owner,collection,sessionGeneration) { mutableLongStateOf(navigationSnapshot?.verifiedAt ?: -1) }
+    var verifiedMarker by remember(owner,collection,sessionGeneration) { mutableStateOf(navigationSnapshot?.marker) }
+    var verifiedPublication by remember(owner,collection,sessionGeneration) { mutableLongStateOf(navigationSnapshot?.publicationRevision ?: -1) }
+    var verifiedFeedback by remember(owner,collection,sessionGeneration) { mutableLongStateOf(navigationSnapshot?.feedbackRevision ?: -1) }
+    var verifiedRemote by remember(owner,collection,sessionGeneration) { mutableLongStateOf(navigationSnapshot?.remoteRevision ?: -1) }
     var feedError by remember(owner, collection) { mutableStateOf(false) }
     var emptyFeedPages by remember(owner, collection) { mutableIntStateOf(0) }
     var feedRefresh by remember(owner) { mutableIntStateOf(0) }
-    var feedback by remember(owner, collection) { mutableStateOf<Map<String, MobsterMusicFeedApi.Feedback>>(emptyMap()) }
+    var feedback by remember(owner,collection,sessionGeneration) {
+        mutableStateOf(navigationSnapshot?.feedback.takeIf { warmFresh }.orEmpty())
+    }
     var pendingFeedback by remember(owner, collection) { mutableStateOf<Set<String>>(emptySet()) }
     fun updateFeedback(track: PlayerQueueItem, kind: String) {
         val key = track.url
@@ -192,7 +220,17 @@ internal fun MobsterMusicLibrary(
             finally { pendingFeedback = pendingFeedback - key }
         }
     }
-    LaunchedEffect(owner, collection, feedRefresh) {
+    LaunchedEffect(owner,collection,feedRefresh,sessionGeneration) {
+        if(collection=="feed" && feedRefresh==0 && snapshotFresh()) {
+            feedBusy=false; cachedPreview=false
+            return@LaunchedEffect
+        }
+        val expectedGeneration=sessionGeneration
+        val expectedOwner=owner
+        val expectedCollection=collection
+        val expectedPublication=publicationRevision
+        val expectedFeedback=musicFeedbackRevision
+        val expectedRemote=remoteMusicRevision
         feedBusy = true; feedError = false; emptyFeedPages = 0; nextCursor = null
         if (collection in setOf("downloads", "playlists", "creators", "open") ||
             (collection != "feed" && !collection.startsWith("creator:") && !collection.startsWith("search:") && owner == null)) {
@@ -201,8 +239,13 @@ internal fun MobsterMusicLibrary(
         }
         val metricStart = MobsterFeedMetrics.now()
         try {
-            val page = MobsterMusicFeedApi.page(owner, null, collection)
+            val page = MobsterMusicFeedApi.page(expectedOwner,null,expectedCollection)
+            if(MobsterSession.accountId.value!=expectedOwner || MobsterSession.sessionGeneration.value!=expectedGeneration ||
+                collection!=expectedCollection) return@LaunchedEffect
             recommendations = page.tracks; nextCursor = page.cursor; feedback = page.feedback
+            verifiedAt=android.os.SystemClock.elapsedRealtime()
+            verifiedMarker=MobsterMusicFeedApi.sessionMarker(expectedOwner)
+            verifiedPublication=expectedPublication; verifiedFeedback=expectedFeedback; verifiedRemote=expectedRemote
             cachedPreview = false
             MobsterFeedMetrics.page(MobsterFeedMetrics.Surface.MUSIC, false, metricStart, page.tracks.size)
             MobsterFeedMetrics.heap(MobsterFeedMetrics.Surface.MUSIC)
@@ -217,19 +260,25 @@ internal fun MobsterMusicLibrary(
     }
     // External audio is a separate lane: native feedback, cursors and download grants
     // are never applied to third-party tracks.
-    var externalTracks by remember(owner, feedRefresh) { mutableStateOf<List<PlayerQueueItem>>(emptyList()) }
-    var externalPage by remember(owner, feedRefresh) { mutableIntStateOf(0) }
-    var externalContinuation by remember(owner, feedRefresh) { mutableStateOf("{}") }
-    var externalBusy by remember(owner, feedRefresh) { mutableStateOf(false) }
-    var externalMore by remember(owner, feedRefresh) { mutableStateOf(true) }
-    var externalError by remember(owner, feedRefresh) { mutableStateOf(false) }
-    var externalEmpty by remember(owner, feedRefresh) { mutableIntStateOf(0) }
+    val externalWarm=remember(owner,feedRefresh,navigationCache,sessionGeneration) {
+        navigationCache?.read("music-external",ExternalMusicNavigationSnapshot::class.java)
+            ?.takeIf { feedRefresh==0 && it.fresh(android.os.SystemClock.elapsedRealtime()) }
+    }
+    var externalTracks by remember(owner,feedRefresh,sessionGeneration) { mutableStateOf(externalWarm?.rows.orEmpty()) }
+    var externalPage by remember(owner,feedRefresh,sessionGeneration) { mutableIntStateOf(externalWarm?.page ?: 0) }
+    var externalContinuation by remember(owner,feedRefresh,sessionGeneration) { mutableStateOf(externalWarm?.continuation ?: "{}") }
+    var externalBusy by remember(owner,feedRefresh,sessionGeneration) { mutableStateOf(false) }
+    var externalMore by remember(owner,feedRefresh,sessionGeneration) { mutableStateOf(externalWarm?.more ?: true) }
+    var externalError by remember(owner,feedRefresh,sessionGeneration) { mutableStateOf(false) }
+    var externalEmpty by remember(owner,feedRefresh,sessionGeneration) { mutableIntStateOf(externalWarm?.emptyPages ?: 0) }
+    var externalVerifiedAt by remember(owner,feedRefresh,sessionGeneration) { mutableLongStateOf(externalWarm?.verifiedAt ?: -1) }
     suspend fun loadExternalMusic() {
         if (externalBusy || !externalMore || collection != "feed") return
         externalBusy = true
         externalError = false
         val account = owner
         val generation = feedRefresh
+        val accountGeneration=sessionGeneration
         val position = externalPage
         val continuation = externalContinuation
         val existing = externalTracks
@@ -241,7 +290,8 @@ internal fun MobsterMusicLibrary(
                 com.chaquo.python.Python.getInstance().getModule("feed_bridge")
                     .callAttr("search_videos", "", 24, position, profile.toString(), "music", continuation).toString()
             }
-            if (MobsterSession.accountId.value != account || collection != "feed" || feedRefresh != generation) return
+            if (MobsterSession.accountId.value != account || MobsterSession.sessionGeneration.value!=accountGeneration ||
+                collection != "feed" || feedRefresh != generation) return
             val json = JSONObject(raw)
             val rows = json.optJSONArray("videos") ?: JSONArray()
             val found = buildList {
@@ -258,6 +308,7 @@ internal fun MobsterMusicLibrary(
                 }
             }
             externalTracks = (existing + found).distinctBy { MobsterFeedIdentity.key(it.url) }
+            if(position==0) externalVerifiedAt=android.os.SystemClock.elapsedRealtime()
             externalEmpty = if (externalTracks.size == existing.size) externalEmpty + 1 else 0
             externalContinuation = json.optJSONObject("providerContinuation")?.toString() ?: continuation
             externalPage = position + 1
@@ -389,11 +440,20 @@ internal fun MobsterMusicLibrary(
                 }?.key as? String
                 val safeRows = MobsterFeedRestore.window(recommendations.filter {
                     MobsterMusicFeedApi.contentId(it.url) != null
-                }, anchor) { it.url }.map { it.copy(thumbnail = "", nativeDownloadAccount = null) }
+                }, anchor) { it.url }.map { it.copy(thumbnail = "", nativeDownloadAccount=it.nativeDownloadAccount?.takeIf { id -> id==owner }) }
                 if (safeRows.isNotEmpty()) navigationCache?.write("music", MusicNavigationSnapshot(
                     safeRows, anchor?.takeIf { value -> safeRows.any { it.url == value } },
                     if (anchor == feedListState.layoutInfo.visibleItemsInfo.firstOrNull()?.key)
-                        feedListState.firstVisibleItemScrollOffset else 0))
+                        feedListState.firstVisibleItemScrollOffset else 0,nextCursor.takeIf { safeRows.size==recommendations.size },feedback.filterKeys { id -> safeRows.any { it.url==id } },
+                    verifiedAt.takeIf { safeRows.size==recommendations.size &&
+                        (owner==null || safeRows.all { feedback.containsKey(it.url) }) } ?: -1,verifiedMarker,verifiedPublication,verifiedFeedback,verifiedRemote))
+            }
+            if(snapshotCollection=="feed" && externalTracks.isNotEmpty() && !externalBusy && !externalError &&
+                externalTracks.size<=MobsterFeedRestore.MAX_ROWS && externalContinuation.length<=65536 && externalTracks.all { MobsterFeedRestore.publicPage(it.url) }) {
+                val safe=externalTracks.map { it.copy(thumbnail=MobsterFeedRestore.publicArtwork(it.thumbnail),
+                    channelUrl="",contentContext=null,nativeDownloadAccount=null) }
+                navigationCache?.write("music-external",ExternalMusicNavigationSnapshot(safe,externalPage,
+                    externalContinuation,externalMore,externalEmpty,externalVerifiedAt))
             }
         }
     }

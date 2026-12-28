@@ -5,23 +5,36 @@ import org.json.JSONObject
 import org.json.JSONArray
 import java.time.Instant
 import java.util.UUID
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 internal object MobsterMusicFeedApi {
     data class Feedback(val liked: Boolean = false, val saved: Boolean = false, val hidden: Boolean = false)
     data class Page(val tracks: List<PlayerQueueItem>, val cursor: String?, val feedback: Map<String, Feedback>)
-    private data class FeedSession(val owner: String?, val token: String)
+    private data class FeedSession(val owner: String?, val token: String, val generation:Long)
     @Volatile private var current: FeedSession? = null
     private val pageMutex = Mutex()
+    private val feedbackChanges=MutableStateFlow(0L)
+    val feedbackRevision=feedbackChanges.asStateFlow()
+    private fun session(owner:String?)=current?.takeIf {
+        it.owner==owner && it.generation==MobsterSession.sessionGeneration.value && MobsterSession.accountId.value==owner
+    }
+    fun sessionMarker(owner:String?):String?=session(owner)?.let {
+        MobsterLibraryPagingCache.key("music-session:"+it.generation+":"+it.token)
+    }
     fun contentId(key: String): String? = key.takeIf { it.startsWith("mobster-audio:") }
         ?.removePrefix("mobster-audio:")?.let { runCatching { UUID.fromString(it).toString() }.getOrNull() }
     private suspend fun request(owner: String?, method: String, path: String, body: JSONObject? = null,
                                 token: String? = null): JSONObject {
-        check(MobsterSession.accountId.value == owner) { "Account changed" }
+        val generation=MobsterSession.sessionGeneration.value
+        val active={ MobsterSession.accountId.value==owner && MobsterSession.sessionGeneration.value==generation }
+        check(active()) { "Account changed" }
         val result = if (owner == null) MobsterSession.call(method, path, body, feedSession = token)
-            else MobsterSession.authenticated(method, path, body, expectedId = owner, feedSession = token)
-        check(MobsterSession.accountId.value == owner) { "Account changed" }
+            else MobsterSession.authenticated(method, path, body, expectedId = owner, feedSession = token,requestGuard=active)
+        check(active()) { "Account changed" }
         return result
     }
     data class OpenTrack(val id: String, val title: String, val creator: String,
@@ -80,11 +93,12 @@ internal object MobsterMusicFeedApi {
         val body = JSONObject().put("action", action).put("playlistId", UUID.fromString(id).toString())
         name?.let { body.put("name", it) }
         track?.let { body.put("contentId", contentId(it) ?: error("Invalid track")) }
-        val token = current?.takeIf { it.owner == owner }?.token
+        val token = session(owner)?.token
         request(owner, "POST", "/music/playlists", body, token)
     }
     suspend fun page(owner: String?, cursor: String?, collection: String = "feed",
                      preview: Boolean = false): Page = pageMutex.withLock {
+        val generation=MobsterSession.sessionGeneration.value
         if (preview) require(cursor == null && collection == "feed")
         val playlistId = collection.takeIf { it.startsWith("playlist:") }?.removePrefix("playlist:")
             ?.let { UUID.fromString(it).toString() }
@@ -94,7 +108,7 @@ internal object MobsterMusicFeedApi {
             ?.trim()?.also { require(it.length in 2..100) }
         require(playlistId != null || creatorId != null || searchQuery != null || collection in setOf("feed", "recent", "saved", "liked"))
         if (collection != "feed" && creatorId == null && searchQuery == null) require(owner != null) { "Sign in to your music library" }
-        val existing = current?.takeIf { it.owner == owner }?.token
+        val existing = session(owner)?.token
         if (preview) require(existing != null) { "No existing music session" }
         val endpoint = if (playlistId != null) "/music/playlists/$playlistId/tracks?limit=30"
             else if (searchQuery != null) "/feed?surface=music&limit=30&q=" + Uri.encode(searchQuery)
@@ -109,13 +123,14 @@ internal object MobsterMusicFeedApi {
         }
         val token = result.getString("feedSessionToken")
         require(token.length in 20..256)
+        check(MobsterSession.accountId.value==owner && MobsterSession.sessionGeneration.value==generation)
         if (preview) check(token == existing) { "Preview session changed" }
-        else current = FeedSession(owner, token)
+        else current = FeedSession(owner, token,generation)
         val tracks = parseNativeTracks(result,owner)
         val states = try { feedback(owner, tracks.map { it.url }) }
         catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (_: Exception) { emptyMap() }
-        check(MobsterSession.accountId.value == owner) { "Account changed" }
+        check(MobsterSession.accountId.value==owner && MobsterSession.sessionGeneration.value==generation) { "Account changed" }
         Page(tracks, result.optString("nextCursor").takeUnless { it.isBlank() || it == "null" }, states)
     }
 
@@ -136,7 +151,8 @@ internal object MobsterMusicFeedApi {
     data class JointPage(val providers: MobsterProviderFeedApi.BatchPage, val native: Page?)
     suspend fun jointFirstPage(owner: String?,query: String,lanes: List<MobsterProviderFeedApi.Lane>): JointPage =
         pageMutex.withLock {
-            val previous = current?.takeIf { it.owner == owner }?.token
+            val generation=MobsterSession.sessionGeneration.value
+            val previous = session(owner)?.token
             val batch = MobsterProviderFeedApi.combined(owner,lanes,query,previous)
             val raw = batch.nativeMusic?.takeIf { it.optString("status") == "ok" }
             val native = raw?.let {
@@ -145,7 +161,8 @@ internal object MobsterMusicFeedApi {
                 val cursor = it.optString("nextCursor").takeUnless { value -> value.isBlank() || value == "null" }
                 require(cursor == null || cursor.length <= 4096)
                 check(MobsterSession.accountId.value == owner)
-                current = FeedSession(owner,token)
+                check(MobsterSession.sessionGeneration.value==generation)
+                current = FeedSession(owner,token,generation)
                 Page(parseNativeTracks(it,owner),cursor,emptyMap())
             }
             JointPage(batch,native)
@@ -154,7 +171,7 @@ internal object MobsterMusicFeedApi {
     suspend fun feedback(owner: String?, keys: List<String>): Map<String, Feedback> {
         val ids = keys.mapNotNull(::contentId).distinct().take(100)
         if (ids.isEmpty()) return emptyMap()
-        val token = current?.takeIf { it.owner == owner }?.token ?: error("Music feed session unavailable")
+        val token = session(owner)?.token ?: error("Music feed session unavailable")
         val result = request(owner, "GET", "/feed/feedback?contentIds=" + Uri.encode(ids.joinToString(",")), token = token)
         val rows = result.optJSONArray("items") ?: JSONArray()
         return buildMap {
@@ -177,7 +194,7 @@ internal object MobsterMusicFeedApi {
     suspend fun resolve(key: String, owner: String?): JSONObject {
         val generation = MobsterSession.sessionGeneration.value
         val id = contentId(key) ?: error("Invalid music identity")
-        val token = current?.takeIf { it.owner == owner }?.token ?: error("Open the Music feed again")
+        val token = session(owner)?.token ?: error("Open the Music feed again")
         val response = request(owner, "GET", "/feed/music/" + id + "/playback", token = token)
         require(MobsterSession.sessionGeneration.value == generation && response.optString("contentId") == id)
         val url = response.getString("mediaUrl")
@@ -189,12 +206,14 @@ internal object MobsterMusicFeedApi {
     }
     suspend fun event(key: String, kind: String, watchedMs: Long = 0L, owner: String? = MobsterSession.accountId.value) {
         val id = contentId(key) ?: return
-        val token = current?.takeIf { it.owner == owner }?.token ?: error("Music feed session unavailable")
+        val token = session(owner)?.token ?: error("Music feed session unavailable")
         val event = JSONObject().put("eventId", UUID.randomUUID().toString()).put("contentId", id)
             .put("eventType", kind).put("occurredAt", Instant.now().toString())
             .put("surface", "music").put("watchedDurationMs", watchedMs.coerceIn(0L, 86400000L))
         val result = request(owner, "POST", "/feed/events", JSONObject().put("events", JSONArray().put(event)), token)
         check(result.optInt("accepted") == 1) { "Music feedback not accepted" }
+        if(kind in setOf("like","unlike","save","unsave","not_interested","undo_not_interested"))
+            feedbackChanges.update { it+1 }
     }
     fun encodeQueue(tracks: List<PlayerQueueItem>): String = JSONArray().apply {
         tracks.filter { contentId(it.url) != null }.take(30).forEach {
