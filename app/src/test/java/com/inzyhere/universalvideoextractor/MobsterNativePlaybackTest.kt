@@ -32,6 +32,33 @@ class MobsterNativePlaybackTest {
         assertEquals(MobsterPlaybackRouter.Route.Invalid, MobsterPlaybackRouter.route("https://user@youtube.com/watch?v=$id"))
     }
 
+    @Test fun publicDomainCopyUsesPublisherPageWithExactIdentity() {
+        val id = "abcdefghijk"
+        val youtube = "https://www.youtube.com/watch?v=$id"
+        val commons = "https://commons.wikimedia.org/wiki/File%3ASilent_clip.webm"
+        val payload = JSONObject().put("ok", true).put("resolution_path", "commons_verified_youtube_mirror")
+            .put("original_source_url", youtube).put("mime_type", "video/webm")
+            .put("license", "public domain").put("source_url", commons)
+        assertEquals(commons, MobsterPublicDomainMirror.verifiedPage(payload, id))
+        assertEquals(MobsterPlaybackRouter.Route.ResolveProvider("wikimedia-commons"), MobsterPlaybackRouter.route(commons))
+        val uri = android.net.Uri.parse(commons)
+        assertFalse(MobsterExtractionEngine.DirectMediaAdapter().canHandle(uri))
+        assertFalse(MobsterExtractionEngine.PublicPageMetadataAdapter().canHandle(uri))
+        assertNull(MobsterPublicDomainMirror.exactId("https://www.youtube.com/watch?v=$id&v=12345678901"))
+        assertNull(MobsterPublicDomainMirror.exactId("https://youtube.com.example/watch?v=$id"))
+        assertNull(MobsterPublicDomainMirror.verifiedPage(JSONObject(payload.toString()).put("license", "CC BY"), id))
+        assertNull(MobsterPublicDomainMirror.verifiedPage(JSONObject(payload.toString()).put("source_url", "https://googlevideo.com/test.mp4"), id))
+        assertNull(MobsterPublicDomainMirror.verifiedPage(JSONObject(payload.toString()).put("original_source_url", "https://youtu.be/12345678901"), id))
+        val request = android.content.Intent(VideoRequest.ACTION).putExtra(VideoRequest.EXTRA_PLAYER_URL, youtube)
+            .putExtra(VideoRequest.EXTRA_PLAYER_HEADERS, "old-origin-headers").putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_ID, "old-channel")
+        assertTrue(MobsterPublicDomainMirror.eligible(request))
+        val revised = MobsterPublicDomainMirror.rewrite(request, commons)
+        assertEquals(commons, revised.getStringExtra(VideoRequest.EXTRA_PLAYER_URL))
+        assertFalse(revised.hasExtra(VideoRequest.EXTRA_PLAYER_HEADERS))
+        assertFalse(revised.hasExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_ID))
+        assertFalse(MobsterPublicDomainMirror.eligible(android.content.Intent(request).putExtra(VideoRequest.EXTRA_PLAYER_SURFACE, "music")))
+    }
+
     @Test fun publicPosterCandidatesKeepProviderArtworkAndUseCanonicalFallback() {
         val page = "https://youtu.be/abcdefghijk"
         val canonical = "https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg"

@@ -17,6 +17,7 @@ import social_video
 import recommendation_engine
 import home_topics
 from feed_provider_lanes import LaneState, LaneBroker
+from public_domain_video import is_commons_file_page, youtube_source_family, resolve_public_domain_source, PublicDomainVideoUnavailable
 
 _PIPED_INSTANCE_CACHE = {"expires_at": 0.0, "urls": []}
 _PIPED_INSTANCE_LOCK = threading.Lock()
@@ -2639,6 +2640,8 @@ def _media_headers(media_format, info, context_headers=None):
 
 def _direct_media_playback(page_url, request_headers):
     """Fast path for links that already point to a playable media resource."""
+    if is_commons_file_page(page_url) or youtube_source_family(page_url):
+        return None  # A file-description page is HTML, not its video bytes.
     parsed = urlparse(page_url or "")
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         return None
@@ -3007,6 +3010,17 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
                 "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
         preferred_codec = str(preferred_video_codec or "").strip().lower()
         force_avc = preferred_codec in ("avc1", "avc", "h264")
+        # The exact Commons file page takes a publisher-metadata-only path.
+        # Never let its filename extension or generic extractor bypass the rights check.
+        if is_commons_file_page(page_url) or youtube_source_family(page_url):
+            if audio_only:
+                return json.dumps({"ok": False, "error_code": "public_domain_video_only",
+                                   "error": "This route is for public-domain video only.", "retryable": False})
+            try:
+                return json.dumps(resolve_public_domain_source(page_url, force_avc, height_limit))
+            except PublicDomainVideoUnavailable as exc:
+                return json.dumps({"ok": False, "error_code": "public_domain_video_unavailable",
+                                   "error": str(exc), "retryable": False})
         # Lower-rendition recovery must inspect alternate formats rather than
         # returning the same direct file or provider-native first-choice stream.
         direct_media = None if force_avc or height_limit else _direct_media_playback(page_url, request_headers)

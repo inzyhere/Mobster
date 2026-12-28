@@ -36,6 +36,23 @@ class PersistentPlaybackContract(unittest.TestCase):
         self.assertIn("onRetry = if (error == NativePlaybackAccess.MESSAGE) null", (ROOT / "MobsterAudioPlayerActivity.kt").read_text())
         self.assertIn("session.error != NativePlaybackAccess.MESSAGE", (ROOT / "MobsterPlaybackMiniPlayer.kt").read_text())
 
+    def test_exact_public_domain_mirror_is_a_publisher_page_not_youtube_transport(self):
+        router = (ROOT / "MobsterPlaybackRouter.kt").read_text()
+        engine = (ROOT / "MobsterExtractionEngine.kt").read_text()
+        mirror = (ROOT / "MobsterPublicDomainMirror.kt").read_text()
+        presentation = (ROOT / "VideoPresentation.kt").read_text()
+        self.assertIn('if (isCommonsFilePage(uri)) return Route.ResolveProvider("wikimedia-commons")', router)
+        self.assertIn('!MobsterPlaybackRouter.isCommonsFilePage(uri)', engine)
+        self.assertIn('host.isBlank() || MobsterPlaybackRouter.isCommonsFilePage(uri)', engine)
+        self.assertIn('!MobsterPlaybackRouter.isCommonsFilePage(uri) || it is YtDlpFallbackAdapter', engine)
+        self.assertIn('resolve_youtube_public_domain_mirror', mirror)
+        self.assertIn('commons_verified_youtube_mirror', mirror)
+        self.assertIn('uri.query == null && uri.fragment == null && MobsterPlaybackRouter.isCommonsFilePage(uri)', mirror)
+        self.assertIn('removeExtra(VideoRequest.EXTRA_PLAYER_HEADERS)', mirror)
+        self.assertIn('withTimeoutOrNull(2_500L)', mirror)
+        self.assertIn('ticket != requestEpoch || !owner.matchesCurrent()', presentation)
+        self.assertIn('MobsterPublicDomainMirror.rewrite(captured, page)', presentation)
+
     def test_carousel_uses_common_controls_and_only_service_lease(self):
         carousel = (ROOT / "MobsterPostMedia.kt").read_text()
         controls = (ROOT / "MobsterPlayerControls.kt").read_text()

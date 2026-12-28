@@ -2457,7 +2457,7 @@ class PlaybackResolverSafetyTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual(captured["http_headers"]["Referer"], page_url)
     def test_resolver_never_returns_the_source_webpage_as_a_media_stream(self):
-        page_url = "https://www.youtube.com/@creator"
+        page_url = "https://video.example.test/channel/creator"
         class FakeYdl:
             def __enter__(self): return self
             def __exit__(self, *args): return False
@@ -2469,7 +2469,7 @@ class PlaybackResolverSafetyTests(unittest.TestCase):
         self.assertNotEqual(result.get("url"), page_url)
 
     def test_resolver_rejects_channel_playlist_results(self):
-        page_url = "https://www.youtube.com/@creator"
+        page_url = "https://video.example.test/channel/creator"
         class FakeYdl:
             def __enter__(self): return self
             def __exit__(self, *args): return False

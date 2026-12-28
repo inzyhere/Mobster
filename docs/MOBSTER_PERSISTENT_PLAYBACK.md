@@ -248,3 +248,24 @@ attachment. Speed, mute and available captions remain contextual, and the
 music queue and mini-player implementation are unchanged. Local Compose tests
 cover play controls, both double-tap directions and horizontal paging; handset
 playback/visibility verification is still required.
+
+
+## Publisher-hosted public-domain video copies (29 Dec 2026)
+
+A YouTube license label alone is not download authorization. An explicitly
+selected YouTube video may use a public-domain/CC0 copy that is hosted on
+Wikimedia Commons, but only where the exact file metadata declares the required
+rights and its structured Credit field links to the exact YouTube video ID.
+Conflicting, missing or ambiguous evidence is rejected; no raw YouTube stream,
+audio-only extraction, cookies, signature access, or fallback extractor is used.
+The canonical Commons file page becomes the native playback identity, and its
+publisher CDN exposes a progressive video rendition. The download worker
+revalidates the exact file and license before each transfer, insists on matching
+video MIME and stable range validators, and rejects redirects or unavailable
+ranges for this path. User-supplied direct files and other existing authorized
+media paths are unchanged. A bounded optional lookup runs only on an explicit
+Watch request and will not replace current playback after navigation. A short
+memory cache may use a successfully discovered copy on a later tap. Ordinary
+feed/Shorts provider playback is unchanged for unmatched originals. Public-domain
+metadata is a publisher declaration, not a guarantee about third-party rights.
+The official YouTube API does not provide blanket download authorization.

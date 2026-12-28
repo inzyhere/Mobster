@@ -16,6 +16,7 @@ import yt_dlp
 from yt_dlp import YoutubeDL
 from download_format_selection import dedupe_download_formats
 from download_range_policy import is_retryable_range_status, select_range_validator, parse_content_range
+from public_domain_video import is_commons_file_page, youtube_source_family, resolve_public_domain_source, PublicDomainVideoUnavailable
 
 
 _EXTRACTOR_CLASSES = None
@@ -691,6 +692,21 @@ def analyze(url, qjs_path=None, source_package=None, source_kind=None, headers_j
     logger = DiagnosticLogger()
     try:
         request_headers = _parse_http_headers(headers_json)
+        if is_commons_file_page(url) or youtube_source_family(url):
+            try:
+                resolved = resolve_public_domain_source(url)
+            except PublicDomainVideoUnavailable as exc:
+                return json.dumps({"ok": False, "error": str(exc), "access_state": "unavailable",
+                                   "platform_profile": platform_profile, "source_locator": source_locator})
+            extension = os.path.splitext(urlsplit(resolved["url"]).path)[1].lstrip(".").lower()
+            return json.dumps({"ok": True, "title": resolved["title"], "duration": resolved["duration"],
+                               "extractor": "WikimediaCommonsPublicDomain", "license": resolved["license"],
+                               "license_url": resolved["license_url"], "source_url": resolved["source_url"],
+                               "formats": [{"format_id": "best", "ext": extension, "height": resolved["height"],
+                                            "filesize": resolved["content_length"], "resolution": "Verified video",
+                                            "format_note": resolved["license"], "separate": False}],
+                               "default_format_id": "best", "platform_profile": platform_profile,
+                               "source_locator": source_locator, "yt_dlp_version": yt_dlp.version.__version__})
         direct = _probe_direct_media(url, request_headers)
         if direct:
             direct["yt_dlp_version"] = yt_dlp.version.__version__
@@ -1166,7 +1182,7 @@ def _clear_segmented_http_state(output_dir):
         os.remove(manifest)
 
 
-def _try_segmented_http_download(url, output_dir, progress_path, control_path, http_headers=None):
+def _try_segmented_http_download(url, output_dir, progress_path, control_path, http_headers=None, verified_video_mime=None):
     """Resumable adaptive multi-connection downloader for ordinary direct media files."""
     parsed = urlsplit(url)
     ext = os.path.splitext(parsed.path)[1].lower()
@@ -1179,7 +1195,7 @@ def _try_segmented_http_download(url, output_dir, progress_path, control_path, h
     # transparently gzip-encodes a range can otherwise produce corrupt output.
     headers["Accept-Encoding"] = "identity"
     try:
-        probe = requests.get(url, headers={**headers, "Range": "bytes=0-0"}, stream=True, allow_redirects=True, timeout=(12, 20))
+        probe = requests.get(url, headers={**headers, "Range": "bytes=0-0"}, stream=True, allow_redirects=verified_video_mime is None, timeout=(12, 20))
     except requests.RequestException as exc:
         # A temporary outage is not evidence that the origin lacks range support.
         # Keep the existing manifest/fragments and let WorkManager retry this
@@ -1194,6 +1210,8 @@ def _try_segmented_http_download(url, output_dir, progress_path, control_path, h
                     "Temporary HTTP %d while checking download ranges. Existing partial data was retained for resume."
                     % probe.status_code
                 )
+            return None
+        if verified_video_mime and (probe.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != verified_video_mime):
             return None
         match = re.match(r"bytes\s+0-0/(\d+)$", probe.headers.get("Content-Range", ""), re.I)
         if not match:
@@ -1308,7 +1326,7 @@ def _try_segmented_http_download(url, output_dir, progress_path, control_path, h
             try:
                 with requests.get(
                     url, headers=request_headers, stream=True,
-                    allow_redirects=True, timeout=(12, 30)
+                    allow_redirects=verified_video_mime is None, timeout=(12, 30)
                 ) as response:
                     if response.status_code != 206:
                         if is_retryable_range_status(response.status_code):
@@ -1319,6 +1337,8 @@ def _try_segmented_http_download(url, output_dir, progress_path, control_path, h
                         raise _RangeUnsupported(
                             "Server does not support stable byte ranges; use the standard downloader."
                         )
+                    if verified_video_mime and response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != verified_video_mime:
+                        raise _RangeUnsupported("Publisher did not return the verified video type.")
                     content_encoding = response.headers.get("Content-Encoding", "identity").lower()
                     if content_encoding not in ("", "identity"):
                         raise _RangeUnsupported(
@@ -1430,6 +1450,29 @@ def download(url, format_id, output_dir, progress_path=None, control_path=None, 
     os.makedirs(output_dir, exist_ok=True)
     selected = str(format_id)
     request_headers = _parse_http_headers(headers_json)
+
+    if is_commons_file_page(url) or youtube_source_family(url):
+        # Re-authorize the exact file each time, including after a paused retry.
+        # Never let the generic downloader follow a file-page or a CDN redirect.
+        if selected != "best" or not progress_path or not control_path:
+            raise RuntimeError("Use the verified video download option for this file.")
+        try:
+            resolved = resolve_public_domain_source(url)
+            path = _try_segmented_http_download(resolved["url"], output_dir, progress_path, control_path,
+                                                resolved["http_headers"], resolved["mime_type"])
+        except _RangeUnsupported as exc:
+            _clear_segmented_http_state(output_dir)
+            raise RuntimeError("The publisher did not provide a stable verified video transfer.") from exc
+        except RuntimeError as exc:
+            if "VIDZAP_PAUSE_REQUESTED" in str(exc):
+                return json.dumps({"ok": True, "paused": True})
+            if "VIDZAP_CANCEL_REQUESTED" in str(exc):
+                return json.dumps({"ok": True, "cancelled": True})
+            raise
+        if not path:
+            raise RuntimeError("The publisher did not provide stable ranges for this verified video.")
+        return json.dumps({"path": path, "title": resolved["title"], "license": resolved["license"],
+                           "license_url": resolved["license_url"], "source_url": resolved["source_url"]})
 
     # Segment only ordinary direct media files; keep extractor/adaptive URLs on yt-dlp.
     if "::" not in selected and progress_path and control_path:

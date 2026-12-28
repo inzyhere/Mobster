@@ -54,8 +54,10 @@ internal object VideoPresentation {
     var active by mutableStateOf(false)
         private set
 
+    fun cancelPendingSourceLookup() { requestEpoch++ }
+
     fun close() {
-        requestEpoch++
+        cancelPendingSourceLookup()
         val previous = current
         current = null
         active = false
@@ -89,6 +91,29 @@ internal object VideoPresentation {
     }
 
     fun open(context: Context, request: Intent) {
+        val activity = audioHostActivity(context) as? ComponentActivity ?: return
+        if (activity.isFinishing || activity.isDestroyed) return
+        val ticket = ++requestEpoch
+        val owner = MobsterFeedOwner.capture()
+        val captured = Intent(request)
+        if (MobsterPublicDomainMirror.eligible(captured)) {
+            activity.lifecycleScope.launch {
+                val original = captured.getStringExtra(VideoRequest.EXTRA_PLAYER_URL) ?: return@launch
+                val page = MobsterPublicDomainMirror.find(context, original)
+                if (ticket != requestEpoch || !owner.matchesCurrent() || activity.isFinishing || activity.isDestroyed ||
+                    !activity.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return@launch
+                val revised = if (page != null) MobsterPublicDomainMirror.rewrite(captured, page) else captured
+                if (page != null && isShortPlaybackIntent(captured)) {
+                    revised.putExtra(VideoRequest.EXTRA_PLAYER_IS_SHORT, true)
+                }
+                openResolved(context, revised)
+            }
+            return
+        }
+        openResolved(context, captured)
+    }
+
+    private fun openResolved(context: Context, request: Intent) {
         val activity = audioHostActivity(context) as? ComponentActivity ?: return
         if (activity.isFinishing || activity.isDestroyed) return
         val url = request.getStringExtra(VideoRequest.EXTRA_PLAYER_URL) ?: return
