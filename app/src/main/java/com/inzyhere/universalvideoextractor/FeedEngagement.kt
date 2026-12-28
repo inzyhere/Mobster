@@ -167,6 +167,7 @@ object FeedEngagement {
     }
 
     fun removeSearchHistory(context: Context, term: String): List<String> {
+        MobsterSearchDiskCache.invalidateAll()
         if (guestSearchMode()) {
             MobsterGuestSearchHistory.remove(context, term)
             MobsterRankingChanges.invalidate()
@@ -185,6 +186,7 @@ object FeedEngagement {
     }
 
     fun clearSearchHistory(context: Context): List<String> {
+        MobsterSearchDiskCache.invalidateAll()
         if (guestSearchMode()) {
             MobsterGuestSearchHistory.clear(context)
             MobsterRankingChanges.invalidate()
