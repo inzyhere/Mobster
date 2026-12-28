@@ -95,13 +95,17 @@ fun DownloadOptionsSheet(
             return@LaunchedEffect
         }
         try {
-            val raw = withContext(Dispatchers.IO) {
+            val raw = MobsterDownloadInspection.run {
                 ensureVidzapPython(context)
                 Python.getInstance().getModule("ytdlp_bridge").callAttr(
                     "analyze", url,
                     context.applicationInfo.nativeLibraryDir + "/libqjs.so",
                     "", "player", headersJson
                 ).toString()
+            }
+            if (raw == null) {
+                status = "Source inspection timed out. Reopen to try again."
+                return@LaunchedEffect
             }
             val json = JSONObject(raw)
             val array = json.optJSONArray("formats")
@@ -307,13 +311,11 @@ fun DownloadOptionsSheet(
                                                 .addTag(DownloadWorker.TAG)
                                                 .build()
                                             requestId = request.id
-                                            DownloadTaskManager.record(context, request.id, requestData)
-                                            manager.enqueueUniqueWork(
-                                                "mobster-download-${jobDir.name}", ExistingWorkPolicy.KEEP, request
-                                            ).result.get()
+                                            DownloadTaskManager.enqueue(context, request, requestData)
                                             queuedCount++
                                         } catch (error: Exception) {
-                                            DownloadTaskManager.cleanupUnqueued(context, requestId ?: UUID.randomUUID(), jobDir)
+                                            if (requestId == null)
+                                                DownloadTaskManager.cleanupUnqueued(context, UUID.randomUUID(), jobDir)
                                             failures += "${formatSnapshot[formatId]?.resolution ?: formatId}: ${error.message ?: "queue failed"}"
                                         }
                                     }

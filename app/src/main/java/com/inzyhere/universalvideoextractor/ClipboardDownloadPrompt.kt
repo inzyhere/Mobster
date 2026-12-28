@@ -73,13 +73,18 @@ internal fun ClipboardDownloadPrompt(
         loading = true
         canDownload = false
         try {
-            val raw = withContext(Dispatchers.IO) {
+            val raw = MobsterDownloadInspection.run {
                 ensureVidzapPython(context)
                 Python.getInstance().getModule("ytdlp_bridge").callAttr(
                     "analyze",
                     candidate,
                     context.applicationInfo.nativeLibraryDir + "/libqjs.so"
                 ).toString()
+            }
+            if (raw == null) {
+                title = "Source inspection timed out"
+                source = "Try again later."
+                return@LaunchedEffect
             }
             val json = JSONObject(raw)
             if (json.optBoolean("ok", false)) {

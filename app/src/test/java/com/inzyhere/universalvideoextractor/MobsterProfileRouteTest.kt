@@ -22,4 +22,17 @@ class MobsterProfileRouteTest {
         assertNull(mobsterProfileId(null))
         assertNull(mobsterProfileId("1-1-1-1-1"))
     }
+
+    @Test fun ownIdentityRecognizedAndNavigationIsAccountGenerationBound() {
+        assertTrue(mobsterIsOwnProfile(id(1),id(1)))
+        assertFalse(mobsterIsOwnProfile(id(1),id(2)))
+        assertFalse(mobsterIsOwnProfile("bad","bad"))
+        MobsterOwnProfileNavigation.request(id(1),4L)
+        val request=requireNotNull(MobsterOwnProfileNavigation.requests.value)
+        assertFalse(MobsterOwnProfileNavigation.consume(request,id(2),4L))
+        assertFalse(MobsterOwnProfileNavigation.consume(request,id(1),5L))
+        assertTrue(MobsterOwnProfileNavigation.consume(request,id(1),4L))
+        assertFalse(MobsterOwnProfileNavigation.consume(request,id(1),4L))
+        assertNull(MobsterOwnProfileNavigation.requests.value)
+    }
 }

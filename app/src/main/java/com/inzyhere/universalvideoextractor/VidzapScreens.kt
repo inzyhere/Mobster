@@ -45,6 +45,12 @@ internal data class SavedMediaItem(
     val mimeType: String?
 )
 
+private data class DownloadUiSnapshot(
+    val account: String? = null,
+    val jobs: List<WorkInfo> = emptyList(),
+    val pausedIds: Set<java.util.UUID> = emptySet()
+)
+
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun DownloadsScreen(onBack: (() -> Unit)? = null) {
@@ -131,19 +137,30 @@ fun DownloadsScreen(onBack: (() -> Unit)? = null) {
         }
     }
     LaunchedEffect(Unit) { MobsterTorrentEngine.restoreServiceIfNeeded(context) }
-    val jobs by produceState(initialValue = emptyList<WorkInfo>(), workManager) {
+    val accountId = MobsterSession.accountId.collectAsState().value
+    val controlRevision by DownloadTaskManager.controlRevision.collectAsState()
+    val snapshot by produceState(DownloadUiSnapshot(), workManager, accountId, controlRevision) {
         while (true) {
-            value = withContext(Dispatchers.IO) { workManager.getWorkInfosByTag(DownloadWorker.TAG).get() }
+            value = withContext(Dispatchers.IO) {
+                val eligible = workManager.getWorkInfosByTag(DownloadWorker.TAG).get()
+                    .filter { DownloadTaskManager.visibleToAccount(context, it, accountId) }
+                DownloadUiSnapshot(accountId, eligible,
+                    eligible.filter { DownloadTaskManager.isPaused(context, it) }.map { it.id }.toSet())
+            }
             delay(1500)
         }
     }
+    // produceState retains its previous value while refreshing; never display
+    // a different account's private-native transfer metadata during that gap.
+    val jobs = snapshot.jobs.takeIf { snapshot.account == accountId }.orEmpty()
+    val pausedIds = snapshot.pausedIds.takeIf { snapshot.account == accountId }.orEmpty()
     var hiddenIds by remember {
         mutableStateOf(
             context.getSharedPreferences("mobster_download_history", Context.MODE_PRIVATE)
                 .getStringSet("hidden_work_ids", emptySet()).orEmpty().toSet()
         )
     }
-    val visibleJobs = jobs.filterNot { hiddenIds.contains(it.id.toString()) }
+    val visibleJobs = jobs.filterNot { hiddenIds.contains(it.id.toString()) || DownloadTaskManager.isHidden(context, it.id) }
     var knownDownloadStates by remember { mutableStateOf<Map<String, WorkInfo.State>>(emptyMap()) }
     var downloadStatesInitialized by remember { mutableStateOf(false) }
     LaunchedEffect(jobs) {
@@ -213,12 +230,13 @@ fun DownloadsScreen(onBack: (() -> Unit)? = null) {
         .map(MobsterOfflinePlaylistIndex::mediaKey).toSet()
     val standaloneFiles = items.filterNot { MobsterOfflinePlaylistIndex.mediaKey(it.uri) in claimedKeys }
     val activeCount = visibleJobs.count {
-        it.state == WorkInfo.State.RUNNING &&
+        it.id !in pausedIds && it.state == WorkInfo.State.RUNNING &&
             it.progress.getString("status") != "Waiting for a download slot"
     }
     val queuedCount = visibleJobs.count {
-        it.state == WorkInfo.State.ENQUEUED ||
-            (it.state == WorkInfo.State.RUNNING && it.progress.getString("status") == "Waiting for a download slot")
+        it.id !in pausedIds && (it.state == WorkInfo.State.ENQUEUED ||
+            it.state == WorkInfo.State.BLOCKED ||
+            (it.state == WorkInfo.State.RUNNING && it.progress.getString("status") == "Waiting for a download slot"))
     }
     val completedJobs = visibleJobs.filter {
         it.state == WorkInfo.State.SUCCEEDED && it.outputData.getString("status") == "completed"
@@ -226,7 +244,7 @@ fun DownloadsScreen(onBack: (() -> Unit)? = null) {
     val downloadingJobs = visibleJobs.filter {
         it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED ||
             it.state == WorkInfo.State.BLOCKED ||
-            (it.state == WorkInfo.State.SUCCEEDED && it.outputData.getString("status") == "paused")
+            it.id in pausedIds
     }
     val jobsForTab = when (selectedDownloadsTab) {
         "Downloading" -> downloadingJobs
@@ -370,19 +388,20 @@ fun DownloadsScreen(onBack: (() -> Unit)? = null) {
             val scheduledLabel = if (scheduledAt > System.currentTimeMillis()) {
                 java.text.DateFormat.getDateTimeInstance().format(java.util.Date(scheduledAt))
             } else null
-            val paused = work.state == WorkInfo.State.SUCCEEDED && work.outputData.getString("status") == "paused"
+            val paused = work.id in pausedIds
             val percent = when {
                 paused || work.state == WorkInfo.State.FAILED || work.state == WorkInfo.State.SUCCEEDED ->
                     work.outputData.getInt("percent", work.progress.getInt("percent", 0))
                 else -> work.progress.getInt("percent", 0)
             }.coerceIn(0, 100)
             val failed = work.state == WorkInfo.State.FAILED
-            val running = work.state == WorkInfo.State.RUNNING || work.state == WorkInfo.State.ENQUEUED
+            val running = !paused && (work.state == WorkInfo.State.RUNNING || work.state == WorkInfo.State.ENQUEUED || work.state == WorkInfo.State.BLOCKED)
             val terminal = work.state == WorkInfo.State.SUCCEEDED ||
                 work.state == WorkInfo.State.FAILED || work.state == WorkInfo.State.CANCELLED
             val status = when {
                 paused -> "Paused"
                 failed -> "Couldn't finish"
+                work.state == WorkInfo.State.SUCCEEDED && work.outputData.getString("status") == "cancelled" -> "Cancelled"
                 work.state == WorkInfo.State.SUCCEEDED -> "Completed"
                 work.state == WorkInfo.State.CANCELLED -> "Cancelled"
                 scheduledLabel != null -> "Scheduled · ${scheduledLabel}"
@@ -409,13 +428,13 @@ fun DownloadsScreen(onBack: (() -> Unit)? = null) {
                         }
                         IconButton(onClick = { menuExpanded = true }) { Icon(Icons.Outlined.MoreVert, "More options", tint = MaterialTheme.colorScheme.onBackground) }
                         DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                            if (running) {
+                            if (running || (paused && !work.state.isFinished)) {
                                 DropdownMenuItem(text = { Text("Cancel") }, onClick = {
                                     menuExpanded = false
                                     DownloadTaskManager.cancel(context, work)
                                 })
                             }
-                            if (paused) {
+                            if (paused && work.state.isFinished) {
                                 DropdownMenuItem(text = { Text("Cancel and delete partial files") }, onClick = {
                                     menuExpanded = false
                                     DownloadTaskManager.discardPaused(context, work)
@@ -428,7 +447,7 @@ fun DownloadsScreen(onBack: (() -> Unit)? = null) {
                                     DownloadTaskManager.resume(context, work)
                                 })
                             }
-                            if (work.state == WorkInfo.State.ENQUEUED) {
+                            if (!paused && work.state == WorkInfo.State.ENQUEUED) {
                                 DropdownMenuItem(text = { Text("Restart") }, onClick = {
                                     menuExpanded = false
                                     DownloadTaskManager.restartQueued(context, work)
@@ -443,8 +462,8 @@ fun DownloadsScreen(onBack: (() -> Unit)? = null) {
                             }
                         }
                     }
-                    if (work.state == WorkInfo.State.ENQUEUED || work.state == WorkInfo.State.BLOCKED ||
-                        (work.state == WorkInfo.State.RUNNING && percent == 0)) {
+                    if (!paused && (work.state == WorkInfo.State.ENQUEUED || work.state == WorkInfo.State.BLOCKED ||
+                        (work.state == WorkInfo.State.RUNNING && percent == 0))) {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     } else {
                         LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
@@ -453,6 +472,7 @@ fun DownloadsScreen(onBack: (() -> Unit)? = null) {
                         Text(
                             when {
                                 work.state == WorkInfo.State.SUCCEEDED && work.outputData.getString("status") == "completed" -> "Complete"
+                                work.outputData.getString("status") == "cancelled" -> "Cancelled"
                                 paused -> "${percent}% · Paused"
                                 failed -> "${percent}% · Failed"
                                 else -> "${percent}%"

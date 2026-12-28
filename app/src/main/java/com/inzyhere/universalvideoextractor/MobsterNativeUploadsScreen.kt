@@ -48,6 +48,18 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit,
     var showCreatorStorage by remember(owner) { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val historyGeneration = remember(owner) { MobsterSession.sessionGeneration.value }
+    val dismissedHistory = remember(owner) { context.getSharedPreferences(
+        "mobster_failed_upload_history_" + MobsterLibraryPagingCache.key(owner),
+        android.content.Context.MODE_PRIVATE) }
+    fun historyCurrent() = MobsterSession.accountId.value == owner &&
+        MobsterSession.sessionGeneration.value == historyGeneration
+    fun dismissibleAttempt(row: JSONObject): String? {
+        if (!row.isNull("contentId") && row.optString("contentId").isNotBlank()) return null
+        if (row.optString("uploadState") !in setOf("rejected","expired","aborted")) return null
+        val id = row.optString("uploadId")
+        return runCatching { java.util.UUID.fromString(id).toString() }.getOrNull()?.takeIf { it == id }
+    }
     var rows by remember(owner) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var drafts by remember(owner) { mutableStateOf<List<UploadDraft>>(emptyList()) }
     var activeKey by remember(owner) { mutableStateOf<String?>(null) }
@@ -137,7 +149,9 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit,
         val result = MobsterSession.authenticated("GET", "/me/uploads?limit=100", expectedId = owner)
         val array = result.getJSONArray("items")
         if (MobsterSession.accountId.value == owner) {
-            rows = List(array.length()) { array.getJSONObject(it) }
+            rows = List(array.length()) { array.getJSONObject(it) }.filterNot { item ->
+                dismissibleAttempt(item)?.let { dismissedHistory.getBoolean(it,false) } == true
+            }
             loaded = true
         }
     }
@@ -472,14 +486,23 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit,
                                 }) { Text("Submit rights declaration") }
                             }
                             if (ready) Button(enabled = !busy, onClick = { publish = id }) { Text("Publish asset") }
-                            if (asset.optString("publicationState") == "published") {
-                                TextButton(enabled = !busy, onClick = { withdrawAsset = id }) { Text("Withdraw") }
-                            }
                             if (!asset.optBoolean("creatorCloud") && asset.optString("mediaType") == "audio" &&
                                 asset.optString("publicationState") == "published" &&
                                 asset.optString("visibility") == "public") {
                                 TextButton(enabled = !busy, onClick = { offlineAsset = id }) { Text("Listener downloads") }
                             }
+                        }
+                        if (id != null && asset.optString("uploadState") in setOf("verified", "rejected", "expired", "aborted")) {
+                            TextButton(enabled = !busy, onClick = { withdrawAsset = id }) {
+                                Text("Delete", color = MaterialTheme.colorScheme.error)
+                            }
+                        } else dismissibleAttempt(asset)?.let { attempt ->
+                            TextButton(enabled = !busy, onClick = {
+                                if (historyCurrent() && dismissibleAttempt(asset) == attempt) {
+                                    dismissedHistory.edit().putBoolean(attempt,true).apply()
+                                    rows = rows.filterNot { dismissibleAttempt(it) == attempt }
+                                }
+                            }) { Text("Dismiss") }
                         }
                     }
             }
@@ -494,18 +517,11 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit,
         }
     }
     withdrawAsset?.let { id ->
-        AlertDialog(onDismissRequest = { withdrawAsset = null }, title = { Text("Withdraw media?") },
-            text = { Text("Remove this media from public listings. The stored file is retained.") },
-            confirmButton = { TextButton(onClick = {
-                withdrawAsset = null
-                runOperation {
-                    MobsterSession.authenticated("POST", "/me/posts/withdraw",
-                        JSONObject().put("assetId", id), expectedId = owner)
-                    MobsterHomePublication.published()
-                    load()
-                }
-            }) { Text("Withdraw") } },
-            dismissButton = { TextButton(onClick = { withdrawAsset = null }) { Text("Cancel") } })
+        MobsterOwnerDeleteDialog(owner, MobsterOwnerDeleteTarget(id, true),
+            onDismiss = { withdrawAsset = null }, onDeleted = {
+                rows = rows.filterNot { assetId(it) == id }
+                runOperation { load() }
+            })
     }
     offlineAsset?.let { id ->
         MobsterMusicOfflinePolicyDialog(owner, id, onDismiss = { offlineAsset = null })

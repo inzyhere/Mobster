@@ -141,6 +141,21 @@ internal fun MobsterAudioContent(service: MobsterPlaybackService.LocalBinder, in
     }
     val current = session
     val track = current?.track ?: initial
+    val deleteTarget = remember(owner, track.url, track.channelId, current?.localUri) {
+        if (owner != null && owner == track.channelId && current?.localUri == null)
+            MobsterMusicFeedApi.contentId(track.url)?.let { MobsterOwnerDeleteTarget(it,true) }
+                ?: MobsterOwnerDeleteTarget.fromReference(owner,track.channelId,track.url)
+        else null
+    }
+    var deletingTrack by remember(owner,track.url) { mutableStateOf(false) }
+    val deletingOwner = owner
+    if (deletingTrack && deletingOwner != null && deleteTarget != null)
+        MobsterOwnerDeleteDialog(deletingOwner,deleteTarget,onDismiss = { deletingTrack = false },onDeleted = {
+            if (service.audioState.value?.track?.url == track.url) {
+                service.stopPlayback()
+                onMinimize()
+            }
+        })
     val sleepDeadline by service.sleepTimerDeadline.collectAsState()
     var sleepRemaining by remember { mutableLongStateOf(0L) }
     LaunchedEffect(sleepDeadline) {
@@ -246,6 +261,7 @@ internal fun MobsterAudioContent(service: MobsterPlaybackService.LocalBinder, in
         onLike = if (current != null && MobsterSavedMusic.canStore(libraryTrack.url)) ({ feedbackAction("like") }) else null,
         onDislike = if (current != null && MobsterSavedMusic.canStore(libraryTrack.url)) ({ feedbackAction("dislike") }) else null,
         onSave = if (current != null && MobsterSavedMusic.canStore(libraryTrack.url)) ({ feedbackAction("save") }) else null,
+        onDelete = if (deleteTarget != null && current != null) ({ deletingTrack = true }) else null,
         onDownload = if (ready && current?.localUri == null && owner != null &&
             downloadAccount == owner && MobsterMusicFeedApi.contentId(track.url) != null) {
             { downloadAccount?.let { account ->

@@ -1,6 +1,6 @@
 import unittest
 from unittest.mock import MagicMock, patch
-from backend.mobster.report_service import submit_report, withdraw_post, review_report
+from backend.mobster.report_service import submit_report, withdraw_post, review_report, delete_owned_content
 from backend.mobster.feed_repository import ModeratorAccessDenied
 
 OWNER="11111111-1111-4111-8111-111111111111"
@@ -29,6 +29,24 @@ class ReportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             withdraw_post(self.conn,OWNER,{"postId":POST})
         self.assertEqual(self.cur.execute.call_args.args[1],(POST,OWNER))
+
+    def test_delete_asset_owner_scope_and_retry(self):
+        self.cur.fetchone.return_value=None
+        with self.assertRaisesRegex(ValueError,"asset unavailable"):
+            delete_owned_content(self.conn,OTHER,{"assetId":POST})
+        self.assertEqual(self.cur.execute.call_args.args[1],(POST,OTHER))
+        self.cur.fetchone.side_effect=[(None,),(False,False)]
+        self.assertEqual(delete_owned_content(self.conn,OWNER,{"assetId":POST}),
+                         {"assetId":POST,"deleted":True})
+        self.assertIn("deleted_at=COALESCE",self.cur.execute.call_args.args[0])
+        self.cur.fetchone.side_effect=[("already deleted",)]
+        self.assertTrue(delete_owned_content(self.conn,OWNER,{"assetId":POST})["deleted"])
+
+    def test_active_upload_or_avatar_cannot_be_deleted(self):
+        for active in [(True,False),(False,True)]:
+            self.cur.fetchone.side_effect=[(None,),active]
+            with self.assertRaises(ValueError):
+                delete_owned_content(self.conn,OWNER,{"assetId":POST})
 
     def test_moderation_requires_permission(self):
         self.cur.fetchone.return_value=None

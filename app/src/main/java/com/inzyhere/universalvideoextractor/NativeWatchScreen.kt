@@ -1041,7 +1041,10 @@ private fun PlayerScreen(
                         MobsterWatchAction(Icons.Outlined.Share, "Share", onClick = shareVideo)
                         MobsterWatchAction(Icons.Outlined.BookmarkBorder, if (saved) "Saved" else "Save",
                             selected = saved, onClick = toggleSave)
-                        WatchFeedback(url)
+                        WatchFeedback(url, channelId) {
+                            MobsterPlaybackService.stopForSurfaceChange()
+                            onBack()
+                        }
                     }
                     if (liveStreamId.isNullOrBlank() && downloadUnavailableReason != null) {
                         Text(downloadUnavailableReason, style = MaterialTheme.typography.bodySmall,

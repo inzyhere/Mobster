@@ -215,6 +215,11 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
     val playable = !post.carousel && post.kind in setOf("video","audio")
     val canSave = playable || post.carousel
     var editing by remember(owner, post.id) { mutableStateOf(false) }
+    var deleting by remember(owner, post.id) { mutableStateOf(false) }
+    if (deleting && post.creatorId == owner) {
+        MobsterOwnerDeleteDialog(owner, MobsterOwnerDeleteTarget(post.id, post.asset),
+            onDismiss = { deleting = false }, onDeleted = { onHide(false) })
+    }
     var caption by remember(owner, post.row) { mutableStateOf(post.caption) }
     if (editing) {
         var text by androidx.compose.runtime.saveable.rememberSaveable(owner, post.id) { mutableStateOf(caption) }
@@ -394,8 +399,11 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
                 if (onFollow != null) DropdownMenuItem(text = {
                     Text(if (post.row.optBoolean("following")) "Unfollow" else "Follow")
                 }, onClick = { menu = false; onFollow() })
-                if (onWithdraw != null) DropdownMenuItem(text = { Text("Withdraw post") },
-                    onClick = { menu = false; onWithdraw() })
+                if (post.creatorId == owner || onWithdraw != null) DropdownMenuItem(
+                    text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
+                    leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null, tint = MaterialTheme.colorScheme.error) },
+                    enabled = !busy && post.creatorId == owner,
+                    onClick = { menu = false; if (onWithdraw != null) onWithdraw() else deleting = true })
             }
         }
     }

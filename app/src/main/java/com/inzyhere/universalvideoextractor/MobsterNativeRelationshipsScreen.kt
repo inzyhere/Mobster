@@ -32,9 +32,7 @@ internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: (
     val sessionStamp=generation
     fun current()=MobsterSession.accountId.value==owner && MobsterSession.sessionGeneration.value==sessionStamp
     var list by rememberSaveable(owner, target,generation) { mutableStateOf<String?>(null) }
-    var contentTab by rememberSaveable(owner,target,generation) { mutableStateOf("posts") }
     var openPost by remember(owner,target,generation) { mutableStateOf<NativePost?>(null) }
-    val gridState = rememberLazyGridState()
     val scope = rememberCoroutineScope()
     var profile by remember(owner,target,generation) { mutableStateOf<JSONObject?>(null) }
     var busy by remember(owner,target,generation) { mutableStateOf(true) }
@@ -46,17 +44,16 @@ internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: (
     val remoteRevision=MobsterRealtimeRevision(owner,"relationships","profile","content")
     val latestRevision=rememberUpdatedState(remoteRevision)
     var remoteReload by remember(owner,target,generation) { mutableIntStateOf(0) }
-    val repository=remember(owner,target,contentTab,generation) {
-        MobsterPublicProfileRepository(context,owner,target,contentTab,generation,
+    var explicitRefresh by remember(owner,target,generation) { mutableIntStateOf(0) }
+    // One header repository; media tabs have independent persistent pagers.
+    val repository=remember(owner,target,generation) {
+        MobsterPublicProfileRepository(context,owner,target,"posts",generation,
             revision={latestRevision.value},active={current() && !denied})
     }
-    val flow=repository.posts
-    val content=if(!denied) flow.collectAsLazyPagingItems() else null
-    var appliedReload by remember(repository) { mutableIntStateOf(remoteReload) }
-    LaunchedEffect(repository,remoteReload) {
-        if(appliedReload!=remoteReload && !denied && current()) { appliedReload=remoteReload; content?.refresh() }
-    }
-    MobsterRealtimeRefresh(owner,remoteRevision,busy) { remoteReload++ }
+    val media=rememberMobsterProfileContent(owner,target,generation,remoteRevision,
+        refreshKey=explicitRefresh,active=current() && !denied)
+    val content=media.rows
+    MobsterRealtimeRefresh(owner,remoteRevision,busy,initialApplied=remoteRevision) { remoteReload++ }
     LaunchedEffect(owner,target,generation,remoteReload) {
         if(!current()) return@LaunchedEffect
         busy=true; headerVerified=false
@@ -136,24 +133,24 @@ internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: (
                 Box {
                     IconButton(enabled = !busy, onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "Profile options") }
                     DropdownMenu(menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(text = { Text("Refresh") }, onClick = { menu = false; remoteReload++ })
+                        DropdownMenuItem(text = { Text("Refresh") }, onClick = { menu = false; explicitRefresh++; remoteReload++ })
                         if (owner != target) DropdownMenuItem(text = { Text("Block account") }, onClick = { menu = false; confirm = true })
                     }
                 }
             })
         if ((busy && profile==null) || (contentBusy && (content?.itemCount ?: 0)==0)) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
-        if (contentError) TextButton(onClick = { remoteReload++ }) { Text("Could not load creator media. Retry") }
-        MobsterProfileMediaGrid(owner, gridState, emptyList(), modifier = Modifier.weight(1f),
+        if (contentError) TextButton(onClick = { explicitRefresh++; remoteReload++ }) { Text("Could not load creator media. Retry") }
+        MobsterProfileMediaGrid(owner, media.grid, emptyList(), modifier = Modifier.weight(1f),
             pagedPosts=content,
             header = {
                 profile?.let { value ->
                     val avatar = value.optString("avatarAssetId").takeIf { it != "null" && it.isNotBlank() }
                     MobsterProfileIdentity(owner, value, value.optString("displayName"), handle, avatar,
-                        onStat = { field -> list = when(field) {
-                            "followerCount" -> "followers"
-                            "followingCount" -> "following"
-                            else -> "posts"
+                        onStat = { field -> when(field) {
+                            "followerCount" -> list = "followers"
+                            "followingCount" -> list = "following"
+                            else -> media.select(MobsterProfileTab.Posts)
                         } }) {
                         if (owner != target) {
                             val following = value.optBoolean("following")
@@ -174,12 +171,9 @@ internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: (
                             }) { Text(if (following) "Unfollow" else "Follow") }
                         }
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        MobsterUnderlineTab("Posts", contentTab == "posts") { contentTab = "posts" }
-                        MobsterUnderlineTab("Creator media", contentTab == "assets") { contentTab = "assets" }
-                    }
+                    MobsterProfileTabs(media)
                 }
-                if (!contentBusy && !contentError && !denied && (content?.itemCount ?: 0)==0) Text("No published media.",
+                if (!contentBusy && !contentError && !denied && (content?.itemCount ?: 0)==0) Text("No published "+media.tab.label.lowercase()+".",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             },
             footer = if(content?.loadState?.append is LoadState.Error) ({
@@ -226,7 +220,7 @@ internal fun MobsterNativeRelationshipsScreen(owner: String, target: String, kin
     }
     val remoteRevision=MobsterRealtimeRevision(owner,"relationships")
     var remoteReload by remember(owner,target) { mutableIntStateOf(0) }
-    MobsterRealtimeRefresh(owner,remoteRevision,busy) { remoteReload++ }
+    MobsterRealtimeRefresh(owner,remoteRevision,busy,initialApplied=remoteRevision) { remoteReload++ }
     LaunchedEffect(owner,target,kind,remoteReload) {
         busy=true
         try { load() }

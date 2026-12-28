@@ -1,110 +1,56 @@
 package com.inzyhere.universalvideoextractor
 
+import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationManagerCompat
-import androidx.work.Data
-import androidx.work.ExistingWorkPolicy
-import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
-import java.io.File
+import java.util.UUID
 
 class DownloadActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val jobDir = intent.getStringExtra(DownloadWorker.KEY_JOB_DIR).orEmpty()
-        if (jobDir.isBlank()) return
-        val jobFolder = File(jobDir)
-        val controlFile = File(jobFolder, "control")
-        val uniqueName = DownloadWorker.uniqueName(jobFolder.name)
-        when (intent.action) {
-            ACTION_PAUSE -> {
-                runCatching { jobFolder.mkdirs(); controlFile.writeText("pause") }
+        val id = runCatching { UUID.fromString(intent.getStringExtra(EXTRA_WORK_ID)) }.getOrNull() ?: return
+        val pending = goAsync()
+        Thread {
+            try {
+                val work = WorkManager.getInstance(context).getWorkInfoById(id).get() ?: return@Thread
+                val path = DownloadTaskManager.dataFor(work, context).getString(DownloadWorker.KEY_JOB_DIR)
+                    ?: return@Thread
+                val job = DownloadTaskManager.ownedJobDirectory(context, path) ?: return@Thread
+                if (DownloadTaskManager.isHidden(context, id)) return@Thread
+                when (intent.action) {
+                    ACTION_PAUSE -> DownloadTaskManager.controlNow(context, work, "pause")
+                    ACTION_RESUME -> DownloadTaskManager.resumeNow(context, work)
+                    ACTION_CANCEL -> DownloadTaskManager.controlNow(context, work, "cancel")
+                }
+            } catch (error: Exception) {
+                android.util.Log.w("MobsterDownload", "Could not apply download action", error)
+            } finally {
+                pending.finish()
             }
-            ACTION_CANCEL -> {
-                runCatching { jobFolder.mkdirs(); controlFile.writeText("cancel") }
-                // Match the Downloads-screen cancellation policy: running workers
-                // must observe the control marker and stop Python/FFmpeg cleanly.
-                // Cancelling a running CoroutineWorker here can strand its native
-                // IO operation while WorkManager already reports it as cancelled.
-                val pending = goAsync()
-                Thread {
-                    try {
-                        val manager = WorkManager.getInstance(context)
-                        manager.getWorkInfosForUniqueWork(uniqueName).get().forEach { work ->
-                            when {
-                                work.state == androidx.work.WorkInfo.State.RUNNING ||
-                                    work.state == androidx.work.WorkInfo.State.ENQUEUED ||
-                                    work.state == androidx.work.WorkInfo.State.BLOCKED ->
-                                    DownloadTaskManager.cancel(context, work)
-                                work.state == androidx.work.WorkInfo.State.SUCCEEDED &&
-                                    work.outputData.getString("status") == "paused" -> {
-                                    DownloadTaskManager.discardPaused(context, work)
-                                }
-                            }
-                        }
-                    } catch (error: Exception) {
-                        android.util.Log.w("MobsterDownload", "Could not reconcile notification cancellation with WorkManager.", error)
-                    } finally {
-                        NotificationManagerCompat.from(context).cancel(pausedNotificationId(jobDir))
-                        pending.finish()
-                    }
-                }.start()
-            }
-            ACTION_RESUME -> {
-                val url = intent.getStringExtra(DownloadWorker.KEY_URL).orEmpty()
-                val format = intent.getStringExtra(DownloadWorker.KEY_FORMAT).orEmpty()
-                val title = intent.getStringExtra(DownloadWorker.KEY_TITLE).orEmpty()
-                if (url.isBlank() || format.isBlank()) return
-                val data = Data.Builder()
-                    .putString(DownloadWorker.KEY_URL, url)
-                    .putString(DownloadWorker.KEY_FORMAT, format)
-                    .putString(DownloadWorker.KEY_NATIVE_OWNER, intent.getStringExtra(DownloadWorker.KEY_NATIVE_OWNER))
-                    .putString(DownloadWorker.KEY_TITLE, title)
-                    .putString(DownloadWorker.KEY_JOB_DIR, jobDir)
-                    .putString(DownloadWorker.KEY_HEADERS_FILE,
-                        intent.getStringExtra(DownloadWorker.KEY_HEADERS_FILE))
-                    .putString(DownloadWorker.KEY_AUDIO_CONVERSION,
-                        intent.getStringExtra(DownloadWorker.KEY_AUDIO_CONVERSION))
-                    .putLong(DownloadWorker.KEY_SCHEDULED_AT,
-                        intent.getLongExtra(DownloadWorker.KEY_SCHEDULED_AT, 0L))
-                    .build()
-                val pending = goAsync()
-                Thread {
-                    try {
-                        controlFile.delete()
-                        val scheduledAt = data.getLong(DownloadWorker.KEY_SCHEDULED_AT, 0L)
-                        val remainingDelay = (scheduledAt - System.currentTimeMillis()).coerceAtLeast(0L)
-                        val request = OneTimeWorkRequestBuilder<DownloadWorker>()
-                            .setConstraints(DownloadWorker.networkConstraints(context))
-                            .setInitialDelay(remainingDelay, java.util.concurrent.TimeUnit.MILLISECONDS)
-                            .setInputData(data)
-                            .addTag(DownloadWorker.TAG)
-                            .apply { NativeMusicDownload.taskTag(data.getString(DownloadWorker.KEY_NATIVE_OWNER),
-                                data.getString(DownloadWorker.KEY_URL))?.let { addTag(it) } }
-                            .build()
-                        // Flush the new work UUID's recovery snapshot without
-                        // blocking Android's notification broadcast thread.
-                        DownloadTaskManager.record(context, request.id, data)
-                        WorkManager.getInstance(context).enqueueUniqueWork(
-                            uniqueName, ExistingWorkPolicy.REPLACE, request
-                        ).result.get()
-                        NotificationManagerCompat.from(context).cancel(pausedNotificationId(jobDir))
-                    } catch (error: Exception) {
-                        android.util.Log.e("MobsterDownload", "Could not resume the paused download.", error)
-                    } finally {
-                        pending.finish()
-                    }
-                }.start()
-            }
-        }
+        }.start()
     }
 
     companion object {
         const val ACTION_PAUSE = "com.inzyhere.mobster.DOWNLOAD_PAUSE"
         const val ACTION_RESUME = "com.inzyhere.mobster.DOWNLOAD_RESUME"
         const val ACTION_CANCEL = "com.inzyhere.mobster.DOWNLOAD_CANCEL"
+        const val EXTRA_WORK_ID = "work_id"
+        internal fun downloadScreenIntent(context: Context, workId: UUID): PendingIntent =
+            PendingIntent.getActivity(context, workId.hashCode() xor 0x10000000,
+                Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    putExtra(MainActivity.EXTRA_OPEN_TAB, 3)
+                }, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
         fun pausedNotificationId(jobDir: String): Int = jobDir.hashCode() xor Int.MIN_VALUE
+        fun clearNotifications(context: Context, id: UUID, jobDir: String) {
+            val manager = NotificationManagerCompat.from(context)
+            manager.cancel(id.hashCode())
+            manager.cancel(pausedNotificationId(jobDir))
+            manager.cancel(id.hashCode() xor Int.MIN_VALUE)
+            manager.cancel(id.hashCode() xor 0x40000000)
+        }
     }
 }

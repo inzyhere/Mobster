@@ -42,9 +42,10 @@ internal object MobsterNativeUpload {
                        shouldContinue: () -> Boolean = { true },
                        expectedSha256: String? = null,
                        postJob: String? = null,
+                       automaticPoster: ByteArray? = null,
                        onProgress: (Float) -> Unit): JSONObject =
         uploadSource(context, owner, selection, title, customPoster, shouldContinue, expectedSha256,
-            postJob, onProgress, profileAvatar = false) {
+            postJob, onProgress, profileAvatar = false, automaticPoster = automaticPoster) {
             context.contentResolver.openInputStream(selection.uri) ?: error("Cannot open file.")
         }
 
@@ -66,12 +67,14 @@ internal object MobsterNativeUpload {
 
     private suspend fun uploadSource(context: Context, owner: String, selection: Selection, title: String,
                        customPoster: ByteArray?, shouldContinue: () -> Boolean, expectedSha256: String?,
-                       postJob: String?, onProgress: (Float) -> Unit, profileAvatar: Boolean, openSource: () -> InputStream): JSONObject =
+                       postJob: String?, onProgress: (Float) -> Unit, profileAvatar: Boolean, automaticPoster: ByteArray? = null, openSource: () -> InputStream): JSONObject =
         withContext(Dispatchers.IO) {
         fun checkOwner() { check(MobsterSession.accountId.value == owner && shouldContinue()) { "Upload no longer active." } }
         checkOwner()
         require(title.isNotBlank() && title.length <= 255 && title.none { it.code < 32 })
         require(customPoster == null || selection.mime.startsWith("video/") || selection.mime.startsWith("audio/"))
+        require(automaticPoster == null || (customPoster == null && selection.mime.startsWith("video/") &&
+            !profileAvatar && postJob == null))
         var requestKey = UUID.nameUUIDFromBytes((selection.key + ":" + title + ":" +
             MobsterUploadPoster.encoded(customPoster).orEmpty()).toByteArray(Charsets.UTF_8)).toString()
         suspend fun createSession() = MobsterSession.authenticated("POST", "/uploads",
@@ -99,6 +102,10 @@ internal object MobsterNativeUpload {
             return@withContext MobsterSession.authenticated("GET", "/catalogue/assets/$id", expectedId = owner, requestGuard = shouldContinue)
                 .put("uploadId", created.getString("uploadId")).put("state", "verified")
         }
+        // A rejected/aborted avatar session is terminal. Return the known state
+        // so the caller can renew rather than looping on its old pending key.
+        if (profileAvatar && created.optString("state") in setOf("rejected", "aborted"))
+            return@withContext created
         check(created.optString("state") in setOf("created", "uploading"))
         val uploadId = UUID.fromString(created.getString("uploadId")).toString()
         val transfer = created.getJSONObject("transfer")
@@ -163,7 +170,8 @@ internal object MobsterNativeUpload {
             JSONObject().put("sha256", sha).put("postJob", postJob).put("publishImmediately", true).put("attested", true)
                 .apply { if (profileAvatar) put("profileAvatar", true) }
                 .withVideoMetadata(context, selection.uri, selection.mime)
-                .withCustomPoster(customPoster),
+                .withCustomPoster(customPoster)
+                .apply { MobsterUploadPoster.encoded(automaticPoster)?.let { put("automaticThumbnail", it) } },
             expectedId = owner, idempotencyKey = requestKey + "-finalize", requestGuard = shouldContinue)
             .also {
                 check(it.optString("state") in setOf("verified", "rejected"))

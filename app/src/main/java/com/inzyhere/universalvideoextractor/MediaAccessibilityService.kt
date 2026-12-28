@@ -586,45 +586,36 @@ class MediaAccessibilityService : AccessibilityService() {
             getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS),
             "vidzap_jobs/${UUID.randomUUID()}"
         )
+        val data = Data.Builder()
+            .putString(DownloadWorker.KEY_URL, sourceUrl)
+            .putString(DownloadWorker.KEY_FORMAT, format.id)
+            .putString(DownloadWorker.KEY_TITLE, title)
+            .putString(DownloadWorker.KEY_JOB_DIR, jobDir.absolutePath)
+            .build()
         val request = OneTimeWorkRequestBuilder<DownloadWorker>()
             .setConstraints(DownloadWorker.networkConstraints(this))
-            .setInputData(Data.Builder()
-                .putString(DownloadWorker.KEY_URL, sourceUrl)
-                .putString(DownloadWorker.KEY_FORMAT, format.id)
-                .putString(DownloadWorker.KEY_TITLE, title)
-                .putString(DownloadWorker.KEY_JOB_DIR, jobDir.absolutePath)
-                .build())
-            .addTag(DownloadWorker.TAG)
-            .build()
+            .setInputData(data).addTag(DownloadWorker.TAG).build()
 
-        val operation = WorkManager.getInstance(applicationContext).enqueueUniqueWork(
-            "vidzap-download-${jobDir.name}",
-            ExistingWorkPolicy.REPLACE,
-            request
-        )
-        operation.result.addListener({
+        serviceScope.launch {
             try {
-                operation.result.get()
-                mainHandler.post {
-                    enqueueInProgress = false
-                    Toast.makeText(this, "Download added to queue", Toast.LENGTH_SHORT).show()
-                    currentFormats = emptyList()
-                    currentUrl = ""
-                    currentTitle = ""
-                    removeOptionsCard()
-                    removeDownloadButton()
+                val added = withContext(Dispatchers.IO) {
+                    DownloadTaskManager.enqueue(applicationContext, request, data)
                 }
+                Toast.makeText(this@MediaAccessibilityService,
+                    if (added) "Download added to queue" else "Already queued", Toast.LENGTH_SHORT).show()
+                currentFormats = emptyList()
+                currentUrl = ""
+                currentTitle = ""
+                removeOptionsCard()
+                removeDownloadButton()
             } catch (error: Exception) {
-                mainHandler.post {
-                    enqueueInProgress = false
-                    Toast.makeText(
-                        this,
-                        "Could not queue download: ${error.cause?.message ?: error.message ?: "Unknown error"}",
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
+                Toast.makeText(this@MediaAccessibilityService,
+                    "Could not queue download: ${error.cause?.message ?: error.message ?: "Unknown error"}",
+                    Toast.LENGTH_LONG).show()
+            } finally {
+                enqueueInProgress = false
             }
-        }, java.util.concurrent.Executor { command -> mainHandler.post(command) })
+        }
     }
 
     private fun removeDownloadButton() {

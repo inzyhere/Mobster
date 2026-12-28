@@ -101,6 +101,7 @@ internal fun MusicNowPlayingScreen(
     onLike: (() -> Unit)? = null,
     onDislike: (() -> Unit)? = null,
     onSave: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
     onMinimize: (() -> Unit)? = null,
     headerDrag: Modifier? = null,
     creatorAction: (@Composable () -> Unit)? = null
@@ -200,6 +201,9 @@ internal fun MusicNowPlayingScreen(
                         if (onOpenDownloads != null) DropdownMenuItem(text = { Text("Downloads") },
                             onClick = { showMenu = false; onOpenDownloads() })
                         if (creatorAction != null) DropdownMenuItem(text = { Text("Creator") }, onClick = { showMenu = false; showInfo = true })
+                        if (onDelete != null) DropdownMenuItem(
+                            text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
+                            onClick = { showMenu = false; onDelete() })
                         DropdownMenuItem(text = { Text("Track details") }, onClick = { showMenu = false; showInfo = true })
                     }
                 }

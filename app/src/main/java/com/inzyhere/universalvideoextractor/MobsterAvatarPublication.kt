@@ -13,7 +13,11 @@ import java.util.UUID
 /** Explicitly published profile photos use the existing verified private asset route.
  *  The earlier private draft is never automatically made public or removed. */
 internal object MobsterAvatarPublication {
+    class UploadRejected : IllegalStateException("Photo validation failed. Choose the photo again and retry.")
     class AttachPending : IllegalStateException("Photo uploaded, but profile selection was not confirmed.")
+
+    internal fun canRenewUpload(alreadyRenewed: Boolean, state: String, replayed: Boolean): Boolean =
+        !alreadyRenewed && replayed && state in setOf("rejected", "aborted")
 
     internal fun publishedAvatarAsset(result: JSONObject): String {
         check(result.optString("state") == "verified" &&
@@ -45,14 +49,30 @@ internal object MobsterAvatarPublication {
             id
         }
         var id = requestId()
-        val uploaded = try {
-            MobsterNativeUpload.uploadAvatar(context, owner, bytes, id, shouldContinue)
-        } catch (failure: AccountError) {
-            // A 410 confirms the transfer expired. Do not create a replacement
-            // for an uncertain response; retry the same idempotent operation.
-            if (failure.status != 410) throw failure
-            id = requestId(fresh = true)
-            MobsterNativeUpload.uploadAvatar(context, owner, bytes, id, shouldContinue)
+        var renewed = false
+        var uploaded: JSONObject
+        while (true) {
+            try {
+                uploaded = MobsterNativeUpload.uploadAvatar(context, owner, bytes, id, shouldContinue)
+            } catch (failure: AccountError) {
+                // Only a confirmed terminal state warrants a replacement.
+                // An uncertain transport/API response retains the same id.
+                if (failure.status != 410 || renewed) throw failure
+                renewed = true
+                id = requestId(fresh = true)
+                continue
+            }
+            if (uploaded.optString("state") !in setOf("rejected", "aborted")) break
+            if (canRenewUpload(renewed, uploaded.optString("state"), uploaded.optBoolean("replayed", false))) {
+                renewed = true
+                id = requestId(fresh = true)
+                continue
+            }
+            withContext(Dispatchers.IO) {
+                if (prefs.getString("pendingId", null) == id)
+                    check(prefs.edit().remove("pendingHash").remove("pendingId").commit())
+            }
+            throw UploadRejected()
         }
         val asset = publishedAvatarAsset(uploaded)
         check(shouldContinue())
