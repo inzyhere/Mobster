@@ -110,17 +110,11 @@ internal fun MobsterNativeMeScreen(
     var failed by remember(accountId) { mutableStateOf(false) }
     var revision by remember(accountId) { mutableIntStateOf(0) }
     val remoteRevision=MobsterRealtimeRevision(accountId,"profile")
-    var avatarBusy by remember(accountId) { mutableStateOf(false) }
-    var avatarMessage by remember(accountId) { mutableStateOf("") }
     var signupPhoto by remember(accountId) { mutableStateOf<android.graphics.Bitmap?>(null) }
     var remotePhoto by remember(accountId) { mutableStateOf<android.graphics.Bitmap?>(null) }
     var selectedPhoto by remember(accountId) { mutableStateOf<android.graphics.Bitmap?>(null) }
-    var publishPhoto by remember(accountId) { mutableStateOf<android.graphics.Bitmap?>(null) }
-    var avatarAttested by remember(accountId) { mutableStateOf(false) }
-    fun confirmPhoto(photo: android.graphics.Bitmap) {
-        avatarAttested = false
-        publishPhoto = photo
-    }
+    var removePhoto by remember(accountId) { mutableStateOf(false) }
+    var savedPhotoMenu by remember(accountId) { mutableStateOf(false) }
     LaunchedEffect(accountId, revision) {
         signupPhoto = readSignupPhoto(context, accountId)
         try {
@@ -129,22 +123,6 @@ internal fun MobsterNativeMeScreen(
             if (MobsterSession.accountId.value == accountId) remotePhoto = decodeProfilePhotoDraft(result)
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { }
-    }
-    fun updateAvatar(id: String?) {
-        if (avatarBusy || MobsterSession.accountId.value != accountId) return
-        avatarBusy = true
-        avatarMessage = ""
-        scope.launch {
-            try {
-                val updated = MobsterSession.authenticated("POST", "/me/avatar",
-                    JSONObject().put("assetId", id ?: JSONObject.NULL), expectedId = accountId)
-                check(if (id == null) updated.has("avatarAssetId") && updated.isNull("avatarAssetId")
-                    else updated.optString("avatarAssetId") == id)
-                if (MobsterSession.accountId.value == accountId) revision++
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { avatarMessage = "Could not confirm profile photo update." }
-            finally { avatarBusy = false }
-        }
     }
     val manageAccount = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -194,97 +172,148 @@ internal fun MobsterNativeMeScreen(
         profile?.let {
             nameDraft = it.optString("displayName")
             bioDraft = it.optString("bio")
+            selectedPhoto = null
+            removePhoto = false
+            savedPhotoMenu = false
             editError = ""
             editing = true
         }
     }
     if (editing) {
-        val dirty = nameDraft != profile?.optString("displayName").orEmpty() ||
+        val fieldsDirty = nameDraft != profile?.optString("displayName").orEmpty() ||
             bioDraft != profile?.optString("bio").orEmpty()
+        val photoAction = profilePhotoEditAction(selectedPhoto != null, removePhoto, avatar != null)
+        val dirty = fieldsDirty || photoAction != ProfilePhotoEditAction.Keep
+        fun choosePhoto(photo: android.graphics.Bitmap?) {
+            selectedPhoto = photo
+            removePhoto = false
+            savedPhotoMenu = false
+            editError = ""
+        }
         fun closeEditor() {
-            if (!saveBusy && !avatarBusy) {
+            if (!saveBusy) {
                 if (dirty) confirmDiscard = true else editing = false
             }
         }
         BackHandler { closeEditor() }
         Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 16.dp)) {
             MobsterV3SocialHeader("Edit profile", onBack = { closeEditor() }, trailing = {
-                TextButton(enabled = !saveBusy && !avatarBusy && dirty, onClick = {
+                TextButton(enabled = !saveBusy && dirty, onClick = {
                     saveBusy = true
                     editError = ""
+                    val photo = selectedPhoto
+                    val generation = MobsterSession.sessionGeneration.value
+                    val current = { MobsterSession.accountId.value == accountId &&
+                        MobsterSession.sessionGeneration.value == generation }
                     scope.launch {
                         try {
-                            MobsterSession.authenticated("PATCH", "/me/profile",
-                                JSONObject().put("displayName", nameDraft.trim()).put("bio", bioDraft.trim()),
-                                expectedId = accountId)
-                            if (MobsterSession.accountId.value == accountId) { editing = false; revision++ }
+                            if (!current()) return@launch
+                            try {
+                                when (photoAction) {
+                                    ProfilePhotoEditAction.Replace -> {
+                                        // Save confirms rights and public profile visibility as disclosed below.
+                                        val id = MobsterAvatarPublication.publish(context, accountId,
+                                            requireNotNull(photo), current)
+                                        if (!current()) return@launch
+                                        profile = profile?.let { JSONObject(it.toString()).put("avatarAssetId", id) }
+                                        selectedPhoto = null
+                                        MobsterHomePublication.published()
+                                    }
+                                    ProfilePhotoEditAction.Remove -> {
+                                        val result = MobsterSession.authenticated("POST", "/me/avatar",
+                                            JSONObject().put("assetId", JSONObject.NULL),
+                                            expectedId = accountId, requestGuard = current)
+                                        check(result.has("avatarAssetId") && result.isNull("avatarAssetId"))
+                                        if (!current()) return@launch
+                                        profile = profile?.let { JSONObject(it.toString()).put("avatarAssetId", JSONObject.NULL) }
+                                        removePhoto = false
+                                        MobsterHomePublication.published()
+                                    }
+                                    ProfilePhotoEditAction.Keep -> Unit
+                                }
+                            } catch (cancelled: CancellationException) { throw cancelled }
+                            catch (_: MobsterAvatarPublication.AttachPending) {
+                                if (current()) editError = "Photo uploaded, but selection was not confirmed. Tap Save to retry."
+                                return@launch
+                            }
+                            catch (_: Exception) {
+                                if (current()) editError = "Could not update your photo. Tap Save to retry."
+                                return@launch
+                            }
+                            if (!current()) return@launch
+                            if (fieldsDirty) {
+                                MobsterSession.authenticated("PATCH", "/me/profile",
+                                    JSONObject().put("displayName", nameDraft.trim()).put("bio", bioDraft.trim()),
+                                    expectedId = accountId, requestGuard = current)
+                            }
+                            if (current()) {
+                                editing = false
+                                revision++
+                            }
                         } catch (cancelled: CancellationException) { throw cancelled }
-                        catch (_: Exception) { editError = "Could not save profile. Your draft is retained." }
-                        finally { saveBusy = false }
+                        catch (_: Exception) {
+                            if (current()) {
+                                editError = "Could not save your name or bio. Tap Save to retry."
+                                revision++
+                            }
+                        } finally { saveBusy = false }
                     }
                 }) { Text("Save", color = if (!saveBusy && dirty) MaterialTheme.colorScheme.primary
                     else MaterialTheme.colorScheme.onSurfaceVariant) }
             })
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Column(Modifier.fillMaxWidth().padding(vertical = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
-                    MobsterProfileAvatar(accountId, avatar, size = 84.dp)
-                    signupPhoto?.let { draft ->
-                        androidx.compose.foundation.Image(draft.asImageBitmap(), "Local profile photo draft", Modifier.size(84.dp).clip(androidx.compose.foundation.shape.CircleShape))
-                        Text("Private photo draft · saved on this device.")
-                        TextButton(enabled = !avatarBusy && !saveBusy, onClick = { confirmPhoto(draft) }) {
-                            Text("Publish as profile photo")
+                    val preview = selectedPhoto
+                    if (preview != null) {
+                        androidx.compose.foundation.Image(preview.asImageBitmap(), "Profile photo preview",
+                            Modifier.size(96.dp).clip(androidx.compose.foundation.shape.CircleShape))
+                    } else {
+                        MobsterProfileAvatar(accountId, if (removePhoto) null else avatar, size = 96.dp)
+                    }
+                    MobsterSignupPhotoPicker(selectedPhoto, { choosePhoto(it) }, saveBusy,
+                        pickLabel = "Change photo", showPreviewAndRemove = false)
+                    if (preview != null) {
+                        TextButton(enabled = !saveBusy, onClick = { choosePhoto(null) }) {
+                            Text(if (avatar != null) "Undo photo change" else "Remove photo",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        TextButton(enabled = !avatarBusy, onClick = {
-                            avatarBusy = true
-                            scope.launch {
-                                try {
-                                    val result = MobsterSession.authenticated("POST", "/me/avatar/draft",
-                                        signupPhotoPayload(draft), expectedId = accountId)
-                                    if (result.optString("status") != "private_draft") error("Draft not accepted")
-                                    discardSignupPhoto(context, accountId)
-                                    signupPhoto = null; revision++
-                                } catch (cancelled: CancellationException) { throw cancelled }
-                                catch (_: Exception) { avatarMessage = "Could not upload photo. Your local draft is retained." }
-                                finally { avatarBusy = false }
+                    } else if (!removePhoto && avatar != null) {
+                        TextButton(enabled = !saveBusy, onClick = {
+                            removePhoto = true
+                            editError = ""
+                        }) { Text("Remove photo", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    } else if (removePhoto) {
+                        TextButton(enabled = !saveBusy, onClick = { removePhoto = false; editError = "" }) {
+                            Text("Undo removal")
+                        }
+                    }
+                    if (preview == null && !removePhoto && (signupPhoto != null || remotePhoto != null)) {
+                        Box {
+                            TextButton(enabled = !saveBusy, onClick = { savedPhotoMenu = true }) {
+                                Text("Use saved photo")
                             }
-                        }) { Text("Retry private upload") }
-                        TextButton(onClick = { scope.launch {
-                            discardSignupPhoto(context, accountId)
-                            signupPhoto = null
-                        } }) { Text("Discard draft") }
-                    }
-                    remotePhoto?.let { draft ->
-                        androidx.compose.foundation.Image(draft.asImageBitmap(), "Uploaded private photo draft", Modifier.size(84.dp).clip(androidx.compose.foundation.shape.CircleShape))
-                        Text("Private photo draft · not publicly visible on its own.")
-                        TextButton(enabled = !avatarBusy && !saveBusy, onClick = { confirmPhoto(draft) }) {
-                            Text("Publish as profile photo")
-                        }
-                        TextButton(enabled = !avatarBusy, onClick = {
-                            avatarBusy = true
-                            scope.launch {
-                                try {
-                                    MobsterSession.authenticated("POST", "/me/avatar/draft",
-                                        JSONObject().put("action", "delete"), expectedId = accountId)
-                                    remotePhoto = null
-                                } catch (cancelled: CancellationException) { throw cancelled }
-                                catch (_: Exception) { avatarMessage = "Could not remove uploaded draft." }
-                                finally { avatarBusy = false }
+                            DropdownMenu(expanded = savedPhotoMenu, onDismissRequest = { savedPhotoMenu = false }) {
+                                signupPhoto?.let { draft ->
+                                    DropdownMenuItem(text = { Text("On this device") }, onClick = { choosePhoto(draft) })
+                                }
+                                remotePhoto?.let { draft ->
+                                    DropdownMenuItem(text = { Text("Private uploaded draft") }, onClick = { choosePhoto(draft) })
+                                }
                             }
-                        }) { Text("Remove uploaded draft") }
-                    }
-                    MobsterSignupPhotoPicker(selectedPhoto, { selectedPhoto = it }, avatarBusy || saveBusy, pickLabel = "Change photo")
-                    selectedPhoto?.let { photo ->
-                        TextButton(enabled = !avatarBusy && !saveBusy, onClick = { confirmPhoto(photo) }) {
-                            Text("Publish as profile photo")
                         }
                     }
-                    if (avatar != null) TextButton(enabled = !avatarBusy && !saveBusy, onClick = { updateAvatar(null) }) { Text("Remove photo") }
+                    if (preview != null) Text(
+                        "By saving, you confirm you own this photo or have permission to use it as your public profile photo.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    )
                 }
-                if (avatarBusy || saveBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                if (avatarMessage.isNotBlank()) Text(avatarMessage, color = MaterialTheme.colorScheme.error)
-                if (editError.isNotBlank()) Text(editError, color = MaterialTheme.colorScheme.error)
+                if (saveBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (editError.isNotBlank()) Text(editError, color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall)
                 TextField(nameDraft, { nameDraft = it.take(80) }, enabled = !saveBusy,
                     singleLine = true, modifier = Modifier.fillMaxWidth(), label = { Text("Display name") },
                     colors = TextFieldDefaults.colors(focusedContainerColor = MaterialTheme.colorScheme.background,
@@ -295,54 +324,12 @@ internal fun MobsterNativeMeScreen(
                         unfocusedContainerColor = MaterialTheme.colorScheme.background))
             }
         }
-        publishPhoto?.let { photo ->
-            AlertDialog(onDismissRequest = { if (!avatarBusy) publishPhoto = null },
-                title = { Text("Publish this profile photo?") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        androidx.compose.foundation.Image(photo.asImageBitmap(), "Profile photo to publish",
-                            Modifier.size(84.dp).clip(androidx.compose.foundation.shape.CircleShape))
-                        Text("This image will be shown as your public profile photo, not a feed or gallery post. Earlier private drafts remain private.")
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(checked = avatarAttested, onCheckedChange = { avatarAttested = it }, enabled = !avatarBusy)
-                            Text("I own this image or have permission to publish it.")
-                        }
-                    }
-                },
-                confirmButton = {
-                    TextButton(enabled = avatarAttested && !avatarBusy, onClick = {
-                        avatarBusy = true
-                        avatarMessage = ""
-                        val generation = MobsterSession.sessionGeneration.value
-                        publishPhoto = null
-                        scope.launch {
-                            val current = { MobsterSession.accountId.value == accountId &&
-                                MobsterSession.sessionGeneration.value == generation }
-                            try {
-                                val id = MobsterAvatarPublication.publish(context, accountId, photo, current)
-                                if (current()) {
-                                    profile = profile?.let { JSONObject(it.toString()).put("avatarAssetId", id) }
-                                    if (selectedPhoto === photo) selectedPhoto = null
-                                    revision++
-                                    MobsterHomePublication.published()
-                                }
-                            } catch (cancelled: CancellationException) { throw cancelled }
-                            catch (_: MobsterAvatarPublication.AttachPending) {
-                                if (current()) avatarMessage = "Photo uploaded privately, but avatar selection was not confirmed. Retry here."
-                            }
-                            catch (_: Exception) {
-                                if (current()) avatarMessage = "Could not confirm profile photo publication. Your original photo is retained."
-                            }
-                            finally { avatarBusy = false }
-                        }
-                    }) { Text("Publish") }
-                },
-                dismissButton = { TextButton(enabled = !avatarBusy, onClick = { publishPhoto = null }) { Text("Cancel") } })
-        }
         if (confirmDiscard) AlertDialog(onDismissRequest = { confirmDiscard = false },
             title = { Text("Discard profile changes?") },
-            text = { Text("Unsaved name and bio will be lost.") },
-            confirmButton = { TextButton(onClick = { confirmDiscard = false; editing = false }) { Text("Discard") } },
+            text = { Text("Unsaved photo, name and bio changes will be lost.") },
+            confirmButton = { TextButton(onClick = {
+                confirmDiscard = false; selectedPhoto = null; removePhoto = false; editing = false
+            }) { Text("Discard") } },
             dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("Keep editing") } })
         return
     }
