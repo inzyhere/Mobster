@@ -187,17 +187,25 @@ def change_entry_once(connection, account_id, kind, payload, mutation_id):
     realtime invalidation only on the original successful mutation.
     """
     account_id = _scope(account_id, kind)
+    if not isinstance(payload, dict) or payload.get("action") not in {"put", "remove", "clear"}:
+        raise ValueError("explicit library action is required")
+    return mutation_receipt_once(connection, account_id, kind, payload, mutation_id,
+                                 lambda: change_entry(connection, account_id, kind, payload))
+
+
+def mutation_receipt_once(connection, account_id, namespace, payload, mutation_id, apply):
+    """Shared account receipt transaction; namespaces prevent cross-route replay.
+    Historical library fingerprint bytes remain unchanged."""
+    account_id = str(uuid.UUID(str(account_id)))
     if not isinstance(mutation_id, str) or len(mutation_id) != 36:
-        raise ValueError("invalid library mutation ID")
+        raise ValueError("invalid mutation ID")
     try:
         parsed = uuid.UUID(mutation_id)
     except (ValueError, AttributeError) as exc:
-        raise ValueError("invalid library mutation ID") from exc
+        raise ValueError("invalid mutation ID") from exc
     if str(parsed) != mutation_id or parsed.version != 4 or not isinstance(payload, dict):
-        raise ValueError("invalid library mutation ID or payload")
-    if payload.get("action") not in {"put", "remove", "clear"}:
-        raise ValueError("explicit library action is required")
-    canonical = json.dumps([kind, payload], sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        raise ValueError("invalid mutation ID or payload")
+    canonical = json.dumps([namespace, payload], sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     request_hash = hashlib.sha256(canonical.encode("utf-8")).digest()
     with connection.cursor() as cur:
         # Separate receipt lock acquired before existing library/post locks.
@@ -226,7 +234,7 @@ def change_entry_once(connection, account_id, kind, payload, mutation_id):
         cur.execute("SELECT count(*) FROM mobster_library_mutation_receipt WHERE account_id=%s", (account_id,))
         if cur.fetchone()[0] >= MUTATION_RECEIPT_LIMIT:
             raise LibraryMutationReceiptLimit("library mutation receipt capacity reached")
-    result = change_entry(connection, account_id, kind, payload)
+    result = apply()
     with connection.cursor() as cur:
         cur.execute("""INSERT INTO mobster_library_mutation_receipt(account_id,mutation_id,request_sha256,result)
                        VALUES (%s,%s,%s,%s::jsonb)""",

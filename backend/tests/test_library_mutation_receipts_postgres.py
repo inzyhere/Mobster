@@ -71,6 +71,30 @@ class LibraryMutationReceiptPostgresTest(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT count(*) FROM mobster_library_entry").fetchone()[0],1)
         self.assertEqual(self.db.execute("SELECT count(*) FROM mobster_library_mutation_receipt").fetchone()[0],1)
 
+    def test_social_receipt_duplicate_conflict_and_shared_library_namespace(self):
+        from backend.mobster.social_mutation_receipts import change_once
+        self.db.execute("CREATE TABLE side_effects(owner UUID NOT NULL, target UUID NOT NULL)")
+        self.db.commit()
+        key = str(uuid.uuid4())
+        payload = {"targetId":OTHER,"following":True}
+        def handler(connection, owner, body):
+            connection.execute("INSERT INTO side_effects VALUES (%s,%s)",(owner,body["targetId"]))
+            return {"targetId":body["targetId"],"following":body["following"]}
+        def submit():
+            with self.psycopg.connect(DSN) as db:
+                db.execute(f'SET search_path TO "{self.schema}"')
+                return change_once(db,OWNER,"/me/follow",payload,key,handler)[1]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertEqual(sorted(pool.map(lambda _:submit(),range(2))),[False,True])
+        self.assertEqual(self.db.execute("SELECT count(*) FROM side_effects").fetchone()[0],1)
+        with self.assertRaises(library.LibraryMutationConflict):
+            library.change_entry_once(self.db,OWNER,"saved",PAYLOAD,key)
+        self.db.rollback()
+        with self.assertRaises(library.LibraryMutationConflict):
+            change_once(self.db,OWNER,"/me/follow",dict(payload,following=False),key,handler)
+        self.db.rollback()
+        self.assertEqual(self.db.execute("SELECT count(*) FROM side_effects").fetchone()[0],1)
+
     def test_expired_receipts_are_pruned_without_removing_young_receipts(self):
         old=str(uuid.uuid4()); young=str(uuid.uuid4())
         library.change_entry_once(self.db,OTHER,"saved",PAYLOAD,old)

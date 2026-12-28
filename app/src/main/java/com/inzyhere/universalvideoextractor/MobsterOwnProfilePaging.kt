@@ -24,11 +24,11 @@ internal object MobsterOwnProfileCache {
         val context = app ?: return
         io.launch { writeLock.withLock {
             if (MobsterSession.accountId.value != owner ||
-                !java.io.File(context.noBackupFilesDir, "mobster_own_profile_cache.db").exists()) return@withLock
+                !MobsterMetadataDatabase.exists(context)) return@withLock
             runCatching {
                 val db = MobsterOwnProfileDatabase.get(context)
-                db.withTransaction {
-                    val dao = db.profile()
+                db.metadataRoom.withTransaction {
+                    val dao = db.ownProfile()
                     if (MobsterSession.accountId.value != owner) throw CancellationException("Account changed")
                     if (owner == null) {
                         dao.clearAllPosts(); dao.clearAllPages(); dao.clearAllHeaders()
@@ -89,7 +89,7 @@ internal object MobsterOwnProfileCache {
 @OptIn(ExperimentalPagingApi::class)
 internal class MobsterOwnProfileRepository(
     context: Context, private val owner: String, private val generation: Long,
-    private val db: MobsterOwnProfileDatabase = MobsterOwnProfileDatabase.get(context),
+    private val db: OwnProfileMetadataStore =  MobsterOwnProfileDatabase.get(context),
     private val now: () -> Long = System::currentTimeMillis,
     private val contentRevision: () -> Long = {0L},
     private val publicationRevision: () -> Long = {0L},
@@ -99,7 +99,7 @@ internal class MobsterOwnProfileRepository(
             expectedId=owner, requestGuard=guard) }
 ) {
     private val key = MobsterOwnProfileCache.scope(owner)
-    private val dao = db.profile()
+    private val dao = db.ownProfile()
     private fun requireCurrent() { if (!active()) throw CancellationException("Profile session changed") }
     val posts = Pager(PagingConfig(pageSize=20,prefetchDistance=6,initialLoadSize=20,enablePlaceholders=false,maxSize=200),
         remoteMediator=Mediator()) { dao.pagingSource(key) }.flow.map { data ->
@@ -121,7 +121,7 @@ internal class MobsterOwnProfileRepository(
     suspend fun saveHeader(profile: JSONObject) {
         val projected = MobsterProfileSnapshot.encode(profile)?.let(::JSONObject) ?: return
         fun count(field: String) = projected.optLong(field,-1).takeIf { it>=0 }
-        MobsterOwnProfileCache.writeLock.withLock { db.withTransaction {
+        MobsterOwnProfileCache.writeLock.withLock { db.metadataRoom.withTransaction {
             requireCurrent()
             dao.purgeOtherHeaders(key)
             dao.saveHeader(CachedOwnProfileHeader(key,projected.optString("displayName"),projected.optString("username"),
@@ -131,11 +131,11 @@ internal class MobsterOwnProfileRepository(
             requireCurrent()
         } }
     }
-    suspend fun clearHeader() = MobsterOwnProfileCache.writeLock.withLock { db.withTransaction {
+    suspend fun clearHeader() = MobsterOwnProfileCache.writeLock.withLock { db.metadataRoom.withTransaction {
         requireCurrent(); dao.clearHeader(key); requireCurrent()
     } }
     internal inner class Mediator : RemoteMediator<Int,CachedOwnPost>() {
-        override suspend fun initialize(): InitializeAction = MobsterOwnProfileCache.writeLock.withLock { db.withTransaction {
+        override suspend fun initialize(): InitializeAction = MobsterOwnProfileCache.writeLock.withLock { db.metadataRoom.withTransaction {
             requireCurrent()
             dao.purgeOtherPosts(key); dao.purgeOtherPages(key)
             val prev = dao.checkpoint(key)
@@ -161,7 +161,7 @@ internal class MobsterOwnProfileRepository(
                     .mapNotNull { MobsterOwnProfileCache.project(owner,it) }.distinctBy { it.getString("postId") }
                 val next=MobsterOwnProfileCache.validCursor(result.optString("nextCursor")).takeIf { it!=cursor && rows.isNotEmpty() }
                 var end=false
-                MobsterOwnProfileCache.writeLock.withLock { db.withTransaction {
+                MobsterOwnProfileCache.writeLock.withLock { db.metadataRoom.withTransaction {
                     if (!guard()) throw CancellationException("Profile changed")
                     if (loadType==LoadType.REFRESH) { dao.clearPosts(key); dao.clearCheckpoint(key) }
                     val first=(dao.lastPosition(key) ?: -1)+1
@@ -175,7 +175,7 @@ internal class MobsterOwnProfileRepository(
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) {
                 if (failure is AccountError && failure.status in setOf(401,403,404) && active()) {
-                    MobsterOwnProfileCache.writeLock.withLock { db.withTransaction {
+                    MobsterOwnProfileCache.writeLock.withLock { db.metadataRoom.withTransaction {
                         requireCurrent(); dao.clearPosts(key); dao.clearCheckpoint(key); requireCurrent()
                     } }
                 }

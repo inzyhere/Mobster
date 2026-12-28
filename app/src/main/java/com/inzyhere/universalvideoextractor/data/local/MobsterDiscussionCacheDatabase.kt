@@ -33,14 +33,10 @@ internal data class DiscussionCheckpoint(val scope:String,val post:String,val th
 }
 
 @Database(entities=[CachedDiscussionComment::class,DiscussionCheckpoint::class],version=1,exportSchema=true)
-internal abstract class MobsterDiscussionCacheDatabase:RoomDatabase() {
-    abstract fun discussion():MobsterDiscussionCacheDao
+internal abstract class MobsterDiscussionCacheDatabase:RoomDatabase(), DiscussionMetadataStore {
+    override val metadataRoom: RoomDatabase get() = this
+    abstract override fun discussion():MobsterDiscussionCacheDao
     companion object {
-        @Volatile private var singleton:MobsterDiscussionCacheDatabase?=null
-        fun get(context:Context)=singleton ?: synchronized(this) {
-            singleton ?: Room.databaseBuilder(context.applicationContext,MobsterDiscussionCacheDatabase::class.java,
-                File(context.noBackupFilesDir,"mobster_discussion_cache.db").absolutePath)
-                .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING).build().also { singleton=it }
-        }
+        fun get(context: Context): DiscussionMetadataStore = MobsterMetadataDatabase.get(context)
     }
 }

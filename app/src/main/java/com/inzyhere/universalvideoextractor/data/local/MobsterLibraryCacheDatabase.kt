@@ -42,14 +42,10 @@ internal data class CachedLibraryCheckpoint(val scope: String, val kind: String,
 }
 
 @Database(entities = [CachedLibraryRow::class, CachedLibraryCheckpoint::class], version = 1, exportSchema = true)
-internal abstract class MobsterLibraryCacheDatabase : RoomDatabase() {
-    abstract fun library(): MobsterLibraryCacheDao
+internal abstract class MobsterLibraryCacheDatabase : RoomDatabase(), LibraryMetadataStore {
+    override val metadataRoom: RoomDatabase get() = this
+    abstract override fun library(): MobsterLibraryCacheDao
     companion object {
-        @Volatile private var instance: MobsterLibraryCacheDatabase? = null
-        fun get(context: Context): MobsterLibraryCacheDatabase = instance ?: synchronized(this) {
-            instance ?: Room.databaseBuilder(context.applicationContext, MobsterLibraryCacheDatabase::class.java,
-                File(context.noBackupFilesDir, "mobster_private_library_cache.db").absolutePath)
-                .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING).build().also { instance = it }
-        }
+        fun get(context: Context): LibraryMetadataStore = MobsterMetadataDatabase.get(context)
     }
 }

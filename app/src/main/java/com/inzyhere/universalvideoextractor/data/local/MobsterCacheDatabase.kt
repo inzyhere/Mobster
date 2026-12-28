@@ -62,16 +62,11 @@ internal interface MobsterFeedCacheDao {
 
 @Database(entities = [FeedEntity::class, FeedMembership::class, FeedCheckpoint::class],
     version = 1, exportSchema = true)
-internal abstract class MobsterCacheDatabase : RoomDatabase() {
-    abstract fun feed(): MobsterFeedCacheDao
+internal abstract class MobsterCacheDatabase : RoomDatabase(), FeedMetadataStore {
+    override val metadataRoom: RoomDatabase get() = this
+    abstract override fun feed(): MobsterFeedCacheDao
 
     companion object {
-        @Volatile private var instance: MobsterCacheDatabase? = null
-        fun get(context: Context): MobsterCacheDatabase = instance ?: synchronized(this) {
-            instance ?: Room.databaseBuilder(context.applicationContext, MobsterCacheDatabase::class.java,
-                "mobster_local_feed_cache.db")
-                .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
-                .build().also { instance = it }
-        }
+        fun get(context: Context): FeedMetadataStore = MobsterMetadataDatabase.get(context)
     }
 }

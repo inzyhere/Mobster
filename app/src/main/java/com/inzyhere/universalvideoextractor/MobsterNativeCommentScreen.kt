@@ -38,6 +38,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import coil.imageLoader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -90,12 +91,7 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
     var gallery by remember(commentStamp, post) { mutableStateOf<MobsterCommentGallery.Selection?>(null) }
     var sendingGallery by remember(commentStamp, post) { mutableStateOf(false) }
     val activeOwner by MobsterSession.accountId.collectAsState()
-    val imageLoader = remember(context) {
-        coil.ImageLoader.Builder(context.applicationContext)
-            .components { add(coil.decode.ImageDecoderDecoder.Factory()) }
-            .build()
-    }
-    DisposableEffect(imageLoader) { onDispose { imageLoader.shutdown() } }
+    val imageLoader = context.applicationContext.imageLoader
     var pending by remember(commentStamp, post) { mutableStateOf<Pair<String,String>?>(null) }
     var remove by remember(commentStamp, post) { mutableStateOf<String?>(null) }
 

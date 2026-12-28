@@ -29,14 +29,10 @@ internal data class NativeFeedCheckpoint(val scope:String,val surface:String,val
     @Query("DELETE FROM native_feed_checkpoint") suspend fun clearAllCheckpoints()
 }
 @Database(entities=[CachedNativeFeedPost::class,NativeFeedCheckpoint::class],version=1,exportSchema=true)
-internal abstract class MobsterNativeFeedCacheDatabase:RoomDatabase() {
-    abstract fun nativeFeed():MobsterNativeFeedCacheDao
+internal abstract class MobsterNativeFeedCacheDatabase:RoomDatabase(), NativeFeedMetadataStore {
+    override val metadataRoom: RoomDatabase get() = this
+    abstract override fun nativeFeed():MobsterNativeFeedCacheDao
     companion object {
-        @Volatile private var singleton:MobsterNativeFeedCacheDatabase?=null
-        fun get(context:Context)=singleton ?: synchronized(this) {
-            singleton ?: Room.databaseBuilder(context.applicationContext,MobsterNativeFeedCacheDatabase::class.java,
-                File(context.noBackupFilesDir,"mobster_native_feed_metadata.db").absolutePath)
-                .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING).build().also { singleton=it }
-        }
+        fun get(context: Context): NativeFeedMetadataStore = MobsterMetadataDatabase.get(context)
     }
 }

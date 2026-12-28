@@ -323,6 +323,28 @@ class FeedHttpApiTests(unittest.TestCase):
         self.assertNotEqual(captured["headers"]["ETag"], tag)
         self.assertTrue(body)
 
+    def test_social_receipts_are_explicitly_disabled_and_legacy_writes_remain(self):
+        import os
+        from unittest.mock import patch
+        payload={"targetId":"22222222-2222-4222-8222-222222222222","following":True}
+        headers={"Authorization":"Bearer valid","Idempotency-Key":"12345678-1234-4234-9234-123456789abc"}
+        result=dict(payload)
+        with patch.dict(os.environ,{"MOBSTER_LIBRARY_OUTBOX_ENABLED":"true","MOBSTER_SOCIAL_OUTBOX_ENABLED":"false"}), \
+             patch("backend.mobster.relationship_service.set_follow",return_value=result) as handler:
+            response,body=self.request("/me/follow",method="POST",headers=headers,payload=payload)
+            self.assertEqual(response["status"],"503 Service Unavailable")
+            self.assertEqual(body["code"],"social_outbox_disabled")
+            handler.assert_not_called()
+            response,body=self.request("/me/follow",method="POST",headers={"Authorization":"Bearer valid"},payload=payload)
+            self.assertEqual(response["status"],"200 OK")
+            self.assertEqual(body,result)
+        with patch.dict(os.environ,{"MOBSTER_LIBRARY_OUTBOX_ENABLED":"true","MOBSTER_SOCIAL_OUTBOX_ENABLED":"true"}), \
+             patch("backend.mobster.social_mutation_receipts.change_once",return_value=(result,True)) as receipt:
+            response,body=self.request("/me/follow",method="POST",headers=headers,payload=payload)
+            self.assertEqual(response["status"],"200 OK")
+            self.assertEqual(body,result)
+            receipt.assert_called_once()
+
     def test_native_push_status_is_auth_scoped_readonly_and_reports_server_flags(self):
         import os
         from unittest.mock import patch

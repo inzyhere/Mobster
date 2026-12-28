@@ -20,10 +20,10 @@ internal object MobsterNoticeDiskCache {
     fun purge(owner: String?) {
         val context=app ?: return
         io.launch { writes.withLock {
-            if(MobsterSession.accountId.value!=owner || !java.io.File(context.noBackupFilesDir,"mobster_notice_cache.db").exists()) return@withLock
+            if(MobsterSession.accountId.value!=owner || !MobsterMetadataDatabase.exists(context)) return@withLock
             runCatching {
                 val db=MobsterNoticeCacheDatabase.get(context)
-                db.withTransaction {
+                db.metadataRoom.withTransaction {
                     if(MobsterSession.accountId.value!=owner) throw CancellationException("Account changed")
                     val dao=db.notices()
                     if(owner==null) { dao.clearAllRows(); dao.clearAllCheckpoints() }
@@ -59,14 +59,14 @@ internal object MobsterNoticeDiskCache {
 }
 
 internal class MobsterNoticeRepository(context:Context,private val owner:String,private val generation:Long,
-    private val db:MobsterNoticeCacheDatabase=MobsterNoticeCacheDatabase.get(context),
+    private val db: NoticeMetadataStore = MobsterNoticeCacheDatabase.get(context),
     private val now:()->Long=System::currentTimeMillis,
     private val active:()->Boolean={ MobsterSession.accountId.value==owner && MobsterSession.sessionGeneration.value==generation }) {
     private val key=MobsterNoticeDiskCache.scope(owner)
     private val dao=db.notices()
     private fun requireCurrent() { if(!active()) throw CancellationException("Notice session changed") }
 
-    suspend fun read(): List<JSONObject>? = MobsterNoticeDiskCache.writes.withLock { db.withTransaction {
+    suspend fun read(): List<JSONObject>? = MobsterNoticeDiskCache.writes.withLock { db.metadataRoom.withTransaction {
         requireCurrent()
         dao.purgeOtherRows(key); dao.purgeOtherCheckpoints(key)
         val checkpoint=dao.checkpoint(key) ?: return@withTransaction null
@@ -79,7 +79,7 @@ internal class MobsterNoticeRepository(context:Context,private val owner:String,
     } }
 
     suspend fun save(items:List<JSONObject>, refresh:Boolean, guard:()->Boolean={true}) =
-        MobsterNoticeDiskCache.writes.withLock { db.withTransaction {
+        MobsterNoticeDiskCache.writes.withLock { db.metadataRoom.withTransaction {
             requireCurrent()
             if(!guard()) return@withTransaction
             dao.purgeOtherRows(key); dao.purgeOtherCheckpoints(key)
@@ -94,7 +94,7 @@ internal class MobsterNoticeRepository(context:Context,private val owner:String,
             if(!guard()) throw CancellationException("Notice data changed")
         } }
 
-    suspend fun clear() = MobsterNoticeDiskCache.writes.withLock { db.withTransaction {
+    suspend fun clear() = MobsterNoticeDiskCache.writes.withLock { db.metadataRoom.withTransaction {
         requireCurrent(); dao.clear(key); dao.clearCheckpoint(key); requireCurrent()
     } }
     companion object { const val MAX_AGE=24L*60*60*1000 }
