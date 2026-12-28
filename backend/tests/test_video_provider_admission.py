@@ -20,12 +20,12 @@ def metadata(**changes):
 
 
 class ProviderAdmissionTests(unittest.TestCase):
-    def verify(self, data, robots=b'User-agent: *\nDisallow:'):
+    def verify(self, data, robots=b'User-agent: *\nDisallow:', **options):
         calls = []
         def fetcher(url, origin, size, **kwargs):
             calls.append(url)
             return robots if url.endswith('/robots.txt') else json.dumps(data).encode()
-        record = verify_peer(HIT, fetcher=fetcher, sleeper=lambda _: None)
+        record = verify_peer(HIT, fetcher=fetcher, sleeper=lambda _: None, **options)
         return record, calls
 
     def test_independent_public_api_record(self):
@@ -43,6 +43,30 @@ class ProviderAdmissionTests(unittest.TestCase):
                         {'thumbnailPath': '//other.example.org/file.jpg'}):
             with self.subTest(changes=changes):
                 self.assertIsNone(self.verify(metadata(**changes))[0])
+
+    def test_public_search_uses_publisher_thumbnail_array_and_creator_without_reuse_grant(self):
+        thumb='https://media.example.org/thumbnails/art.jpg'
+        data=metadata(licence=None,nsfw=True,isFamilyFriendly=False,thumbnailPath=None,
+                      account={'displayName':'Ocean Studio'},
+                      thumbnails=[None,{'fileUrl':'https://127.0.0.1/bad.jpg'},
+                                  {'fileUrl':thumb+'?access=private'},{'fileUrl':thumb}])
+        record,calls=self.verify(data,public_metadata=True)
+        self.assertEqual((record[4],record[5],record[10]),('Ocean currents',thumb,'Ocean Studio'))
+        self.assertEqual(calls,[ORIGIN+'/robots.txt',ORIGIN+'/api/v1/videos/'+UID])
+        self.assertIsNone(self.verify(data)[0])
+        self.assertEqual(self.verify(metadata(licence={'id':5}),public_metadata=True)[0][1],URL)
+        self.assertIsNone(self.verify(metadata(isLive=True,duration=0),public_metadata=True)[0][6])
+
+    def test_public_listing_keeps_publisher_access_and_identity_checks(self):
+        for change in ({'privacy':{'id':2}},{'privacy':{'id':True}},{'isLocal':False},
+                       {'blacklisted':True},{'passwordProtected':True},{'state':{'id':2}},
+                       {'url':ORIGIN+'/videos/watch/other'},{'uuid':'bad'},{'duration':0},
+                       {'thumbnailPath':None,'thumbnails':[{'fileUrl':'http://media.example.org/a.png'}]}):
+            with self.subTest(change=change):
+                self.assertIsNone(self.verify(metadata(**change),public_metadata=True)[0])
+        record,calls=self.verify(metadata(),b'User-agent: *\nDisallow: /api/',public_metadata=True)
+        self.assertIsNone(record)
+        self.assertEqual(calls,[ORIGIN+'/robots.txt'])
 
     def test_renewal_identity_is_bound_to_original_instance(self):
         api = ORIGIN+'/api/v1/videos/'+UID

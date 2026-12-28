@@ -22,7 +22,8 @@ STRICT_SEARCH_PROVIDERS = frozenset({'google', 'brave'})
 GENERAL_RATINGS = frozenset({'G', 'TV-G', 'TV-Y'})
 
 
-def verify_peer(hit, *, fetcher=fetch, sleeper=time.sleep):
+def verify_peer(hit, *, fetcher=fetch, sleeper=time.sleep, public_metadata=False):
+    """Check the local instance. Public listings never supply a feed review."""
     try:
         uid = str(uuid.UUID(hit['provider_video_uuid']))
         url = public_url(hit['url'])
@@ -45,22 +46,33 @@ def verify_peer(hit, *, fetcher=fetch, sleeper=time.sleep):
         data = json.loads(raw)
         if not isinstance(data, dict) or data.get('uuid') != uid or data.get('isLocal') is not True:
             return None
-        video = normalize_video(data, 'home')
+        video = normalize_video(data, 'search' if public_metadata else 'home')
         if not video or identity(video['sourcePage']) != identity(url):
             return None
         state = data.get('state')
         if not isinstance(state, dict) or type(state.get('id')) is not int or state['id'] != 1:
             return None
-        if data.get('isFamilyFriendly') is False:
+        if not public_metadata and data.get('isFamilyFriendly') is False:
             return None
         thumb = data.get('thumbnailPath')
-        if not isinstance(thumb, str) or thumb.startswith('//') or not re.fullmatch(r'/[A-Za-z0-9_./~-]+', thumb) or set(thumb.split('/')) & {'.', '..'}:
+        if (isinstance(thumb, str) and not thumb.startswith('//')
+                and re.fullmatch(r'/[A-Za-z0-9_./~-]+', thumb)
+                and not set(thumb.split('/')) & {'.', '..'}):
+            thumbnail = public_url(origin + thumb)
+        elif public_metadata and isinstance(data.get('thumbnails'),list):
+            # PeerTube 8.1 can return null legacy paths for object storage.
+            # Use explicit publisher URLs as metadata. Never fetch the image.
+            from .video_watch import video_thumbnail
+            thumbnail = video_thumbnail([t.get('fileUrl') for t in data['thumbnails'][:32]
+                                         if isinstance(t,dict)],video['title'],url)
+        else:
             return None
-        thumbnail = public_url(origin + thumb)
         seconds = duration_seconds(data.get('duration'))
         candidate = row(video['title'], url, thumbnail=thumbnail, duration=seconds,
                         published=data.get('publishedAt'), creator=video.get('creator'), provider='PeerTube')
-        if not candidate or not thumbnail or not seconds or not specific_video_metadata(candidate['title'], url, thumbnail):
+        if not candidate or not thumbnail or not specific_video_metadata(candidate['title'], url, thumbnail):
+            return None
+        if not seconds and not (public_metadata and video['liveState']=='live'):
             return None
         # Preserve independently returned publisher data, not the search hint.
         date = None
@@ -70,8 +82,12 @@ def verify_peer(hit, *, fetcher=fetch, sleeper=time.sleep):
                 date = None
         except ValueError:
             pass
-        return (identity(url), url, endpoint, p.hostname, candidate['title'], thumbnail,
-                seconds, date, *(episode(candidate['title']) or (None, None)))
+        record = (identity(url), url, endpoint, p.hostname, candidate['title'], thumbnail,
+                  seconds or None, date, *(episode(candidate['title']) or (None, None)))
+        if public_metadata:
+            from .crawled_video_snapshot import normalized_description
+            return (*record, normalized_description(video['creator']) or None)
+        return record
     except (KeyError, TypeError, ValueError, AttributeError):
         return None
 

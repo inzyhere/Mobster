@@ -169,14 +169,14 @@ def read_json(opener,url,limit=MAX_BYTES):
     return json.loads(data)
 
 
-def peertube_page(opener,query,page,count,*,evidence=False):
+def peertube_page(opener,query,page,count,*,evidence=False,public_metadata=False):
     data=read_json(opener,PEERTUBE+"?"+urlencode({"search":query,"start":page*count,
-        "count":count,"sort":"-match","nsfw":"false"}))
+        "count":count,"sort":"-match","nsfw":"both" if public_metadata else "false"}))
     if not isinstance(data,dict) or not isinstance(data.get("data"),list) or len(data["data"])>count or type(data.get("total")) is not int:
         raise ValueError("invalid PeerTube page")
     out=[]
     for raw in data["data"]:
-        video=normalize_video(raw,"home")
+        video=normalize_video(raw,"search" if public_metadata else "home")
         if not video: continue
         p=urlsplit(video["sourcePage"])
         # The thumbnail path is only used as metadata; no server-side fetch.

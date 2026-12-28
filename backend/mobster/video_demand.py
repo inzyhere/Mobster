@@ -485,15 +485,41 @@ class Discovery:
         # It never grants watch-page crawling permission.
         return grant is None or (grant[0] and (not html or grant[1]))
 
+    def _public_catalogue_turn(self, matches, hints):
+        """Spend the existing two checks on new, independently verifiable URLs."""
+        # A publisher may name the creator only on its own metadata page.
+        # Try such leads after ranked titles. They still have to match using
+        # verified fields, and the original title ranking stays unchanged.
+        candidates = {}
+        for hit in (*matches, *hints):
+            candidates.setdefault(identity(hit['url']), hit)
+        if not candidates:
+            return []
+        with self.connect() as db, db.cursor() as cur:
+            cur.execute("SET LOCAL statement_timeout='750ms'")
+            cur.execute("""SELECT d.canonical_key FROM mobster_video_search_document d
+                WHERE d.canonical_key=ANY(%s) AND (
+                    (d.admission_kind='primary_watch'
+                     AND d.observed_at BETWEEN now()-interval '1 day' AND clock_timestamp())
+                    OR EXISTS (SELECT 1 FROM mobster_video_search_safety_review r
+                               WHERE r.canonical_key=d.canonical_key
+                                 AND r.classification IN ('blocked','restricted')))""",
+                        (list(candidates),))
+            for (checked,) in cur.fetchall():
+                candidates.pop(checked, None)
+        return list(candidates.values())
+
     def _verify_catalogue(self, key, generation, query, provider, hints):
         """Verify sequentially per input, never hold a connection during I/O."""
         from .video_provider_admission import (verify_peer, persist_peer,
                                                verify_archive, persist_public_watch)
         peer = provider.name in ('sepia', 'searxng')
-        verify, persist = (verify_peer, persist_peer) if peer else (verify_archive, persist_public_watch)
+        public = self.public_index and os.getenv('MOBSTER_WEB_STRICT_ADMISSION','false').lower()!='true'
+        persist = persist_peer if peer and not public else persist_public_watch
         matches = discovery_candidates(query, hints)
+        pending = self._public_catalogue_turn(matches, hints) if public else matches
         accepted = 0
-        for hit in matches[:2]:
+        for hit in pending[:2]:
             if peer and not hit.get('provider_video_uuid'):
                 continue
             try:
@@ -501,13 +527,13 @@ class Discovery:
                     continue
                 if not self.renew(key, generation):
                     break
-                verified = verify(hit)
+                verified = verify_peer(hit, public_metadata=public) if peer else verify_archive(hit)
                 if verified is None:
                     continue
                 candidate = row(verified[4], verified[1], provider='verified')
                 if not candidate:
                     continue
-                if not peer and len(verified)>10 and verified[10]:
+                if len(verified)>10 and verified[10]:
                     candidate['_publisher_description'] = verified[10]
                 if not rank(query, [candidate]):
                     continue

@@ -86,6 +86,31 @@ them to other links, use them as ranking evidence, store the query in a
 job, or return an unverified result. Roll back this queue change alone by
 restoring the dispatcher and frontier from `13f3997f`. No schema changes.
 
+### Public catalogue coverage on December 28
+
+Seven warm guest queries after `8f51bd31` returned 47 distinct videos on
+four domains. Four searches included at least three domains. The creator
+query from the original report reached 16 videos from three domains.
+One local food search was still empty. This sample includes background
+work and does not measure overall web coverage.
+
+The PeerTube API check was applying the home feed's audience and reuse
+criteria to public search. It also missed a real publisher whose legacy
+thumbnail path was null. Public search now reads the instance's
+[`thumbnails` metadata](https://docs.joinpeertube.org/api-rest-reference/api/operations/getvideos.html)
+and verifies local identity, published state and public access. Keep the
+original watch link and publisher creator context. Do not fetch images or
+media. A listing grants no reuse rights or general-audience review. Existing
+feed and editorial rules continue to apply separately.
+
+Keep public discovery settings consistent in the Sepia fallback and optional
+Google and Brave adapters. No grants or accounts change. Each catalogue
+still gets at most two direct checks per lookup. Spend those checks on
+unseen or stale candidates before repeating a recent verification. An
+engine hint can nominate a creator match but only publisher metadata can
+establish it. Restore the affected backend modules from `8f51bd31` to roll
+back these changes. No database migration or client update is required.
+
 ### Live checks and tutorial relevance on December 28
 
 [PR 254](https://github.com/inzyhere/Mobster/pull/254) went live on Render
