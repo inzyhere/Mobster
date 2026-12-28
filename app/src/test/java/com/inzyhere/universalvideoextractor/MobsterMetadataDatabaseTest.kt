@@ -1,6 +1,9 @@
 package com.inzyhere.universalvideoextractor
 
+import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
+import java.io.File
+import org.json.JSONObject
 import androidx.room.withTransaction
 import com.inzyhere.universalvideoextractor.data.local.*
 import kotlinx.coroutines.runBlocking
@@ -50,6 +53,42 @@ class MobsterMetadataDatabaseTest {
             assertNull(profile.ownProfile().header("other"))
             assertNull(notice.notices().checkpoint("other"))
         } finally { db.close() }
+    }
+
+    @Test fun versionOneMetadataMigratesWithoutLosingExistingProfileOrOtherTables() = runBlocking {
+        val ctx = RuntimeEnvironment.getApplication()
+        val file = File(ctx.cacheDir, "metadata-migration-test.db")
+        SQLiteDatabase.deleteDatabase(file)
+        val schemaPath = "schemas/com.inzyhere.universalvideoextractor.data.local.MobsterMetadataDatabase/1.json"
+        val schemaFile = listOf(File(schemaPath), File("app",schemaPath)).first { it.isFile }
+        val previous = JSONObject(schemaFile.readText()).getJSONObject("database")
+        SQLiteDatabase.openOrCreateDatabase(file,null).use { raw ->
+            val entities=previous.getJSONArray("entities")
+            for (i in 0 until entities.length()) {
+                val entity=entities.getJSONObject(i)
+                val table=entity.getString("tableName")
+                raw.execSQL(entity.getString("createSql").replace("\${TABLE_NAME}",table))
+                val indexes=entity.optJSONArray("indices")
+                if(indexes!=null) for(j in 0 until indexes.length())
+                    raw.execSQL(indexes.getJSONObject(j).getString("createSql").replace("\${TABLE_NAME}",table))
+            }
+            val queries=previous.getJSONArray("setupQueries")
+            for(i in 0 until queries.length()) raw.execSQL(queries.getString(i))
+            raw.execSQL("INSERT INTO own_profile_header(scope, displayName, username, bio, writtenAt) VALUES ('scope','Owner','owner','bio',1)")
+            raw.execSQL("INSERT INTO notice_checkpoints(scope, writtenAt) VALUES ('scope',1)")
+            raw.version=1
+        }
+        val db=Room.databaseBuilder(ctx,MobsterMetadataDatabase::class.java,file.absolutePath)
+            .addMigrations(MobsterOwnProfileDatabase.ADD_VALIDATOR).build()
+        try {
+            val cached=requireNotNull(db.ownProfile().header("scope"))
+            assertEquals("Owner",cached.displayName)
+            assertNull(cached.validator)
+            assertNotNull(db.notices().checkpoint("scope"))
+            val etag="\""+"a".repeat(64)+"\""
+            db.ownProfile().saveHeader(cached.copy(validator=etag))
+            assertEquals(etag,db.ownProfile().header("scope")?.validator)
+        } finally { db.close(); SQLiteDatabase.deleteDatabase(file) }
     }
 
     @Test fun productionGettersReallyReturnSameDatabaseAndOutboxRemainsSeparate() {

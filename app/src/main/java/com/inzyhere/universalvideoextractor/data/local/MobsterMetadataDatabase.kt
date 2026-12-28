@@ -40,7 +40,7 @@ internal interface DiscussionMetadataStore:MetadataStore { fun discussion():Mobs
         VisitorProfileCheckpoint::class,
         CachedDiscussionComment::class,
         DiscussionCheckpoint::class
-    ], version=1, exportSchema=true)
+    ], version=2, exportSchema=true)
 internal abstract class MobsterMetadataDatabase : RoomDatabase(),
     FeedMetadataStore, LibraryMetadataStore, OwnProfileMetadataStore, NoticeMetadataStore, NativeFeedMetadataStore, SearchMetadataStore, VisitorProfileMetadataStore, DiscussionMetadataStore {
     override val metadataRoom:RoomDatabase get()=this
@@ -60,7 +60,7 @@ internal abstract class MobsterMetadataDatabase : RoomDatabase(),
         fun get(context:Context):MobsterMetadataDatabase=singleton ?: synchronized(this) {
             singleton ?: Room.databaseBuilder(context.applicationContext,MobsterMetadataDatabase::class.java,
                 File(context.noBackupFilesDir,NAME).absolutePath)
-                .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING).build().also { db ->
+                .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING).addMigrations(MobsterOwnProfileDatabase.ADD_VALIDATOR).build().also { db ->
                     singleton=db
                     retireDerivedDevelopmentCaches(context.applicationContext,db)
                 }
