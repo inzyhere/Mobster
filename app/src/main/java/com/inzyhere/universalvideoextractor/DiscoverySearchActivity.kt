@@ -701,6 +701,10 @@ private fun DiscoverySearchScreen(
             .joinToString("") { "%02x".format(java.util.Locale.ROOT, it.toInt() and 255) }
         val cacheRoute = "video-search:$digest"
         val ticket = if (stillCurrent()) cache.ticket(stamp) else return
+        val disk = if(exclusive && (owner==null || MobsterNativeEngagement.persistenceEnabled.value))
+            MobsterSearchDiskRepository(context,stamp.owner,digest,active={
+                stillCurrent() && (owner==null || MobsterNativeEngagement.persistenceEnabled.value)
+            }) else null
         if (!append && exclusive && directoryResults.isEmpty()) {
             val warm = cache.read(stamp, cacheRoute, 0)?.payload?.let(MobsterSearchSnapshot::decode).orEmpty()
                 .map { MobsterIndexedVideo(it.id,it.title,it.url,it.domain,it.thumbnail,it.creator,it.duration,it.publishedAtMillis) }
@@ -717,6 +721,20 @@ private fun DiscoverySearchScreen(
         }
         directoryJob = scope.launch {
             try {
+                if(!append && exclusive && directoryResults.isEmpty()) {
+                    val stored=try { disk?.read().orEmpty() }
+                    catch(c:kotlinx.coroutines.CancellationException) {
+                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                        emptyList()
+                    } catch(_:Exception) { emptyList() }
+                    if(!stillCurrent()) return@launch
+                    directoryResults=IndexedVideoResults.merge(stored.map {
+                        MobsterIndexedVideo(it.id,it.title,it.url,it.domain,it.thumbnail,it.creator,it.duration,it.publishedAtMillis)
+                    },emptyList(),directoryBlocks,MobsterIndexedVideo::url) { url ->
+                        MobsterPlaybackRouter.youtubeVideoId(url)?.let { "youtube:$it" } ?: url
+                    }
+                }
+                // Restored rows never short-circuit the submitted global search.
                 val metered = runCatching {
                     context.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered
                 }.getOrNull() != false
@@ -751,8 +769,17 @@ private fun DiscoverySearchScreen(
                         val safe = MobsterSearchSnapshot.encode(directoryResults.map {
                             MobsterSearchSnapshot.Row(it.id,it.title,it.url,it.domain,it.thumbnail,it.creator,it.duration,it.publishedAtMillis)
                         }, MobsterFeedRestore::publicPage, MobsterFeedRestore::publicArtwork)
-                        if (safe != null) cache.put(ticket, cacheRoute, 0, safe, refresh = !append)
-                        else if (!pending && !response.partial) cache.invalidate(stamp, cacheRoute)
+                        try {
+                            if (safe != null) {
+                                cache.put(ticket, cacheRoute, 0, safe, refresh = !append)
+                                disk?.save(safe,refresh=!append)
+                            } else if (!pending && !response.partial) {
+                                cache.invalidate(stamp, cacheRoute)
+                                disk?.clear()
+                            }
+                        } catch(c:kotlinx.coroutines.CancellationException) {
+                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                        } catch(_:Exception) { /* Cache failure never blocks global discovery. */ }
                     }
                     if (pending && !deferredRead && poll < intervals.size) {
                         // Once a gateway advertises read-only polling, an
@@ -1546,11 +1573,8 @@ private fun DiscoverySearchScreen(
                             showActions = false
                         )
                     }
-                    if (loading && directoryResults.isNotEmpty()) item {
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
-                    }
                     if (!loading && directoryError.isBlank() && directoryHasMore) item(key = "indexed-video-tail") {
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(1.dp))
                     }
                     if (!loading && (directoryError.isNotBlank() || (directoryResults.isEmpty() && !directoryHasMore))) item {
                         Column(Modifier.fillMaxWidth().padding(MobsterSpacing.md)) {

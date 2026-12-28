@@ -85,6 +85,7 @@ internal object MobsterNativeEngagement {
         return try {
             if (enabled) store.save(id, events) else store.erase()
             persisted.value = enabled
+            if (!enabled) MobsterSearchDiskCache.invalidateAll()
             failed.value = false
             true
         } catch (_: Exception) {
@@ -98,6 +99,7 @@ internal object MobsterNativeEngagement {
         if (!valid(id)) return false
         events.clear()
         accountSignals.clear()
+        MobsterSearchDiskCache.invalidateAll()
         mutation++
         privacyEpoch++
         MobsterRankingChanges.invalidate()
