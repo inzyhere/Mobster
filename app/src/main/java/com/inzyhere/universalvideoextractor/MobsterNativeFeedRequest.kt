@@ -8,3 +8,9 @@ internal fun nativeMetadataFeedRequest(method: String, path: String): Boolean {
         ?.substringAfter('=', "")
     return surface == "home" || surface == "shorts"
 }
+
+/** Provider continuation is a bounded in-memory navigation hint, not a disk record. */
+internal object MobsterWarmFeedContinuation {
+    fun bounded(raw:String):String =
+        if(raw.length<=65536 && runCatching { org.json.JSONObject(raw) }.isSuccess) raw else "{}"
+}

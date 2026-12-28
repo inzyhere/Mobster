@@ -215,7 +215,8 @@ private fun parseDiscoveryVideos(json: JSONObject): List<FeedVideo> {
 
 private data class HomeNavigationSnapshot(
     val rows: List<FeedVideo>, val query: String, val page: Int,
-    val hasMore: Boolean, val anchor: String?, val offset: Int
+    val hasMore: Boolean, val anchor: String?, val offset: Int,
+    val continuation:String="{}"
 )
 
 /** Same-account, short-lived native feed reuse; never serialized to disk. */
@@ -328,7 +329,7 @@ fun VideoDiscoverySection(
     var communityRoom by remember(initialFeedQuery) { mutableStateOf<MobsterNativeLiveApi.Room?>(null) }
     var communitySelection by remember(initialFeedQuery) { mutableStateOf<Pair<String,List<CommunityLiveEntry>>?>(null) }
     var requestGeneration by remember { mutableIntStateOf(0) }
-    var providerContinuation by remember { mutableStateOf("{}") }
+    var providerContinuation by remember { mutableStateOf(memorySnapshot?.continuation ?: "{}") }
     var page by remember { mutableIntStateOf(navigationSnapshot?.page ?: 0) }
     var hasMore by remember { mutableStateOf(navigationSnapshot?.hasMore ?: true) }
     var consecutiveEmptyPages by remember { mutableIntStateOf(0) }
@@ -481,10 +482,16 @@ fun VideoDiscoverySection(
                     } }
                 }
             }
-            val fresh = nativePage(owner, "home", previous)
+            var appendNative=previous!=null
+            val fresh=try { nativePage(owner,"home",previous) }
+            catch(failure:AccountError) {
+                if(previous==null || failure.code!="invalid_feed_session" || !guard()) throw failure
+                appendNative=false
+                nativePage(owner,"home")
+            }
             if (guard()) {
                 nativePageState = fresh
-                nativeMedia = MobsterFeedIdentity.merge(if (previous == null) emptyList() else nativeMedia,
+                nativeMedia = MobsterFeedIdentity.merge(if (!appendNative) emptyList() else nativeMedia,
                     fresh.posts.filterNot { "native:"+it.id in retired || it.row.optBoolean("notInterested") ||
                         isCreatorSuppressed(FeedEngagement.hiddenCreators(context), "Mobster", it.creator, it.creatorId) }) { it.id }
                 // Cache only bounded public native metadata in this account's
@@ -494,9 +501,11 @@ fun VideoDiscoverySection(
                         nativeMedia.toList(), fresh, expectedPublication, expectedContent,expectedSession))
                 else navigationCache?.clearMemory("native-home")
                 try {
+                    val visible=listState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }.toSet()
+                    val anchor=nativeMedia.firstOrNull { it.reference in visible || "native:"+it.id in visible }?.id
                     nativeDisk?.save(fresh.posts.filterNot { "native:"+it.id in retired ||
                         isCreatorSuppressed(FeedEngagement.hiddenCreators(context),"Mobster",it.creator,it.creatorId) },
-                        previous!=null,guard)
+                        appendNative,anchor,guard)
                 } catch(cancelled:kotlinx.coroutines.CancellationException) { throw cancelled }
                 catch(_:Exception) { /* Keep the live response even when local storage fails. */ }
             }
@@ -617,7 +626,8 @@ fun VideoDiscoverySection(
             val saved=homeSnapshot(MobsterFeedRestore.MAX_ROWS)
             val anchor=saved.anchor?.url
             if(saved.rows.isNotEmpty()) navigationCache?.write(navigationKey,
-                HomeNavigationSnapshot(saved.rows,feedQuery,page,hasMore,anchor,homeOffset(anchor)))
+                HomeNavigationSnapshot(saved.rows,feedQuery,page,hasMore,anchor,homeOffset(anchor),
+                    MobsterWarmFeedContinuation.bounded(providerContinuation)))
         }
     })
     androidx.compose.runtime.DisposableEffect(navigationCache,navigationKey) {
