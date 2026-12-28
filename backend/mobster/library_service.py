@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import re
 import uuid
 from datetime import datetime
 from urllib.parse import urlsplit
@@ -100,6 +101,29 @@ def list_entries(connection, account_id, kind, *, limit=50, cursor=None):
                   for r in page],
         "nextCursor": _cursor(page[-1]) if len(rows) > limit else None,
     }
+
+
+def get_entry(connection, account_id, kind, entry_key):
+    """Resolve a private library row by its stable opaque key, scoped to the viewer.
+
+    This lets local presentation caches omit arbitrary/signed URLs. It never
+    fetches a URL or issues a playback grant; the existing authorized player
+    still resolves current media permissions as usual.
+    """
+    account_id = _scope(account_id, kind)
+    if not isinstance(entry_key, str) or re.fullmatch(r"[0-9a-f]{64}", entry_key) is None:
+        raise ValueError("invalid library entry key")
+    with connection.cursor() as cur:
+        cur.execute("""SELECT url, title, thumbnail, uploader, platform, recorded_at
+                       FROM mobster_library_entry
+                       WHERE account_id = %s AND kind = %s AND url_hash = %s""",
+                    (account_id, kind, bytes.fromhex(entry_key)))
+        row = cur.fetchone()
+    if row is None:
+        return {"item": None}
+    return {"item": {"url": row[0], "title": row[1], "thumbnail": row[2],
+                     "uploader": row[3], "platform": row[4],
+                     "watchedAt": int(row[5].timestamp() * 1000)}}
 
 
 def _public_reaction_key(cur, url):
