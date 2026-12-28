@@ -3,6 +3,8 @@ package com.inzyhere.universalvideoextractor.data.local
 import android.content.Context
 import androidx.paging.PagingSource
 import androidx.room.*
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import java.io.File
 
 /** Account-private display metadata; no delivery URLs, credentials, or authorization tokens. */
@@ -17,7 +19,7 @@ internal data class OwnProfileCheckpoint(@PrimaryKey val scope: String, val next
 @Entity(tableName = "own_profile_header")
 internal data class CachedOwnProfileHeader(@PrimaryKey val scope: String, val displayName: String,
     val username: String, val bio: String, val avatar: String?, val published: Long?, val followers: Long?,
-    val following: Long?, val writtenAt: Long)
+    val following: Long?, val writtenAt: Long, val validator:String?=null)
 
 @Dao internal interface MobsterOwnProfileDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insertPosts(rows: List<CachedOwnPost>)
@@ -41,15 +43,20 @@ internal data class CachedOwnProfileHeader(@PrimaryKey val scope: String, val di
 }
 
 @Database(entities = [CachedOwnPost::class, OwnProfileCheckpoint::class, CachedOwnProfileHeader::class],
-    version = 1, exportSchema = true)
+    version = 2, exportSchema = true)
 internal abstract class MobsterOwnProfileDatabase : RoomDatabase() {
     abstract fun profile(): MobsterOwnProfileDao
     companion object {
+        val ADD_VALIDATOR=object:Migration(1,2) {
+            override fun migrate(db:SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE own_profile_header ADD COLUMN validator TEXT")
+            }
+        }
         @Volatile private var instance: MobsterOwnProfileDatabase? = null
         fun get(context: Context): MobsterOwnProfileDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, MobsterOwnProfileDatabase::class.java,
                 File(context.noBackupFilesDir, "mobster_own_profile_cache.db").absolutePath)
-                .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING).build().also { instance = it }
+                .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING).addMigrations(ADD_VALIDATOR).build().also { instance = it }
         }
     }
 }

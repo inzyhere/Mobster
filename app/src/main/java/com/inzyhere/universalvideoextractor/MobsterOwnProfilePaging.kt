@@ -115,6 +115,7 @@ internal class MobsterOwnProfileRepository(
                 cached.published?.let { put("publishedCount",it) }
                 cached.followers?.let { put("followerCount",it) }
                 cached.following?.let { put("followingCount",it) }
+                MobsterProfileSnapshot.validator(cached.validator)?.let { put("_etag",it) }
             }
     }
     suspend fun saveHeader(profile: JSONObject) {
@@ -125,7 +126,8 @@ internal class MobsterOwnProfileRepository(
             dao.purgeOtherHeaders(key)
             dao.saveHeader(CachedOwnProfileHeader(key,projected.optString("displayName"),projected.optString("username"),
                 projected.optString("bio"),projected.optString("avatarAssetId").takeIf { !projected.isNull("avatarAssetId") && it.isNotBlank() },
-                count("publishedCount"),count("followerCount"),count("followingCount"),now()))
+                count("publishedCount"),count("followerCount"),count("followingCount"),now(),
+                MobsterProfileSnapshot.validator(projected.optString("_etag"))))
             requireCurrent()
         } }
     }

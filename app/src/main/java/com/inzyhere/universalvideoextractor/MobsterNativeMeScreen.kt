@@ -159,7 +159,14 @@ internal fun MobsterNativeMeScreen(
         loading = true
         val ticket = warmProfile.ticket(profileStamp)
         try {
-            val result = MobsterSession.authenticated("GET", "/me/profile", expectedId = accountId)
+            val previous=profile
+            val validator=MobsterProfileSnapshot.validator(previous?.optString("_etag"))
+            val response=MobsterSession.authenticated("GET","/me/profile?view=header",expectedId=accountId,
+                requestGuard={currentProfileScope()},profileValidator=validator)
+            val result=if(response.optBoolean("_notModified")) {
+                check(previous!=null && validator!=null && response.optString("_etag")==validator)
+                previous
+            } else response
             if (currentProfileScope()) {
                 profile = result
                 MobsterProfileSnapshot.encode(result)?.let {

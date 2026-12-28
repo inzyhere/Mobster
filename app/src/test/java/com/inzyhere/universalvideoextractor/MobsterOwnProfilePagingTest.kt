@@ -71,11 +71,13 @@ class MobsterOwnProfilePagingTest {
             var now=1000L
             val repo=MobsterOwnProfileRepository(context,owner,1,db,{now},active={true})
             repo.saveHeader(JSONObject().put("displayName","User").put("username","user")
-                .put("email","private@example.invalid").put("refreshToken","secret"))
+                .put("email","private@example.invalid").put("refreshToken","secret")
+                .put("_etag","\""+"a".repeat(64)+"\""))
             val result=requireNotNull(repo.readHeader())
             assertEquals("User",result.getString("displayName"))
             assertFalse(result.toString().contains("private@"))
             assertFalse(result.toString().contains("secret"))
+            assertEquals("\""+"a".repeat(64)+"\"",result.getString("_etag"))
             val another=MobsterOwnProfileRepository(context,two,1,db,{now},active={true})
             assertNull(another.readHeader())
             now+=MobsterOwnProfileRepository.RETAIN_MS
