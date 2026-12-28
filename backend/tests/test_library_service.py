@@ -59,6 +59,25 @@ class LibraryServiceTests(unittest.TestCase):
         self.assertIn("WHERE account_id = %s AND kind = 'history'", sql)
         self.assertEqual(params, (ACCOUNT,))
 
+    def test_entry_lookup_requires_exact_account_kind_and_hash(self):
+        now = datetime.now(timezone.utc)
+        self.cursor.fetchone.return_value = (URL, "Video", "", "creator", "Video", now)
+        key = library._hash(URL).hex()
+        result = library.get_entry(self.connection, ACCOUNT, "history", key)
+        self.assertEqual(result["item"]["url"], URL)
+        sql, params = self.cursor.execute.call_args.args
+        self.assertIn("account_id = %s AND kind = %s AND url_hash = %s", sql)
+        self.assertEqual(params, (ACCOUNT, "history", library._hash(URL)))
+        self.cursor.fetchone.return_value = None
+        self.assertEqual(library.get_entry(self.connection, ACCOUNT, "liked", key), {"item": None})
+        self.assertEqual(self.cursor.execute.call_args.args[1][1], "liked")
+
+    def test_bad_entry_key_never_queries_database(self):
+        for key in (None, "", "f"*63, "G"*64, "a"*65):
+            with self.assertRaises(ValueError):
+                library.get_entry(self.connection, ACCOUNT, "history", key)
+        self.connection.cursor.assert_not_called()
+
     def test_bad_cursor_does_not_query_database(self):
         with self.assertRaises(ValueError):
             library.list_entries(self.connection, ACCOUNT, "history", cursor="not-a-cursor")

@@ -353,6 +353,20 @@ class FeedHttpApiTests(unittest.TestCase):
                 self.assertFalse(art.getexif())
             self.assertTrue(finalize.call_args.kwargs["attestation"])
 
+    def test_private_library_entry_lookup_is_authenticated_and_not_paginated(self):
+        from unittest.mock import patch
+        key = "a"*64
+        headers = {"Authorization": "Bearer valid"}
+        with patch("backend.mobster.library_service.get_entry", return_value={"item": None}) as lookup:
+            response, body = self.request("/me/library/history", query="entryKey="+key, headers=headers)
+            self.assertTrue(response["status"].startswith("200")); self.assertEqual(body, {"item": None})
+            lookup.assert_called_once_with(self.connections[-1], "11111111-1111-4111-8111-111111111111", "history", key)
+            response, _ = self.request("/me/library/history", query="entryKey="+key+"&limit=5", headers=headers)
+            self.assertTrue(response["status"].startswith("400"))
+            response, _ = self.request("/me/library/history", query="entryKey="+key)
+            self.assertTrue(response["status"].startswith("401"))
+            self.assertEqual(lookup.call_count, 1)
+
     def test_music_library_returns_authorized_cover_only(self):
         from contextlib import nullcontext
         from unittest.mock import Mock, patch

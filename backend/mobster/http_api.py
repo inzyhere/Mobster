@@ -1215,7 +1215,7 @@ class FeedHttpApi:
             if is_library_route:
                 if account_id is None:
                     raise PermissionError("sign-in is required")
-                from .library_service import list_entries, change_entry, reaction_state, LibraryLimitReached
+                from .library_service import list_entries, get_entry, change_entry, reaction_state, LibraryLimitReached
                 if is_library_state_route:
                     if method != "POST":
                         return self._response(start_response, "405 Method Not Allowed",
@@ -1230,11 +1230,16 @@ class FeedHttpApi:
                 kind = library_match.group(1)
                 if method == "GET":
                     query = parse_qs(environ.get("QUERY_STRING", ""), keep_blank_values=True)
-                    if set(query) - {"limit", "cursor"} or any(len(v) != 1 for v in query.values()):
+                    if set(query) - {"limit", "cursor", "entryKey"} or any(len(v) != 1 for v in query.values()):
                         raise ValueError("invalid library query")
-                    result = list_entries(connection, account_id, kind,
-                                          limit=int(query.get("limit", ["50"])[0]),
-                                          cursor=query.get("cursor", [None])[0])
+                    if "entryKey" in query:
+                        if set(query) != {"entryKey"}:
+                            raise ValueError("entry lookup cannot be paginated")
+                        result = get_entry(connection, account_id, kind, query["entryKey"][0])
+                    else:
+                        result = list_entries(connection, account_id, kind,
+                                              limit=int(query.get("limit", ["50"])[0]),
+                                              cursor=query.get("cursor", [None])[0])
                 else:
                     try:
                         payload = self._read_json(environ)
