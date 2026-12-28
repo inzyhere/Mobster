@@ -5,6 +5,26 @@ from backend.mobster.search_gateway import SearchGateway, parse_search, validate
 
 
 class SearchGatewayTests(unittest.TestCase):
+    def test_recent_links_missing_a_subject_do_not_stop_discovery(self):
+        from backend.mobster.video_search import row
+        service = MagicMock()
+        service.progress.return_value = ('discovering', 10)
+        service.recent_keys.return_value = ('live',)
+        gateway = SearchGateway(None, enabled=True, public_index=True,
+            discovery=service, cursor_secret=b'x'*32, index_connection_factory=MagicMock())
+        def refresh():
+            return json.loads(gateway({'PATH_INFO':'/search', 'REQUEST_METHOD':'GET',
+                'QUERY_STRING':'q=porto+street+food&kind=refresh'}, MagicMock())[0])
+        other = row('Street food in Lima','https://example.org/watch/one',provider='verified')
+        good = row('Street food','https://example.org/watch/two',provider='verified')
+        good['_publisher_description'] = 'A walk through Porto'
+        with patch('backend.mobster.video_index.search_index', return_value=([],False)), \
+             patch('backend.mobster.video_index.verified_discoveries', side_effect=[[other],[other,good]]):
+            first = refresh()
+            self.assertEqual((first['results'],first['recheck_after_seconds']), ([],10))
+            self.assertEqual([r['url'] for r in refresh()['results']], [good['url']])
+        service.dispatch.assert_not_called()
+
     def test_fresh_video_can_displace_full_cache_without_losing_a_result(self):
         from urllib.parse import urlencode
         from backend.mobster.video_search import row

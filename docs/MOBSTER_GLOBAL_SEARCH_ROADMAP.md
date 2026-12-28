@@ -53,6 +53,35 @@ all subjects in the title in both live and cached results. Keep exact
 tutorials first. The rollback target for this ranking change is
 `feefe388` with the same provider settings.
 
+### Multilingual discovery and publisher coverage on December 28
+
+The pinned Dailymotion engine applied an English language filter even when
+SearXNG requested all languages. The [standalone adapter](../search-engine/searxng_videos.py)
+now removes that filter for global searches only. It requests one page of
+20 and reserves room for up to ten Sepia leads inside the same 20-link
+response. Family, public access and provider pacing settings stay in place.
+The Internet Archive query builder now keeps combining marks in words such
+as मराठी. Only tokenized terms enter its quoted title clauses.
+
+Firecrawl now passes same-page alternatives to the existing queue check.
+Both web inputs can replace up to three incomplete directory hints with
+direct watch pages whose titles cover every topic, still within 12 places.
+The gateway keeps weak partial titles out of extra results recalled by URL.
+For example, street food from another city could stop the pending refresh
+for “Nanded street food”. Those links can still lead to publisher checks.
+
+In a paired test of the old and new adapters, eight real submissions
+produced 40 and 81 distinct candidate URLs at relevance tier 20 or higher.
+Both sets covered five domains and seven queries. Five queries gained links.
+“Nanded street food” remained a miss. Repeated titles and unverified pages
+make this a discovery measurement only. The test used French, Spanish,
+Japanese, Urdu, Marathi and English phrases. Requests ran at different times.
+Measure served results separately after publisher verification.
+
+The production rollback point is `b13cf2d5`. Restore the prior search code
+and matching public CLI source while retaining unrelated work. The provider
+grant, database schema and client contract are unchanged.
+
 Owner direction, 2026-12-16. Build a Google-inspired independent, global,
 continuously refreshed video search engine, not a provider-catalogue
 aggregator. Providers are optional discovery inputs, not coverage boundaries.

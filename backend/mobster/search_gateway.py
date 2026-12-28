@@ -293,7 +293,11 @@ class SearchGateway:
                         return cached, more
                     # Keep original verified rows (including description evidence)
                     # for the shared ranker. Never score search-engine snippets.
-                    eligible = rank(query, live)[:count]
+                    # Lookup identities bypass the index's all-term predicate.
+                    # A partial title alone (tier < 20) may nominate a crawl,
+                    # but must not end an empty search for a different subject.
+                    # Keep complete aliases, spelling and verified context.
+                    eligible = [r for r in rank(query, live) if r["relevance_tier"] >= 20][:count]
                     by_url = {r['url']:r for r in live}
                     fresh = [by_url[r['url']] for r in eligible]
                     if not self.cursor_codec:

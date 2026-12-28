@@ -534,6 +534,22 @@ class WatchTests(unittest.TestCase):
         self.assertNotIn('https://player.example.org/embed/123',caught.exception.links)
         self.assertIsNone(inspect(source+'<meta name="robots" content="noindex">')[0])
 
+    def test_archive_lookup_keeps_vowel_signs_without_admitting_query_syntax(self):
+        from urllib.parse import parse_qs, urlsplit
+        from backend.mobster.video_search import archive_page
+        with patch('backend.mobster.video_search.read_json',
+                   return_value={'response':{'docs':[],'numFound':0}}) as fetch:
+            for phrase in ('मराठी बातम्या', 'हिंदी संगीत', 'پاکستان کِرکٹ', 'தமிழ் பாடல்'):
+                with self.subTest(phrase=phrase):
+                    archive_page(None, phrase, 0, 20, discovery_recall=True)
+                    query = parse_qs(urlsplit(fetch.call_args.args[1]).query)['q'][0]
+                    for word in phrase.split():
+                        self.assertIn('title:"'+word+'"', query)
+            archive_page(None, 'गिटार" OR *:* (private:true)', 0, 20)
+            query = parse_qs(urlsplit(fetch.call_args.args[1]).query)['q'][0]
+            self.assertEqual(query, 'mediatype:movies AND (title:"गिटार" AND title:"or" AND '
+                             'title:"private" AND title:"true") AND NOT access-restricted-item:true')
+
     def test_archive_demand_recall_preserves_original_safe_query_contract(self):
         from urllib.parse import parse_qs, urlsplit
         from backend.mobster.video_search import archive_page
@@ -1212,6 +1228,23 @@ class WatchTests(unittest.TestCase):
         self.assertEqual([r['url'] for r in hits[:3]],[items[i]['url'] for i in (0,18,19)])
         self.assertEqual(json.loads(lookup.call_args.args[2])['limit'],20)
         self.assertEqual(len({h['url'] for h in hits}),12)
+
+    def test_complete_video_leads_can_replace_unrelated_single_host_pages(self):
+        from backend.mobster.video_discovery_providers import _web_shortlist
+        weak = [{'url': f'https://directory{i}.example.org/places/city', 'title': 'City tourism'}
+                for i in range(12)]
+        complete = [{'url': f'https://tv{i}.example.org/watch/guide', 'title': 'City food guide'}
+                    for i in range(9)]
+        hits = _web_shortlist(weak + complete, 'city food guide')
+        self.assertEqual(len(hits), 12)
+        self.assertEqual([r['url'] for r in hits if '/watch/' in r['url']],
+                         [r['url'] for r in complete[:6]])
+        self.assertEqual([r['url'] for r in hits.alternatives], [r['url'] for r in complete[6:]])
+        # Never remove another publisher's only complete lead for a tie.
+        for r in weak:
+            r['title'] = 'City food guide'
+        tied = _web_shortlist(weak + complete, 'city food guide')
+        self.assertEqual([r['url'] for r in tied[3:]], [r['url'] for r in weak[:9]])
 
     def test_dominant_first_page_keeps_distinct_deeper_routes_with_topic_evidence(self):
         from backend.mobster.video_discovery_providers import firecrawl
@@ -1892,6 +1925,33 @@ class DurableTests(unittest.TestCase):
             self.assertCountEqual(promotions,[(url,'ocean currents') for url in new[:12]])
             self.assertEqual(db.execute("SELECT count(*) FROM mobster_video_watch_job").fetchone(),(24,))
             self.assertEqual(db.execute("SELECT count(*) FROM mobster_public_video_search_document").fetchone(),(0,))
+
+    def test_firecrawl_keeps_backups_through_adaptive_lookup_and_dispatch(self):
+        from backend.mobster import video_discovery_providers as inputs
+        old = [ORIGIN+'/watch/old'+str(i) for i in range(12)]
+        new = [ORIGIN+'/watch/new'+str(i) for i in range(8)]
+        response = {'success': True, 'data': {'web': [
+            {'title': 'Ocean currents', 'url': url} for url in old + new]}}
+        with self.connect() as db:
+            enqueue(db,old,0)
+            db.execute("UPDATE mobster_video_watch_job SET due=now()+interval '1 hour',outcome='review'")
+            before = db.execute("SELECT watch_url,due FROM mobster_video_watch_job ORDER BY 1").fetchall()
+        with patch.dict(os.environ, {'MOBSTER_FREE_URL_DISCOVERY':'firecrawl'},clear=True), \
+             patch.object(inputs, '_request', return_value=response) as lookup, \
+             patch('backend.mobster.video_provider_admission.publisher_video_registry',return_value=[]):
+            self.service.public_index = True
+            self.service.sources = tuple(p for p in providers() if p.name=='firecrawl')
+            with self.connect() as db:
+                ticket = self.service.consider(db,'ocean currents')[1]
+            self.service.discover(*ticket)
+            lookup.assert_called_once()
+        with self.connect() as db:
+            tasks = db.execute("""SELECT watch_url FROM mobster_video_validation
+                                  WHERE fingerprint=%s""", (ticket[0],)).fetchall()
+            self.assertCountEqual([r[0] for r in tasks], new)
+            self.assertEqual(db.execute("""SELECT watch_url,due FROM mobster_video_watch_job
+                                           WHERE watch_url=ANY(%s) ORDER BY 1""", (old,)).fetchall(), before)
+            self.assertEqual(db.execute("SELECT count(*) FROM mobster_public_video_search_document").fetchone(), (0,))
 
     def test_web_refill_retains_deferred_metadata_and_deduplicates_alternatives(self):
         from backend.mobster.video_discovery_providers import _web_shortlist
