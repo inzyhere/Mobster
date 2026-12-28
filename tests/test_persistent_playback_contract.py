@@ -93,7 +93,7 @@ class PersistentPlaybackContract(unittest.TestCase):
         main = (ROOT / "MainActivity.kt").read_text()
         self.assertIn("snapshotOwner.matchesCurrent()", screen)
         self.assertIn("clipSnapshot(MobsterFeedRestore.MAX_ROWS, includeNative = true)", screen)
-        self.assertIn("clipSnapshot(MobsterFeedDiskStore.MAX_ROWS)", screen)
+        self.assertIn("clipSnapshot(navigationCache?.disk?.maxRows ?: MobsterFeedDiskStore.MAX_ROWS)", screen)
         self.assertIn("remember(nativeFeedOwner, legacyFeedOwner, feedSessionGeneration)", main)
 
     def test_short_entrypoints_use_one_bounded_launch_and_owner_scope(self):
