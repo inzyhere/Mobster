@@ -19,10 +19,11 @@ internal fun MobsterRealtimeRevision(owner:String?, vararg topics:String):Long {
  * Initial loading remains owned by the screen. */
 @Composable
 internal fun MobsterRealtimeRefresh(owner:String?, revision:Long, busy:Boolean,
+                                   initialApplied:Long=0L,
                                    onRefresh: suspend () -> Unit) {
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val resumed=lifecycle.isAtLeast(Lifecycle.State.RESUMED)
-    var applied by remember(owner) { mutableLongStateOf(0L) }
+    var applied by remember(owner) { mutableLongStateOf(initialApplied) }
     val action by rememberUpdatedState(onRefresh)
     LaunchedEffect(owner,revision,busy,resumed) {
         if(owner==null || !resumed || busy || revision<=applied) return@LaunchedEffect

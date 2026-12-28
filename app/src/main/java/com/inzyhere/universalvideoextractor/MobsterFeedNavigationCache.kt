@@ -15,7 +15,7 @@ internal class MobsterFeedNavigationCache(
     }
     private data class Entry(val value: Any, val writtenAt: Long)
     private val entries = mutableMapOf<String, Entry>()
-    private val allowed = setOf("home", "live", "shorts", "music")
+    private val allowed = setOf("home", "live", "shorts", "music", "native-home")
 
     fun <T : Any> read(key: String, type: Class<T>, maxAge: Long = 300_000L): T? {
         val surface = MobsterFeedMetrics.surface(key)
@@ -38,7 +38,8 @@ internal class MobsterFeedNavigationCache(
         entries[key] = Entry(value, now())
     }
 
-    fun clear(key: String) { entries.remove(key); disk?.clear(key) }
+    fun clearMemory(key: String) { entries.remove(key) }
+    fun clear(key: String) { clearMemory(key); disk?.clear(key) }
 }
 
 internal val LocalMobsterFeedNavigation = staticCompositionLocalOf<MobsterFeedNavigationCache?> { null }
