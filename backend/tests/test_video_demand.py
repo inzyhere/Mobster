@@ -1281,6 +1281,25 @@ class WatchTests(unittest.TestCase):
         self.assertEqual([h['url'] for h in _web_shortlist(items,'ocean currents')],
                          [item['url'] for item in items[:12]])
 
+    def test_partial_titles_share_the_weak_publisher_budget(self):
+        from backend.mobster.video_demand import discovery_candidates
+        query = 'porto street food'
+        partial = [row('Street food in Lima', ORIGIN+'/watch/lima'+str(i),provider='web')
+                   for i in range(12)]
+        alternate = row('Street food', 'https://www.media.example.org/watch/travel', provider='web')
+        alternate['_hint_coverage'] = 3
+        other = row('Porto food', 'https://other.example.org/watch/guide', provider='web')
+        complete = [row('Porto street food', ORIGIN+'/watch/porto'+str(i),provider='web')
+                    for i in range(3)]
+        hints = [*partial, alternate, other, *complete]
+        shortlisted = discovery_candidates(query, hints, expand=True)
+        self.assertEqual([x['url'] for x in shortlisted],
+                         [x['url'] for x in [*complete, other, alternate]])
+        self.assertNotIn('_hint_coverage', repr(shortlisted))
+        self.assertEqual(alternate['_hint_coverage'], 3)
+        self.assertEqual(len(discovery_candidates(query, partial, expand=True)), 1)
+        self.assertEqual(len(discovery_candidates(query, partial, expand=False)), len(partial))
+
     def test_weak_direct_hint_wins_only_a_topic_tie(self):
         from backend.mobster.video_discovery_providers import _hints
         from backend.mobster.video_demand import discovery_candidates

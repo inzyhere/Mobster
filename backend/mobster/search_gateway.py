@@ -12,7 +12,7 @@ from concurrent.futures import FIRST_COMPLETED, TimeoutError as FutureTimeout, w
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, ProxyHandler, Request
-from .video_search import indexed_rows, rank, gather, identity
+from .video_search import indexed_rows, rank, rank_discoveries, gather, identity
 from .video_search_cursor import VideoSearchCursor, InvalidVideoCursor, MAX_CURSOR, MAX_PAGE
 
 MAX_RESPONSE = 2 * 1024 * 1024
@@ -294,10 +294,8 @@ class SearchGateway:
                     # Keep original verified rows (including description evidence)
                     # for the shared ranker. Never score search-engine snippets.
                     # Lookup identities bypass the index's all-term predicate.
-                    # A partial title alone (tier < 20) may nominate a crawl,
-                    # but must not end an empty search for a different subject.
-                    # Keep complete aliases, spelling and verified context.
-                    eligible = [r for r in rank(query, live) if r["relevance_tier"] >= 20][:count]
+                    # Partial titles must not end an empty search prematurely.
+                    eligible = rank_discoveries(query, live)[:count]
                     by_url = {r['url']:r for r in live}
                     fresh = [by_url[r['url']] for r in eligible]
                     if not self.cursor_codec:
