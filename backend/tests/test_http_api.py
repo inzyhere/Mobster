@@ -353,6 +353,39 @@ class FeedHttpApiTests(unittest.TestCase):
                 self.assertFalse(art.getexif())
             self.assertTrue(finalize.call_args.kwargs["attestation"])
 
+    def test_library_mutation_replay_does_not_emit_duplicate_realtime_change(self):
+        from unittest.mock import patch
+        key="12345678-1234-4234-9234-123456789abc"
+        headers={"Authorization":"Bearer valid","Idempotency-Key":key}
+        payload={"action":"put","url":"https://youtu.be/abcdefghijk","title":"Video"}
+        import os
+        with patch.dict(os.environ,{"MOBSTER_LIBRARY_OUTBOX_ENABLED":"true"}), \
+             patch("backend.mobster.library_service.change_entry_once",side_effect=[({"selected":True},False),({"selected":True},True)]) as change, \
+             patch("backend.mobster.realtime_events.emit") as emit:
+            for _ in range(2):
+                response,body=self.request("/me/library/saved",method="POST",headers=headers,payload=payload)
+                self.assertTrue(response["status"].startswith("200")); self.assertEqual(body,{"selected":True})
+            self.assertEqual(change.call_count,2);self.assertEqual(emit.call_count,1)
+            self.assertEqual(change.call_args.args[-1],key)
+        with patch("backend.mobster.library_service.change_entry",return_value={"selected":True}) as legacy, \
+             patch("backend.mobster.realtime_events.emit"):
+            response,body=self.request("/me/library/saved",method="POST",headers={"Authorization":"Bearer valid"},payload=payload)
+            self.assertTrue(response["status"].startswith("200"));legacy.assert_called_once()
+
+    def test_library_mutation_receipts_capability_defaults_off(self):
+        import os
+        from unittest.mock import patch
+        key="12345678-1234-4234-9234-123456789abc"
+        headers={"Authorization":"Bearer valid","Idempotency-Key":key}
+        with patch.dict(os.environ,{"MOBSTER_LIBRARY_OUTBOX_ENABLED":"false"}), \
+             patch("backend.mobster.library_service.list_entries",return_value={"items":[],"nextCursor":None}), \
+             patch("backend.mobster.library_service.change_entry_once") as change:
+            response,body=self.request("/me/library/saved",headers=headers)
+            self.assertTrue(response["status"].startswith("200"));self.assertFalse(body["mutationReceiptsEnabled"])
+            response,body=self.request("/me/library/saved",method="POST",headers=headers,payload={"action":"clear"})
+            self.assertTrue(response["status"].startswith("503"));self.assertEqual(body["code"],"library_outbox_disabled")
+            change.assert_not_called()
+
     def test_private_library_entry_lookup_is_authenticated_and_not_paginated(self):
         from unittest.mock import patch
         key = "a"*64
