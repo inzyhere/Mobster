@@ -3,10 +3,15 @@ package com.inzyhere.universalvideoextractor
 import androidx.compose.runtime.staticCompositionLocalOf
 import java.net.URI
 import java.util.Locale
+import androidx.lifecycle.ViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
-/** Activity-owned, account-scoped metadata only. Never persist playback grants or headers. */
+/** ViewModel-owned, account-scoped warm navigation state. Never persist playback grants or headers. */
 internal class MobsterFeedNavigationCache(
     val disk: MobsterFeedCheckpointStore? = null,
+    private val stillCurrent: () -> Boolean = { true },
     private val now: () -> Long = { android.os.SystemClock.elapsedRealtime() }
 ) {
     private fun report(surface: MobsterFeedMetrics.Surface, metric: MobsterFeedMetrics.Metric) {
@@ -15,9 +20,20 @@ internal class MobsterFeedNavigationCache(
     }
     private data class Entry(val value: Any, val writtenAt: Long)
     private val entries = mutableMapOf<String, Entry>()
-    private val allowed = setOf("home", "live", "shorts", "music", "native-home")
+    private val allowed = setOf("home", "live", "shorts", "music", "native-home", "music-external", "shorts-native-lanes")
+    private val prepareLock=Mutex()
+    @Volatile var prepared=false
+        private set
+    suspend fun prepare() = prepareLock.withLock {
+        if(prepared || !stillCurrent()) return@withLock
+        try { disk?.prepare() }
+        catch(c:CancellationException) { throw c }
+        catch(_:Exception) { /* Network remains available if disk fails. */ }
+        if(stillCurrent()) prepared=true
+    }
 
     fun <T : Any> read(key: String, type: Class<T>, maxAge: Long = 300_000L): T? {
+        if(!stillCurrent()) return null
         val surface = MobsterFeedMetrics.surface(key)
         val entry = entries[key] ?: run {
             report(surface, MobsterFeedMetrics.Metric.NAV_CACHE_MISS)
@@ -35,11 +51,31 @@ internal class MobsterFeedNavigationCache(
 
     fun write(key: String, value: Any) {
         require(key in allowed)
+        if(!stillCurrent()) return
         entries[key] = Entry(value, now())
     }
 
     fun clearMemory(key: String) { entries.remove(key) }
-    fun clear(key: String) { clearMemory(key); disk?.clear(key) }
+    fun clear(key: String) { clearMemory(key); if(stillCurrent()) disk?.clear(key) }
+    fun clearAllMemory() { entries.clear() }
+}
+
+/** Single active viewer binding survives configuration changes, not account changes.
+ * Process death is handled by the independent metadata database. */
+internal class MobsterFeedNavigationViewModel:ViewModel() {
+    data class Identity(val native:String?,val legacy:String?,val generation:Long)
+    private var identity:Identity?=null
+    private var cache:MobsterFeedNavigationCache?=null
+    fun bind(value:Identity,create:()->MobsterFeedNavigationCache):MobsterFeedNavigationCache {
+        if(identity==value) cache?.let { return it }
+        cache?.clearAllMemory()
+        identity=value
+        return create().also { cache=it }
+    }
+    override fun onCleared() {
+        cache?.clearAllMemory()
+        cache=null; identity=null
+    }
 }
 
 internal val LocalMobsterFeedNavigation = staticCompositionLocalOf<MobsterFeedNavigationCache?> { null }

@@ -114,6 +114,18 @@ internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: (
             finally { busy = false }
         }
     }
+    LaunchedEffect(owner,target) {
+        MobsterSocialOutbox.acknowledgements.collect { ack ->
+            if(current() && ack.owner==owner && ack.generation==MobsterSession.sessionGeneration.value &&
+                ack.route=="/me/follow" && ack.target==target) {
+                profile?.let { value ->
+                    profile=JSONObject(value.toString()).put("following",ack.result.getBoolean("following"))
+                    try { profile?.let { repository.saveHeader(it) } }
+                    catch(c:CancellationException) { throw c } catch(_:Exception) {}
+                }
+            }
+        }
+    }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         var menu by remember(owner,target,generation) { mutableStateOf(false) }
         val handle = profile?.optString("username").orEmpty().takeUnless { it == "null" || it.startsWith("m_") }.orEmpty()
@@ -145,8 +157,13 @@ internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: (
                             val following = value.optBoolean("following")
                             FilledTonalButton(enabled = !busy && headerVerified, onClick = {
                                 run {
-                                    val result = MobsterSession.authenticated("POST", "/me/follow",
-                                        JSONObject().put("targetId",target).put("following",!following), expectedId = owner)
+                                    val submission=MobsterSocialOutbox.submit(owner,"/me/follow",
+                                        JSONObject().put("targetId",target).put("following",!following),guard={ current() })
+                                    if(submission is MobsterSocialOutbox.Submission.Queued) {
+                                        error="Follow change queued."
+                                        return@run
+                                    }
+                                    val result=(submission as MobsterSocialOutbox.Submission.Committed).response
                                     if (current()) {
                                         profile = JSONObject(value.toString()).put("following",result.getBoolean("following"))
                                         profile?.let { repository.saveHeader(it) }

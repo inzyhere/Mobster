@@ -215,7 +215,7 @@ internal object MobsterSession {
     suspend fun call(method: String, path: String, body: JSONObject? = null, token: String? = null,
                      idempotencyKey: String? = null, feedSession: String? = null,
                      chunk: ByteArray? = null, part: Int = 0,
-                     metadataOnlyFeed: Boolean = false): JSONObject =
+                     metadataOnlyFeed: Boolean = false, profileValidator:String?=null): JSONObject =
         withContext(Dispatchers.IO) {
             val origin = BuildConfig.MOBSTER_ACCOUNT_API_URL
             if (origin.isBlank()) throw AccountError(503, "Account service is not connected in this build.")
@@ -228,6 +228,11 @@ internal object MobsterSession {
             }
             val request = Request.Builder().url(origin + "/v1" + path)
                 .header("Accept", "application/json")
+            val profileHeader=method=="GET" && path=="/me/profile?view=header"
+            if(profileValidator!=null) {
+                require(profileHeader && token!=null && MobsterProfileSnapshot.validator(profileValidator)==profileValidator)
+                request.header("If-None-Match",profileValidator)
+            }
             if (method=="GET" && (path=="/feed" || path.startsWith("/feed?"))) {
                 java.util.Locale.getDefault().language.takeIf { it.matches(Regex("[a-z]{2,3}")) && it!="und" }
                     ?.let { request.header("Accept-Language",it) }
@@ -268,6 +273,9 @@ internal object MobsterSession {
                             Result.success(response.use { incoming ->
                                 val status = incoming.code
                                 val data = incoming.body
+                                if(status==304 && profileHeader && profileValidator!=null &&
+                                    incoming.header("ETag")==profileValidator)
+                                    return@use JSONObject().put("_notModified",true).put("_etag",profileValidator)
                                 if (status !in 200..299) {
                                     val error = runCatching {
                                         data?.let { AccountResponseLimits.read(it.byteStream(), it.contentLength(),
@@ -286,7 +294,9 @@ internal object MobsterSession {
                                 }
                                 val content = data ?: throw IOException("Empty account response")
                                 JSONObject(AccountResponseLimits.read(content.byteStream(), content.contentLength(),
-                                    AccountResponseLimits.successLimit(path)))
+                                    AccountResponseLimits.successLimit(path))).apply {
+                                    if(profileHeader) MobsterProfileSnapshot.validator(incoming.header("ETag"))?.let { put("_etag",it) }
+                                }
                             })
                         } catch (failure: Exception) {
                             Result.failure(failure)
@@ -302,9 +312,9 @@ internal object MobsterSession {
                               idempotencyKey: String? = null, feedSession: String? = null,
                               chunk: ByteArray? = null, part: Int = 0,
                               metadataOnlyFeed: Boolean = false,
-                              requestGuard: (() -> Boolean)? = null): JSONObject = withContext(Dispatchers.IO) {
+                              requestGuard: (() -> Boolean)? = null, profileValidator:String?=null): JSONObject = withContext(Dispatchers.IO) {
         if (parallelAccountRead(method,path) && body == null && idempotencyKey == null &&
-            feedSession == null && chunk == null && !metadataOnlyFeed && requestGuard == null) {
+            feedSession == null && chunk == null && !metadataOnlyFeed && requestGuard == null && profileValidator==null) {
             return@withContext readMetadata(path,expectedId)
         }
         // Serialize refresh and ordinary mutations; existing cloud transfers
@@ -329,11 +339,11 @@ internal object MobsterSession {
                 return@withLock saved.getString("accessToken")
             }
             try {
-                return@withContext call(method, path, body, saved.getString("accessToken"), idempotencyKey, feedSession, metadataOnlyFeed = metadataOnlyFeed)
+                return@withContext call(method, path, body, saved.getString("accessToken"), idempotencyKey, feedSession, metadataOnlyFeed = metadataOnlyFeed, profileValidator=profileValidator)
             } catch (failure: AccountError) {
                 return@withContext recoverRejectedAccountRequest(method, failure, requestGuard,
                     rotate = { rotateAndSave(saved, requestedOwner) },
-                    replay = { renewed -> call(method, path, body, renewed.getString("accessToken"), idempotencyKey, feedSession, metadataOnlyFeed = metadataOnlyFeed) })
+                    replay = { renewed -> call(method, path, body, renewed.getString("accessToken"), idempotencyKey, feedSession, metadataOnlyFeed = metadataOnlyFeed, profileValidator=profileValidator) })
             }
         }
         val stamp = requireNotNull(transferStamp)

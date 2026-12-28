@@ -38,6 +38,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import coil.imageLoader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -87,12 +88,7 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
     var gallery by remember(commentStamp, post) { mutableStateOf<MobsterCommentGallery.Selection?>(null) }
     var sendingGallery by remember(commentStamp, post) { mutableStateOf(false) }
     val activeOwner by MobsterSession.accountId.collectAsState()
-    val imageLoader = remember(context) {
-        coil.ImageLoader.Builder(context.applicationContext)
-            .components { add(coil.decode.ImageDecoderDecoder.Factory()) }
-            .build()
-    }
-    DisposableEffect(imageLoader) { onDispose { imageLoader.shutdown() } }
+    val imageLoader = context.applicationContext.imageLoader
     var pending by remember(commentStamp, post) { mutableStateOf<Pair<String,String>?>(null) }
     var remove by remember(commentStamp, post) { mutableStateOf<String?>(null) }
 
@@ -270,6 +266,27 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
         finally { busy = false }
     }
 
+    var socialRevision by remember(commentStamp,post) { mutableLongStateOf(0L) }
+    var appliedSocialRevision by remember(commentStamp,post) { mutableLongStateOf(0L) }
+    LaunchedEffect(commentStamp,post) {
+        MobsterSocialOutbox.acknowledgements.collect { ack ->
+            if(currentDiscussion() && ack.owner==owner && ack.generation==MobsterSession.sessionGeneration.value &&
+                ack.route=="/community/comments" && (ack.target==post ||
+                    rows.any { it.optString("commentId")==ack.target } ||
+                    replies.any { it.optString("commentId")==ack.target })) socialRevision++
+        }
+    }
+    LaunchedEffect(commentStamp,post,socialRevision,busy) {
+        if(busy || socialRevision==appliedSocialRevision || !currentDiscussion()) return@LaunchedEffect
+        appliedSocialRevision=socialRevision
+        run {
+            // Treat acknowledgements as invalidation only, preserving access checks.
+            invalidateDiscussion()
+            val thread=parent
+            if(thread!=null) refreshReplyThread(thread) else load()
+        }
+    }
+
     val galleryPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val types = galleryMime
         galleryMime = null
@@ -387,9 +404,14 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
                     IconButton(enabled = !busy && approved, onClick = {
                         run {
                             invalidateDiscussion()
-                            val result = MobsterSession.authenticated("POST", "/community/comments",
-                                JSONObject().put("action", "like").put("postId", post)
-                                    .put("commentId", id).put("liked", !liked), expectedId = owner, requestGuard = { currentDiscussion() })
+                            val submission=MobsterSocialOutbox.submit(owner,"/community/comments",
+                                JSONObject().put("action","like").put("postId",post)
+                                    .put("commentId",id).put("liked",!liked),guard={ currentDiscussion() })
+                            if(submission is MobsterSocialOutbox.Submission.Queued) {
+                                message="Comment reaction queued."
+                                return@run
+                            }
+                            val result=(submission as MobsterSocialOutbox.Submission.Committed).response
                             if (currentDiscussion() && result.getString("commentId") == id) {
                                 fun updated(old: JSONObject): JSONObject =
                                     if (old.optString("commentId") == id) JSONObject(old.toString())
@@ -557,6 +579,18 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
                             MobsterCommentGallery.send(owner, post, submission.second,
                                 target?.rootId, body.getString("body"), selectedGallery, target?.childId)
                         } finally { sendingGallery = false }
+                    } else if (attachment==null) {
+                        when(val result=MobsterSocialOutbox.submit(owner,"/community/comments",
+                            body.put("commentId",submission.second),guard={ currentDiscussion() })) {
+                            is MobsterSocialOutbox.Submission.Committed -> result.response
+                            MobsterSocialOutbox.Submission.Queued -> {
+                                if(currentDiscussion()) {
+                                    draft=""; showEmoji=false; pending=null; replyTarget=null
+                                    message=if(thread!=null) "Reply queued. It will send when connected." else "Comment queued. It will send when connected."
+                                }
+                                return@run
+                            }
+                        }
                     } else MobsterSession.authenticated("POST", "/community/comments",
                         body.put("commentId", submission.second), expectedId = owner, requestGuard = { currentDiscussion() })
                     check(response.optString("commentId") == submission.second)
@@ -676,8 +710,12 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
                 remove = null
                 run {
                     invalidateDiscussion()
-                    MobsterSession.authenticated("POST", "/community/comments",
-                        JSONObject().put("action","remove").put("commentId",id), expectedId = owner, requestGuard = { currentDiscussion() })
+                    val submission=MobsterSocialOutbox.submit(owner,"/community/comments",
+                        JSONObject().put("action","remove").put("commentId",id),guard={ currentDiscussion() })
+                    if(submission is MobsterSocialOutbox.Submission.Queued) {
+                        message="Comment removal queued."
+                        return@run
+                    }
                     if (replyTarget?.commentId == id) replyTarget = null
                     if (parent != null && replies.any { it.optString("commentId") == id }) {
                         parent?.let { thread ->

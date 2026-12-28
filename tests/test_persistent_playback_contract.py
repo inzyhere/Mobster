@@ -99,7 +99,11 @@ class PersistentPlaybackContract(unittest.TestCase):
         self.assertIn("snapshotOwner.matchesCurrent()", screen)
         self.assertIn("clipSnapshot(MobsterFeedRestore.MAX_ROWS, includeNative = true)", screen)
         self.assertIn("clipSnapshot(navigationCache?.disk?.maxRows ?: MobsterFeedDiskStore.MAX_ROWS)", screen)
-        self.assertIn("remember(nativeFeedOwner, legacyFeedOwner, feedSessionGeneration)", main)
+        cache = (ROOT / "MobsterFeedNavigationCache.kt").read_text()
+        self.assertIn("remember(feedNavigationModel,nativeFeedOwner,legacyFeedOwner,feedSessionGeneration)", main)
+        self.assertIn("feedNavigationModel.bind(MobsterFeedNavigationViewModel.Identity(native,legacy,generation))", main)
+        self.assertIn("cache?.clearAllMemory()", cache)
+        self.assertIn("if(!stillCurrent()) return", cache)
 
     def test_short_entrypoints_use_one_bounded_launch_and_owner_scope(self):
         routes = (ROOT / "ShortsSearchPlayerActivity.kt").read_text()

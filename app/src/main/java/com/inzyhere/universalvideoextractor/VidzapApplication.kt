@@ -1,6 +1,10 @@
 package com.inzyhere.universalvideoextractor
 
 import android.app.Application
+import coil.ImageLoader
+import coil.ImageLoaderFactory
+import coil.memory.MemoryCache
+import coil.disk.DiskCache
 import androidx.work.Configuration
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
@@ -10,7 +14,23 @@ import android.util.Log
 import com.google.android.gms.net.CronetProviderInstaller
 import java.util.concurrent.TimeUnit
 
-class VidzapApplication : Application(), Configuration.Provider {
+class VidzapApplication : Application(), Configuration.Provider, ImageLoaderFactory {
+    @Volatile private var sharedImages:ImageLoader?=null
+    override fun newImageLoader():ImageLoader=sharedImages ?: synchronized(this) {
+        sharedImages ?: ImageLoader.Builder(this)
+            .memoryCache { MemoryCache.Builder(this).maxSizePercent(0.18).build() }
+            .diskCache { DiskCache.Builder().directory(cacheDir.resolve("mobster_public_images"))
+                .maxSizeBytes(128L*1024*1024).build() }
+            .components {
+                add(MobsterImageCacheInterceptor())
+                add(coil.decode.ImageDecoderDecoder.Factory())
+            }
+            .build().also { sharedImages=it }
+    }
+    override fun onTrimMemory(level:Int) {
+        super.onTrimMemory(level)
+        sharedImages?.memoryCache?.trimMemory(level)
+    }
     override fun onCreate() {
         super.onCreate()
         MediaPlaybackCache.retireLegacyCaches(this)

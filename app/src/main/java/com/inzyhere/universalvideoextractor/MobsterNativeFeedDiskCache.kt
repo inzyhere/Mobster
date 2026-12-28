@@ -21,10 +21,10 @@ internal object MobsterNativeFeedDiskCache {
     fun purge(owner:String?) {
         val context=app ?: return
         io.launch { writes.withLock {
-            if(MobsterSession.accountId.value!=owner || !java.io.File(context.noBackupFilesDir,"mobster_native_feed_metadata.db").exists()) return@withLock
+            if(MobsterSession.accountId.value!=owner || !MobsterMetadataDatabase.exists(context)) return@withLock
             runCatching {
                 val db=MobsterNativeFeedCacheDatabase.get(context)
-                db.withTransaction {
+                db.metadataRoom.withTransaction {
                     if(MobsterSession.accountId.value!=owner) throw CancellationException("Feed account changed")
                     val dao=db.nativeFeed()
                     if(owner==null) { dao.clearAllRows(); dao.clearAllCheckpoints() }
@@ -83,14 +83,14 @@ internal object MobsterNativeFeedDiskCache {
 }
 
 internal class MobsterNativeFeedRepository(context:Context,private val owner:String,private val generation:Long,
-    private val surface:String,private val db:MobsterNativeFeedCacheDatabase=MobsterNativeFeedCacheDatabase.get(context),
+    private val surface:String,private val db: NativeFeedMetadataStore = MobsterNativeFeedCacheDatabase.get(context),
     private val now:()->Long=System::currentTimeMillis,
     private val active:()->Boolean={ MobsterSession.accountId.value==owner && MobsterSession.sessionGeneration.value==generation }) {
     private val key=MobsterNativeFeedDiskCache.scope(owner)
     private val dao=db.nativeFeed()
     init { require(surface in setOf("home","shorts","shorts-images")) }
     private fun requireCurrent() { if(!active()) throw CancellationException("Native feed account changed") }
-    suspend fun read():List<NativePost> = MobsterNativeFeedDiskCache.writes.withLock { db.withTransaction {
+    suspend fun read():List<NativePost> = MobsterNativeFeedDiskCache.writes.withLock { db.metadataRoom.withTransaction {
         requireCurrent()
         dao.purgeOtherRows(key); dao.purgeOtherCheckpoints(key)
         val checkpoint=dao.checkpoint(key,surface) ?: return@withTransaction emptyList()
@@ -104,8 +104,8 @@ internal class MobsterNativeFeedRepository(context:Context,private val owner:Str
         requireCurrent()
         rows
     } }
-    suspend fun save(incoming:List<NativePost>,append:Boolean,guard:()->Boolean={true}) =
-        MobsterNativeFeedDiskCache.writes.withLock { db.withTransaction {
+    suspend fun save(incoming:List<NativePost>,append:Boolean,anchor:String?=null,guard:()->Boolean={true}) =
+        MobsterNativeFeedDiskCache.writes.withLock { db.metadataRoom.withTransaction {
             requireCurrent()
             if(!guard()) return@withTransaction
             dao.purgeOtherRows(key); dao.purgeOtherCheckpoints(key)
@@ -116,14 +116,15 @@ internal class MobsterNativeFeedRepository(context:Context,private val owner:Str
                 CachedNativeFeedPost(key,surface,post.id,0,it.toString())
             } }
             val incomingById=fresh.associateBy { it.identity }
-            val rows=(existing.map { incomingById[it.identity] ?: it }+fresh)
-                .distinctBy { it.identity }.take(MAX_ROWS).mapIndexed { i,row -> row.copy(position=i) }
+            val unique=(existing.map { incomingById[it.identity] ?: it }+fresh).distinctBy { it.identity }
+            val rows=MobsterFeedRestore.window(unique,anchor,MAX_ROWS) { it.identity }
+                .mapIndexed { i,row -> row.copy(position=i) }
             dao.clear(key,surface); dao.insert(rows)
             dao.checkpoint(NativeFeedCheckpoint(key,surface,if(validPrior)prior!!.writtenAt else now()))
             requireCurrent()
             if(!guard()) throw CancellationException("Native feed invalidated")
         } }
-    suspend fun clear()=MobsterNativeFeedDiskCache.writes.withLock { db.withTransaction {
+    suspend fun clear()=MobsterNativeFeedDiskCache.writes.withLock { db.metadataRoom.withTransaction {
         requireCurrent(); dao.clear(key,surface); dao.clearCheckpoint(key,surface); requireCurrent()
     } }
     companion object { const val MAX_ROWS=128; const val RETAIN_MS=24L*3600*1000 }

@@ -21,6 +21,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.activity.compose.setContent
+import androidx.lifecycle.ViewModelProvider
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -104,6 +105,7 @@ internal fun ensureVidzapPython(context: android.content.Context) {
 }
 
 class MainActivity : ComponentActivity() {
+    private val feedNavigationModel by lazy { ViewModelProvider(this)[MobsterFeedNavigationViewModel::class.java] }
     private var incomingAnalyzeUrl by mutableStateOf<String?>(null)
     private var incomingNotificationId by mutableStateOf<String?>(null)
     private var notificationLaunchSequence by mutableIntStateOf(0)
@@ -283,7 +285,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             ExtractorApp(
                 incomingAnalyzeUrl, clipboardLink, incomingNotificationId, notificationLaunchSequence,
-                requestedTab, navigationSequence
+                requestedTab, navigationSequence, feedNavigationModel
             )
         }
         sharedLinkIntent?.let(::startActivity)
@@ -317,7 +319,8 @@ private fun ExtractorApp(
     initialNotificationId: String? = null,
     notificationLaunchSequence: Int = 0,
     requestedTab: Int = -1,
-    navigationSequence: Int = 0
+    navigationSequence: Int = 0,
+    feedNavigationModel:MobsterFeedNavigationViewModel
 ) {
     val context = LocalContext.current
     val themePreferences = remember { context.getSharedPreferences("vidzap_settings", 0) }
@@ -368,7 +371,8 @@ private fun ExtractorApp(
                 initialNotificationId = initialNotificationId,
                 notificationLaunchSequence = notificationLaunchSequence,
                 requestedTab = requestedTab,
-                navigationSequence = navigationSequence
+                navigationSequence = navigationSequence,
+                feedNavigationModel = feedNavigationModel
             )
             if (showPermissionSetup) {
                 PermissionSetupWizard(
@@ -391,11 +395,19 @@ private fun ExtractorScreen(
     initialNotificationId: String? = null,
     notificationLaunchSequence: Int = 0,
     requestedTab: Int = -1,
-    navigationSequence: Int = 0
+    navigationSequence: Int = 0,
+    feedNavigationModel:MobsterFeedNavigationViewModel
 ) {
     val context = LocalContext.current
     val downloadScope = rememberCoroutineScope()
     val nativeFeedOwner by MobsterSession.accountId.collectAsState()
+    val socialFailure by MobsterSocialOutbox.failures.collectAsState()
+    LaunchedEffect(nativeFeedOwner,socialFailure) {
+        if(nativeFeedOwner!=null && socialFailure!=null) {
+            Toast.makeText(context,socialFailure,Toast.LENGTH_LONG).show()
+            MobsterSocialOutbox.clearStatus()
+        }
+    }
     MobsterRealtimeLease(nativeFeedOwner)
     val legacyAuth = remember { com.google.firebase.auth.FirebaseAuth.getInstance() }
     var legacyFeedOwner by remember(legacyAuth) { mutableStateOf(legacyAuth.currentUser?.uid) }
@@ -405,20 +417,20 @@ private fun ExtractorScreen(
         onDispose { legacyAuth.removeAuthStateListener(listener) }
     }
     val feedSessionGeneration by MobsterSession.sessionGeneration.collectAsState()
-    val feedNavigation = remember(nativeFeedOwner, legacyFeedOwner, feedSessionGeneration) {
+    val feedNavigation = remember(feedNavigationModel,nativeFeedOwner,legacyFeedOwner,feedSessionGeneration) {
         val native = nativeFeedOwner
         val legacy = legacyFeedOwner
         val generation = feedSessionGeneration
-        MobsterFeedNavigationCache(disk = MobsterNormalizedFeedStore(context, native, legacy) {
-            MobsterSession.accountId.value == native && legacyAuth.currentUser?.uid == legacy &&
-                MobsterSession.sessionGeneration.value == generation
-        })
+        val current = { MobsterSession.accountId.value == native && legacyAuth.currentUser?.uid == legacy &&
+            MobsterSession.sessionGeneration.value == generation }
+        feedNavigationModel.bind(MobsterFeedNavigationViewModel.Identity(native,legacy,generation)) {
+            MobsterFeedNavigationCache(disk=MobsterNormalizedFeedStore(context.applicationContext,native,legacy,stillCurrent=current),
+                stillCurrent=current)
+        }
     }
     val feedCacheReady by key(feedNavigation) {
-        produceState(false) {
-            try { feedNavigation.disk?.prepare() }
-            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-            catch (_: Exception) { /* A local-cache failure must not block cold network discovery. */ }
+        produceState(feedNavigation.prepared) {
+            feedNavigation.prepare()
             value = true
         }
     }

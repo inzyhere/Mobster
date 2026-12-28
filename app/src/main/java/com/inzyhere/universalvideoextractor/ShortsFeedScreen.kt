@@ -203,8 +203,10 @@ private fun parseShortDiscoveryVideos(json: JSONObject): List<ShortFeedVideo> {
 }
 
 private data class ShortsNavigationSnapshot(
-    val rows: List<ShortFeedVideo>, val page: Int, val hasMore: Boolean, val anchor: String?
+    val rows: List<ShortFeedVideo>, val page: Int, val hasMore: Boolean, val anchor: String?,
+    val continuation:String="{}"
 )
+private data class ShortsNativeLanes(val video:NativePage?,val images:NativePage?,val page:Int,val generation:Long)
 
 @Composable
 internal fun ShortsFeedScreen(
@@ -245,7 +247,7 @@ internal fun ShortsFeedScreen(
     var snapshotStale by remember { mutableStateOf(diskSnapshot?.isStale == true) }
     // Ignore stale network completions after a refresh or a newer feed request.
     var requestGeneration by remember { mutableIntStateOf(0) }
-    var providerContinuation by remember { mutableStateOf("{}") }
+    var providerContinuation by remember { mutableStateOf(memorySnapshot?.continuation ?: "{}") }
     var page by remember { mutableIntStateOf(navigationSnapshot?.page ?: 0) }
     var hasMore by remember(initialVideos) { mutableStateOf(navigationSnapshot?.hasMore ?: initialVideos.isEmpty()) }
     var consecutiveEmptyPages by remember { mutableIntStateOf(0) }
@@ -288,7 +290,8 @@ internal fun ShortsFeedScreen(
             if(!loading && !snapshotStale && videos.isNotEmpty()) {
                 val saved=clipSnapshot(MobsterFeedRestore.MAX_ROWS, includeNative = true)
                 if(saved.rows.isNotEmpty()) navigationCache?.write("shorts",
-                    ShortsNavigationSnapshot(saved.rows,page,hasMore,saved.anchor?.let(::shortsDedupKey)))
+                    ShortsNavigationSnapshot(saved.rows,page,hasMore,saved.anchor?.let(::shortsDedupKey),
+                        MobsterWarmFeedContinuation.bounded(providerContinuation)))
             }
         }
     }
@@ -349,10 +352,16 @@ internal fun ShortsFeedScreen(
     val retiredPages = remember(nativeAccount, requestGeneration, initialVideos) { RetiredFeedIdentities() }
     val adaptiveRevision=rememberAdaptiveRankingRevision(screenResumed && initialVideos.isEmpty() && onBack==null,nativeAccount)
     val adaptiveSubscriptions by MobsterExternalSubscriptions.state.collectAsState()
-    var nativeCursor by remember(nativeAccount,nativeSessionGeneration) { mutableStateOf<NativePage?>(null) }
-    var imageCursor by remember(nativeAccount,nativeSessionGeneration) { mutableStateOf<NativePage?>(null) }
+    val warmLanes=remember(navigationCache,nativeAccount,nativeSessionGeneration) {
+        if(nativeAccount==null || memorySnapshot==null) null else
+            navigationCache?.read("shorts-native-lanes",ShortsNativeLanes::class.java,60_000)?.takeIf {
+                it.page==memorySnapshot.page && it.generation==nativeSessionGeneration
+            }
+    }
+    var nativeCursor by remember(nativeAccount,nativeSessionGeneration) { mutableStateOf(warmLanes?.video) }
+    var imageCursor by remember(nativeAccount,nativeSessionGeneration) { mutableStateOf(warmLanes?.images) }
     var liveCursor by remember(nativeAccount,nativeSessionGeneration) { mutableStateOf<MobsterNativeLiveApi.Page?>(null) }
-    var imageExhausted by remember(nativeAccount,nativeSessionGeneration) { mutableStateOf(false) }
+    var imageExhausted by remember(nativeAccount,nativeSessionGeneration) { mutableStateOf(warmLanes?.images?.let { it.cursor==null }==true) }
     var liveExhausted by remember(nativeAccount,nativeSessionGeneration) { mutableStateOf(false) }
 
     suspend fun load(nextPage: Int, append: Boolean) {
@@ -367,7 +376,9 @@ internal fun ShortsFeedScreen(
             consecutiveEmptyPages = 0
             retryScheduled = false
             initialPagePrefetchStarted = false
+            nativeCursor = null
             imageCursor = null
+            navigationCache?.clearMemory("shorts-native-lanes")
             liveCursor = null
             imageExhausted = false
             liveExhausted = false
@@ -443,6 +454,10 @@ internal fun ShortsFeedScreen(
                 scope.async {
                     try { kotlinx.coroutines.withTimeoutOrNull(4500) { nativePage(owner, "shorts", previous) } }
                     catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch(failure:AccountError) {
+                        if(currentRequest() && failure.code=="invalid_feed_session") nativeCursor=null
+                        null
+                    }
                     catch (_: Exception) { null }
                 }
             }
@@ -474,6 +489,10 @@ internal fun ShortsFeedScreen(
                 if (!imageExhausted) imageRequest = scope.async {
                     try { kotlinx.coroutines.withTimeoutOrNull(2500) { nativePage(mixedOwner,"home",images) } }
                     catch (cancelled:kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch(failure:AccountError) {
+                        if(currentRequest() && failure.code=="invalid_feed_session") { imageCursor=null; imageExhausted=false }
+                        null
+                    }
                     catch (_:Exception) { null }
                 }
                 val rooms = liveCursor?.next
@@ -609,7 +628,9 @@ internal fun ShortsFeedScreen(
                 MobsterFeedMetrics.page(metricSurface, append, metricStart, addedCount)
                 MobsterFeedMetrics.heap(metricSurface)
                 val canRotateDiscovery = json.optBoolean("has_more", false) || native?.cursor != null ||
-                    imagePage?.cursor != null || livePage?.next != null
+                    imagePage?.cursor != null || livePage?.next != null ||
+                    (rootNative!=null && ((previous!=null && nativeCursor==null) ||
+                        (imageRequest!=null && imageCursor==null && !imageExhausted)))
                 if (addedCount <= 0 && (canRotateDiscovery || videos.isEmpty()) &&
                     consecutiveEmptyPages < 3) {
                     // An exhausted/duplicate Shorts lane is not the end of the feed.
@@ -657,11 +678,16 @@ internal fun ShortsFeedScreen(
                 }
             }
             try {
-                if(native!=null) videoDisk?.save(native.posts,previous!=null) { currentRequest() }
-                if(imagePage!=null) imageDisk?.save(imagePage.posts,append) { currentRequest() }
+                val visibleNative=videos.getOrNull(lastPage)?.url?.takeIf(MobsterCommunityMedia::isReference)
+                    ?.substringAfterLast('/')
+                if(native!=null) videoDisk?.save(native.posts,previous!=null,visibleNative) { currentRequest() }
+                if(imagePage!=null) imageDisk?.save(imagePage.posts,append,visibleNative) { currentRequest() }
             } catch(c:kotlinx.coroutines.CancellationException) { throw c }
             catch(_:Exception) { /* No disk error can block playback. */ }
             if(!currentRequest()) return
+            if(rootNative!=null && (native!=null || imagePage!=null))
+                navigationCache?.write("shorts-native-lanes",ShortsNativeLanes(
+                    nativeCursor?.copy(posts=emptyList()),imageCursor?.copy(posts=emptyList()),page,nativeGeneration))
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             MobsterFeedMetrics.record(metricSurface, MobsterFeedMetrics.Metric.PAGE_CANCELLED, 1)
             throw cancelled

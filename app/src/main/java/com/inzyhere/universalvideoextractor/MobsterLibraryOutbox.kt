@@ -27,7 +27,7 @@ internal object MobsterLibraryOutbox {
     private val dbLock = Mutex()
     private lateinit var app: Context
     private lateinit var bindingFile: AtomicFile
-    private data class Binding(val owner: String, val token: String, val enabled: Boolean) {
+    private data class Binding(val owner: String, val token: String, val enabled: Boolean, val socialEnabled: Boolean = false) {
         val scope: String get() = MobsterLibraryPagingCache.key("library-outbox-v1:" + BuildConfig.MOBSTER_ACCOUNT_API_URL + ":" + owner + ":" + token)
     }
     @Volatile private var binding: Binding? = null
@@ -35,10 +35,12 @@ internal object MobsterLibraryOutbox {
     @Synchronized fun initialize(context: Context) {
         app = context.applicationContext
         bindingFile = AtomicFile(File(app.noBackupFilesDir, "mobster_library_outbox_binding"))
+        MobsterSocialOutbox.initialize(app)
     }
     @Synchronized private fun save(value: Binding) {
         val bytes = JSONObject().put("owner", value.owner).put("token", value.token)
             .put("origin", BuildConfig.MOBSTER_ACCOUNT_API_URL).put("enabled", value.enabled)
+            .put("socialEnabled",value.socialEnabled)
             .toString().toByteArray(Charsets.UTF_8)
         val stream = bindingFile.startWrite()
         try { stream.write(bytes); bindingFile.finishWrite(stream) }
@@ -50,7 +52,7 @@ internal object MobsterLibraryOutbox {
         val old = runCatching {
             val json = JSONObject(bindingFile.readFully().toString(Charsets.UTF_8))
             require(json.getString("origin") == BuildConfig.MOBSTER_ACCOUNT_API_URL && json.getString("owner") == owner)
-            Binding(owner, UUID.fromString(json.getString("token")).toString(), json.optBoolean("enabled"))
+            Binding(owner, UUID.fromString(json.getString("token")).toString(), json.optBoolean("enabled"),json.optBoolean("socialEnabled"))
         }.getOrNull()
         if (old != null) binding = old else resetFor(owner)
         schedule()
@@ -59,6 +61,7 @@ internal object MobsterLibraryOutbox {
         if (!::app.isInitialized) return
         binding = null
         failureMessage.value = null
+        MobsterSocialOutbox.clearStatus()
         bindingFile.delete()
         runCatching { save(Binding(owner, UUID.randomUUID().toString(), false)) }
         purge()
@@ -67,12 +70,14 @@ internal object MobsterLibraryOutbox {
     @Synchronized fun forget() {
         binding = null
         failureMessage.value = null
+        MobsterSocialOutbox.clearStatus()
         if (!::app.isInitialized) return
         bindingFile.delete()
         purge()
     }
     fun dismissFailure() { failureMessage.value = null }
     private fun purge() {
+        MobsterSocialOutbox.purge { binding?.scope }
         io.launch {
             dbLock.withLock {
                 if (!File(app.noBackupFilesDir, "mobster_library_outbox.db").exists()) return@withLock
@@ -84,16 +89,20 @@ internal object MobsterLibraryOutbox {
             }
         }
     }
-    @Synchronized fun observeCapability(owner: String, generation: Long, enabled: Boolean) {
+    @Synchronized fun observeCapability(owner: String, generation: Long, enabled: Boolean, socialEnabled:Boolean=false) {
         val current = binding ?: return
         if (current.owner != owner || MobsterSession.accountId.value != owner ||
-            MobsterSession.sessionGeneration.value != generation || current.enabled == enabled) return
-        runCatching { save(current.copy(enabled = enabled)) }
+            MobsterSession.sessionGeneration.value != generation || (current.enabled == enabled && current.socialEnabled == (enabled && socialEnabled))) return
+        runCatching { save(current.copy(enabled = enabled,socialEnabled = enabled && socialEnabled)) }
         if (binding?.enabled == true) schedule()
     }
     private fun scopeFor(owner: String, generation: Long): String? =
         binding?.takeIf { it.owner == owner && MobsterSession.accountId.value == owner &&
             MobsterSession.sessionGeneration.value == generation }?.scope
+
+    internal fun socialScope(owner:String,generation:Long)=scopeFor(owner,generation)
+    internal fun socialEnabled(owner:String,generation:Long)=scopeFor(owner,generation)!=null && binding?.socialEnabled==true
+    internal fun scheduleSocial()=schedule()
 
     internal fun safePayload(kind: String, body: JSONObject): JSONObject? {
         if (kind !in setOf("history", "saved", "liked", "disliked")) return null
@@ -116,12 +125,12 @@ internal object MobsterLibraryOutbox {
 
     suspend fun refreshCapability(owner: String, generation: Long) {
         val scope = scopeFor(owner, generation) ?: return
-        if (binding?.enabled == true) return
+        if (binding?.enabled == true && binding?.socialEnabled == true) return
         val guard = { scopeFor(owner, generation) == scope }
         try {
             val response = MobsterSession.authenticated("GET", "/me/library/history?limit=1",
                 expectedId = owner, requestGuard = guard)
-            if (guard()) observeCapability(owner, generation, response.optBoolean("mutationReceiptsEnabled"))
+            if (guard()) observeCapability(owner, generation, response.optBoolean("mutationReceiptsEnabled"),response.optBoolean("socialMutationReceiptsEnabled"))
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { /* No response cannot authorize durable replay. */ }
     }
@@ -205,7 +214,9 @@ class MobsterLibraryOutboxWorker(context: Context, params: WorkerParameters) : C
         val generation = MobsterSession.sessionGeneration.value
         return try {
             MobsterLibraryOutbox.refreshCapability(owner, generation)
-            if (MobsterNativeLibrary.drainOutbox(owner, generation)) Result.success() else Result.retry()
+            val libraryDone=MobsterNativeLibrary.drainOutbox(owner,generation)
+            val socialDone=MobsterSocialOutbox.drain(owner,generation)
+            if(libraryDone && socialDone) Result.success() else Result.retry()
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { Result.retry() }
     }

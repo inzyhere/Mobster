@@ -50,6 +50,13 @@ internal fun MobsterCreatorFollowAction(platform:String,channelId:String,channel
         } catch(cancelled:CancellationException) { throw cancelled }
         catch(_:Exception) { /* Never invent a following state. */ }
     }
+    LaunchedEffect(owner,target) {
+        MobsterSocialOutbox.acknowledgements.collect { ack ->
+            if(ack.owner==owner && ack.generation==MobsterSession.sessionGeneration.value &&
+                ack.route=="/me/follow" && ack.target==target.nativeId)
+                nativeFollowing=ack.result.getBoolean("following")
+        }
+    }
     val following=if(target.nativeId!=null) nativeFollowing==true else
         external.owner==owner && external.entries.any { it.key==target.externalKey }
     val ready=owner==null || (if(target.nativeId!=null) nativeFollowing!=null else external.owner==owner)
@@ -64,9 +71,12 @@ internal fun MobsterCreatorFollowAction(platform:String,channelId:String,channel
             scope.launch {
                 try {
                     if(target.nativeId!=null) {
-                        val result=MobsterSession.authenticated("POST","/me/follow",
-                            JSONObject().put("targetId",target.nativeId).put("following",next),expectedId=account)
-                        if(MobsterSession.accountId.value==account) nativeFollowing=result.getBoolean("following")
+                        val result=MobsterSocialOutbox.submit(account,"/me/follow",
+                            JSONObject().put("targetId",target.nativeId).put("following",next))
+                        if(MobsterSession.accountId.value==account) when(result) {
+                            is MobsterSocialOutbox.Submission.Committed -> nativeFollowing=result.response.getBoolean("following")
+                            MobsterSocialOutbox.Submission.Queued -> Toast.makeText(context,"Follow change queued.",Toast.LENGTH_SHORT).show()
+                        }
                     } else {
                         MobsterExternalSubscriptions.change(account,requireNotNull(target.externalKey),name,next)
                     }
