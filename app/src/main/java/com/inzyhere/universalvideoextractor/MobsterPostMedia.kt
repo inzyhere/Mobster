@@ -148,28 +148,23 @@ internal fun PostMediaPage(owner: String, item: PostAttachment, index: Int, coun
     val resumed = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
     LaunchedEffect(active, resumed) { if (!active || !resumed) playing = false }
     if (owner != account) return
-    var poster by remember(key) { mutableStateOf<String?>(null) }
-    if (item.kind == "video" && parent != null && index > 0 && active && !playing) {
-        LaunchedEffect(key) {
-            try {
-                val grant = MobsterCommunityMedia.grant(owner, parent, includeThumbnail = true, position = index)
-                if (grant.optString("attachmentContentId") == item.key)
-                    poster = grant.optString("thumbnailUrl").takeIf { it.startsWith("https://") }
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { /* Play can request a fresh source without a poster. */ }
-        }
-    }
     if (item.file == null && (visual || playing)) LaunchedEffect(key, attempt, playing) {
         try {
-            val grant = MobsterCommunityMedia.grant(owner, parent ?: item.key, asset = parent == null,
-                position = if (parent == null) 0 else index)
+            val grant = if (visual && attempt == 0)
+                MobsterCommunityMedia.previewGrant(owner, parent ?: item.key, asset = parent == null,
+                    position = if (parent == null) 0 else index)
+            else MobsterCommunityMedia.grant(owner, parent ?: item.key, asset = parent == null,
+                    position = if (parent == null) 0 else index)
             check(grant.getString("mediaType") == item.kind)
-            if (parent != null && count > 1 && grant.has("attachmentContentId"))
+            if (parent != null && (count > 1 || item.key != parent))
                 check(grant.getString("attachmentContentId") == item.key)
             mime = grant.getString("mimeType")
             val grantedUrl = grant.getString("url")
             val grantedAsset = grant.optString(if (parent == null) "assetId" else "attachmentContentId")
-            if (visual && grantedAsset == item.key && MobsterSession.accountId.value == owner &&
+            // Legacy single-attachment entries use the parent ID as their UI key;
+            // a verified parent grant still supplies the exact immutable asset ID.
+            if (visual && (grantedAsset == item.key || (count == 1 && item.key == parent)) &&
+                MobsterSession.accountId.value == owner &&
                 MobsterSession.sessionGeneration.value == generation) {
                 authorizedImageKey = mobsterImmutableImageKey(owner, generation, grantedAsset, grantedUrl, "full")
             }
@@ -183,15 +178,12 @@ internal fun PostMediaPage(owner: String, item: PostAttachment, index: Int, coun
             failed -> TextButton(onClick = { failed = false; attempt++ }) { Text("Retry $label") }
             !visual && !playing -> {
                 if (item.file != null || parent == null) SelectionThumbnail(owner, item)
-                else if (index == 0 && item.kind == "video") {
-                    nativePoster(MobsterCommunityMedia.reference(parent))?.let {
+                else if (item.kind == "video") {
+                    val attachment = item.key.takeIf { count > 1 || it != parent }
+                    nativePoster(MobsterCommunityMedia.reference(parent), position = index,
+                        expectedAttachment = attachment)?.let {
                         Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                     }
-                }
-                poster?.let {
-                    AsyncImage(ImageRequest.Builder(context).data(it).diskCachePolicy(CachePolicy.DISABLED)
-                        .memoryCachePolicy(CachePolicy.DISABLED).build(), null, Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Fit)
                 }
                 FilledIconButton(enabled = active, onClick = { playing = true }, modifier = Modifier.size(52.dp)) {
                     Icon(Icons.Outlined.PlayArrow, "Play $label")

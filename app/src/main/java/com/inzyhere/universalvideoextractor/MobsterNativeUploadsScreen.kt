@@ -615,7 +615,7 @@ private fun CompactUploadRow(owner: String, asset: JSONObject, status: String, o
     LaunchedEffect(owner, id, public, activeOwner, generation, kind) {
         imageUrl = null
         if (public && kind in setOf("image","audio") && activeOwner == owner && id != null) try {
-            val grant = MobsterCommunityMedia.grant(owner, id, asset = true, includeThumbnail = kind=="audio")
+            val grant = MobsterCommunityMedia.previewGrant(owner, id, asset = true, includeThumbnail = kind=="audio")
             if (grant.optString("mediaType") == kind && MobsterSession.accountId.value == owner &&
                 MobsterSession.sessionGeneration.value == generation)
                 imageUrl = if (kind == "audio") grant.optString("thumbnailUrl").takeIf { it.startsWith("https://") }
@@ -639,8 +639,13 @@ private fun CompactUploadRow(owner: String, asset: JSONObject, status: String, o
             if (activeOwner == owner && public) {
                 video?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
                 imageUrl?.let { AsyncImage(model = ImageRequest.Builder(context).data(it).size(216)
-                    .diskCachePolicy(CachePolicy.DISABLED).memoryCachePolicy(CachePolicy.DISABLED).build(),
-                    contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+                    .diskCachePolicy(CachePolicy.DISABLED).apply {
+                        val imageKey = if (kind == "image" && id != null)
+                            mobsterImmutableImageKey(owner, generation, id, it, "grid") else null
+                        if (imageKey != null) memoryCacheKey(imageKey).memoryCachePolicy(CachePolicy.ENABLED)
+                        else memoryCachePolicy(CachePolicy.DISABLED)
+                    }.build(), contentDescription = null, contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()) }
             }
         }
         Column(Modifier.weight(1f)) {

@@ -29,8 +29,11 @@ Set `MOBSTER_ENABLE_VIDEO_THUMBNAIL_CLEANUP=true` on the existing worker only af
 An opt-in demand relay can run the same existing poster job after a completed,
 authorized thumbnail request, at most one job per 15 minutes per API process.
 It remains disabled unless `MOBSTER_ENABLE_VIDEO_THUMBNAIL_RELAY=true` and
-FFmpeg is installed. The existing database job lock, bounded input size,
-verified immutable original and quota reservation remain mandatory. Do not
+FFmpeg is installed. The free shared API relay admits at most 16 MiB source
+files, requires a readable cgroup budget with at least 192 MiB free headroom
+and 32 MiB temporary disk free, and defers work when capacity is unknown.
+The existing database job lock, verified immutable original and quota
+reservation remain mandatory. Larger videos retain the client fallback. Do not
 enable it until runtime FFmpeg and resource capacity are confirmed; do not
 enable both the relay and dedicated worker unnecessarily. No extra service
 or deployment is created by the source change.

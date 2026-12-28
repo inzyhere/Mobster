@@ -9,10 +9,39 @@ import os
 import shutil
 import threading
 import time
+import tempfile
+from pathlib import Path
 
-from .video_thumbnail import process_one, DEFAULT_SOURCE_LIMIT
+from .video_thumbnail import process_one
 
 LOG = logging.getLogger(__name__)
+# This relay shares a 512 MiB free API instance with interactive requests.
+# Keep the dedicated worker's larger source limit independent.
+RELAY_SOURCE_LIMIT = 16 * 1024**2
+RELAY_MEMORY_HEADROOM = 192 * 1024**2
+
+
+def relay_capacity_available():
+    """Fail closed if the container cannot establish a bounded memory budget."""
+    pairs = (
+        ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory.current"),
+        ("/sys/fs/cgroup/memory/memory.limit_in_bytes",
+         "/sys/fs/cgroup/memory/memory.usage_in_bytes"),
+    )
+    for limit_path, usage_path in pairs:
+        try:
+            limit = int(Path(limit_path).read_text().strip())
+            usage = int(Path(usage_path).read_text().strip())
+            # Some cgroup v1 implementations report an effectively unlimited
+            # integer. Such a value is not proof of a safe container budget.
+            if not 0 < limit <= 1 << 40 or not 0 <= usage <= limit:
+                continue
+            return (limit - usage >= RELAY_MEMORY_HEADROOM and
+                    shutil.disk_usage(tempfile.gettempdir()).free >= 2 * RELAY_SOURCE_LIMIT)
+        except (OSError, ValueError):
+            continue
+    return False
+
 
 
 class VideoThumbnailRelay:
@@ -50,11 +79,12 @@ class VideoThumbnailRelay:
     def _drain(self):
         failed = True
         try:
-            if not self.enabled():
+            if not self.enabled() or not relay_capacity_available():
+                LOG.info("Video poster maintenance deferred: runtime or resource headroom unavailable")
                 return
             with self.connect() as connection:
                 processed = process_one(connection, self.storage,
-                                        source_limit=DEFAULT_SOURCE_LIMIT)
+                                        source_limit=RELAY_SOURCE_LIMIT)
             failed = False
             LOG.info("Video poster maintenance processed=%s", processed)
         except Exception as error:
