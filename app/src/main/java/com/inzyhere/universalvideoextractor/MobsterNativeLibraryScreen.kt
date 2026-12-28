@@ -22,16 +22,27 @@ internal fun MobsterNativeLibraryScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val generation by MobsterSession.sessionGeneration.collectAsState()
+    val stamp = remember(owner, generation) { MobsterSurfaceMemoryCache.Scope(owner, generation) }
+    val cache = MobsterWarmSurfaceCache.memory
+    val route = "library:$kind"
+    fun current() = MobsterSession.accountId.value == owner && MobsterSession.sessionGeneration.value == stamp.generation
+    fun invalidate() { if (current()) cache.invalidate(stamp, route) }
     val changes by MobsterNativeLibrary.changes.collectAsState()
     val remoteRevision=MobsterRealtimeRevision(owner,"library")
-    var entries by remember(owner, kind) { mutableStateOf<List<WatchHistoryEntry>>(emptyList()) }
-    var cursor by remember(owner, kind) { mutableStateOf<String?>(null) }
-    var loading by remember(owner, kind) { mutableStateOf(true) }
-    var failure by remember(owner, kind) { mutableStateOf<String?>(null) }
-    var retry by remember(owner, kind) { mutableIntStateOf(0) }
-    var busy by remember(owner, kind) { mutableStateOf(false) }
-    var confirmClear by remember(owner, kind) { mutableStateOf(false) }
-    MobsterRealtimeRefresh(owner,remoteRevision,busy || loading) { retry++ }
+    fun MobsterLibrarySnapshot.Page.entries() = rows.map {
+        WatchHistoryEntry(it.url, it.title, it.thumbnail, it.uploader, it.platform, it.watchedAt)
+    }
+    val initial = remember(stamp, kind) { if (current()) cache.read(stamp, route, changes) else null }
+    val restored = remember(stamp, kind) { initial?.payload?.let(MobsterLibrarySnapshot::decode) }
+    var entries by remember(stamp, kind) { mutableStateOf(restored?.entries().orEmpty()) }
+    var cursor by remember(stamp, kind) { mutableStateOf(restored?.cursor) }
+    var loading by remember(stamp, kind) { mutableStateOf(restored == null) }
+    var failure by remember(stamp, kind) { mutableStateOf<String?>(null) }
+    var retry by remember(stamp, kind) { mutableIntStateOf(0) }
+    var busy by remember(stamp, kind) { mutableStateOf(false) }
+    var confirmClear by remember(stamp, kind) { mutableStateOf(false) }
+    key(stamp, kind) { MobsterRealtimeRefresh(owner,remoteRevision,busy || loading,initialApplied = remoteRevision) { retry++ } }
     val title = when (kind) {
         "saved" -> "Watch later"
         "liked" -> "Liked videos"
@@ -39,26 +50,56 @@ internal fun MobsterNativeLibraryScreen(
         else -> "Watch history"
     }
 
-    LaunchedEffect(owner, kind, changes, retry) {
+    fun save(ticket: MobsterSurfaceMemoryCache.Ticket, localRevision: Long, remote: Long, refresh: Boolean) {
+        if (!current() || MobsterNativeLibrary.changes.value != localRevision) return
+        val cachedRemote = if (refresh) remote else cache.read(stamp, route, localRevision)
+            ?.payload?.let(MobsterLibrarySnapshot::decode)?.remoteRevision ?: return
+        val payload = MobsterLibrarySnapshot.encode(entries.map {
+            MobsterLibrarySnapshot.Row(it.url, it.title, it.thumbnail, it.uploader, it.platform, it.watchedAt)
+        }, cursor, cachedRemote, { MobsterFeedRestore.publicPage(it) || MobsterCommunityMedia.isReference(it) },
+            MobsterFeedRestore::publicArtwork)
+        if (payload == null) invalidate() else cache.put(ticket, route, localRevision, payload, refresh)
+    }
+
+    LaunchedEffect(stamp, kind, changes, retry) {
+        if (!current()) return@LaunchedEffect
+        val cached = cache.read(stamp, route, changes)
+        val pageFromCache = cached?.payload?.let(MobsterLibrarySnapshot::decode)
+        if (retry == 0 && cached?.fresh == true && pageFromCache != null &&
+            pageFromCache.remoteRevision == remoteRevision && !pageFromCache.artworkIncomplete) {
+            entries = pageFromCache.entries(); cursor = pageFromCache.cursor; loading = false; failure = null
+            return@LaunchedEffect
+        }
         loading = true
         failure = null
+        val observed = changes
+        val remote = remoteRevision
+        val ticket = cache.ticket(stamp)
         try {
             val page = MobsterNativeLibrary.page(owner, kind)
-            if (MobsterSession.accountId.value == owner) {
+            if (current() && MobsterNativeLibrary.changes.value == observed) {
                 entries = page.entries
                 cursor = page.nextCursor
+                save(ticket, observed, remote, refresh = true)
             }
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { if (MobsterSession.accountId.value == owner) failure = "Could not load your library." }
+        catch (failureResponse: AccountError) {
+            if (current()) {
+                if (failureResponse.status in setOf(401, 403, 404)) { invalidate(); entries = emptyList(); cursor = null }
+                failure = "Could not load your library."
+            }
+        }
+        catch (_: Exception) { if (current()) failure = "Could not load your library." }
         finally { loading = false }
     }
 
     fun change(body: JSONObject) {
-        if (busy || MobsterSession.accountId.value != owner) return
+        if (busy || !current()) return
+        invalidate()
         busy = true
         scope.launch {
             try {
-                MobsterNativeLibrary.change(owner, kind, body)
+                if (current()) MobsterNativeLibrary.change(owner, kind, body)
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { failure = "Could not update your library. Try again." }
             finally { busy = false }
@@ -71,7 +112,7 @@ internal fun MobsterNativeLibraryScreen(
             if (kind == "history" && entries.isNotEmpty())
                 TextButton(enabled = !busy && !loading, onClick = { confirmClear = true }) { Text("Clear") }
         })
-        if (loading || busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if ((loading || busy) && entries.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
         failure?.let {
             MobsterStateMessage("Library unavailable", it, actionLabel = "Retry", onAction = { if (!busy) retry++ })
         }
@@ -80,14 +121,14 @@ internal fun MobsterNativeLibraryScreen(
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
             items(entries, key = { it.url }) { entry ->
                 HistoryRow(entry, onPlay = {
-                    if (MobsterSession.accountId.value == owner && launchHistoryShortIfKnown(context, entry)) {
+                    if (current() && launchHistoryShortIfKnown(context, entry)) {
                         // A known Short uses the same shared native session as Discover.
-                    } else if (MobsterSession.accountId.value == owner && MobsterCommunityMedia.isReference(entry.url)
+                    } else if (current() && MobsterCommunityMedia.isReference(entry.url)
                         && "/community/media/" in entry.url) {
                         context.startActivity(Intent(context, SharedPostActivity::class.java)
                             .setData(android.net.Uri.parse("mobster://post/" + entry.url.substringAfterLast('/')))
                             .putExtra("notice_owner", owner))
-                    } else if (MobsterSession.accountId.value == owner) launchMobsterAudioOrActivity(context, Intent(VideoRequest.ACTION).apply {
+                    } else if (current()) launchMobsterAudioOrActivity(context, Intent(VideoRequest.ACTION).apply {
                             putExtra(VideoRequest.EXTRA_PLAYER_URL, entry.url)
                             putExtra(VideoRequest.EXTRA_PLAYER_TITLE, entry.title)
                             putExtra(VideoRequest.EXTRA_PLAYER_THUMBNAIL, entry.thumbnail)
@@ -100,17 +141,26 @@ internal fun MobsterNativeLibraryScreen(
             if (cursor != null) item {
                 TextButton(enabled = !loading && !busy, onClick = {
                     val next = cursor ?: return@TextButton
+                    if (!current()) return@TextButton
                     busy = true
                     val observedRevision = changes
+                    val observedRemote = remoteRevision
+                    val ticket = cache.ticket(stamp)
                     scope.launch {
                         try {
                             val page = MobsterNativeLibrary.page(owner, kind, next)
-                            if (MobsterSession.accountId.value == owner &&
-                                MobsterNativeLibrary.changes.value == observedRevision) {
+                            if (current() && MobsterNativeLibrary.changes.value == observedRevision) {
                                 entries = (entries + page.entries).distinctBy { it.url }
                                 cursor = page.nextCursor
+                                save(ticket, observedRevision, observedRemote, refresh = false)
                             }
                         } catch (cancelled: CancellationException) { throw cancelled }
+                        catch (blocked: AccountError) {
+                            if (current() && blocked.status in setOf(401, 403, 404)) {
+                                invalidate(); entries = emptyList(); cursor = null
+                            }
+                            failure = "Could not load more videos."
+                        }
                         catch (_: Exception) { failure = "Could not load more videos." }
                         finally { busy = false }
                     }
