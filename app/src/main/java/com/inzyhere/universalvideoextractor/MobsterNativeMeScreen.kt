@@ -25,7 +25,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.paging.LoadState
-import androidx.paging.cachedIn
 import androidx.paging.compose.collectAsLazyPagingItems
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -125,7 +124,7 @@ internal fun MobsterNativeMeScreen(
         MobsterOwnProfileRepository(context, accountId, generation, contentRevision = { latestContent.value },
             publicationRevision = { latestPublication.value })
     }
-    val postFlow = remember(profileRepository) { profileRepository.posts.cachedIn(scope) }
+    val postFlow = profileRepository.posts
     var signupPhoto by remember(profileStamp) { mutableStateOf<android.graphics.Bitmap?>(null) }
     var remotePhoto by remember(profileStamp) { mutableStateOf<android.graphics.Bitmap?>(null) }
     var selectedPhoto by remember(profileStamp) { mutableStateOf<android.graphics.Bitmap?>(null) }
