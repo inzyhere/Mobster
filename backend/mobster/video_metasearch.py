@@ -35,7 +35,7 @@ def parse_leads(payload):
     if len(payload) > 65536:
         raise ValueError('oversized video leads')
     items = json.loads(payload)
-    if not isinstance(items, list) or len(items) > 20:
+    if not isinstance(items, list) or len(items) > 30:
         raise ValueError('invalid video leads')
     unique = {}
     for item in items:

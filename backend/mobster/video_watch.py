@@ -261,7 +261,8 @@ class WatchPage(HTMLParser):
         if name == 'iframe' and 'nofollow' not in rel:
             embedded = a.get('src')
             if not embedded or embedded == 'about:blank':
-                embedded = a.get('data-src')
+                sources = {a.get(k) for k in ('data-src','data-litespeed-src','data-lazy-src') if a.get(k)}
+                embedded = next(iter(sources)) if len(sources) == 1 else None
             self.note_public_embed(embedded, a.get('title') or '')
         if name == 'script':
             self.jsonld = (a.get('type') or '').lower() == 'application/ld+json'

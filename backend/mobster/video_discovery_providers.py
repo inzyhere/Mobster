@@ -3,11 +3,8 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import Callable, Iterable
 import json
-import hmac
-import logging
 import os
 import re
-import threading
 import unicodedata
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, build_opener
@@ -156,7 +153,6 @@ def _hints(items, field, *, structured_video=False, public_web_pages=False, subm
             # useful outbound video-page evidence. Keep a distinct hint type;
             # never pass it through the serving-video row constructor.
             if (public_web_pages or evidence) and landing_target(url):
-                from urllib.parse import urlsplit
                 title=item.get('title')
                 if isinstance(title,str) and title.strip():
                     yield prioritize({'url':url,'domain':urlsplit(url).hostname,'title':title.strip()[:300],
@@ -188,7 +184,7 @@ def brave(word):
     return _hints(data['results'], 'url', submitted=word)
 
 
-def firecrawl(word, *, exclude_domains=(), video_paths=False):
+def firecrawl(word, *, video_paths=False):
     """Anonymous official web search API: URL hints only, never scrape.
 
     Deliberately send no authentication or billing account credentials.
@@ -196,92 +192,15 @@ def firecrawl(word, *, exclude_domains=(), video_paths=False):
     """
     suffix = ' inurl:video' if video_paths else ' video'
     params = {'query':word+suffix,'limit':20,
-              'sources':[{'type':'web'}],'safe':True,'timeout':5000}
-    if exclude_domains:
-        # Official search filter; no additional calls, no permanent block.
-        params['excludeDomains'] = list(exclude_domains)
+              'sources':[{'type':'web'}],'safe':False,'timeout':5000}
     body = json.dumps(params).encode()
     data = _request('https://api.firecrawl.dev/v2/search',
                     {'Content-Type':'application/json'}, body, timeout=7)
     if data.get('success') is not True or not isinstance(data.get('data'), dict):
         raise ValueError('invalid web discovery response')
     # Use a single result page. Share the direct-publisher reservation
-    # and 12-identity limit with the other anonymous web input.
+    # and initial 12-identity batch with the other anonymous web input.
     return _web_shortlist(data['data'].get('web', []), word)
-
-
-def dominant_hint_host(rows):
-    """One strongly dominant publisher, from distinct accepted public hints.
-
-    This is discovery routing only: no account history, search text, or
-    publisher-specific static policy. A tiny response is not evidence.
-    """
-    seen = set()
-    counts = Counter()
-    for hit in rows:
-        url = hit['url']
-        if url in seen:
-            continue
-        seen.add(url)
-        host = urlsplit(url).hostname
-        if host:
-            counts[host.removeprefix('www.')] += 1
-    total = sum(counts.values())
-    if total < 4:
-        return None
-    host, count = counts.most_common(1)[0]
-    return host if count * 5 >= total * 4 else None
-
-
-def publisher_named(word, host):
-    # Keep a search explicitly naming a publisher unrestricted. Labels may
-    # include a hyphen; compare both parts and a joined spelling.
-    query_words = set(tokens(word))
-    query_joined = ''.join(tokens(word))
-    for label in host.split('.')[:-1]:
-        if len(label) < 3 or label == 'www':
-            continue
-        parts = tokens(label)
-        joined = ''.join(parts)
-        if query_words.intersection(p for p in parts if len(p) >= 3):
-            return True
-        if len(joined) >= 4 and joined in query_joined:
-            return True
-    return False
-
-
-class AdaptiveFirecrawl:
-    """Allow a diversity retry only for the same submitted phrase.
-
-    Reuse the provider budget. Retain one ephemeral keyed digest, never a
-    raw query or user identity. Unrelated demand starts unrestricted.
-    """
-    def __init__(self, *, video_paths=False):
-        self.video_paths = video_paths
-        self.lock = threading.Lock()
-        self.salt = os.urandom(32)
-        self.pending = None
-
-    def __call__(self, word):
-        key = hmac.digest(self.salt,word.encode('utf-8'),'sha256')
-        with self.lock:
-            prior, self.pending = self.pending, None
-        host = prior[1] if prior and hmac.compare_digest(prior[0],key) else None
-        excluded = (host,) if host and not publisher_named(word, host) else ()
-        if excluded:
-            logging.info('Web discovery diversity provider=firecrawl temporary_exclusion=%s', host)
-        # Preserve the same-page alternatives for the dispatcher's due-time
-        # check. Only the selected links count towards publisher dominance.
-        rows = firecrawl(word, exclude_domains=excluded, video_paths=self.video_paths)
-        # Always return to a general lookup after a diversity attempt, even if
-        # the remote provider ignores the filter or returns zero candidates.
-        if not excluded:
-            observed = dominant_hint_host(rows)
-            if observed:
-                logging.info('Web discovery diversity provider=firecrawl observed_dominant=%s', observed)
-                with self.lock:
-                    self.pending = (key,observed)
-        return rows
 
 
 class WebShortlist(list):
@@ -294,6 +213,25 @@ class WebShortlist(list):
             if key not in selected:
                 remaining.setdefault(key, hit)
         self.alternatives = tuple(remaining.values())
+
+
+# Ordering cues only. Pages without these words stay eligible. Never treat
+# a URL, a profile or a search engine title as publisher video evidence.
+_MEDIA_WORDS = frozenset({
+    'video','videos','watch','clip','clips','interview','interviews','livestream',
+    'podcast','podcasts','episode','episodes','vlog','trailer','replay','webinar',
+    'highlights','gameplay','shorts','reel','concert','vídeo','vídeos','vidéo',
+    'वीडियो','व्हिडिओ','मुलाखत','ویڈیو','видео','動画','视频',
+})
+
+
+def media_priority(hit, terms):
+    title = set(tokens(hit['title']))
+    path = set(tokens(urlsplit(hit['url']).path.replace('-', ' ').replace('_',' ')))
+    combined = title | path
+    if not terms or not terms.issubset(combined):
+        return 0
+    return len(((title | (path - {'watch','video'})) - terms) & _MEDIA_WORDS)
 
 
 def _web_shortlist(items, word, *, page_limit=40):
@@ -314,12 +252,20 @@ def _web_shortlist(items, word, *, page_limit=40):
         host = hit['domain'].removeprefix('www.')
         if host not in candidates or matched > candidates[host][0]:
             candidates[host] = (matched, hit)
-    # At most three distinct direct publishers can displace the tail.
-    # Preserve the original web order for all other leads, including
-    # relevant documents with links. Only the normal ranker scores results.
+    # Give direct publishers the first turns. Keep web order for other
+    # equally supported leads. Only the normal ranker scores results.
     direct = sorted(candidates.values(), key=lambda pair: -pair[0])[:3]
+    # Another interview from the same publisher or a programme page with an
+    # embedded film may be far behind equally named directory entries.
+    # Reserve a few turns for these, preserving every other lead for refill.
+    contextual = [(r, media_priority(r,terms)) for r in rows]
+    contextual = [r for r, score in sorted(contextual, key=lambda x:
+                  (not target(x[0]['url']), -x[1])) if score]
+    direct_rows = [h for _,h in direct]
+    direct_keys = {identity(h['url']) for h in direct_rows}
+    extra = [r for r in contextual if identity(r['url']) not in direct_keys]
     selected = {}
-    for hit in [h for _, h in direct] + rows:
+    for hit in direct_rows + extra[:4] + rows:
         selected.setdefault(identity(hit['url']), hit)
         if len(selected) == 12:
             break
@@ -335,6 +281,7 @@ def _web_shortlist(items, word, *, page_limit=40):
         backups = [r for r in rows if
                    (target(r['url']) or r.get('_web_page_hint') or r.get('_landing_page_hint'))
                    and complete(r)]
+        protected = direct_keys | {identity(r['url']) for r in extra[:4]}
         replacements = 0
         # A direct watch page beyond the three initial reservations can
         # still improve publisher breadth without growing the frontier.
@@ -348,7 +295,8 @@ def _web_shortlist(items, word, *, page_limit=40):
             if host in hosts or candidate in selected:
                 continue
             key = next((key for key in reversed(selected)
-                        if hosts[selected[key]['domain'].removeprefix('www.')]>1),None)
+                        if hosts[selected[key]['domain'].removeprefix('www.')]>1
+                        and (target(alternate['url']) or key not in protected)),None)
             if key is None:
                 # Twelve different directories can still miss the subject.
                 # Only a direct watch link with full title evidence can take
@@ -365,7 +313,7 @@ def _web_shortlist(items, word, *, page_limit=40):
             replacements += 1
             if replacements==3:
                 break
-        return WebShortlist(selected, backups)
+        return WebShortlist(selected, [*extra, *backups])
     return list(selected.values())
 
 
@@ -377,7 +325,7 @@ def freeserp(word):
     Never request the site's cached full text, profile summaries, or scores.
     """
     # Search the documented first-page pool in one request. The existing
-    # byte ceiling, 12 accepted URLs and validation caps stay fixed.
+    # byte ceiling and shared validation budget stay fixed.
     page_limit=100
     params = urlencode({'index': 'web', 'q': word+' video', 'size': page_limit})
     data = _request('https://freeserp.ai/api.php?'+params,
@@ -469,7 +417,7 @@ def providers(*, video_paths=False, public_index=False):
         if name in grants and all(os.getenv(k) for k in required):
             yield Provider(name, method, 3600, web_hints=True)
     if 'firecrawl' in grants:
-        yield Provider('firecrawl', AdaptiveFirecrawl(video_paths=video_paths), 60, web_hints=True)
+        yield Provider('firecrawl', lambda word: firecrawl(word, video_paths=video_paths), 60, web_hints=True)
     if 'freeserp' in grants:
         # Public docs request reasonable traffic (a few calls/second).
         # One global reservation per five seconds is deliberately conservative.
