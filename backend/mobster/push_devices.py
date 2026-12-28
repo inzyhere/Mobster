@@ -70,3 +70,12 @@ def revoke(connection, account, bearer, payload):
         cur.execute("DELETE FROM mobster_push_device WHERE session_id=%s AND binding_id=%s",
                     (session, binding))
     return {"accepted": True}
+
+
+def registration_status(connection, account, bearer):
+    """Current session only; never disclose token, binding, or another device."""
+    with connection.cursor() as cur:
+        session = _session(cur, account, bearer)
+        cur.execute("SELECT EXISTS (SELECT 1 FROM mobster_push_device WHERE session_id=%s)", (session,))
+        registered = bool(cur.fetchone()[0])
+    return {"registered": registered}
