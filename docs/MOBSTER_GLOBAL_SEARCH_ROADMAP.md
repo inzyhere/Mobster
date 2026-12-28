@@ -82,6 +82,29 @@ The production rollback point is `b13cf2d5`. Restore the prior search code
 and matching public CLI source while retaining unrelated work. The provider
 grant, database schema and client contract are unchanged.
 
+### Live results and partial title checks on December 28
+
+[PR 258](https://github.com/inzyhere/Mobster/pull/258) went live on Render
+as `7526d864`. Eleven public searches with a ten-result limit returned
+15 distinct video IDs across seven searches on the pre-deploy index.
+The first responses after deployment had the same counts. A read-only
+refresh about 25 seconds after each submission returned 22 IDs across eight
+searches, with 21 distinct titles. The French crêpe recipe search gained
+its first result. Marathi, Urdu, Japanese and Spanish searches gained more.
+All seven additional IDs came from Dailymotion. The number of domains
+stayed at four. The index continued updating throughout this small sample.
+These counts measure returned links only. Relevance and playback need
+separate evaluation.
+
+“Nanded street food”, “नांदेड बातम्या” and “baile flamenco sevillanas”
+still returned no matches. Nine street food leads from one site reached
+the verification queue without mentioning Nanded in their titles. In
+expanded public discovery, partial titles now share the existing limit
+of one weak watch lead per publisher and six across a provider response.
+Complete title, alias, spelling and publisher-context matches retain
+priority. The separate landing-page budget and strict screening are
+unchanged. Roll back this queue change to `7526d864` if needed.
+
 Owner direction, 2026-12-16. Build a Google-inspired independent, global,
 continuously refreshed video search engine, not a provider-catalogue
 aggregator. Providers are optional discovery inputs, not coverage boundaries.

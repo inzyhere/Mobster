@@ -654,6 +654,16 @@ def rank(query,rows,*,semantic_keys=(),suggestions=False):
     return diversify(ranked)
 
 
+def rank_discoveries(query, rows):
+    """Exclude partial-only titles from the primary public discovery set.
+
+    Partial literal overlap scores below 20. Complete aliases, spelling
+    corrections and verified context qualify. The frontier can still
+    explore weak hints in its separate per-publisher fallback.
+    """
+    return [hit for hit in rank(query, rows) if hit['relevance_tier'] >= 20]
+
+
 def diversify(ranked):
     """Preserve tier priority and within-publisher order, including reranks."""
     output=[]

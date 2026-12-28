@@ -20,7 +20,7 @@ from .video_frontier import (available_web_hints, enqueue, enqueue_indexed, nomi
                              pending_metadata_fallback, promote_discovery_hints,
                              run_one, validation_delay, watch_origin_gate)
 from . import video_metasearch
-from .video_search import episode, identity, rank, row, tokens, _EPISODE, topic_query
+from .video_search import episode, identity, rank, rank_discoveries, row, tokens, _EPISODE, topic_query
 from .video_watch import landing_target, target
 
 
@@ -70,9 +70,11 @@ def discovery_candidates(query, rows, *, expand=False):
         # leads before opaque pages. The stable ranker still owns intent
         # tiers and publisher diversity. Leave the provider rows intact.
         video_hints.sort(key=lambda hit: hit.get('_web_page_hint') is True)
-    ranked = rank(query, video_hints)
     if not expand:
-        return ranked
+        return rank(query, video_hints)
+    # Weak partial titles must share the same publisher turn as other
+    # fallback hints, even when many repeat the same two common words.
+    ranked = rank_discoveries(query, video_hints)
     from urllib.parse import urlsplit
     known = {identity(hit['url']) for hit in ranked}
     represented = {urlsplit(hit['url']).hostname.removeprefix('www.') for hit in ranked}
