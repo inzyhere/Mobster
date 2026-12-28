@@ -13,6 +13,7 @@ import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.itemKey
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -63,6 +64,13 @@ internal fun MobsterProfileMediaGrid(
     pagedPosts: LazyPagingItems<NativePost>? = null,
     onOpen: (NativePost) -> Unit
 ) {
+    val context = LocalContext.current
+    fun open(post: NativePost) {
+        if (post.public && post.isKnownShort && MobsterSession.accountId.value == viewer) {
+            launchSingleShort(context, post.reference, post.title, post.creator, "Mobster",
+                duration = post.duration, channelId = post.creatorId)
+        } else onOpen(post)
+    }
     LazyVerticalGrid(columns = GridCells.Fixed(3), state = state, modifier = modifier,
         contentPadding = PaddingValues(bottom = tail + 12.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -72,11 +80,11 @@ internal fun MobsterProfileMediaGrid(
         }
         if (pagedPosts != null) items(pagedPosts.itemCount, key = pagedPosts.itemKey { it.id }) { index ->
             val post = pagedPosts[index]
-            if (post != null) Box(Modifier.aspectRatio(1f).clickable { onOpen(post) }) {
+            if (post != null) Box(Modifier.aspectRatio(1f).clickable { open(post) }) {
                 MobsterV3NativeMedia(viewer, post, Modifier.fillMaxSize())
             }
         } else items(posts, key = { it.id }) { post ->
-            Box(Modifier.aspectRatio(1f).clickable { onOpen(post) }) {
+            Box(Modifier.aspectRatio(1f).clickable { open(post) }) {
                 MobsterV3NativeMedia(viewer, post, Modifier.fillMaxSize())
             }
         }
