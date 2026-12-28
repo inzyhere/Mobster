@@ -3,179 +3,125 @@ package com.inzyhere.universalvideoextractor
 import android.content.Intent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.paging.LoadState
+import androidx.paging.compose.collectAsLazyPagingItems
+import androidx.paging.compose.itemKey
+import com.inzyhere.universalvideoextractor.data.local.CachedLibraryRow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 @Composable
 internal fun MobsterNativeLibraryScreen(
-    owner: String,
-    kind: String,
-    modifier: Modifier = Modifier,
+    owner: String, kind: String, modifier: Modifier = Modifier,
     onBack: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val generation by MobsterSession.sessionGeneration.collectAsState()
-    val stamp = remember(owner, generation) { MobsterSurfaceMemoryCache.Scope(owner, generation) }
-    val cache = MobsterWarmSurfaceCache.memory
-    val route = "library:$kind"
-    fun current() = MobsterSession.accountId.value == owner && MobsterSession.sessionGeneration.value == stamp.generation
-    fun invalidate() { if (current()) cache.invalidate(stamp, route) }
     val changes by MobsterNativeLibrary.changes.collectAsState()
-    val remoteRevision=MobsterRealtimeRevision(owner,"library")
-    fun MobsterLibrarySnapshot.Page.entries() = rows.map {
-        WatchHistoryEntry(it.url, it.title, it.thumbnail, it.uploader, it.platform, it.watchedAt)
+    val remoteRevision = MobsterRealtimeRevision(owner, "library")
+    val latestRemote = rememberUpdatedState(remoteRevision)
+    val repository = remember(owner, kind, generation) {
+        MobsterLibraryPagingRepository(context, owner, kind, generation, remoteRevision = { latestRemote.value })
     }
-    val initial = remember(stamp, kind) { if (current()) cache.read(stamp, route, changes) else null }
-    val restored = remember(stamp, kind) { initial?.payload?.let(MobsterLibrarySnapshot::decode) }
-    var entries by remember(stamp, kind) { mutableStateOf(restored?.entries().orEmpty()) }
-    var cursor by remember(stamp, kind) { mutableStateOf(restored?.cursor) }
-    var loading by remember(stamp, kind) { mutableStateOf(restored == null) }
-    var failure by remember(stamp, kind) { mutableStateOf<String?>(null) }
-    var retry by remember(stamp, kind) { mutableIntStateOf(0) }
-    var busy by remember(stamp, kind) { mutableStateOf(false) }
-    var confirmClear by remember(stamp, kind) { mutableStateOf(false) }
-    key(stamp, kind) { MobsterRealtimeRefresh(owner,remoteRevision,busy || loading,initialApplied = remoteRevision) { retry++ } }
+    val rows = repository.flow.collectAsLazyPagingItems()
+    val state = rememberLazyListState()
+    var busy by remember(repository) { mutableStateOf(false) }
+    var failure by remember(repository) { mutableStateOf<String?>(null) }
+    var confirmClear by remember(repository) { mutableStateOf(false) }
+    var appliedChanges by remember(repository) { mutableLongStateOf(changes) }
+    var appliedRemote by remember(repository) { mutableLongStateOf(remoteRevision) }
+    LaunchedEffect(repository, changes, remoteRevision, busy) {
+        if (!busy && repository.current() && (changes != appliedChanges || remoteRevision != appliedRemote)) {
+            appliedChanges = changes; appliedRemote = remoteRevision
+            rows.refresh()
+        }
+    }
     val title = when (kind) {
         "saved" -> "Watch later"
         "liked" -> "Liked videos"
         "disliked" -> "Disliked videos"
         else -> "Watch history"
     }
-
-    fun save(ticket: MobsterSurfaceMemoryCache.Ticket, localRevision: Long, remote: Long, refresh: Boolean) {
-        if (!current() || MobsterNativeLibrary.changes.value != localRevision) return
-        val cachedRemote = if (refresh) remote else cache.read(stamp, route, localRevision)
-            ?.payload?.let(MobsterLibrarySnapshot::decode)?.remoteRevision ?: return
-        val payload = MobsterLibrarySnapshot.encode(entries.map {
-            MobsterLibrarySnapshot.Row(it.url, it.title, it.thumbnail, it.uploader, it.platform, it.watchedAt)
-        }, cursor, cachedRemote, { MobsterFeedRestore.publicPage(it) || MobsterCommunityMedia.isReference(it) },
-            MobsterFeedRestore::publicArtwork)
-        if (payload == null) invalidate() else cache.put(ticket, route, localRevision, payload, refresh)
-    }
-
-    LaunchedEffect(stamp, kind, changes, retry) {
-        if (!current()) return@LaunchedEffect
-        val cached = cache.read(stamp, route, changes)
-        val pageFromCache = cached?.payload?.let(MobsterLibrarySnapshot::decode)
-        if (retry == 0 && cached?.fresh == true && pageFromCache != null &&
-            pageFromCache.remoteRevision == remoteRevision && !pageFromCache.artworkIncomplete) {
-            entries = pageFromCache.entries(); cursor = pageFromCache.cursor; loading = false; failure = null
-            return@LaunchedEffect
-        }
-        loading = true
-        failure = null
-        val observed = changes
-        val remote = remoteRevision
-        val ticket = cache.ticket(stamp)
-        try {
-            val page = MobsterNativeLibrary.page(owner, kind)
-            if (current() && MobsterNativeLibrary.changes.value == observed) {
-                entries = page.entries
-                cursor = page.nextCursor
-                save(ticket, observed, remote, refresh = true)
-            }
-        } catch (cancelled: CancellationException) { throw cancelled }
-        catch (failureResponse: AccountError) {
-            if (current()) {
-                if (failureResponse.status in setOf(401, 403, 404)) { invalidate(); entries = emptyList(); cursor = null }
-                failure = "Could not load your library."
-            }
-        }
-        catch (_: Exception) { if (current()) failure = "Could not load your library." }
-        finally { loading = false }
-    }
-
-    fun change(body: JSONObject) {
-        if (busy || !current()) return
-        invalidate()
-        busy = true
+    fun run(action: suspend () -> Unit) {
+        if (busy || !repository.current()) return
+        busy = true; failure = null
         scope.launch {
-            try {
-                if (current()) MobsterNativeLibrary.change(owner, kind, body)
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { failure = "Could not update your library. Try again." }
+            try { if (repository.current()) action() }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { if (repository.current()) failure = "Could not update or open the item. Try again." }
             finally { busy = false }
         }
     }
-
+    fun play(row: CachedLibraryRow) = run {
+        val entry = repository.resolve(row)
+        if (entry == null) { repository.removeLocal(row.entryKey); rows.refresh(); return@run }
+        if (!repository.current()) return@run
+        if (launchHistoryShortIfKnown(context, entry)) {
+            // Known Shorts still use the shared native session.
+        } else if (MobsterCommunityMedia.isReference(entry.url) && "/community/media/" in entry.url) {
+            context.startActivity(Intent(context, SharedPostActivity::class.java)
+                .setData(android.net.Uri.parse("mobster://post/" + entry.url.substringAfterLast('/')))
+                .putExtra("notice_owner", owner))
+        } else launchMobsterAudioOrActivity(context, Intent(VideoRequest.ACTION).apply {
+            putExtra(VideoRequest.EXTRA_PLAYER_URL, entry.url)
+            putExtra(VideoRequest.EXTRA_PLAYER_TITLE, entry.title)
+            putExtra(VideoRequest.EXTRA_PLAYER_THUMBNAIL, entry.thumbnail)
+            putExtra(VideoRequest.EXTRA_PLAYER_UPLOADER, entry.uploader)
+            putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, entry.platform)
+        })
+    }
+    fun remove(row: CachedLibraryRow) = run {
+        val entry = repository.resolve(row)
+        if (!repository.current()) return@run
+        if (entry != null) MobsterNativeLibrary.change(owner, kind, JSONObject().put("action", "remove").put("url", entry.url))
+        if (repository.current()) { repository.removeLocal(row.entryKey); rows.refresh() }
+    }
+    fun clear() = run {
+        MobsterNativeLibrary.change(owner, kind, JSONObject().put("action","clear"))
+        if (repository.current()) { repository.removeLocal(null); rows.refresh() }
+    }
+    val refresh = rows.loadState.refresh
+    val append = rows.loadState.append
     Column(modifier.fillMaxSize().padding(horizontal = MobsterSpacing.md),
         verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
         MobsterV3SocialHeader(if (kind == "history") "History" else title, onBack, trailing = {
-            if (kind == "history" && entries.isNotEmpty())
-                TextButton(enabled = !busy && !loading, onClick = { confirmClear = true }) { Text("Clear") }
+            if (kind == "history" && rows.itemCount > 0)
+                TextButton(enabled = !busy, onClick = { confirmClear = true }) { Text("Clear") }
         })
-        if ((loading || busy) && entries.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
-        failure?.let {
-            MobsterStateMessage("Library unavailable", it, actionLabel = "Retry", onAction = { if (!busy) retry++ })
-        }
-        if (!loading && failure == null && entries.isEmpty())
+        val message = failure ?: if (refresh is LoadState.Error) "Could not refresh your library." else null
+        if (message != null) MobsterStateMessage("Library unavailable", message, actionLabel = "Retry", onAction = { if (!busy) rows.refresh() })
+        if (rows.itemCount == 0 && refresh is LoadState.Loading)
+            Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp)) }
+        if (rows.itemCount == 0 && refresh is LoadState.NotLoading && message == null)
             MobsterStateMessage("No videos yet.")
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
-            items(entries, key = { it.url }) { entry ->
-                HistoryRow(entry, onPlay = {
-                    if (current() && launchHistoryShortIfKnown(context, entry)) {
-                        // A known Short uses the same shared native session as Discover.
-                    } else if (current() && MobsterCommunityMedia.isReference(entry.url)
-                        && "/community/media/" in entry.url) {
-                        context.startActivity(Intent(context, SharedPostActivity::class.java)
-                            .setData(android.net.Uri.parse("mobster://post/" + entry.url.substringAfterLast('/')))
-                            .putExtra("notice_owner", owner))
-                    } else if (current()) launchMobsterAudioOrActivity(context, Intent(VideoRequest.ACTION).apply {
-                            putExtra(VideoRequest.EXTRA_PLAYER_URL, entry.url)
-                            putExtra(VideoRequest.EXTRA_PLAYER_TITLE, entry.title)
-                            putExtra(VideoRequest.EXTRA_PLAYER_THUMBNAIL, entry.thumbnail)
-                            putExtra(VideoRequest.EXTRA_PLAYER_UPLOADER, entry.uploader)
-                            putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, entry.platform)
-                        })
-                }, onRemove = { change(JSONObject().put("action", "remove").put("url", entry.url)) },
+        LazyColumn(Modifier.weight(1f), state = state, contentPadding = PaddingValues(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
+            items(count = rows.itemCount, key = rows.itemKey { it.entryKey }) { index ->
+                val row = rows[index] ?: return@items
+                // Only a verified canonical reference is used as a poster source; otherwise show safe cached artwork.
+                val display = WatchHistoryEntry(row.reference ?: "mobster-cache://library/" + row.entryKey,
+                    row.title, row.artwork, row.uploader, row.platform, row.watchedAt)
+                HistoryRow(display, onPlay = { play(row) }, onRemove = { remove(row) },
                     removeLabel = "Remove from " + title.lowercase())
             }
-            if (cursor != null) item {
-                TextButton(enabled = !loading && !busy, onClick = {
-                    val next = cursor ?: return@TextButton
-                    if (!current()) return@TextButton
-                    busy = true
-                    val observedRevision = changes
-                    val observedRemote = remoteRevision
-                    val ticket = cache.ticket(stamp)
-                    scope.launch {
-                        try {
-                            val page = MobsterNativeLibrary.page(owner, kind, next)
-                            if (current() && MobsterNativeLibrary.changes.value == observedRevision) {
-                                entries = (entries + page.entries).distinctBy { it.url }
-                                cursor = page.nextCursor
-                                save(ticket, observedRevision, observedRemote, refresh = false)
-                            }
-                        } catch (cancelled: CancellationException) { throw cancelled }
-                        catch (blocked: AccountError) {
-                            if (current() && blocked.status in setOf(401, 403, 404)) {
-                                invalidate(); entries = emptyList(); cursor = null
-                            }
-                            failure = "Could not load more videos."
-                        }
-                        catch (_: Exception) { failure = "Could not load more videos." }
-                        finally { busy = false }
-                    }
-                }) { Text("Load more") }
+            if (append is LoadState.Loading && rows.itemCount > 0) item {
+                Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(20.dp)) }
             }
+            if (append is LoadState.Error) item { TextButton(onClick = { rows.retry() }) { Text("Retry") } }
         }
     }
-    if (confirmClear) AlertDialog(
-        onDismissRequest = { confirmClear = false },
+    if (confirmClear) AlertDialog(onDismissRequest = { confirmClear = false },
         title = { Text("Clear watch history?") },
         text = { Text("This removes your account’s watch history across devices.") },
-        confirmButton = { TextButton(onClick = {
-            confirmClear = false
-            change(JSONObject().put("action", "clear"))
-        }) { Text("Clear history") } },
-        dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } }
-    )
+        confirmButton = { TextButton(onClick = { confirmClear = false; clear() }) { Text("Clear history") } },
+        dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } })
 }

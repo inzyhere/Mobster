@@ -50,11 +50,13 @@ internal object MobsterSession {
 
     fun initialize(context: Context) {
         MobsterNativePush.initialize(context)
+        MobsterLibraryPagingCache.initialize(context)
         file = AtomicFile(File(context.noBackupFilesDir, "mobster-account-v1"))
         MobsterNativeEngagement.initialize(context)
         if (!file.baseFile.exists()) {
             MobsterNativeEngagement.bind(null)
             MobsterNativePush.invalidate()
+            MobsterLibraryPagingCache.onLogout()
             return
         }
         try {
@@ -68,6 +70,7 @@ internal object MobsterSession {
                 session = saved
                 MobsterNativeEngagement.bind(id)
                 owner.value = id
+                MobsterLibraryPagingCache.onOwnerChanged(id)
                 MobsterNativePush.restore(id)
             } else forget()
         } catch (_: Exception) {
@@ -122,6 +125,7 @@ internal object MobsterSession {
         session = null
         MobsterNativeEngagement.bind(null)
         owner.value = null
+        MobsterLibraryPagingCache.onLogout()
     }
 
     suspend fun accept(value: JSONObject) = withContext(Dispatchers.IO) {
@@ -130,6 +134,7 @@ internal object MobsterSession {
             MobsterWarmSurfaceCache.memory.clear()
             MobsterNativePush.invalidate()
             save(value)
+            owner.value?.let(MobsterLibraryPagingCache::onOwnerChanged)
             MobsterNativePush.schedule(followUp = true)
         }
     }
