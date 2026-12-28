@@ -168,7 +168,9 @@ internal fun MobsterMusicLibrary(
     val navigationCache = LocalMobsterFeedNavigation.current
     val sessionGeneration by MobsterSession.sessionGeneration.collectAsState()
     val publicationRevision by MobsterHomePublication.revision.collectAsState()
-    val musicFeedbackRevision by MobsterMusicFeedApi.feedbackRevision.collectAsState()
+    val directMusicFeedbackRevision by MobsterMusicFeedApi.feedbackRevision.collectAsState()
+    val nativeReactionRevision by MobsterNativeLibrary.reactionChanges.collectAsState()
+    val musicFeedbackRevision=directMusicFeedbackRevision+nativeReactionRevision
     val remoteMusicRevision=MobsterRealtimeRevision(owner,"content","relationships")
     val navigationSnapshot = remember(navigationCache, owner, collection,sessionGeneration) {
         if (collection == "feed") {

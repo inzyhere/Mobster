@@ -1,7 +1,6 @@
 package com.inzyhere.universalvideoextractor
 
 import android.content.Context
-import android.net.ConnectivityManager
 import androidx.room.withTransaction
 import com.inzyhere.universalvideoextractor.data.local.*
 import kotlinx.coroutines.*
@@ -47,9 +46,6 @@ internal object MobsterSocialOutbox {
             }
         }
     }
-    private fun networkKnownUnavailable():Boolean=runCatching {
-        app.getSystemService(ConnectivityManager::class.java)?.activeNetwork==null
-    }.getOrDefault(false)
     private fun exists()=File(app.noBackupFilesDir,"mobster_social_outbox.db").exists()
     private fun scope(owner:String,generation:Long)=MobsterLibraryOutbox.socialScope(owner,generation)
     private fun enabled(owner:String,generation:Long)=MobsterLibraryOutbox.socialEnabled(owner,generation)
@@ -86,7 +82,7 @@ internal object MobsterSocialOutbox {
             // After durable insertion, replay is account-bound, not screen-bound.
             // Worker retains the same mutation ID if the response is lost.
             MobsterLibraryOutbox.scheduleSocial()
-            if(networkKnownUnavailable()) return@withLock Submission.Queued
+            if(MobsterLibraryOutbox.networkKnownUnavailable()) return@withLock Submission.Queued
             val outcome=drainLocked(owner,generation,mutationId)
             outcome.second?.let { Submission.Committed(it) } ?: Submission.Queued
         }
