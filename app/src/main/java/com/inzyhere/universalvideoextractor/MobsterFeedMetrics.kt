@@ -44,7 +44,7 @@ internal object MobsterFeedMetrics {
     fun surface(name: String): Surface = when (name) {
         "home" -> Surface.HOME
         "live" -> Surface.LIVE
-        "shorts" -> Surface.SHORTS
+        "shorts", "shorts-native-lanes" -> Surface.SHORTS
         "music", "music-external" -> Surface.MUSIC
         else -> Surface.SHARED
     }

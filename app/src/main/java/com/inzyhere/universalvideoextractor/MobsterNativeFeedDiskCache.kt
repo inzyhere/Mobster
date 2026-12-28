@@ -104,7 +104,7 @@ internal class MobsterNativeFeedRepository(context:Context,private val owner:Str
         requireCurrent()
         rows
     } }
-    suspend fun save(incoming:List<NativePost>,append:Boolean,guard:()->Boolean={true}) =
+    suspend fun save(incoming:List<NativePost>,append:Boolean,anchor:String?=null,guard:()->Boolean={true}) =
         MobsterNativeFeedDiskCache.writes.withLock { db.metadataRoom.withTransaction {
             requireCurrent()
             if(!guard()) return@withTransaction
@@ -116,8 +116,9 @@ internal class MobsterNativeFeedRepository(context:Context,private val owner:Str
                 CachedNativeFeedPost(key,surface,post.id,0,it.toString())
             } }
             val incomingById=fresh.associateBy { it.identity }
-            val rows=(existing.map { incomingById[it.identity] ?: it }+fresh)
-                .distinctBy { it.identity }.take(MAX_ROWS).mapIndexed { i,row -> row.copy(position=i) }
+            val unique=(existing.map { incomingById[it.identity] ?: it }+fresh).distinctBy { it.identity }
+            val rows=MobsterFeedRestore.window(unique,anchor,MAX_ROWS) { it.identity }
+                .mapIndexed { i,row -> row.copy(position=i) }
             dao.clear(key,surface); dao.insert(rows)
             dao.checkpoint(NativeFeedCheckpoint(key,surface,if(validPrior)prior!!.writtenAt else now()))
             requireCurrent()

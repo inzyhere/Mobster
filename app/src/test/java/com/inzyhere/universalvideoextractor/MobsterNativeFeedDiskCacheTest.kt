@@ -50,4 +50,31 @@ class MobsterNativeFeedDiskCacheTest {
             assertTrue(repo.read().isEmpty())
         } finally { db.close() }
     }
+    @Test fun memoryContinuationBoundedAndNotSynthesizedFromMalformedData() {
+        val value="{\"lane\":{\"offset\":20}}"
+        assertEquals(value,MobsterWarmFeedContinuation.bounded(value))
+        assertEquals("{}",MobsterWarmFeedContinuation.bounded("invalid"))
+        assertEquals("{}",MobsterWarmFeedContinuation.bounded("x".repeat(65537)))
+    }
+    @Test fun longScrollKeepsVisibleNativeAnchorAndBoundsRows()=runBlocking {
+        val ctx=RuntimeEnvironment.getApplication()
+        val db=Room.inMemoryDatabaseBuilder(ctx,MobsterNativeFeedCacheDatabase::class.java).build()
+        try {
+            val repo=MobsterNativeFeedRepository(ctx,owner,1,"home",db,{1000L},{true})
+            val ids=(1..240).map { java.util.UUID(0,it.toLong()).toString() }
+            repo.save(ids.take(128).map { post(it) },false)
+            val anchor=ids[109]
+            repo.save(ids.drop(128).take(50).map { post(it) },true,anchor)
+            val restored=repo.read().map { it.id }
+            assertEquals(128,restored.size)
+            assertTrue(anchor in restored)
+            assertTrue(ids[177] in restored)
+            assertFalse(ids.first() in restored)
+            repo.save(ids.drop(178).map { post(it) },true)
+            val tail=repo.read().map { it.id }
+            assertEquals(128,tail.size)
+            assertEquals(ids.last(),tail.last())
+        } finally { db.close() }
+    }
+
 }
