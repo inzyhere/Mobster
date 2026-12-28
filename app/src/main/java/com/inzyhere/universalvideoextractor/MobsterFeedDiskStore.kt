@@ -11,11 +11,21 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
 
-/** Bounded, metadata-only, process-death recovery for the current account scope. */
+internal interface MobsterFeedCheckpointStore {
+    val maxRows: Int
+    suspend fun prepare()
+    fun read(surface: String): MobsterFeedDiskStore.Snapshot?
+    fun write(surface: String, snapshot: MobsterFeedDiskStore.Snapshot)
+    fun clear(surface: String)
+}
+
+/** Legacy bounded snapshots. Used only as migration source or fallback. */
 internal class MobsterFeedDiskStore(
     context: Context, nativeOwner: String?, legacyOwner: String?,
     private val stillCurrent: () -> Boolean
-) {
+) : MobsterFeedCheckpointStore {
+    override val maxRows = MAX_ROWS
+    override suspend fun prepare() = Unit
     private val prefs = context.applicationContext.getSharedPreferences("mobster_feed_restore_v1", Context.MODE_PRIVATE)
     private val owner = scope(nativeOwner, legacyOwner)
 
@@ -29,9 +39,9 @@ internal class MobsterFeedDiskStore(
     data class Row(val key: String, val title: String, val creator: String, val platform: String,
                    val artwork: String = "", val duration: Int = 0, val width: Int = 0, val height: Int = 0)
     data class Snapshot(val rows: List<Row>, val anchor: String?, val offset: Int, val page: Int,
-                        val isStale: Boolean = false)
+                        val isStale: Boolean = false, val writtenAt: Long = 0L)
 
-    fun read(surface: String): Snapshot? = synchronized(lock) {
+    override fun read(surface: String): Snapshot? = synchronized(lock) {
         if (!validScope(surface)) return@synchronized null
         val raw = prefs.getString(surface, null) ?: run {
             report(surface, MobsterFeedMetrics.Metric.DISK_CACHE_MISS)
@@ -54,7 +64,7 @@ internal class MobsterFeedDiskStore(
             require(rows.isNotEmpty())
             val anchor = json.optString("anchor").takeIf { value -> rows.any { it.key == value } }
             Snapshot(rows, anchor, if (anchor == null) 0 else json.optInt("offset").coerceIn(0, 100_000),
-                json.optInt("page").coerceIn(0, MAX_PAGE), age == MobsterFeedCacheAge.State.STALE)
+                json.optInt("page").coerceIn(0, MAX_PAGE), age == MobsterFeedCacheAge.State.STALE, json.getLong("writtenAt"))
         }.getOrNull()
         if (result == null) {
             prefs.edit().remove(surface).apply()
@@ -66,7 +76,7 @@ internal class MobsterFeedDiskStore(
         result
     }
 
-    fun write(surface: String, snapshot: Snapshot) = synchronized(lock) {
+    override fun write(surface: String, snapshot: Snapshot) = synchronized(lock) {
         if (!validScope(surface)) return@synchronized
         val safe = snapshot.rows.mapNotNull { sanitize(surface, it) }.distinctBy { it.key }
         val rows = window(safe, snapshot.anchor)
@@ -100,7 +110,7 @@ internal class MobsterFeedDiskStore(
         runCatching { MobsterFeedMetrics.record(MobsterFeedMetrics.surface(surface), metric, 1) }
     }
 
-    fun clear(surface: String) = synchronized(lock) {
+    override fun clear(surface: String) = synchronized(lock) {
         if (validScope(surface)) prefs.edit().remove(surface).apply()
     }
 

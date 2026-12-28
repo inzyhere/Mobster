@@ -1,4 +1,5 @@
 plugins {
+    id("com.google.devtools.ksp")
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.chaquo.python")
@@ -164,7 +165,15 @@ tasks.matching { it.name == "preReleaseBuild" }.configureEach {
     dependsOn(validateMobsterReleaseConfiguration)
 }
 
+ksp { arg("room.schemaLocation", "$projectDir/schemas") }
+
 dependencies {
+    implementation("androidx.room:room-runtime:2.8.5")
+    implementation("androidx.room:room-ktx:2.8.5")
+    implementation("androidx.room:room-paging:2.8.5")
+    implementation("androidx.paging:paging-runtime:3.5.3")
+    implementation("androidx.paging:paging-compose:3.5.3")
+    ksp("androidx.room:room-compiler:2.8.5")
     if (mobsterEncoderEnabled) implementation("com.github.pedroSG94:library:2.8.2-mobster-1")
     implementation(platform("com.google.firebase:firebase-bom:35.2.0"))
     implementation("com.google.firebase:firebase-auth")

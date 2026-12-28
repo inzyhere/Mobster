@@ -294,7 +294,7 @@ internal fun ShortsFeedScreen(
     }
     MobsterFeedCheckpoint("shorts",navigationCache!=null) {
         if(!loading && videos.isNotEmpty()) {
-            val saved=clipSnapshot(MobsterFeedDiskStore.MAX_ROWS)
+            val saved=clipSnapshot(navigationCache?.disk?.maxRows ?: MobsterFeedDiskStore.MAX_ROWS)
             if(saved.rows.isNotEmpty()) navigationCache?.disk?.write("shorts",MobsterFeedDiskStore.Snapshot(
                 saved.rows.map { row -> MobsterFeedDiskStore.Row(row.url,row.title,row.uploader,row.platform,
                     row.thumbnail,row.duration,row.width,row.height) },saved.anchor?.url,0,page,snapshotStale))
