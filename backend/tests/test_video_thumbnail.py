@@ -1,4 +1,6 @@
 import hashlib
+import shutil
+import subprocess
 import tempfile
 import unittest
 import uuid
@@ -9,6 +11,25 @@ from backend.mobster.video_thumbnail import download_bounded, poster_key, resolv
 
 
 class VideoPosterTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("ffmpeg"), "requires local FFmpeg")
+    def test_real_poster_from_generated_silent_video(self):
+        from io import BytesIO
+        from PIL import Image
+        from backend.mobster.video_thumbnail import extract_poster, MAX_POSTER_BYTES
+        with tempfile.TemporaryDirectory() as tmp:
+            source, dest = Path(tmp)/"fixture.mp4", Path(tmp)/"poster.jpg"
+            # Procedural color bars only: no external media or audio.
+            subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi",
+                            "-i", "testsrc2=size=320x180:rate=12", "-t", "2", "-an",
+                            "-c:v", "mpeg4", "-threads", "1", str(source)],
+                           check=True, timeout=20)
+            poster = extract_poster(source, dest)
+            self.assertLessEqual(len(poster), MAX_POSTER_BYTES)
+            with Image.open(BytesIO(poster)) as image:
+                self.assertEqual(image.format, "JPEG")
+                self.assertLessEqual(max(image.size), 640)
+                self.assertGreater(len(image.getcolors(50000) or []), 1)
+
     def test_key_is_derived_from_verified_identity(self):
         cid = str(uuid.uuid4())
         self.assertEqual(poster_key(cid,"a"*64),

@@ -79,7 +79,7 @@ def list_assets(connection, account_id, creator_id, *, limit=20, cursor=None):
             raise ValueError("invalid asset cursor") from None
     with connection.cursor() as cur:
         _visible(cur, owner, creator)
-        cur.execute("""SELECT c.content_id, c.title, c.media_type, c.published_at
+        cur.execute("""SELECT c.content_id, c.title, c.media_type, c.published_at, c.duration_ms, c.is_short
             FROM content_item c JOIN fluxhub_account a ON a.account_id = c.creator_account_id
             WHERE c.creator_account_id = %s AND a.account_status = 'active'
               AND NOT EXISTS (SELECT 1 FROM account_block b
@@ -89,7 +89,8 @@ def list_assets(connection, account_id, creator_id, *, limit=20, cursor=None):
             " ORDER BY c.published_at DESC, c.content_id DESC LIMIT %s", params + [limit + 1])
         rows = cur.fetchall()
     return {"items": [{"assetId": str(r[0]), "title": r[1], "mediaType": r[2],
-                      "publishedAt": r[3].isoformat()} for r in rows[:limit]],
+                      "publishedAt": r[3].isoformat(), "durationMs": int(r[4] or 0),
+                      "isShort": r[2] == "video" and bool(r[5])} for r in rows[:limit]],
             "nextCursor": rows[limit-1][3].isoformat() + "|" + str(rows[limit-1][0])
             if len(rows) > limit else None}
 

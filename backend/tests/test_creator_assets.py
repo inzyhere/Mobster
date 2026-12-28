@@ -1,4 +1,5 @@
 import unittest
+from datetime import datetime, timezone
 from unittest.mock import MagicMock
 from backend.mobster.creator_assets import set_avatar, resolve_asset, list_assets
 
@@ -53,3 +54,10 @@ class CreatorAssetsTests(unittest.TestCase):
         self.assertIn("account_block",sql)
         self.assertIn("c.source_type = 'catalogue_asset'",sql)
         self.assertEqual(args,[CREATOR,OWNER,OWNER,21])
+
+    def test_public_creator_video_preserves_server_short_classification(self):
+        self.cur.fetchone.return_value = (CREATOR,"member","Member","",False)
+        self.cur.fetchall.return_value = [(ASSET,"Clip","video",datetime.now(timezone.utc),21154,True)]
+        row=list_assets(self.conn, OWNER, CREATOR)["items"][0]
+        self.assertTrue(row["isShort"])
+        self.assertEqual(row["durationMs"],21154)

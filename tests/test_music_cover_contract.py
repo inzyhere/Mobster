@@ -25,7 +25,9 @@ class MusicCoverContractTest(unittest.TestCase):
         poster = (SOURCE / 'NativePoster.kt').read_text()
         body = poster[poster.index('internal fun nativePoster('):]
         self.assertIn('includeThumbnail = true', body)
-        self.assertIn('key(owner, generation, reference, audioOnly)', body)
+        self.assertIn('key(owner, generation, reference, audioOnly, position, expectedAttachment)', body)
+        self.assertIn('position = position', body)
+        self.assertIn('expectedAttachment != null && attachment != expectedAttachment', body)
         self.assertIn('MobsterSession.sessionGeneration.value == accountGeneration', body)
         self.assertLess(body.index('if (!nativePosterCanReadMedia(kind, audioOnly)) return@run null'), body.index('PosterSource(URL(grant.getString("url")))'))
         self.assertIn('if (kind == "audio" && grant.optString("thumbnailUrl")', body)
