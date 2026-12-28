@@ -257,3 +257,7 @@ and Live are unchanged. This is request-shaping, not a public cache or a
 grant bypass. The client must opt in only on a path audited to resolve media
 through the existing authenticated per-item grant. Do not claim production
 latency improvement until deployed and measured.
+
+### Durable library mutation receipts (migration 106; opt-in)
+
+Migration 106 adds account-scoped mutation receipts for explicit library actions. Apply and verify this migration before enabling `MOBSTER_LIBRARY_OUTBOX_ENABLED=true` on the backend. Default is false; legacy requests without an idempotency key continue unchanged. Signed-in library listings advertise `mutationReceiptsEnabled`; explicit queued operations include a UUIDv4 `Idempotency-Key`. A retry with the same canonical payload returns the same result without another mutation or realtime event. Conflicting reuse returns 409. Receipts expire after 30 days (clients must expire queued actions after at most seven days) and are bounded per account. No raw payload or media grant is retained in receipts.

@@ -78,6 +78,38 @@ class LibraryServiceTests(unittest.TestCase):
                 library.get_entry(self.connection, ACCOUNT, "history", key)
         self.connection.cursor.assert_not_called()
 
+    def test_explicit_mutation_once_replays_without_second_write(self):
+        from unittest.mock import patch
+        key = "12345678-1234-4234-9234-123456789abc"
+        payload = {"action":"put","url":URL,"title":"Video"}
+        self.cursor.fetchone.side_effect = [None, (0,)]
+        with patch.object(library,"change_entry",return_value={"selected":True}) as change:
+            result, replayed = library.change_entry_once(self.connection,ACCOUNT,"saved",payload,key)
+            self.assertEqual(result,{"selected":True});self.assertFalse(replayed)
+            change.assert_called_once_with(self.connection,ACCOUNT,"saved",payload)
+            sql,params=self.cursor.execute.call_args.args
+            self.assertIn("INSERT INTO mobster_library_mutation_receipt",sql)
+            self.assertEqual(params[:2],(ACCOUNT,key)); digest=params[2]
+            self.cursor.fetchone.side_effect = None
+            self.cursor.fetchone.return_value = (digest,{"selected":True})
+            result,replayed=library.change_entry_once(self.connection,ACCOUNT,"saved",payload,key)
+            self.assertTrue(replayed);self.assertEqual(result,{"selected":True})
+            self.assertEqual(change.call_count,1)
+            sql,params=self.cursor.execute.call_args.args
+            self.assertIn("account_id=%s AND mutation_id=%s",sql);self.assertEqual(params,(ACCOUNT,key))
+            with self.assertRaises(library.LibraryMutationConflict):
+                library.change_entry_once(self.connection,ACCOUNT,"saved",dict(payload,title="Different"),key)
+            self.assertEqual(change.call_count,1)
+
+    def test_receipt_validation_and_capacity_do_not_apply_mutation(self):
+        from unittest.mock import patch
+        with patch.object(library,"change_entry") as change:
+            with self.assertRaises(ValueError):library.change_entry_once(self.connection,ACCOUNT,"saved",{"action":"toggle"},"bad")
+            self.cursor.fetchone.side_effect=[None,(library.MUTATION_RECEIPT_LIMIT,)]
+            with self.assertRaises(library.LibraryMutationReceiptLimit):
+                library.change_entry_once(self.connection,ACCOUNT,"saved",{"action":"remove","url":URL},"12345678-1234-4234-9234-123456789abc")
+            change.assert_not_called()
+
     def test_bad_cursor_does_not_query_database(self):
         with self.assertRaises(ValueError):
             library.list_entries(self.connection, ACCOUNT, "history", cursor="not-a-cursor")

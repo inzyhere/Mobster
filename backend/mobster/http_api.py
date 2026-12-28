@@ -1215,7 +1215,8 @@ class FeedHttpApi:
             if is_library_route:
                 if account_id is None:
                     raise PermissionError("sign-in is required")
-                from .library_service import list_entries, get_entry, change_entry, reaction_state, LibraryLimitReached
+                from .library_service import (list_entries, get_entry, change_entry, change_entry_once, reaction_state,
+                    LibraryLimitReached, LibraryMutationConflict, LibraryMutationReceiptLimit)
                 if is_library_state_route:
                     if method != "POST":
                         return self._response(start_response, "405 Method Not Allowed",
@@ -1228,6 +1229,7 @@ class FeedHttpApi:
                               if "publicReaction" in payload else reaction_state(connection, account_id, payload["url"]))
                     return self._response(start_response, "200 OK", result)
                 kind = library_match.group(1)
+                mutation_receipts_enabled = os.getenv("MOBSTER_LIBRARY_OUTBOX_ENABLED", "false").lower() == "true"
                 if method == "GET":
                     query = parse_qs(environ.get("QUERY_STRING", ""), keep_blank_values=True)
                     if set(query) - {"limit", "cursor", "entryKey"} or any(len(v) != 1 for v in query.values()):
@@ -1240,15 +1242,34 @@ class FeedHttpApi:
                         result = list_entries(connection, account_id, kind,
                                               limit=int(query.get("limit", ["50"])[0]),
                                               cursor=query.get("cursor", [None])[0])
+                        result["mutationReceiptsEnabled"] = mutation_receipts_enabled
                 else:
                     try:
                         payload = self._read_json(environ)
-                        result = change_entry(connection, account_id, kind, payload)
-                        from .realtime_events import emit
-                        emit(connection,account_id,"library")
-                        if kind == "history" and payload.get("action") in {"clear", "remove"}:
-                            from .engagement_sync_service import prune_watch_history
-                            prune_watch_history(connection, account_id, payload.get("url"))
+                        mutation_id = self._header(environ, "Idempotency-Key")
+                        if not mutation_id:
+                            result = change_entry(connection, account_id, kind, payload)
+                            replayed = False
+                        else:
+                            if not mutation_receipts_enabled:
+                                self._rollback(connection)
+                                return self._response(start_response, "503 Service Unavailable",
+                                    self._problem(request_id, 503, "library_outbox_disabled", "Durable sync is unavailable"))
+                            result, replayed = change_entry_once(connection, account_id, kind, payload, mutation_id)
+                        if not replayed:
+                            from .realtime_events import emit
+                            emit(connection, account_id, "library")
+                            if kind == "history" and payload.get("action") in {"clear", "remove"}:
+                                from .engagement_sync_service import prune_watch_history
+                                prune_watch_history(connection, account_id, payload.get("url"))
+                    except LibraryMutationConflict:
+                        self._rollback(connection)
+                        return self._response(start_response, "409 Conflict",
+                            self._problem(request_id, 409, "idempotency_conflict", "Mutation ID already used"))
+                    except LibraryMutationReceiptLimit:
+                        self._rollback(connection)
+                        return self._response(start_response, "429 Too Many Requests",
+                            self._problem(request_id, 429, "library_mutation_capacity", "Try again later"))
                     except LibraryLimitReached:
                         self._rollback(connection)
                         return self._response(start_response, "409 Conflict",
