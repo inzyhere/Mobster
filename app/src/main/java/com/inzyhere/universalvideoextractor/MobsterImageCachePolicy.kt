@@ -23,7 +23,7 @@ internal object MobsterImageCachePolicy {
             uri.port !in setOf(-1,443) || hasHeaders || signedParameter.containsMatchIn(uri.rawQuery.orEmpty()) ||
             path.contains("/private/",ignoreCase=true) || path.startsWith("/v1/community/") ||
             path.startsWith("/v1/me/") || path.startsWith("/v1/moderation/")
-        val public= !sensitive && MobsterFeedRestore.publicArtwork(raw)
+        val public= !sensitive && MobsterFeedRestore.publicArtwork(raw).isNotEmpty()
         // Explicit caller DISABLED policies are never promoted by the interceptor.
         return Policy((scoped && scheme=="https" && host!=null && uri.rawUserInfo==null && !hasHeaders && uri.port in setOf(-1,443)) || !sensitive,public)
     }
