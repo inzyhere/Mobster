@@ -19,10 +19,10 @@ internal object MobsterDiscussionDiskCache {
     fun purge(owner:String?) {
         val context=app ?: return
         io.launch { writes.withLock {
-            if(MobsterSession.accountId.value!=owner || !java.io.File(context.noBackupFilesDir,"mobster_discussion_cache.db").exists()) return@withLock
+            if(MobsterSession.accountId.value!=owner || !MobsterMetadataDatabase.exists(context)) return@withLock
             runCatching {
                 val db=MobsterDiscussionCacheDatabase.get(context)
-                db.withTransaction {
+                db.metadataRoom.withTransaction {
                     if(MobsterSession.accountId.value!=owner) throw CancellationException("Discussion owner changed")
                     val dao=db.discussion()
                     if(owner==null) { dao.clearAllRows(); dao.clearAllPages() }
@@ -42,7 +42,7 @@ internal object MobsterDiscussionDiskCache {
 }
 
 internal class MobsterDiscussionRepository(context:Context,private val owner:String,private val generation:Long,
-    private val post:String,private val db:MobsterDiscussionCacheDatabase=MobsterDiscussionCacheDatabase.get(context),
+    private val post:String,private val db: DiscussionMetadataStore = MobsterDiscussionCacheDatabase.get(context),
     private val now:()->Long=System::currentTimeMillis,
     private val active:()->Boolean={ MobsterSession.accountId.value==owner && MobsterSession.sessionGeneration.value==generation }) {
     private val key=MobsterDiscussionDiskCache.scope(owner)
@@ -51,7 +51,7 @@ internal class MobsterDiscussionRepository(context:Context,private val owner:Str
     private fun threadKey(parent:String?)=parent?.let(MobsterLibraryPagingCache::key) ?: "root"
     private fun requireCurrent(){ if(!active()) throw CancellationException("Discussion changed") }
 
-    suspend fun read(parent:String?):List<JSONObject>? = MobsterDiscussionDiskCache.writes.withLock { db.withTransaction {
+    suspend fun read(parent:String?):List<JSONObject>? = MobsterDiscussionDiskCache.writes.withLock { db.metadataRoom.withTransaction {
         requireCurrent()
         dao.purgeOtherRows(key); dao.purgeOtherPages(key)
         val thread=threadKey(parent)
@@ -65,7 +65,7 @@ internal class MobsterDiscussionRepository(context:Context,private val owner:Str
     } }
 
     suspend fun save(parent:String?,items:List<JSONObject>,refresh:Boolean,guard:()->Boolean={true})=
-        MobsterDiscussionDiskCache.writes.withLock { db.withTransaction {
+        MobsterDiscussionDiskCache.writes.withLock { db.metadataRoom.withTransaction {
             requireCurrent()
             if(!guard()) return@withTransaction
             dao.purgeOtherRows(key); dao.purgeOtherPages(key)
@@ -84,7 +84,7 @@ internal class MobsterDiscussionRepository(context:Context,private val owner:Str
             if(!guard()) throw CancellationException("Discussion data changed")
         } }
 
-    suspend fun clearPost()=MobsterDiscussionDiskCache.writes.withLock { db.withTransaction {
+    suspend fun clearPost()=MobsterDiscussionDiskCache.writes.withLock { db.metadataRoom.withTransaction {
         requireCurrent(); dao.clearPostRows(key,postKey); dao.clearPostPages(key,postKey); requireCurrent()
     } }
     companion object { const val RETAIN_MS=10L*60*1000 }

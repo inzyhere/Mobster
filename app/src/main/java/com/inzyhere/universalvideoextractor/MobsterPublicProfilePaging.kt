@@ -21,12 +21,12 @@ internal object MobsterPublicProfileCache {
     fun purge(owner:String?) {
         val context=app ?: return
         io.launch { writes.withLock {
-            if(MobsterSession.accountId.value!=owner || !java.io.File(context.noBackupFilesDir,"mobster_public_profile_cache.db").exists()) return@withLock
+            if(MobsterSession.accountId.value!=owner || !MobsterMetadataDatabase.exists(context)) return@withLock
             runCatching {
                 val db=MobsterPublicProfileDatabase.get(context)
-                db.withTransaction {
+                db.metadataRoom.withTransaction {
                     if(MobsterSession.accountId.value!=owner) throw CancellationException("Viewer changed")
-                    val dao=db.profile()
+                    val dao=db.visitorProfile()
                     if(owner==null) { dao.clearAllRows(); dao.clearAllPages(); dao.clearAllHeaders() }
                     else { dao.purgeOtherRows(scope(owner)); dao.purgeOtherPages(scope(owner)); dao.purgeOtherHeaders(scope(owner)) }
                     if(MobsterSession.accountId.value!=owner) throw CancellationException("Viewer changed")
@@ -58,7 +58,7 @@ internal object MobsterPublicProfileCache {
 @OptIn(ExperimentalPagingApi::class)
 internal class MobsterPublicProfileRepository(context:Context,private val owner:String,private val target:String,
     private val tab:String,private val generation:Long,
-    private val db:MobsterPublicProfileDatabase=MobsterPublicProfileDatabase.get(context),
+    private val db: VisitorProfileMetadataStore = MobsterPublicProfileDatabase.get(context),
     private val now:()->Long=System::currentTimeMillis,private val revision:()->Long={0L},
     private val active:()->Boolean={MobsterSession.accountId.value==owner && MobsterSession.sessionGeneration.value==generation},
     private val fetch:suspend(String?,()->Boolean)->JSONObject={cursor,guard->
@@ -66,7 +66,7 @@ internal class MobsterPublicProfileRepository(context:Context,private val owner:
             (cursor?.let { "&cursor="+Uri.encode(it) } ?: ""),expectedId=owner,requestGuard=guard)
     }) {
     private val key=MobsterPublicProfileCache.scope(owner)
-    private val dao=db.profile()
+    private val dao=db.visitorProfile()
     init { require(UUID.fromString(target).toString()==target && tab in setOf("posts","assets")) }
     private fun requireCurrent() { if(!active()) throw CancellationException("Viewer changed") }
     val posts=Pager(PagingConfig(pageSize=20,prefetchDistance=6,initialLoadSize=20,enablePlaceholders=false,maxSize=200),
@@ -76,14 +76,14 @@ internal class MobsterPublicProfileRepository(context:Context,private val owner:
         dao.clearHeader(key,id)
         for(route in listOf("posts","assets")) { dao.clearRows(key,id,route); dao.clearPage(key,id,route) }
     }
-    suspend fun readHeader():JSONObject? = MobsterPublicProfileCache.writes.withLock { db.withTransaction {
+    suspend fun readHeader():JSONObject? = MobsterPublicProfileCache.writes.withLock { db.metadataRoom.withTransaction {
         requireCurrent()
         val header=dao.header(key,target) ?: return@withTransaction null
         if(now()-header.writtenAt !in 0 until RETAIN_MS) { dao.clearHeader(key,target); return@withTransaction null }
         requireCurrent()
         MobsterPublicProfileCache.projectHeader(target,JSONObject(header.metadata))
     } }
-    suspend fun saveHeader(row:JSONObject)=MobsterPublicProfileCache.writes.withLock { db.withTransaction {
+    suspend fun saveHeader(row:JSONObject)=MobsterPublicProfileCache.writes.withLock { db.metadataRoom.withTransaction {
         requireCurrent()
         val safe=MobsterPublicProfileCache.projectHeader(target,row) ?: return@withTransaction
         dao.purgeOtherHeaders(key)
@@ -93,11 +93,11 @@ internal class MobsterPublicProfileRepository(context:Context,private val owner:
     } }
     // A verified block/access denial may clear target rows even if the view
     // is already hidden, but never another account's rows.
-    suspend fun clearTarget()=MobsterPublicProfileCache.writes.withLock { db.withTransaction {
+    suspend fun clearTarget()=MobsterPublicProfileCache.writes.withLock { db.metadataRoom.withTransaction {
         purgeTarget(target)
     } }
     internal inner class Mediator:RemoteMediator<Int,CachedVisitorMedia>() {
-        override suspend fun initialize():InitializeAction=MobsterPublicProfileCache.writes.withLock { db.withTransaction {
+        override suspend fun initialize():InitializeAction=MobsterPublicProfileCache.writes.withLock { db.metadataRoom.withTransaction {
             requireCurrent()
             dao.purgeOtherRows(key); dao.purgeOtherPages(key)
             val prior=dao.checkpoint(key,target,tab)
@@ -123,7 +123,7 @@ internal class MobsterPublicProfileRepository(context:Context,private val owner:
                 }.map { NativePost(it) }.distinctBy { it.id }
                 val next=MobsterOwnProfileCache.validCursor(result.optString("nextCursor")).takeIf { it!=cursor && rows.isNotEmpty() }
                 var end=false
-                MobsterPublicProfileCache.writes.withLock { db.withTransaction {
+                MobsterPublicProfileCache.writes.withLock { db.metadataRoom.withTransaction {
                     if(!guard()) throw CancellationException("Profile changed")
                     if(loadType==LoadType.REFRESH) { dao.clearRows(key,target,tab); dao.clearPage(key,target,tab) }
                     val first=(dao.lastPosition(key,target,tab) ?: -1)+1
