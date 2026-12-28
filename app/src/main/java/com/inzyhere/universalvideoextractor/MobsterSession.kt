@@ -54,9 +54,10 @@ internal object MobsterSession {
         MobsterLibraryOutbox.initialize(context)
         MobsterNoticeDiskCache.initialize(context)
         MobsterOwnProfileCache.initialize(context)
-        MobsterSearchDiskCache.initialize(context)
         MobsterNativeFeedDiskCache.initialize(context)
         MobsterPublicProfileCache.initialize(context)
+        MobsterDiscussionDiskCache.initialize(context)
+        MobsterSearchDiskCache.initialize(context)
         file = AtomicFile(File(context.noBackupFilesDir, "mobster-account-v1"))
         MobsterNativeEngagement.initialize(context)
         if (!file.baseFile.exists()) {
@@ -68,6 +69,7 @@ internal object MobsterSession {
             MobsterOwnProfileCache.purge(null)
             MobsterNativeFeedDiskCache.purge(null)
             MobsterPublicProfileCache.purge(null)
+            MobsterDiscussionDiskCache.purge(null)
             return
         }
         try {
@@ -85,9 +87,10 @@ internal object MobsterSession {
                 MobsterLibraryOutbox.restore(id)
                 MobsterNoticeDiskCache.purge(id)
                 MobsterOwnProfileCache.purge(id)
-                MobsterSearchDiskCache.purge(id)
                 MobsterNativeFeedDiskCache.purge(id)
                 MobsterPublicProfileCache.purge(id)
+                MobsterDiscussionDiskCache.purge(id)
+                MobsterSearchDiskCache.purge(id)
                 MobsterNativePush.restore(id)
             } else forget()
         } catch (_: Exception) {
@@ -148,6 +151,7 @@ internal object MobsterSession {
         MobsterOwnProfileCache.purge(null)
         MobsterNativeFeedDiskCache.purge(null)
         MobsterPublicProfileCache.purge(null)
+        MobsterDiscussionDiskCache.purge(null)
         MobsterSearchDiskCache.invalidateAll()
     }
 
@@ -161,9 +165,10 @@ internal object MobsterSession {
             owner.value?.let(MobsterLibraryOutbox::resetFor)
             owner.value?.let(MobsterNoticeDiskCache::purge)
             owner.value?.let(MobsterOwnProfileCache::purge)
-            owner.value?.let(MobsterSearchDiskCache::purge)
             owner.value?.let(MobsterNativeFeedDiskCache::purge)
             owner.value?.let(MobsterPublicProfileCache::purge)
+            owner.value?.let(MobsterDiscussionDiskCache::purge)
+            owner.value?.let(MobsterSearchDiskCache::purge)
             owner.value?.let(MobsterLibraryPagingCache::onOwnerChanged)
             MobsterNativePush.schedule(followUp = true)
         }
