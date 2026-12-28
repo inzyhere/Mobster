@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="248" height="52" viewBox="0 0 248 52" role="img" aria-labelledby="title">
+<title id="title">Download Android beta</title>
+<rect width="248" height="52" rx="11" fill="#E5092A"/>
+<g transform="translate(18 13)" stroke="#fff" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M11 1v17m-6-6 6 6 6-6M2 21v4h18v-4"/></g>
+<text x="57" y="21" font-family="system-ui, sans-serif" font-weight="750" font-size="15" fill="#fff">Download for Android</text>
+<text x="57" y="37" font-family="system-ui, sans-serif" font-size="11" fill="#fff" opacity=".9">0.6.0 beta · Signed APK</text>
+</svg>
