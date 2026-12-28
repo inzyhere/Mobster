@@ -345,20 +345,23 @@ internal fun ShortsFeedScreen(
     var lastPage by remember { mutableIntStateOf(-1) }
 
     val nativeAccount by MobsterSession.accountId.collectAsState()
+    val nativeSessionGeneration by MobsterSession.sessionGeneration.collectAsState()
     val retiredPages = remember(nativeAccount, requestGeneration, initialVideos) { RetiredFeedIdentities() }
     val adaptiveRevision=rememberAdaptiveRankingRevision(screenResumed && initialVideos.isEmpty() && onBack==null,nativeAccount)
     val adaptiveSubscriptions by MobsterExternalSubscriptions.state.collectAsState()
-    var nativeCursor by remember(nativeAccount) { mutableStateOf<NativePage?>(null) }
-    var imageCursor by remember(nativeAccount) { mutableStateOf<NativePage?>(null) }
-    var liveCursor by remember(nativeAccount) { mutableStateOf<MobsterNativeLiveApi.Page?>(null) }
-    var imageExhausted by remember(nativeAccount) { mutableStateOf(false) }
-    var liveExhausted by remember(nativeAccount) { mutableStateOf(false) }
+    var nativeCursor by remember(nativeAccount,nativeSessionGeneration) { mutableStateOf<NativePage?>(null) }
+    var imageCursor by remember(nativeAccount,nativeSessionGeneration) { mutableStateOf<NativePage?>(null) }
+    var liveCursor by remember(nativeAccount,nativeSessionGeneration) { mutableStateOf<MobsterNativeLiveApi.Page?>(null) }
+    var imageExhausted by remember(nativeAccount,nativeSessionGeneration) { mutableStateOf(false) }
+    var liveExhausted by remember(nativeAccount,nativeSessionGeneration) { mutableStateOf(false) }
 
     suspend fun load(nextPage: Int, append: Boolean) {
         if (loading && append) return
         val requestId = if (append) requestGeneration else ++requestGeneration
         val requestOwner = MobsterFeedOwner.capture()
-        fun currentRequest(): Boolean = requestId == requestGeneration && requestOwner.matchesCurrent()
+        val nativeGeneration=MobsterSession.sessionGeneration.value
+        fun currentRequest(): Boolean = requestId == requestGeneration && requestOwner.matchesCurrent() &&
+            MobsterSession.sessionGeneration.value==nativeGeneration
         if (!append) {
             providerContinuation = "{}"
             consecutiveEmptyPages = 0
@@ -408,6 +411,30 @@ internal fun ShortsFeedScreen(
             }
             if (!currentRequest()) return
             val previous = nativeCursor.takeIf { append }
+            val rootNative = requestOwner.native?.takeIf { initialVideos.isEmpty() && onBack==null }
+            val videoDisk=rootNative?.let { MobsterNativeFeedRepository(context,it,nativeGeneration,"shorts") }
+            val imageDisk=rootNative?.let { MobsterNativeFeedRepository(context,it,nativeGeneration,"shorts-images") }
+            val blockedNative=rootNative?.let(MobsterNativeFeedDiskCache::blocked).orEmpty()
+            fun asCachedClips(posts:List<NativePost>)=posts.filter {
+                it.reference !in blockedNative && it.kind=="video" && it.row.optBoolean("isShort") &&
+                    !isCreatorSuppressed(FeedEngagement.hiddenCreators(context),"Mobster",it.creator,it.creatorId)
+            }.map { ShortFeedVideo(it.reference,it.title,"",it.creator,"Mobster",it.duration,
+                channelId=it.creatorId,likeCount=it.row.optLong("likeCount")) }
+            fun asCachedImages(posts:List<NativePost>)=posts.filter {
+                it.reference !in blockedNative && it.kind=="image" && !it.row.optBoolean("notInterested") &&
+                    !isCreatorSuppressed(FeedEngagement.hiddenCreators(context),"Mobster",it.creator,it.creatorId)
+            }.map { ShortFeedVideo(it.reference,it.title,"",it.creator,"Mobster",0,channelId=it.creatorId,
+                likeCount=it.row.optLong("likeCount"),imagePost=it) }
+            val cachedClips=if(!append) try { asCachedClips(videoDisk?.read().orEmpty()) }
+                catch(c:kotlinx.coroutines.CancellationException) { throw c } catch(_:Exception) { emptyList() } else emptyList()
+            val cachedImages=if(!append) try { asCachedImages(imageDisk?.read().orEmpty()) }
+                catch(c:kotlinx.coroutines.CancellationException) { throw c } catch(_:Exception) { emptyList() } else emptyList()
+            if(!currentRequest()) return
+            if(!append && (cachedClips.isNotEmpty() || cachedImages.isNotEmpty()) &&
+                videos.none { MobsterCommunityMedia.isReference(it.url) }) {
+                videos=MobsterFeedIdentity.merge(videos,cachedClips+cachedImages,::shortsDedupKey)
+                snapshotStale=true
+            }
             val nativeRequest = requestOwner.native?.takeIf {
                 initialVideos.isEmpty() && (previous == null || previous.cursor != null)
             }?.let { owner ->
@@ -472,7 +499,7 @@ internal fun ShortsFeedScreen(
             val native = nativeRequest?.await()
             if (!currentRequest()) return
             if (native != null) nativeCursor = native
-            val clips = native?.posts.orEmpty().filter { it.kind == "video" && it.row.optBoolean("isShort") &&
+            val clips = if(native==null) cachedClips else native.posts.filter { it.kind == "video" && it.row.optBoolean("isShort") &&
                 !isCreatorSuppressed(FeedEngagement.hiddenCreators(context), "Mobster", it.creator, it.creatorId)
             }.map { ShortFeedVideo(it.reference, it.title, "", it.creator, "Mobster", it.duration,
                 channelId = it.creatorId, likeCount = it.row.optLong("likeCount")) }
@@ -482,7 +509,7 @@ internal fun ShortsFeedScreen(
             if (imagePage != null) { imageCursor=imagePage; imageExhausted=imagePage.cursor==null }
             if (livePage != null) { liveCursor=livePage; liveExhausted=livePage.next==null }
             val hidden=FeedEngagement.hiddenCreators(context)
-            val imageRows=imagePage?.posts.orEmpty().filter { it.kind=="image" && !it.row.optBoolean("notInterested") &&
+            val imageRows=if(imagePage==null) cachedImages else imagePage.posts.filter { it.kind=="image" && !it.row.optBoolean("notInterested") &&
                 !isCreatorSuppressed(hidden,"Mobster",it.creator,it.creatorId) }.map {
                 ShortFeedVideo(it.reference,it.title,"",it.creator,"Mobster",0,channelId=it.creatorId,
                     likeCount=it.row.optLong("likeCount"),imagePost=it)
@@ -581,7 +608,7 @@ internal fun ShortsFeedScreen(
                     hasMore = canRotateDiscovery && (
                         addedCount > 0 || consecutiveEmptyPages < 3
                     )
-                    if (addedCount > 0) snapshotStale = false
+                    if (addedCount > 0 && (json.optBoolean("ok") || native!=null || imagePage!=null || livePage!=null)) snapshotStale = false
                     val durableItems = JSONArray().apply {
                         merged.asReversed().asSequence().filter { it.isClip && MobsterFeedRestore.publicPage(it.url) }
                             .take(64).toList().asReversed().forEach { item ->
@@ -607,6 +634,12 @@ internal fun ShortsFeedScreen(
                     }
                 }
             }
+            try {
+                if(native!=null) videoDisk?.save(native.posts,previous!=null) { currentRequest() }
+                if(imagePage!=null) imageDisk?.save(imagePage.posts,append) { currentRequest() }
+            } catch(c:kotlinx.coroutines.CancellationException) { throw c }
+            catch(_:Exception) { /* No disk error can block playback. */ }
+            if(!currentRequest()) return
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             MobsterFeedMetrics.record(metricSurface, MobsterFeedMetrics.Metric.PAGE_CANCELLED, 1)
             throw cancelled
