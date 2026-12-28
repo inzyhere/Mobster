@@ -3,7 +3,10 @@ package com.inzyhere.universalvideoextractor
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 
+@RunWith(RobolectricTestRunner::class)
 class MobsterWarmSurfaceCacheTest {
     private val owner = MobsterSurfaceMemoryCache.Scope("owner", 1)
     @Test fun ageRevisionAndAppendNeverRenewFreshness() {
