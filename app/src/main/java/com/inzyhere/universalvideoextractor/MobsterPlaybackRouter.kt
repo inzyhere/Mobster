@@ -25,6 +25,10 @@ internal object MobsterPlaybackRouter {
 
     enum class Delivery { PROGRESSIVE, HLS, DASH }
 
+    internal fun isCommonsFilePage(uri: Uri): Boolean =
+        uri.host.equals("commons.wikimedia.org", ignoreCase = true) &&
+            uri.path.orEmpty().startsWith("/wiki/File:")
+
     fun route(rawUrl: String): Route {
         val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: return Route.Invalid
         val scheme = uri.scheme?.lowercase()
@@ -38,6 +42,8 @@ internal object MobsterPlaybackRouter {
         ) return Route.Invalid
 
         if (youtubeVideoId(rawUrl) != null) return Route.ResolveProvider("youtube")
+        // A Commons File: page is HTML even when its title ends in .webm/.mp4.
+        if (isCommonsFilePage(uri)) return Route.ResolveProvider("wikimedia-commons")
 
         // An Internet Archive details page can have an item identifier that
         // looks like a media filename. Route details pages to the metadata

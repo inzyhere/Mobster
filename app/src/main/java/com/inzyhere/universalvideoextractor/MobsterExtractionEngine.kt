@@ -105,6 +105,7 @@ internal object MobsterExtractionEngine {
         private val extensions = setOf("mp4", "m4v", "webm", "mov", "mkv", "m3u8", "mpd")
 
         override fun canHandle(uri: Uri): Boolean =
+            !MobsterPlaybackRouter.isCommonsFilePage(uri) &&
             uri.lastPathSegment?.substringAfterLast('.', "")?.lowercase() in extensions
 
         override suspend fun extract(request: Request): Attempt {
@@ -699,7 +700,7 @@ internal object MobsterExtractionEngine {
 
         override fun canHandle(uri: Uri): Boolean {
             val host = uri.host?.lowercase()?.removePrefix("www.").orEmpty()
-            if (host.isBlank()) return false
+            if (host.isBlank() || MobsterPlaybackRouter.isCommonsFilePage(uri)) return false
             if (knownProviderHosts.any { host == it || host.endsWith(".$it") }) return false
             // PeerTube is federated: instances use arbitrary hostnames.
             if (Regex("/videos/watch/[A-Za-z0-9_-]{16,64}").containsMatchIn(uri.path.orEmpty())) {
@@ -973,7 +974,11 @@ internal object MobsterExtractionEngine {
                     "invalid_url",
                     "Only public HTTP(S) media pages and direct media URLs are supported"
                 )
-            val candidates = registry.adaptersFor(uri)
+            val candidates = registry.adaptersFor(uri).filter {
+                // The Commons filename is not a generic media page. Only the
+                // shared publisher-metadata bridge may resolve this identity.
+                !MobsterPlaybackRouter.isCommonsFilePage(uri) || it is YtDlpFallbackAdapter
+            }
             if (candidates.isEmpty()) return Attempt.Unsupported("No adapter registered")
 
             val fallback = candidates.filterIsInstance<YtDlpFallbackAdapter>().firstOrNull()

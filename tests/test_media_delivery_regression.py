@@ -55,7 +55,7 @@ class MediaDeliveryRegressionTests(unittest.TestCase):
                 with patch.object(feed_bridge.yt_dlp, "YoutubeDL", return_value=FakeResolver(
                         error=challenge + " (requested format is not available)")) as extractor, \
                      patch.object(feed_bridge, "_piped_public_fallback") as fallback:
-                    result = json.loads(feed_bridge.resolve_playback_url("https://youtu.be/abcdefghijk"))
+                    result = json.loads(feed_bridge.resolve_playback_url("https://video.example.test/watch/abcdefghijk"))
                 self.assertFalse(result["ok"])
                 self.assertEqual(result["error_code"], "provider_verification_required")
                 self.assertFalse(result["retryable"])
@@ -68,6 +68,6 @@ class MediaDeliveryRegressionTests(unittest.TestCase):
              patch.object(ytdlp_bridge, "YoutubeDL", return_value=FakeResolver({"formats": []})), \
              patch.object(ytdlp_bridge, "_locate_extractor", return_value={}), \
              patch.object(ytdlp_bridge, "_probe_direct_media", return_value=None):
-            result = json.loads(ytdlp_bridge.analyze("https://youtu.be/abcdefghijk"))
+            result = json.loads(ytdlp_bridge.analyze("https://video.example.test/watch/abcdefghijk"))
         self.assertFalse(result["ok"])
         self.assertIn("downloadable", result["error"])
