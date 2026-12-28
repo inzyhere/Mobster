@@ -57,6 +57,18 @@ class CreatorProfileServiceTests(unittest.TestCase):
         self.assertEqual(result["posts"][0]["contentId"], str(post_id))
         self.assertEqual(result["posts"][0]["viewCount"], 99)
 
+    def test_header_projection_omits_legacy_urls_and_skips_post_list_query(self):
+        account_id = uuid.uuid4()
+        row = (account_id, "creator_1", "Creator One", "Hello", "https://private.invalid?secret=x",
+               datetime.now(timezone.utc), 12, 8, 3)
+        conn = FakeConnection(row)
+        result = get_account_profile(conn, account_id, header_only=True)
+        self.assertEqual(conn.cursor_value.calls, 2)  # header totals + avatar lookup, no posts
+        self.assertEqual(result["publishedCount"], 3)
+        self.assertNotIn("avatarUrl", result)
+        self.assertNotIn("posts", result)
+        self.assertNotIn("createdAt", result)
+
     def test_profile_update_rejects_oversized_fields(self):
         with self.assertRaises(ValueError):
             update_account_profile(FakeConnection(None), uuid.uuid4(),

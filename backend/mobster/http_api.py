@@ -4,6 +4,8 @@ Bearer verification remains injected by the host. Password and passkey handlers
 are available only when their trusted backend services are configured.
 """
 import json
+import hashlib
+import hmac
 import logging
 import os
 import re
@@ -188,6 +190,23 @@ class FeedHttpApi:
             headers.append(("X-Request-ID", payload["requestId"]))
         start_response(status, headers)
         return [body]
+
+    @staticmethod
+    def _conditional_metadata_response(start_response, environ, account_id, route, payload):
+        """Only complete, already-authorized metadata projections may use validators.
+        No grants or credentials; the validator is bound to account and representation."""
+        canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+        tag = '"' + hashlib.sha256(str(account_id).encode() + b"\0" + route.encode() + b"\0" + canonical).hexdigest() + '"'
+        headers = [("Cache-Control", "private, no-store"), ("ETag", tag),
+                   ("Vary", "Authorization"), ("X-Content-Type-Options", "nosniff")]
+        candidate = FeedHttpApi._header(environ, "If-None-Match")
+        if re.fullmatch(r'"[0-9a-f]{64}"', candidate) and hmac.compare_digest(candidate, tag):
+            start_response("304 Not Modified", headers)
+            return []
+        headers.extend([("Content-Type", "application/json; charset=utf-8"),
+                        ("Content-Length", str(len(canonical)))])
+        start_response("200 OK", headers)
+        return [canonical]
 
     @staticmethod
     def _problem(request_id, status, code, title, detail=None, retryable=False):
@@ -1308,6 +1327,10 @@ class FeedHttpApi:
                     raise PermissionError("sign-in is required")
                 from .creator_profile_service import get_account_profile, update_account_profile
                 if method == "GET":
+                    if parse_qs(environ.get("QUERY_STRING", ""), keep_blank_values=True) == {"view": ["header"]}:
+                        result = get_account_profile(connection, account_id, header_only=True)
+                        connection.commit()
+                        return self._conditional_metadata_response(start_response, environ, account_id, "/me/profile?view=header", result)
                     result = get_account_profile(connection, account_id)
                 else:
                     payload = self._read_json(environ)

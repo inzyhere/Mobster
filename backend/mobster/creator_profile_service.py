@@ -9,7 +9,7 @@ from .auth_service import UsernameUnavailable
 from .community_service import native_catalogue_filter
 
 
-def get_account_profile(connection, account_id):
+def get_account_profile(connection, account_id, *, header_only=False):
     try:
         account_id = str(uuid.UUID(str(account_id)))
     except (ValueError, TypeError, AttributeError):
@@ -42,38 +42,44 @@ def get_account_profile(connection, account_id):
         row = cur.fetchone()
         if not row:
             raise ValueError("account not found")
-        cur.execute(
-            """SELECT c.content_id, c.title, c.media_type, c.mime_type, c.duration_ms,
-                      c.published_at, c.view_count, c.is_short
-               FROM content_item c LEFT JOIN social_post sp ON sp.post_id=c.content_id
-               WHERE c.creator_account_id = %s
-                 AND c.post_job IS NULL AND c.publication_state = 'published'
-                 AND c.visibility = 'public'
-                 AND (c.rights_state = 'cleared'
-                      OR (c.source_type = 'social_post' AND c.rights_state = 'pending'))
-                 AND c.moderation_state = 'approved'
-                 AND c.safety_state IN ('clean','unscanned')
-                 AND c.availability_state = 'available'
-                 AND c.deleted_at IS NULL
-                 AND mobster_gallery_ready(sp.creator_account_id,sp.extra_image_ids)
-                 """ + native_catalogue_filter + """
-               ORDER BY c.published_at DESC, c.content_id DESC
-               LIMIT 30""",
-            (account_id,),
-        )
-        posts = cur.fetchall()
+        posts = []
+        if not header_only:
+            cur.execute(
+                """SELECT c.content_id, c.title, c.media_type, c.mime_type, c.duration_ms,
+                          c.published_at, c.view_count, c.is_short
+                   FROM content_item c LEFT JOIN social_post sp ON sp.post_id=c.content_id
+                   WHERE c.creator_account_id = %s
+                     AND c.post_job IS NULL AND c.publication_state = 'published'
+                     AND c.visibility = 'public'
+                     AND (c.rights_state = 'cleared'
+                          OR (c.source_type = 'social_post' AND c.rights_state = 'pending'))
+                     AND c.moderation_state = 'approved'
+                     AND c.safety_state IN ('clean','unscanned')
+                     AND c.availability_state = 'available'
+                     AND c.deleted_at IS NULL
+                     AND mobster_gallery_ready(sp.creator_account_id,sp.extra_image_ids)
+                     """ + native_catalogue_filter + """
+                   ORDER BY c.published_at DESC, c.content_id DESC
+                   LIMIT 30""",
+                (account_id,),
+            )
+            posts = cur.fetchall()
     from .creator_assets import avatar_id
-    return {
+    result = {
         "accountId": str(row[0]),
         "avatarAssetId": avatar_id(connection, account_id),
         "username": "" if row[1].startswith("m_") else row[1],
         "displayName": row[2] or ("" if row[1].startswith("m_") else row[1]) or "Mobster member",
         "bio": row[3] or "",
-        "avatarUrl": row[4],
-        "createdAt": row[5].isoformat() if row[5] else None,
         "followerCount": int(row[6]),
         "followingCount": int(row[7]),
         "publishedCount": int(row[8]),
+    }
+    if header_only:
+        return result
+    result.update({
+        "avatarUrl": row[4],
+        "createdAt": row[5].isoformat() if row[5] else None,
         "posts": [{
             "contentId": str(post[0]),
             "title": post[1],
@@ -84,7 +90,8 @@ def get_account_profile(connection, account_id):
             "viewCount": int(post[6]),
             "isShort": bool(post[7]),
         } for post in posts],
-    }
+    })
+    return result
 
 
 def update_account_profile(connection, account_id, *, display_name, bio):
