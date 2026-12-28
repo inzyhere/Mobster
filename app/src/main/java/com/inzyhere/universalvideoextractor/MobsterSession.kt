@@ -116,6 +116,7 @@ internal object MobsterSession {
 
     private fun forget() {
         readFence.sessionChanged()
+        MobsterWarmSurfaceCache.memory.clear()
         MobsterNativePush.invalidate()
         file.delete()
         session = null
@@ -126,6 +127,7 @@ internal object MobsterSession {
     suspend fun accept(value: JSONObject) = withContext(Dispatchers.IO) {
         lock.withLock {
             readFence.sessionChanged()
+            MobsterWarmSurfaceCache.memory.clear()
             MobsterNativePush.invalidate()
             save(value)
             MobsterNativePush.schedule(followUp = true)
