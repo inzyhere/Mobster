@@ -6,6 +6,11 @@ import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import java.util.UUID
 
+internal fun communityGrantMatches(expectedId: String, asset: Boolean, expectedPosition: Int,
+                                   returnedId: String, returnedPosition: Int?): Boolean =
+    expectedPosition in 0..9 && expectedId == returnedId &&
+        (if (asset) expectedPosition == 0 else returnedPosition == expectedPosition)
+
 internal object MobsterCommunityMedia {
     private fun prefix(asset: Boolean = false) = BuildConfig.MOBSTER_ACCOUNT_API_URL.trimEnd('/') +
         if (asset) "/v1/community/assets/" else "/v1/community/media/"
@@ -41,6 +46,7 @@ internal object MobsterCommunityMedia {
                       quality: Int? = null, position: Int = 0): JSONObject {
         val generation = MobsterSession.sessionGeneration.value
         val id = UUID.fromString(post).toString()
+        require(position in 0..9 && (!asset || position == 0))
         val route = if (asset) "/community/assets/$id" else "/community/media/$id" + if (position == 0) "" else "/$position"
         val result = MobsterSession.authenticated("POST",
             route + when {
@@ -52,7 +58,9 @@ internal object MobsterCommunityMedia {
                 else -> ""
             }, expectedId = owner, requestGuard = { MobsterSession.sessionGeneration.value == generation })
         check(MobsterSession.sessionGeneration.value == generation &&
-            MobsterSession.accountId.value == owner && result.getString(if (asset) "assetId" else "postId") == id)
+            MobsterSession.accountId.value == owner && communityGrantMatches(id, asset, position,
+                result.optString(if (asset) "assetId" else "postId"),
+                if (result.has("position")) result.optInt("position", -1) else null))
         val url = Uri.parse(result.getString("url"))
         check(url.scheme == "https" && !url.host.isNullOrBlank() && url.userInfo == null && url.fragment == null)
         return result.put("native_session_generation", generation)

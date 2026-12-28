@@ -282,6 +282,18 @@ class NativePosts(PostDatabase):
         annotate_posts(self.db,self.viewer,assets)
         self.assertEqual([row["isShort"] for row in assets],[True,False])
 
+    def test_creator_media_short_flag_survives_public_api_annotation(self):
+        from backend.mobster.creator_assets import list_assets
+        short = self.asset("video")
+        long = self.asset("video")
+        self.db.execute("UPDATE content_item SET duration_ms=21154 WHERE content_id=%s",(short,))
+        self.db.execute("UPDATE content_item SET duration_ms=360000,is_short=false WHERE content_id=%s",(long,))
+        rows = list_assets(self.db,self.viewer,self.author)["items"]
+        annotate_posts(self.db,self.viewer,rows)
+        by_id = {row["assetId"]:row for row in rows}
+        self.assertEqual((by_id[short]["durationMs"],by_id[short]["isShort"]),(21154,True))
+        self.assertEqual((by_id[long]["durationMs"],by_id[long]["isShort"]),(360000,False))
+
     def test_reused_library_items_retained_after_parent_withdrawal(self):
         from backend.mobster.creator_profile_service import get_account_profile
         from backend.mobster.report_service import withdraw_post
@@ -356,6 +368,7 @@ class NativePosts(PostDatabase):
             rows = list_text_posts(self.db,self.viewer,details=True)["items"]
             row = next(p for p in rows if p["postId"]==post["postId"])
             self.assertEqual((row["attachmentMediaTypes"],row["attachmentContentIds"]),(kinds,ids))
+            self.assertEqual(row["isShort"], kinds == ["video"])
             if len(ids)>1:
                 self.assertFalse(self.db.execute("SELECT is_short FROM content_item WHERE content_id=%s",
                                                  (post["postId"],)).fetchone()[0])

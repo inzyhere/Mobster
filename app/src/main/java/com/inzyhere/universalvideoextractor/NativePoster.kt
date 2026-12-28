@@ -163,24 +163,34 @@ internal fun cacheNativePlaybackMetadata(owner: String, generation: Long, refere
 }
 
 @Composable
-internal fun nativePoster(reference: String, audioOnly: Boolean = false): Bitmap? {
+internal fun nativePoster(reference: String, audioOnly: Boolean = false, position: Int = 0,
+                          expectedAttachment: String? = null): Bitmap? {
     val owner by MobsterSession.accountId.collectAsState()
     val generation by MobsterSession.sessionGeneration.collectAsState()
-    return key(owner, generation, reference, audioOnly) {
-        val poster by produceState<Bitmap?>(null, owner, generation, reference, audioOnly) {
+    return key(owner, generation, reference, audioOnly, position, expectedAttachment) {
+        val poster by produceState<Bitmap?>(null, owner, generation, reference, audioOnly, position, expectedAttachment) {
             value = null
             val user = owner ?: return@produceState
             val accountGeneration = generation
             if (!MobsterCommunityMedia.isReference(reference)) return@produceState
             try {
                 // Reuse only a bounded, session-scoped preview authorization.
+                val asset = "/assets/" in reference
                 val grant = MobsterCommunityMedia.previewGrant(user, reference.substringAfterLast('/'),
-                    "/assets/" in reference, includeThumbnail = true)
+                    asset, includeThumbnail = true, position = position)
+                val attachment = grant.optString(if (asset) "assetId" else "attachmentContentId")
+                if (expectedAttachment != null && attachment != expectedAttachment) return@produceState
                 val kind = grant.optString("mediaType")
                 if (kind != "audio" && !nativePosterCanReadMedia(kind, audioOnly)) return@produceState
                 // A missing or withdrawn audio cover must not use a stale cached frame.
                 if (kind == "audio" && grant.optString("thumbnailUrl").let { it.isBlank() || it == "null" }) return@produceState
-                val cacheKey = "$user:$accountGeneration:$reference"
+                // A gallery page may carry a different asset than its parent/cover.
+                // Include the exact position, authorized asset, and rendition URL path.
+                // Never cache the signature or infer a frame from a different attachment.
+                val cacheKey = if (audioOnly) "$user:$accountGeneration:$reference" else
+                    "$user:$accountGeneration:$reference:$position:$attachment:" +
+                    grant.optString("url").substringBefore('?') + ":" +
+                    grant.optString("thumbnailUrl").substringBefore('?')
                 val frame = NativePosterMemory.get(cacheKey) ?: withContext(Dispatchers.IO) {
                     NativePosterMemory.slots.withPermit {
                         NativePosterMemory.get(cacheKey) ?: run {
