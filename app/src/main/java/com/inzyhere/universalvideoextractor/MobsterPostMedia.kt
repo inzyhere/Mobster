@@ -29,6 +29,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -39,6 +40,7 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -204,23 +206,115 @@ internal fun PostMediaPage(owner: String, item: PostAttachment, index: Int, coun
                 }, onError = { if (attempt == 0) attempt++ else failed = true }) }
             active && resumed -> {
                 ForegroundMedia(key, onLost = { playing = false }) { player ->
+                    // Same authoritative service decoder as all native media. The
+                    // parent-scoped grant is never put in a public queue or a disk cache.
+                    fun ownsMedia() = player.currentMediaItem?.mediaId == key &&
+                        MobsterSession.accountId.value == owner &&
+                        MobsterSession.sessionGeneration.value == generation
+                    var mediaOwned by remember(player, key) { mutableStateOf(false) }
+                    var duration by remember(player, key) { mutableLongStateOf(0L) }
+                    var isPlaying by remember(player, key) { mutableStateOf(false) }
+                    var buffering by remember(player, key) { mutableStateOf(true) }
+                    var seekable by remember(player, key) { mutableStateOf(false) }
+                    var speed by remember(player, key) { mutableFloatStateOf(1f) }
+                    var muted by remember(player, key) { mutableStateOf(false) }
+                    var captionTracks by remember(player, key) { mutableStateOf(false) }
+                    var captionsEnabled by remember(player, key) { mutableStateOf(false) }
                     DisposableEffect(player, url) {
                         val listener = object : Player.Listener {
-                            override fun onPlayerError(error: PlaybackException) { failed = true }
+                            override fun onPlayerError(error: PlaybackException) {
+                                if (ownsMedia()) failed = true
+                            }
                         }
                         player.addListener(listener)
+                        player.setPlaybackSpeed(1f)
                         player.setMediaSource(DefaultMediaSourceFactory(context).createMediaSource(
                             MediaItem.Builder().setMediaId(key).setUri(url).setMimeType(mime).build()), position)
+                        mediaOwned = ownsMedia()
                         player.prepare()
                         player.play()
                         onDispose {
                             player.removeListener(listener)
-                            if (player.currentMediaItem?.mediaId == key) position = player.currentPosition
+                            if (ownsMedia()) position = player.currentPosition.coerceAtLeast(0L)
                         }
                     }
-                    AndroidView(factory = { PlayerView(it).apply { useController = true } },
-                        update = { MobsterVideoSurface.attach(it, player, MobsterVideoSurface.Role.RESTRICTED) },
-                        modifier = Modifier.fillMaxSize(), onRelease = { MobsterVideoSurface.detach(it) })
+                    LaunchedEffect(player, key, url) {
+                        while (true) {
+                            mediaOwned = ownsMedia()
+                            if (mediaOwned) {
+                                position = player.currentPosition.coerceAtLeast(0L)
+                                duration = player.duration.takeIf { it > 0L } ?: 0L
+                                isPlaying = player.playWhenReady && player.playbackState != Player.STATE_ENDED
+                                buffering = player.playbackState == Player.STATE_BUFFERING
+                                seekable = player.isCurrentMediaItemSeekable && duration > 0L
+                                speed = player.playbackParameters.speed
+                                muted = player.volume == 0f
+                                captionTracks = player.currentTracks.groups.any {
+                                    it.type == C.TRACK_TYPE_TEXT && it.isSupported && it.length > 0
+                                }
+                                captionsEnabled = captionTracks &&
+                                    C.TRACK_TYPE_TEXT !in player.trackSelectionParameters.disabledTrackTypes
+                            }
+                            delay(250)
+                        }
+                    }
+                    AndroidView(factory = { PlayerView(it).apply {
+                        useController = false
+                        configureMobsterSubtitleStyle(18f)
+                        setShutterBackgroundColor(android.graphics.Color.BLACK)
+                        setBackgroundColor(android.graphics.Color.BLACK)
+                        setKeepContentOnPlayerReset(false)
+                        resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    } }, update = {
+                        it.useController = false
+                        if (mediaOwned && ownsMedia()) MobsterVideoSurface.attach(it, player, MobsterVideoSurface.Role.RESTRICTED)
+                        else MobsterVideoSurface.detach(it)
+                    }, modifier = Modifier.fillMaxSize(), onRelease = { MobsterVideoSurface.detach(it) })
+                    if (buffering) CircularProgressIndicator(Modifier.size(24.dp), color = Color.White)
+                    MobsterInlinePlayerControls(mediaKey = key, isPlaying = isPlaying,
+                        positionMs = position, durationMs = duration, seekEnabled = seekable,
+                        buffering = buffering,
+                        onPlayPause = {
+                            if (ownsMedia()) {
+                                if (player.playWhenReady && player.playbackState != Player.STATE_ENDED) player.pause()
+                                else {
+                                    if (player.playbackState == Player.STATE_ENDED) player.seekTo(0L)
+                                    player.play()
+                                }
+                                isPlaying = player.playWhenReady && player.playbackState != Player.STATE_ENDED
+                            }
+                        },
+                        onSeek = { target ->
+                            if (ownsMedia() && player.isCurrentMediaItemSeekable) {
+                                player.seekTo(target)
+                                position = target
+                            }
+                        }, modifier = Modifier.fillMaxSize()) { visible, reveal ->
+                        // Keep the common settings row clear of the carousel's index badge.
+                        MobsterPlayerTopActions(controlsVisible = visible,
+                            captionsEnabled = captionsEnabled, showPlayerMenu = true,
+                            showCaptions = captionTracks,
+                            onToggleCaptions = {
+                                if (ownsMedia() && captionTracks) {
+                                    reveal()
+                                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, captionsEnabled).build()
+                                    captionsEnabled = !captionsEnabled
+                                }
+                            }, onOpenMenu = reveal,
+                            modifier = Modifier.align(Alignment.TopEnd)
+                                .padding(top = 4.dp, end = if (count > 1) 64.dp else 4.dp)) { close ->
+                            Text("Playback speed", Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                                style = MaterialTheme.typography.titleMedium)
+                            listOf(.5f, .75f, 1f, 1.25f, 1.5f, 2f).forEach { rate ->
+                                DropdownMenuItem(text = { Text("${rate}×") },
+                                    trailingIcon = { if (speed == rate) Icon(Icons.Outlined.Check, null) },
+                                    onClick = { if (ownsMedia()) { player.setPlaybackSpeed(rate); speed = rate }; close() })
+                            }
+                            DropdownMenuItem(text = { Text(if (muted) "Unmute" else "Mute") },
+                                onClick = { if (ownsMedia()) { player.volume = if (muted) 1f else 0f; muted = !muted }; close() })
+                        }
+                    }
                 }
             }
         }

@@ -9,11 +9,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -307,6 +310,62 @@ internal fun MobsterPlayerChrome(
                     .padding(horizontal = 10.dp, vertical = 4.dp)
             )
         }
+    }
+}
+
+/** Inline restricted-media presentation uses the same player chrome as Watch.
+ * Horizontal drags are left to the carousel; only taps and the seek strip are
+ * consumed here. No playlist or fullscreen action is invented for an attachment. */
+@Composable
+internal fun MobsterInlinePlayerControls(
+    mediaKey: Any?,
+    isPlaying: Boolean,
+    positionMs: Long,
+    durationMs: Long,
+    seekEnabled: Boolean,
+    buffering: Boolean,
+    onPlayPause: () -> Unit,
+    onSeek: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+    topActions: @Composable BoxScope.(visible: Boolean, reveal: () -> Unit) -> Unit = { _, _ -> }
+) {
+    var scrubbing by remember(mediaKey) { mutableStateOf(false) }
+    var feedback by remember(mediaKey) { mutableStateOf("") }
+    var feedbackVersion by remember(mediaKey) { mutableIntStateOf(0) }
+    val visibility = rememberMobsterPlayerControlsVisibility(mediaKey, isPlaying, false,
+        holdVisible = buffering || scrubbing)
+    val latestPosition by rememberUpdatedState(positionMs)
+    val latestDuration by rememberUpdatedState(durationMs)
+    val latestSeekEnabled by rememberUpdatedState(seekEnabled)
+    val latestSeek by rememberUpdatedState(onSeek)
+    LaunchedEffect(feedbackVersion) {
+        if (feedback.isNotBlank()) { delay(700); feedback = "" }
+    }
+    Box(modifier) {
+        Box(Modifier.fillMaxSize().pointerInput(mediaKey) {
+            detectTapGestures(
+                onTap = { if (visibility.visible) visibility.hide() else visibility.reveal() },
+                onDoubleTap = { point ->
+                    visibility.reveal()
+                    if (latestSeekEnabled && latestDuration > 0L) {
+                        val forward = point.x >= size.width / 2f
+                        latestSeek(mobsterSeekTarget(latestPosition, latestDuration,
+                            if (forward) 10_000L else -10_000L))
+                        feedback = if (forward) "10s ⏩⏩" else "10s ⏪⏪"
+                        feedbackVersion++
+                    }
+                }
+            )
+        })
+        MobsterPlayerChrome(mediaTitle = "", isFullscreen = false,
+            controlsVisible = visibility.visible, isPlaying = isPlaying,
+            positionMs = positionMs, durationMs = durationMs,
+            gestureFeedback = feedback, showFullscreenButton = false,
+            onPlayPause = { visibility.reveal(); onPlayPause() },
+            onToggleFullscreen = {}, onSeek = { visibility.reveal(); onSeek(it) },
+            seekEnabled = seekEnabled, onScrubbingChanged = { scrubbing = it },
+            modifier = Modifier.fillMaxSize())
+        topActions(visibility.visible, visibility::reveal)
     }
 }
 

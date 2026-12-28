@@ -232,3 +232,19 @@ Owner-native Shorts downloads use the same authenticated asset download
 queue as Watch, not the generic external resolver. No music player source,
 controls, session or mini-player changed. Actual device startup timing
 remains to be measured.
+
+## Carousel inline video controls (29 Dec)
+
+Published carousel clips and composer previews already borrow the exclusive
+foreground lease of `MobsterPlaybackService`; their default Media3 controller
+made the same decoder look and behave like an unrelated player. The attachment
+surface now disables the default controller and reuses `MobsterPlayerChrome`,
+`MobsterPlayerTopActions`, the common visibility timer and clamped ten-second
+seek gestures. Single taps reveal/hide controls; horizontal drags still belong
+to the carousel and the seek strip handles explicit scrubbing. Attachment index,
+parent-scoped grants and the in-memory playback position stay isolated. There
+is no new decoder, fake playlist navigation or full-screen route for a protected
+attachment. Speed, mute and available captions remain contextual, and the
+music queue and mini-player implementation are unchanged. Local Compose tests
+cover play controls, both double-tap directions and horizontal paging; handset
+playback/visibility verification is still required.

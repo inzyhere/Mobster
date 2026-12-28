@@ -36,6 +36,22 @@ class PersistentPlaybackContract(unittest.TestCase):
         self.assertIn("onRetry = if (error == NativePlaybackAccess.MESSAGE) null", (ROOT / "MobsterAudioPlayerActivity.kt").read_text())
         self.assertIn("session.error != NativePlaybackAccess.MESSAGE", (ROOT / "MobsterPlaybackMiniPlayer.kt").read_text())
 
+    def test_carousel_uses_common_controls_and_only_service_lease(self):
+        carousel = (ROOT / "MobsterPostMedia.kt").read_text()
+        controls = (ROOT / "MobsterPlayerControls.kt").read_text()
+        self.assertIn('ForegroundMedia(key, onLost = { playing = false })', carousel)
+        self.assertNotIn('ExoPlayer.Builder(', carousel)
+        self.assertNotIn('useController = true', carousel)
+        self.assertIn('useController = false', carousel)
+        self.assertIn('MobsterInlinePlayerControls(mediaKey = key', carousel)
+        self.assertIn('position = if (parent == null) 0 else index', carousel)
+        self.assertIn('grant.getString("attachmentContentId") == item.key', carousel)
+        inline = controls.split('internal fun MobsterInlinePlayerControls(', 1)[1].split('internal fun MobsterPlayerCenterButton', 1)[0]
+        self.assertIn('rememberMobsterPlayerControlsVisibility', inline)
+        self.assertIn('MobsterPlayerChrome(', inline)
+        self.assertIn('mobsterSeekTarget(', inline)
+        self.assertIn('showFullscreenButton = false', inline)
+
     def test_profile_audio_borrows_restricted_lease(self):
         body = (ROOT / "MeScreen.kt").read_text().split("fun MobsterPostAudioPlayer(", 1)[1]
         self.assertIn('ForegroundMedia("legacy-post-audio:', body)

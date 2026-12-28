@@ -104,6 +104,38 @@ class NativePostTest {
         compose.onNodeWithText("2/3").assertIsDisplayed()
     }
 
+    @Test fun carouselVideoReusesMobsterControlsAndTenSecondGestures() {
+        val position = androidx.compose.runtime.mutableLongStateOf(15_000L)
+        var toggles = 0
+        compose.setContent {
+            Column(Modifier.width(280.dp)) {
+                NativeCarousel(2) { index, _ ->
+                    if (index == 0) MobsterInlinePlayerControls(mediaKey = "attachment-a",
+                        isPlaying = false, positionMs = position.longValue, durationMs = 45_000L,
+                        seekEnabled = true, buffering = false,
+                        onPlayPause = { toggles++ }, onSeek = { position.longValue = it },
+                        modifier = Modifier.fillMaxSize().testTag("inline-video"))
+                    else Text("Next attachment")
+                }
+            }
+        }
+        compose.onNodeWithContentDescription("Play").assertHasClickAction().performClick()
+        compose.runOnIdle { assertEquals(1, toggles) }
+        compose.onNodeWithContentDescription("Next video").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Enter fullscreen").assertDoesNotExist()
+        compose.onNodeWithTag("inline-video").performTouchInput {
+            doubleClick(androidx.compose.ui.geometry.Offset(width * .85f, height * .25f))
+        }
+        compose.runOnIdle { assertEquals(25_000L, position.longValue) }
+        compose.onNodeWithTag("inline-video").performTouchInput {
+            doubleClick(androidx.compose.ui.geometry.Offset(width * .15f, height * .25f))
+        }
+        compose.runOnIdle { assertEquals(15_000L, position.longValue) }
+        compose.onNodeWithTag("inline-video").performTouchInput { swipeLeft() }
+        compose.onNodeWithText("2/2").assertIsDisplayed()
+        compose.onNodeWithText("Next attachment").assertIsDisplayed()
+    }
+
     @Test fun uploadedShortClassificationSurvivesProfileProjection() {
         val id = "11111111-1111-4111-8111-111111111111"
         fun asset(kind: String = "video", duration: Long = 21_154L, short: Any? = true): NativePost {
