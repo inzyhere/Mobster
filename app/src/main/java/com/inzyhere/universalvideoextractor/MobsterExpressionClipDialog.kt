@@ -37,6 +37,7 @@ private object ExpressionClipTransport {
 }
 
 @Composable
+@androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
 internal fun MobsterExpressionClipDialog(owner:String,item:MobsterGif,onLoaded:(()->Unit)?=null,onDismiss:()->Unit) {
     val context=LocalContext.current
     val activeOwner by MobsterSession.accountId.collectAsState()
