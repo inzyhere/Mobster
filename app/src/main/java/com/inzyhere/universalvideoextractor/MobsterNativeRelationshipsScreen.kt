@@ -19,25 +19,29 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.paging.LoadState
+import androidx.paging.compose.collectAsLazyPagingItems
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 @Composable
 internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: () -> Unit) {
-    var list by rememberSaveable(owner, target) { mutableStateOf<String?>(null) }
-    var contentTab by rememberSaveable(owner, target) { mutableStateOf("posts") }
-    var contentRows by remember(owner, target, contentTab) { mutableStateOf<List<NativePost>>(emptyList()) }
-    var contentCursor by remember(owner, target, contentTab) { mutableStateOf<String?>(null) }
-    var contentBusy by remember(owner, target, contentTab) { mutableStateOf(true) }
-    var contentError by remember(owner, target, contentTab) { mutableStateOf("") }
-    var openPost by remember(owner, target) { mutableStateOf<NativePost?>(null) }
+    val context=LocalContext.current
+    val generation by MobsterSession.sessionGeneration.collectAsState()
+    val sessionStamp=generation
+    fun current()=MobsterSession.accountId.value==owner && MobsterSession.sessionGeneration.value==sessionStamp
+    var list by rememberSaveable(owner, target,generation) { mutableStateOf<String?>(null) }
+    var contentTab by rememberSaveable(owner,target,generation) { mutableStateOf("posts") }
+    var openPost by remember(owner,target,generation) { mutableStateOf<NativePost?>(null) }
     val gridState = rememberLazyGridState()
     val scope = rememberCoroutineScope()
-    var profile by remember(owner, target) { mutableStateOf<JSONObject?>(null) }
-    var busy by remember(owner, target) { mutableStateOf(true) }
-    var error by remember(owner, target) { mutableStateOf("") }
-    var confirm by remember(owner, target) { mutableStateOf(false) }
+    var profile by remember(owner,target,generation) { mutableStateOf<JSONObject?>(null) }
+    var busy by remember(owner,target,generation) { mutableStateOf(true) }
+    var error by remember(owner,target,generation) { mutableStateOf("") }
+    var confirm by remember(owner,target,generation) { mutableStateOf(false) }
+    var headerVerified by remember(owner,target,generation) { mutableStateOf(false) }
+    var denied by remember(owner,target,generation) { mutableStateOf(false) }
 
     openPost?.let { post ->
         BackHandler { openPost = null }
@@ -58,44 +62,49 @@ internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: (
         }
         return
     }
-    suspend fun load() {
-        val result = MobsterSession.authenticated("GET", "/community/profiles/" + Uri.encode(target), expectedId = owner)
-        if (MobsterSession.accountId.value == owner) profile = result
+    val remoteRevision=MobsterRealtimeRevision(owner,"relationships","profile","content")
+    val latestRevision=rememberUpdatedState(remoteRevision)
+    var remoteReload by remember(owner,target,generation) { mutableIntStateOf(0) }
+    val repository=remember(owner,target,contentTab,generation) {
+        MobsterPublicProfileRepository(context,owner,target,contentTab,generation,
+            revision={latestRevision.value},active={current() && !denied})
     }
-    val remoteRevision=MobsterRealtimeRevision(owner,"relationships","profile")
-    var remoteReload by remember(owner,target) { mutableIntStateOf(0) }
+    val flow=repository.posts
+    val content=if(!denied) flow.collectAsLazyPagingItems() else null
+    var appliedReload by remember(repository) { mutableIntStateOf(remoteReload) }
+    LaunchedEffect(repository,remoteReload) {
+        if(appliedReload!=remoteReload && !denied && current()) { appliedReload=remoteReload; content?.refresh() }
+    }
     MobsterRealtimeRefresh(owner,remoteRevision,busy) { remoteReload++ }
-    LaunchedEffect(owner, target,remoteReload) {
-        busy=true
-        try { load() }
-        catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { error = "Profile unavailable." }
-        finally { busy = false }
+    LaunchedEffect(owner,target,generation,remoteReload) {
+        if(!current()) return@LaunchedEffect
+        busy=true; headerVerified=false
+        try {
+            if(profile==null && !denied && remoteReload==0) {
+                try { repository.readHeader()?.takeIf { current() }?.let { profile=it } }
+                catch(c:CancellationException) { throw c } catch(_:Exception) {}
+            }
+            val result=MobsterSession.authenticated("GET","/community/profiles/"+Uri.encode(target),
+                expectedId=owner,requestGuard={current()})
+            if(current()) {
+                check(result.optString("accountId")==target)
+                denied=false; profile=result; headerVerified=true; error=""
+                try { repository.saveHeader(result) } catch(c:CancellationException) { throw c } catch(_:Exception) {}
+            }
+        } catch(c:CancellationException) { throw c }
+        catch(e:AccountError) {
+            if(current() && e.status in setOf(400,401,403,404)) {
+                try { repository.clearTarget() } catch(c:CancellationException) { throw c } catch(_:Exception) {}
+                denied=true; profile=null
+            }
+            error="Profile unavailable."
+        } catch(_:Exception) { error="Profile unavailable." }
+        finally { if(current())busy=false }
     }
-    suspend fun loadContent(next: String? = null) {
-        val selected = contentTab
-        val result = MobsterSession.authenticated("GET", "/community/profiles/" + Uri.encode(target) + "/" + selected +
-            "?limit=20" + (next?.let { "&cursor=" + Uri.encode(it) } ?: ""), expectedId = owner)
-        if (MobsterSession.accountId.value != owner || selected != contentTab) return
-        val items = result.getJSONArray("items")
-        val incoming = List(items.length()) { items.getJSONObject(it) }.mapNotNull {
-            runCatching {
-                NativePost(if (selected == "assets") JSONObject(it.toString()).put("creatorId", target) else it)
-            }.getOrNull()
-        }
-        contentRows = if (next == null) incoming else (contentRows + incoming).distinctBy { it.id }
-        contentCursor = result.optString("nextCursor").takeIf { !result.isNull("nextCursor") && it.isNotBlank() && it != next }
-    }
-    LaunchedEffect(owner, target, contentTab, remoteReload) {
-        contentBusy = true
-        contentError = ""
-        try { loadContent() }
-        catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { contentError = "Could not load creator media." }
-        finally { contentBusy = false }
-    }
+    val contentBusy=content?.loadState?.refresh is LoadState.Loading
+    val contentError=content?.loadState?.refresh is LoadState.Error
     fun run(action: suspend () -> Unit) {
-        if (busy || MobsterSession.accountId.value != owner) return
+        if (busy || !current()) return
         busy = true
         error = ""
         scope.launch {
@@ -106,7 +115,7 @@ internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: (
         }
     }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        var menu by remember(owner, target) { mutableStateOf(false) }
+        var menu by remember(owner,target,generation) { mutableStateOf(false) }
         val handle = profile?.optString("username").orEmpty().takeUnless { it == "null" || it.startsWith("m_") }.orEmpty()
         MobsterV3SocialHeader(if (handle.isNotBlank()) "@$handle" else profile?.optString("displayName").orEmpty().ifBlank { "Profile" },
             onBack, trailing = {
@@ -118,10 +127,11 @@ internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: (
                     }
                 }
             })
-        if (busy || contentBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if ((busy && profile==null) || (contentBusy && (content?.itemCount ?: 0)==0)) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
-        if (contentError.isNotBlank()) TextButton(onClick = { remoteReload++ }) { Text("$contentError Retry") }
-        MobsterProfileMediaGrid(owner, gridState, contentRows, modifier = Modifier.weight(1f),
+        if (contentError) TextButton(onClick = { remoteReload++ }) { Text("Could not load creator media. Retry") }
+        MobsterProfileMediaGrid(owner, gridState, emptyList(), modifier = Modifier.weight(1f),
+            pagedPosts=content,
             header = {
                 profile?.let { value ->
                     val avatar = value.optString("avatarAssetId").takeIf { it != "null" && it.isNotBlank() }
@@ -133,12 +143,14 @@ internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: (
                         } }) {
                         if (owner != target) {
                             val following = value.optBoolean("following")
-                            FilledTonalButton(enabled = !busy, onClick = {
+                            FilledTonalButton(enabled = !busy && headerVerified, onClick = {
                                 run {
                                     val result = MobsterSession.authenticated("POST", "/me/follow",
                                         JSONObject().put("targetId",target).put("following",!following), expectedId = owner)
-                                    if (MobsterSession.accountId.value == owner)
+                                    if (current()) {
                                         profile = JSONObject(value.toString()).put("following",result.getBoolean("following"))
+                                        profile?.let { repository.saveHeader(it) }
+                                    }
                                 }
                             }) { Text(if (following) "Unfollow" else "Follow") }
                         }
@@ -148,20 +160,11 @@ internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: (
                         MobsterUnderlineTab("Creator media", contentTab == "assets") { contentTab = "assets" }
                     }
                 }
-                if (!contentBusy && contentError.isBlank() && contentRows.isEmpty()) Text("No published media.",
+                if (!contentBusy && !contentError && !denied && (content?.itemCount ?: 0)==0) Text("No published media.",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             },
-            footer = if (contentCursor != null) ({
-                TextButton(enabled = !contentBusy, onClick = {
-                    val next = contentCursor ?: return@TextButton
-                    contentBusy = true
-                    scope.launch {
-                        try { loadContent(next) }
-                        catch (cancelled: CancellationException) { throw cancelled }
-                        catch (_: Exception) { contentError = "Could not load more media." }
-                        finally { contentBusy = false }
-                    }
-                }) { Text("Load more") }
+            footer = if(content?.loadState?.append is LoadState.Error) ({
+                TextButton(onClick={content?.retry()}) { Text("Retry loading media") }
             }) else null,
             onOpen = { openPost = it })
 
@@ -174,7 +177,7 @@ internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: (
             run {
                 MobsterSession.authenticated("POST","/me/block",
                     JSONObject().put("targetId",target).put("blocked",true), expectedId = owner)
-                if (MobsterSession.accountId.value == owner) onBack()
+                if (current()) { repository.clearTarget(); denied=true; onBack() }
             }
         }) { Text("Block") } },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } })

@@ -55,6 +55,7 @@ internal object MobsterSession {
         MobsterNoticeDiskCache.initialize(context)
         MobsterOwnProfileCache.initialize(context)
         MobsterNativeFeedDiskCache.initialize(context)
+        MobsterPublicProfileCache.initialize(context)
         MobsterDiscussionDiskCache.initialize(context)
         MobsterSearchDiskCache.initialize(context)
         file = AtomicFile(File(context.noBackupFilesDir, "mobster-account-v1"))
@@ -67,6 +68,7 @@ internal object MobsterSession {
             MobsterNoticeDiskCache.purge(null)
             MobsterOwnProfileCache.purge(null)
             MobsterNativeFeedDiskCache.purge(null)
+            MobsterPublicProfileCache.purge(null)
             MobsterDiscussionDiskCache.purge(null)
             return
         }
@@ -86,6 +88,7 @@ internal object MobsterSession {
                 MobsterNoticeDiskCache.purge(id)
                 MobsterOwnProfileCache.purge(id)
                 MobsterNativeFeedDiskCache.purge(id)
+                MobsterPublicProfileCache.purge(id)
                 MobsterDiscussionDiskCache.purge(id)
                 MobsterSearchDiskCache.purge(id)
                 MobsterNativePush.restore(id)
@@ -147,6 +150,7 @@ internal object MobsterSession {
         MobsterNoticeDiskCache.purge(null)
         MobsterOwnProfileCache.purge(null)
         MobsterNativeFeedDiskCache.purge(null)
+        MobsterPublicProfileCache.purge(null)
         MobsterDiscussionDiskCache.purge(null)
         MobsterSearchDiskCache.invalidateAll()
     }
@@ -162,6 +166,7 @@ internal object MobsterSession {
             owner.value?.let(MobsterNoticeDiskCache::purge)
             owner.value?.let(MobsterOwnProfileCache::purge)
             owner.value?.let(MobsterNativeFeedDiskCache::purge)
+            owner.value?.let(MobsterPublicProfileCache::purge)
             owner.value?.let(MobsterDiscussionDiskCache::purge)
             owner.value?.let(MobsterSearchDiskCache::purge)
             owner.value?.let(MobsterLibraryPagingCache::onOwnerChanged)
