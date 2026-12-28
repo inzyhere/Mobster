@@ -48,25 +48,35 @@ import java.util.UUID
 internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommentId:String?=null,
                                          onCount: (DiscussionCommentCounts) -> Unit = {}, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
-    var reportComment by remember(owner,post) { mutableStateOf<Pair<String,JSONObject?>?>(null) }
-    var rows by remember(owner, post) { mutableStateOf<List<JSONObject>>(emptyList()) }
-    var cursor by remember(owner, post) { mutableStateOf<String?>(null) }
-    var commentCount by remember(owner, post) { mutableStateOf<DiscussionCommentCounts?>(null) }
+    val generation by MobsterSession.sessionGeneration.collectAsState()
+    val commentStamp = remember(owner, generation) { MobsterSurfaceMemoryCache.Scope(owner, generation) }
+    val cache = MobsterWarmSurfaceCache.memory
+    val route = remember(post) { "discussion:$post" }
+    fun currentDiscussion() = MobsterSession.accountId.value == owner &&
+        MobsterSession.sessionGeneration.value == commentStamp.generation
+    fun invalidateDiscussion() { if (currentDiscussion()) cache.invalidate(commentStamp, route) }
+    val restored = remember(commentStamp, post) { if (currentDiscussion()) cache.read(commentStamp, route, 0)
+        ?.takeIf { it.fresh }?.payload?.let(MobsterDiscussionSnapshot::decode) else null }
+    var reportComment by remember(commentStamp,post) { mutableStateOf<Pair<String,JSONObject?>?>(null) }
+    var rows by remember(commentStamp, post) { mutableStateOf(restored?.rows.orEmpty()) }
+    var cursor by remember(commentStamp, post) { mutableStateOf(restored?.cursor) }
+    var rootVerified by remember(commentStamp, post) { mutableStateOf(false) }
+    var commentCount by remember(commentStamp, post) { mutableStateOf<DiscussionCommentCounts?>(null) }
     val countChanged by rememberUpdatedState(onCount)
-    var busy by remember(owner, post) { mutableStateOf(true) }
-    var message by remember(owner, post) { mutableStateOf("") }
-    var draft by remember(owner, post) { mutableStateOf("") }
-    var showEmoji by remember(owner, post) { mutableStateOf(false) }
-    var attachment by remember(owner, post) { mutableStateOf<JSONObject?>(null) }
-    var pickerMime by remember(owner, post) { mutableStateOf<Set<String>?>(null) }
-    var gifPicker by remember(owner, post) { mutableStateOf(false) }
-    var gifError by remember(owner, post) { mutableStateOf("") }
-    var gifPending by remember(owner, post) { mutableStateOf<Triple<String,String,MobsterGif>?>(null) }
+    var busy by remember(commentStamp, post) { mutableStateOf(true) }
+    var message by remember(commentStamp, post) { mutableStateOf("") }
+    var draft by remember(commentStamp, post) { mutableStateOf("") }
+    var showEmoji by remember(commentStamp, post) { mutableStateOf(false) }
+    var attachment by remember(commentStamp, post) { mutableStateOf<JSONObject?>(null) }
+    var pickerMime by remember(commentStamp, post) { mutableStateOf<Set<String>?>(null) }
+    var gifPicker by remember(commentStamp, post) { mutableStateOf(false) }
+    var gifError by remember(commentStamp, post) { mutableStateOf("") }
+    var gifPending by remember(commentStamp, post) { mutableStateOf<Triple<String,String,MobsterGif>?>(null) }
     val gifLoader = rememberCommentGifLoader()
-    var sourceMime by remember(owner, post) { mutableStateOf<Set<String>?>(null) }
-    var galleryMime by remember(owner, post) { mutableStateOf<Set<String>?>(null) }
-    var gallery by remember(owner, post) { mutableStateOf<MobsterCommentGallery.Selection?>(null) }
-    var sendingGallery by remember(owner, post) { mutableStateOf(false) }
+    var sourceMime by remember(commentStamp, post) { mutableStateOf<Set<String>?>(null) }
+    var galleryMime by remember(commentStamp, post) { mutableStateOf<Set<String>?>(null) }
+    var gallery by remember(commentStamp, post) { mutableStateOf<MobsterCommentGallery.Selection?>(null) }
+    var sendingGallery by remember(commentStamp, post) { mutableStateOf(false) }
     val activeOwner by MobsterSession.accountId.collectAsState()
     val context = LocalContext.current
     val imageLoader = remember(context) {
@@ -75,19 +85,19 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
             .build()
     }
     DisposableEffect(imageLoader) { onDispose { imageLoader.shutdown() } }
-    var pending by remember(owner, post) { mutableStateOf<Pair<String,String>?>(null) }
-    var remove by remember(owner, post) { mutableStateOf<String?>(null) }
+    var pending by remember(commentStamp, post) { mutableStateOf<Pair<String,String>?>(null) }
+    var remove by remember(commentStamp, post) { mutableStateOf<String?>(null) }
 
-    var parent by remember(owner, post) { mutableStateOf<JSONObject?>(null) }
+    var parent by remember(commentStamp, post) { mutableStateOf<JSONObject?>(null) }
     fun isOpenThread(row: JSONObject) = parent?.optString("commentId") == row.optString("commentId")
-    var replies by remember(owner, post) { mutableStateOf<List<JSONObject>>(emptyList()) }
-    var replyCursor by remember(owner, post) { mutableStateOf<String?>(null) }
-    var replyTarget by remember(owner, post) { mutableStateOf<MobsterCommentReplyTarget?>(null) }
+    var replies by remember(commentStamp, post) { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var replyCursor by remember(commentStamp, post) { mutableStateOf<String?>(null) }
+    var replyTarget by remember(commentStamp, post) { mutableStateOf<MobsterCommentReplyTarget?>(null) }
     val replying = replyTarget != null
-    val focusRequester = remember(owner, post) { FocusRequester() }
+    val focusRequester = remember(commentStamp, post) { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
-    var focusRequest by remember(owner, post) { mutableIntStateOf(0) }
-    var focusedRequest by remember(owner, post) { mutableIntStateOf(0) }
+    var focusRequest by remember(commentStamp, post) { mutableIntStateOf(0) }
+    var focusedRequest by remember(commentStamp, post) { mutableIntStateOf(0) }
     LaunchedEffect(focusRequest, busy, replying, activeOwner) {
         if (activeOwner == owner && !busy && replying && focusRequest != focusedRequest) {
             focusedRequest = focusRequest
@@ -95,7 +105,7 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
         }
     }
     fun applyCounts(result: JSONObject) {
-        if (MobsterSession.accountId.value != owner) return
+        if (!currentDiscussion()) return
         DiscussionCommentCounts.from(result)?.let { commentCount = it; countChanged(it) }
         if (result.has("replyCount") && !result.isNull("replyCount")) parent?.let { root ->
             val id = root.getString("commentId")
@@ -112,13 +122,16 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
     MobsterRealtimeLease(owner,subscription)
     val realtime by MobsterRealtime.view.collectAsState()
     val pushed=realtime.snapshots[subscription].takeIf { realtime.owner==owner && realtime.online }
-    var applied by remember(owner,subscription) { mutableStateOf<String?>(null) }
+    var applied by remember(commentStamp,subscription) { mutableStateOf<String?>(null) }
+
     suspend fun load(next: String? = null, thread: JSONObject? = null) {
+        if (!currentDiscussion()) return
+        val ticket = cache.ticket(commentStamp)
         val path = "/community/comments?postId=" + Uri.encode(post) +
             (thread?.let { "&parentId=" + Uri.encode(it.getString("commentId")) } ?: "") +
             (next?.let { "&cursor=" + Uri.encode(it) } ?: "")
-        val result = MobsterSession.authenticated("GET", path, expectedId = owner)
-        if (MobsterSession.accountId.value != owner) return
+        val result = MobsterSession.authenticated("GET", path, expectedId = owner, requestGuard = { currentDiscussion() })
+        if (!currentDiscussion()) return
         val array = result.getJSONArray("items")
         val page = List(array.length()) { array.getJSONObject(it) }
         if (thread != null) {
@@ -131,6 +144,10 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
         rows = if (next == null) page else (rows + page).distinctBy { it.getString("commentId") }
         cursor = if (result.isNull("nextCursor")) null else result.getString("nextCursor")
         applyCounts(result)
+        rootVerified = true
+        MobsterDiscussionSnapshot.encode(rows, cursor)?.let { payload ->
+            if (currentDiscussion()) cache.put(ticket, route, 0, payload, refresh = next == null)
+        } ?: invalidateDiscussion()
     }
 
     suspend fun refreshReplyThread(thread: JSONObject) {
@@ -141,7 +158,7 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
             // GET replies revalidates the approved root, including blocks. Keep
             // a root from an older loaded page visible only after that succeeds.
             load(thread = refreshed ?: thread)
-            if (MobsterSession.accountId.value == owner &&
+            if (currentDiscussion() &&
                 refreshed == null && parent?.optString("commentId") == threadId) {
                 // Keep the authoritative count returned by the thread endpoint.
                 val retained = parent ?: thread
@@ -155,10 +172,11 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
         }
     }
 
-    LaunchedEffect(owner,subscription,pushed,busy) {
-        if(busy || pushed==null || pushed==applied || MobsterSession.accountId.value!=owner) return@LaunchedEffect
+    LaunchedEffect(commentStamp,subscription,pushed,busy) {
+        if(busy || pushed==null || pushed==applied || !currentDiscussion() || !rootVerified) return@LaunchedEffect
         try {
             if(pushed.isEmpty()) {
+                invalidateDiscussion(); rootVerified = false
                 rows=emptyList(); replies=emptyList(); cursor=null; replyCursor=null
                 parent=null; replyTarget=null; commentCount=null
                 message="Discussion unavailable."
@@ -175,23 +193,30 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
     }
 
     fun run(action: suspend () -> Unit) {
-        if (busy || MobsterSession.accountId.value != owner) return
+        if (busy || !currentDiscussion()) return
         busy = true
         message = ""
         scope.launch {
-            try { action() }
+            try { if (currentDiscussion()) action() }
             catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: AccountError) {
+                if (failure.status in setOf(401, 403, 404)) {
+                    invalidateDiscussion(); rootVerified = false
+                    rows = emptyList(); cursor = null; replies = emptyList(); replyCursor = null; parent = null; replyTarget = null; commentCount = null
+                }
+                message = "Could not confirm the operation. Refresh or retry."
+            }
             catch (_: Exception) { message = "Could not confirm the operation. Refresh or retry." }
             finally { busy = false }
         }
     }
-    LaunchedEffect(owner, post) {
+    LaunchedEffect(commentStamp, post, focusCommentId) {
         try {
             load()
             if(focusCommentId != null) {
-                val result=MobsterSession.authenticated("GET","/community/comments?postId="+Uri.encode(post)+"&focus="+Uri.encode(focusCommentId),expectedId=owner)
+                val result=MobsterSession.authenticated("GET","/community/comments?postId="+Uri.encode(post)+"&focus="+Uri.encode(focusCommentId),expectedId=owner, requestGuard = { currentDiscussion() })
                 val root=result.optJSONObject("root")
-                if(root != null && MobsterSession.accountId.value==owner) {
+                if(root != null && currentDiscussion()) {
                     rows=(listOf(root)+rows).distinctBy { it.getString("commentId") }
                     result.optJSONObject("reply")?.let { selected ->
                         load(thread=root)
@@ -201,6 +226,13 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
             }
         }
         catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: AccountError) {
+            if (failure.status in setOf(401, 403, 404)) {
+                invalidateDiscussion(); rootVerified = false
+                rows = emptyList(); cursor = null; replies = emptyList(); replyCursor = null; parent = null; replyTarget = null; commentCount = null
+            }
+            message = "Could not load comments."
+        }
         catch (_: Exception) { message = "Could not load comments." }
         finally { busy = false }
     }
@@ -212,7 +244,7 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
             run {
                 try {
                     val selected = MobsterCommentGallery.select(context, uri, types)
-                    if (MobsterSession.accountId.value == owner) {
+                    if (currentDiscussion()) {
                         gallery = selected
                         attachment = null
                         pending = null
@@ -278,15 +310,17 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
                     Text("Attachment unavailable",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                row.optJSONObject("attachment")?.let { media ->
+                row.optJSONObject("attachment")?.takeIf { rootVerified }?.let { media ->
                     CommentAttachment(owner, media.getString("assetId"), imageLoader,
                         media.optString("mimeType") == "image/gif",
                         galleryMedia = media.optString("source") == "comment_gallery")
                 }
-                row.optJSONObject("gif")?.let { reference ->
+                row.optJSONObject("gif")?.takeIf { rootVerified }?.let { reference ->
                     MobsterCommentGifReference(owner, reference, gifLoader,
                         useOwnerRecent = row.optString("authorId") == owner)
                 }
+                if (!rootVerified && (row.optJSONObject("attachment") != null || row.optJSONObject("gif") != null))
+                    Text("Media", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (row.optString("state") == "pending") Text(
                     "Pending verification · only visible to you and moderators.",
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -319,10 +353,11 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
                     val liked = row.optBoolean("liked")
                     IconButton(enabled = !busy && approved, onClick = {
                         run {
+                            invalidateDiscussion()
                             val result = MobsterSession.authenticated("POST", "/community/comments",
                                 JSONObject().put("action", "like").put("postId", post)
-                                    .put("commentId", id).put("liked", !liked), expectedId = owner)
-                            if (MobsterSession.accountId.value == owner && result.getString("commentId") == id) {
+                                    .put("commentId", id).put("liked", !liked), expectedId = owner, requestGuard = { currentDiscussion() })
+                            if (currentDiscussion() && result.getString("commentId") == id) {
                                 fun updated(old: JSONObject): JSONObject =
                                     if (old.optString("commentId") == id) JSONObject(old.toString())
                                         .put("liked", result.getBoolean("liked"))
@@ -368,7 +403,7 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
             }
             IconButton(onClick = onBack) { Icon(Icons.Outlined.Close, "Close comments") }
         }
-        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (busy && rows.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (sendingGallery) Text("Sending attachment…", style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall)
@@ -482,6 +517,7 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
                 val submission = pending?.takeIf { it.first == key } ?: (key to UUID.randomUUID().toString())
                 pending = submission
                 run {
+                    invalidateDiscussion()
                     val response = if (selectedGallery != null) {
                         sendingGallery = true
                         try {
@@ -489,10 +525,10 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
                                 target?.rootId, body.getString("body"), selectedGallery, target?.childId)
                         } finally { sendingGallery = false }
                     } else MobsterSession.authenticated("POST", "/community/comments",
-                        body.put("commentId", submission.second), expectedId = owner)
+                        body.put("commentId", submission.second), expectedId = owner, requestGuard = { currentDiscussion() })
                     check(response.optString("commentId") == submission.second)
                     check(response.optString("state") in setOf("pending", "approved"))
-                    if (MobsterSession.accountId.value == owner) {
+                    if (currentDiscussion()) {
                         draft = ""
                         showEmoji = false
                         attachment = null
@@ -528,12 +564,13 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
                 gifPending = submission
                 gifError = ""
                 run {
+                    invalidateDiscussion()
                     val response = try {
                         MobsterSession.authenticated("POST", "/community/comments", JSONObject()
                             .put("action", "create").put("postId", post).put("body", target?.body("").orEmpty())
                             .put("parentId", parentId).put("replyToId", target?.childId)
                             .put("gif", submission.third.reference(includeDelivery = true))
-                            .put("commentId", submission.second), expectedId = owner).also {
+                            .put("commentId", submission.second), expectedId = owner, requestGuard = { currentDiscussion() }).also {
                             check(it.optString("commentId") == submission.second)
                             check(it.optString("state") in setOf("pending", "approved"))
                         }
@@ -545,15 +582,15 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
                     }
                     // Record the explicit share only after Mobster confirms submission.
                     // A provider outage must not undo the local comment or cause a duplicate.
-                    if (MobsterSession.accountId.value == owner && gif.provider == "klipy") {
+                    if (currentDiscussion() && gif.provider == "klipy") {
                         scope.launch {
-                            if (MobsterSession.accountId.value != owner) return@launch
+                            if (!currentDiscussion()) return@launch
                             try { MobsterKlipyClient.share(owner, submission.third) }
                             catch (cancelled: CancellationException) { throw cancelled }
                             catch (_: Exception) { /* Already submitted to Mobster; no automatic retries. */ }
                         }
                     }
-                    if (MobsterSession.accountId.value == owner) {
+                    if (currentDiscussion()) {
                         gifPicker = false
                         gifPending = null
                         message = if (response.optString("state") == "approved") "GIF posted."
@@ -605,8 +642,9 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
             confirmButton = { TextButton(onClick = {
                 remove = null
                 run {
+                    invalidateDiscussion()
                     MobsterSession.authenticated("POST", "/community/comments",
-                        JSONObject().put("action","remove").put("commentId",id), expectedId = owner)
+                        JSONObject().put("action","remove").put("commentId",id), expectedId = owner, requestGuard = { currentDiscussion() })
                     if (replyTarget?.commentId == id) replyTarget = null
                     if (parent != null && replies.any { it.optString("commentId") == id }) {
                         parent?.let { thread ->

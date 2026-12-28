@@ -119,7 +119,8 @@ internal data class NativePage(val posts: List<NativePost>, val token: String, v
 internal suspend fun nativePage(owner: String, surface: String, previous: NativePage? = null): NativePage {
     val path = "/feed?surface=$surface&limit=6" +
         (previous?.cursor?.let { "&cursor=" + Uri.encode(it) } ?: "")
-    val data = MobsterSession.authenticated("GET", path, expectedId = owner, feedSession = previous?.token)
+    val data = MobsterSession.authenticated("GET", path, expectedId = owner,
+        feedSession = previous?.token, metadataOnlyFeed = true)
     check(MobsterSession.accountId.value == owner)
     val token=data.getString("feedSessionToken")
     require(token.length in 20..256)

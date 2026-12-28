@@ -30,14 +30,22 @@ class NativeOsPushCoverage(unittest.TestCase):
         self.assertIn('fresh.open(context,owner, onExternalDiscussion',screen)
         self.assertIn('MobsterActivityNotice.get(owner,launchId)',screen)
 
-    def test_registration_confirmation_is_account_scoped_and_permission_respecting(self):
+    def test_background_registration_is_account_scoped_and_permission_respecting(self):
+        # The old foreground registration panel was deliberately removed; the OS
+        # still owns notification consent and the background worker must honor it.
         screen=self.source('MobsterNativeNotificationScreen')
-        self.assertIn('"/me/notifications/devices",expectedId=owner',screen)
-        self.assertIn('pushStatus?.optBoolean("registered") == true',screen)
-        self.assertIn('MobsterNativePush.binding(owner) != null',screen)
-        self.assertIn('notificationRequiresRuntimePrompt(context)',screen)
-        self.assertIn('notificationSettings(context)',screen)
-        self.assertIn('MobsterNativePush.schedule()',self.source('MainActivity'))
+        self.assertNotIn('pushStatus?.optBoolean("registered")',screen)
+        self.assertNotIn('/me/notifications/devices',screen)
+        native=self.source('MobsterNativePush')
+        self.assertIn('if(!MobsterNativePush.permitted(applicationContext))',native)
+        self.assertIn('Manifest.permission.POST_NOTIFICATIONS',native)
+        self.assertIn('NotificationManagerCompat.from(context).areNotificationsEnabled()',native)
+        self.assertIn('expectedId=owner,requestGuard=guard',native)
+        self.assertIn('MobsterNativePush.current(owner,epoch)',native)
+        self.assertIn('result.optBoolean("registered")',native)
+        activity=self.source('MainActivity')
+        self.assertIn('notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)',activity)
+        self.assertIn('MobsterNativePush.schedule()',activity)
 
     def test_confirmed_in_app_shares_are_available_from_native_players(self):
         share=self.source('MobsterNativeShareSheet')

@@ -409,10 +409,18 @@ private fun ExtractorScreen(
         val native = nativeFeedOwner
         val legacy = legacyFeedOwner
         val generation = feedSessionGeneration
-        MobsterFeedNavigationCache(disk = MobsterFeedDiskStore(context, native, legacy) {
+        MobsterFeedNavigationCache(disk = MobsterNormalizedFeedStore(context, native, legacy) {
             MobsterSession.accountId.value == native && legacyAuth.currentUser?.uid == legacy &&
                 MobsterSession.sessionGeneration.value == generation
         })
+    }
+    val feedCacheReady by key(feedNavigation) {
+        produceState(false) {
+            try { feedNavigation.disk?.prepare() }
+            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { /* A local-cache failure must not block cold network discovery. */ }
+            value = true
+        }
     }
     var activeTab by rememberSaveable {
         mutableIntStateOf(
@@ -669,7 +677,18 @@ private fun ExtractorScreen(
         val stateKey = if (activeTab == 13) "create" else activeTab.toString()
         LaunchedEffect(activeTab) { if (activeTab != 13) destinationState.removeState("create") }
         destinationState.SaveableStateProvider(stateKey) {
-        when (activeTab) {
+        if (!feedCacheReady && activeTab in setOf(0, 2, 12)) {
+            // Load the local checkpoint before starting network work. Keep
+            // navigation available, with a content-shaped cold-start placeholder.
+            Column(Modifier.fillMaxSize().padding(MobsterSpacing.md),
+                verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
+                repeat(3) {
+                    Surface(Modifier.fillMaxWidth().aspectRatio(16f / 9f),
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(MobsterCorners.card),
+                        color = MaterialTheme.colorScheme.surfaceVariant) {}
+                }
+            }
+        } else when (activeTab) {
             0 -> Box(Modifier.fillMaxSize().padding(scrollPadding)) {
                 HomeDashboard(
                     onSearch = {

@@ -565,7 +565,7 @@ fun VideoDiscoverySection(
     }
     MobsterFeedCheckpoint(navigationKey,!liveSurface && navigationCache!=null) {
         if(!loading && feedQuery==initialFeedQuery) {
-            val saved=homeSnapshot(MobsterFeedDiskStore.MAX_ROWS)
+            val saved=homeSnapshot(navigationCache?.disk?.maxRows ?: MobsterFeedDiskStore.MAX_ROWS)
             val anchor=saved.anchor?.url
             if(saved.rows.isNotEmpty()) navigationCache?.disk?.write(navigationKey,MobsterFeedDiskStore.Snapshot(
                 saved.rows.map { row -> MobsterFeedDiskStore.Row(row.url,row.title,row.uploader,row.platform,

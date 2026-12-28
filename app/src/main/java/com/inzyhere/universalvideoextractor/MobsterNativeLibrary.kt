@@ -64,19 +64,25 @@ internal object MobsterNativeLibrary {
         }
     }
 
-    suspend fun page(owner: String, kind: String, cursor: String? = null): Page {
+    suspend fun page(owner: String, kind: String, cursor: String? = null, requestGuard: (() -> Boolean)? = null): Page {
         require(kind in kinds)
         val query = "?limit=50" + (cursor?.let { "&cursor=" + Uri.encode(it) } ?: "")
-        val response = MobsterSession.authenticated("GET", "/me/library/" + kind + query, expectedId = owner)
+        val response = MobsterSession.authenticated("GET", "/me/library/" + kind + query, expectedId = owner, requestGuard = requestGuard)
         val rows = response.getJSONArray("items")
-        val entries = List(rows.length()) { i ->
-            val item = rows.getJSONObject(i)
-            WatchHistoryEntry(url = item.getString("url"), title = item.getString("title"),
-                thumbnail = item.optString("thumbnail"), uploader = item.optString("uploader"),
-                platform = item.optString("platform", "Video"), watchedAt = item.getLong("watchedAt"))
-        }
+        val entries = List(rows.length()) { i -> entry(rows.getJSONObject(i)) }
         return Page(entries, if (response.isNull("nextCursor")) null else response.getString("nextCursor"))
     }
+
+    /** Resolve only this private library entry, never retain a delivery URL in the local database. */
+    suspend fun lookup(owner: String, kind: String, key: String, requestGuard: (() -> Boolean)? = null): WatchHistoryEntry? {
+        require(kind in kinds && key.matches(Regex("[0-9a-f]{64}")))
+        val result = MobsterSession.authenticated("GET", "/me/library/$kind?entryKey=$key", expectedId = owner, requestGuard = requestGuard)
+        return result.optJSONObject("item")?.let(::entry)
+    }
+
+    private fun entry(item: JSONObject) = WatchHistoryEntry(url = item.getString("url"), title = item.getString("title"),
+        thumbnail = item.optString("thumbnail"), uploader = item.optString("uploader"),
+        platform = item.optString("platform", "Video"), watchedAt = item.getLong("watchedAt"))
 
     suspend fun change(owner: String, kind: String, body: JSONObject) {
         require(kind in kinds)

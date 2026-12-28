@@ -704,6 +704,25 @@ private fun DiscoverySearchScreen(
         }
         val requestOwner = directoryPersonalizedOwner
         val requestId = searchGeneration
+        val generation = MobsterSession.sessionGeneration.value
+        val legacy = signedInUid
+        val stamp = MobsterSurfaceMemoryCache.Scope(owner ?: legacy?.let { "legacy:$it" } ?: "guest", generation)
+        fun stillCurrent() = MobsterSession.accountId.value == owner && MobsterSession.sessionGeneration.value == generation &&
+            (owner != null || auth.currentUser?.takeUnless { it.isAnonymous }?.uid == legacy) &&
+            requestId == searchGeneration && query.trim() == clean && selectedTab == tab
+        val cache = MobsterWarmSurfaceCache.memory
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(
+            (tab + "\u0000" + clean + "\u0000" + requestOwner.orEmpty()).toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(java.util.Locale.ROOT, it.toInt() and 255) }
+        val cacheRoute = "video-search:$digest"
+        val ticket = if (stillCurrent()) cache.ticket(stamp) else return
+        if (!append && exclusive && directoryResults.isEmpty()) {
+            val warm = cache.read(stamp, cacheRoute, 0)?.payload?.let(MobsterSearchSnapshot::decode).orEmpty()
+                .map { MobsterIndexedVideo(it.id,it.title,it.url,it.domain,it.thumbnail,it.creator,it.duration,it.publishedAtMillis) }
+            directoryResults = IndexedVideoResults.merge(warm, emptyList(), directoryBlocks, MobsterIndexedVideo::url) { url ->
+                MobsterPlaybackRouter.youtubeVideoId(url)?.let { "youtube:$it" } ?: url
+            }
+        }
         val requestedPage = if (append) directoryPage + 1 else 0
         val requestedCursor = if (append) directoryCursor ?: return else null
         directoryBusy = true
@@ -722,13 +741,11 @@ private fun DiscoverySearchScreen(
                 var refresh = false
                 var deferredRead = false
                 while (true) {
-                    if (requestId != searchGeneration || query.trim() != clean || selectedTab != tab) return@launch
-                    if (MobsterSession.accountId.value != owner) return@launch
+                    if (!stillCurrent()) return@launch
                     if (deferredRead && (!searchView.isShown || !searchView.hasWindowFocus())) return@launch
                     val response = searchMobsterVideoIndex(clean, requestedPage, cursor = requestedCursor,
                         owner = requestOwner, refresh = refresh)
-                    if (MobsterSession.accountId.value != owner) return@launch
-                    if (requestId != searchGeneration || query.trim() != clean || selectedTab != tab) return@launch
+                    if (!stillCurrent()) return@launch
                     if (deferredRead && (!searchView.isShown || !searchView.hasWindowFocus())) return@launch
                     // The server is the only ranking authority. Local explicit blocks still apply.
                     val ordered = IndexedVideoResults.merge(response.results, emptyList(),
@@ -737,12 +754,21 @@ private fun DiscoverySearchScreen(
                     }
                     require(response.nextCursor == null || response.nextCursor != requestedCursor)
                     val previousCount = directoryResults.size
+                    val pending = !append && response.discovery == "discovering"
                     directoryResults = when {
                         append -> (directoryResults + ordered).distinctBy { it.id }
-                        // Refresh uses the current server ordering, including removed results.
+                        // While the global provider search is still running, keep the prior
+                        // safe rows visible. A definitive result still replaces old ordering.
+                        pending && ordered.isEmpty() -> directoryResults
                         else -> ordered
                     }
-                    val pending = !append && response.discovery == "discovering"
+                    if (exclusive && stillCurrent() && (!pending || ordered.isNotEmpty())) {
+                        val safe = MobsterSearchSnapshot.encode(directoryResults.map {
+                            MobsterSearchSnapshot.Row(it.id,it.title,it.url,it.domain,it.thumbnail,it.creator,it.duration,it.publishedAtMillis)
+                        }, MobsterFeedRestore::publicPage, MobsterFeedRestore::publicArtwork)
+                        if (safe != null) cache.put(ticket, cacheRoute, 0, safe, refresh = !append)
+                        else if (!pending && !response.partial) cache.invalidate(stamp, cacheRoute)
+                    }
                     if (pending && !deferredRead && poll < intervals.size) {
                         // Once a gateway advertises read-only polling, an
                         // omitted field cannot turn a poll into a new search.

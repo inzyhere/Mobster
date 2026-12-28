@@ -71,3 +71,26 @@ cache keys. Private bytes are still never disk-cached, nonmatching or mutable
 URLs fail closed, and every remount still performs authorization. This reduces
 redundant image-byte transfers rather than claiming to eliminate grant calls.
 Custom/rotating thumbnails need a separately verified derivative version.
+
+### P1 local normalized checkpoint candidate (not full Paging UI migration)
+
+Room 2.8.5 and Paging 3.5.3 with KSP 2.3.16 are pinned for the candidate;
+exact build compatibility must be verified. The first vertical slice uses
+feed_entities (account-scope + canonical media identity), feed_membership
+(surface + ordered identity and route), and feed_checkpoints (anchor,
+offset, discovery page, actual timestamp). No stored cursor or grants.
+It imports legacy snapshots transactionally and removes the legacy copy
+only after success. Only the normalized database is subsequently written;
+a failed database open falls back to the old bounded cache for that session.
+Scope changes purge prior records, and old in-flight writes are fenced.
+Cold Home, Shorts and Music wait only for local hydration; no network
+request can start before the snapshot is loaded. Existing ranking and
+player ownership are unchanged.
+
+Room stores up to 512 safe metadata rows per surface rather than 64 JSON
+rows. Its DAO exposes a PagingSource, but the mixed feed, Shorts paging
+and Music UI are not yet migrated to a reactive Pager/RemoteMediator;
+the next phase must integrate each vertical slice, preserve mixed native
+content and ranking, and prove retention, ordering and invalidation on
+device before claiming offline-first coverage. Do not rewrite the
+persistent player or explicit offline download index.

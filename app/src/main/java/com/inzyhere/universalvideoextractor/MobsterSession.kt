@@ -50,11 +50,13 @@ internal object MobsterSession {
 
     fun initialize(context: Context) {
         MobsterNativePush.initialize(context)
+        MobsterLibraryPagingCache.initialize(context)
         file = AtomicFile(File(context.noBackupFilesDir, "mobster-account-v1"))
         MobsterNativeEngagement.initialize(context)
         if (!file.baseFile.exists()) {
             MobsterNativeEngagement.bind(null)
             MobsterNativePush.invalidate()
+            MobsterLibraryPagingCache.onLogout()
             return
         }
         try {
@@ -68,6 +70,7 @@ internal object MobsterSession {
                 session = saved
                 MobsterNativeEngagement.bind(id)
                 owner.value = id
+                MobsterLibraryPagingCache.onOwnerChanged(id)
                 MobsterNativePush.restore(id)
             } else forget()
         } catch (_: Exception) {
@@ -116,18 +119,22 @@ internal object MobsterSession {
 
     private fun forget() {
         readFence.sessionChanged()
+        MobsterWarmSurfaceCache.memory.clear()
         MobsterNativePush.invalidate()
         file.delete()
         session = null
         MobsterNativeEngagement.bind(null)
         owner.value = null
+        MobsterLibraryPagingCache.onLogout()
     }
 
     suspend fun accept(value: JSONObject) = withContext(Dispatchers.IO) {
         lock.withLock {
             readFence.sessionChanged()
+            MobsterWarmSurfaceCache.memory.clear()
             MobsterNativePush.invalidate()
             save(value)
+            owner.value?.let(MobsterLibraryPagingCache::onOwnerChanged)
             MobsterNativePush.schedule(followUp = true)
         }
     }
@@ -172,7 +179,8 @@ internal object MobsterSession {
 
     suspend fun call(method: String, path: String, body: JSONObject? = null, token: String? = null,
                      idempotencyKey: String? = null, feedSession: String? = null,
-                     chunk: ByteArray? = null, part: Int = 0): JSONObject =
+                     chunk: ByteArray? = null, part: Int = 0,
+                     metadataOnlyFeed: Boolean = false): JSONObject =
         withContext(Dispatchers.IO) {
             val origin = BuildConfig.MOBSTER_ACCOUNT_API_URL
             if (origin.isBlank()) throw AccountError(503, "Account service is not connected in this build.")
@@ -188,6 +196,9 @@ internal object MobsterSession {
             if (method=="GET" && (path=="/feed" || path.startsWith("/feed?"))) {
                 java.util.Locale.getDefault().language.takeIf { it.matches(Regex("[a-z]{2,3}")) && it!="und" }
                     ?.let { request.header("Accept-Language",it) }
+            }
+            if (metadataOnlyFeed && nativeMetadataFeedRequest(method, path)) {
+                request.header("X-Mobster-Feed-Metadata-Only", "1")
             }
             token?.let { request.header("Authorization", "Bearer " + it) }
             idempotencyKey?.let { request.header("Idempotency-Key", it) }
@@ -255,9 +266,10 @@ internal object MobsterSession {
                               expectedId: String? = accountId.value,
                               idempotencyKey: String? = null, feedSession: String? = null,
                               chunk: ByteArray? = null, part: Int = 0,
+                              metadataOnlyFeed: Boolean = false,
                               requestGuard: (() -> Boolean)? = null): JSONObject = withContext(Dispatchers.IO) {
         if (parallelAccountRead(method,path) && body == null && idempotencyKey == null &&
-            feedSession == null && chunk == null && requestGuard == null) {
+            feedSession == null && chunk == null && !metadataOnlyFeed && requestGuard == null) {
             return@withContext readMetadata(path,expectedId)
         }
         // Serialize refresh and ordinary mutations; existing cloud transfers
@@ -282,17 +294,17 @@ internal object MobsterSession {
                 return@withLock saved.getString("accessToken")
             }
             try {
-                return@withContext call(method, path, body, saved.getString("accessToken"), idempotencyKey, feedSession)
+                return@withContext call(method, path, body, saved.getString("accessToken"), idempotencyKey, feedSession, metadataOnlyFeed = metadataOnlyFeed)
             } catch (failure: AccountError) {
                 return@withContext recoverRejectedAccountRequest(method, failure, requestGuard,
                     rotate = { rotateAndSave(saved, requestedOwner) },
-                    replay = { renewed -> call(method, path, body, renewed.getString("accessToken"), idempotencyKey, feedSession) })
+                    replay = { renewed -> call(method, path, body, renewed.getString("accessToken"), idempotencyKey, feedSession, metadataOnlyFeed = metadataOnlyFeed) })
             }
         }
         val stamp = requireNotNull(transferStamp)
         check(accountId.value == expectedId)
         try {
-            val result = call(method, path, body, token, idempotencyKey, feedSession, chunk, part)
+            val result = call(method, path, body, token, idempotencyKey, feedSession, chunk, part, metadataOnlyFeed)
             lock.withLock {
                 if (!readFence.sameSession(stamp) || accountId.value != expectedId) throw staleRead()
             }

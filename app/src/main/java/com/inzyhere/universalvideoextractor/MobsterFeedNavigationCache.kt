@@ -6,7 +6,7 @@ import java.util.Locale
 
 /** Activity-owned, account-scoped metadata only. Never persist playback grants or headers. */
 internal class MobsterFeedNavigationCache(
-    val disk: MobsterFeedDiskStore? = null,
+    val disk: MobsterFeedCheckpointStore? = null,
     private val now: () -> Long = { android.os.SystemClock.elapsedRealtime() }
 ) {
     private fun report(surface: MobsterFeedMetrics.Surface, metric: MobsterFeedMetrics.Metric) {
