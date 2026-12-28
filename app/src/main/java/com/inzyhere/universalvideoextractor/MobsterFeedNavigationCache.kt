@@ -20,7 +20,7 @@ internal class MobsterFeedNavigationCache(
     }
     private data class Entry(val value: Any, val writtenAt: Long)
     private val entries = mutableMapOf<String, Entry>()
-    private val allowed = setOf("home", "live", "shorts", "music", "native-home")
+    private val allowed = setOf("home", "live", "shorts", "music", "native-home", "music-external")
     private val prepareLock=Mutex()
     @Volatile var prepared=false
         private set

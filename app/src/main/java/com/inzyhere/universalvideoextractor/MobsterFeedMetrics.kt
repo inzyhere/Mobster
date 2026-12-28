@@ -45,7 +45,7 @@ internal object MobsterFeedMetrics {
         "home" -> Surface.HOME
         "live" -> Surface.LIVE
         "shorts" -> Surface.SHORTS
-        "music" -> Surface.MUSIC
+        "music", "music-external" -> Surface.MUSIC
         else -> Surface.SHARED
     }
 }
