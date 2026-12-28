@@ -39,6 +39,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.util.UUID
@@ -48,13 +49,21 @@ import java.util.UUID
 internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommentId:String?=null,
                                          onCount: (DiscussionCommentCounts) -> Unit = {}, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val generation by MobsterSession.sessionGeneration.collectAsState()
     val commentStamp = remember(owner, generation) { MobsterSurfaceMemoryCache.Scope(owner, generation) }
     val cache = MobsterWarmSurfaceCache.memory
+    val disk=remember(commentStamp,post) { MobsterDiscussionRepository(context,owner,generation,post) }
+    var diskEpoch by remember(commentStamp,post) { mutableLongStateOf(0L) }
     val route = remember(post) { "discussion:$post" }
     fun currentDiscussion() = MobsterSession.accountId.value == owner &&
         MobsterSession.sessionGeneration.value == commentStamp.generation
-    fun invalidateDiscussion() { if (currentDiscussion()) cache.invalidate(commentStamp, route) }
+    suspend fun invalidateDiscussion() {
+        if (!currentDiscussion()) return
+        diskEpoch++
+        cache.invalidate(commentStamp,route)
+        try { disk.clearPost() } catch(c:CancellationException) { throw c } catch(_:Exception) {}
+    }
     val restored = remember(commentStamp, post) { if (currentDiscussion()) cache.read(commentStamp, route, 0)
         ?.takeIf { it.fresh }?.payload?.let(MobsterDiscussionSnapshot::decode) else null }
     var reportComment by remember(commentStamp,post) { mutableStateOf<Pair<String,JSONObject?>?>(null) }
@@ -78,7 +87,6 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
     var gallery by remember(commentStamp, post) { mutableStateOf<MobsterCommentGallery.Selection?>(null) }
     var sendingGallery by remember(commentStamp, post) { mutableStateOf(false) }
     val activeOwner by MobsterSession.accountId.collectAsState()
-    val context = LocalContext.current
     val imageLoader = remember(context) {
         coil.ImageLoader.Builder(context.applicationContext)
             .components { add(coil.decode.ImageDecoderDecoder.Factory()) }
@@ -127,11 +135,21 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
     suspend fun load(next: String? = null, thread: JSONObject? = null) {
         if (!currentDiscussion()) return
         val ticket = cache.ticket(commentStamp)
+        val observed=diskEpoch
+        val parentId=thread?.optString("commentId")
+        val guard={currentDiscussion() && observed==diskEpoch}
+        if(next==null && thread!=null && rootVerified && parentId!=null &&
+            (parent?.optString("commentId")!=parentId || replies.isEmpty())) {
+            try {
+                val cached=disk.read(parentId)
+                if(cached!=null && guard()) { parent=thread; replies=cached; replyCursor=null }
+            } catch(c:CancellationException) { throw c } catch(_:Exception) {}
+        }
         val path = "/community/comments?postId=" + Uri.encode(post) +
             (thread?.let { "&parentId=" + Uri.encode(it.getString("commentId")) } ?: "") +
             (next?.let { "&cursor=" + Uri.encode(it) } ?: "")
         val result = MobsterSession.authenticated("GET", path, expectedId = owner, requestGuard = { currentDiscussion() })
-        if (!currentDiscussion()) return
+        if (!guard()) return
         val array = result.getJSONArray("items")
         val page = List(array.length()) { array.getJSONObject(it) }
         if (thread != null) {
@@ -139,6 +157,9 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
             replies = if (next == null) page else (replies + page).distinctBy { it.getString("commentId") }
             replyCursor = if (result.isNull("nextCursor")) null else result.getString("nextCursor")
             applyCounts(result)
+            try { disk.save(parentId,replies,next==null,guard) }
+            catch(c:CancellationException) { kotlinx.coroutines.currentCoroutineContext().ensureActive() }
+            catch(_:Exception) {}
             return
         }
         rows = if (next == null) page else (rows + page).distinctBy { it.getString("commentId") }
@@ -147,7 +168,10 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
         rootVerified = true
         MobsterDiscussionSnapshot.encode(rows, cursor)?.let { payload ->
             if (currentDiscussion()) cache.put(ticket, route, 0, payload, refresh = next == null)
-        } ?: invalidateDiscussion()
+        } ?: cache.invalidate(commentStamp,route)
+        try { disk.save(null,rows,next==null,guard) }
+        catch(c:CancellationException) { kotlinx.coroutines.currentCoroutineContext().ensureActive() }
+        catch(_:Exception) {}
     }
 
     suspend fun refreshReplyThread(thread: JSONObject) {
@@ -212,6 +236,15 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
     }
     LaunchedEffect(commentStamp, post, focusCommentId) {
         try {
+            if(rows.isEmpty()) {
+                val observed=diskEpoch
+                try {
+                    val cached=disk.read(null)
+                    if(cached!=null && currentDiscussion() && diskEpoch==observed && rows.isEmpty()) {
+                        rows=cached; cursor=null; rootVerified=false
+                    }
+                } catch(c:CancellationException) { throw c } catch(_:Exception) {}
+            }
             load()
             if(focusCommentId != null) {
                 val result=MobsterSession.authenticated("GET","/community/comments?postId="+Uri.encode(post)+"&focus="+Uri.encode(focusCommentId),expectedId=owner, requestGuard = { currentDiscussion() })
