@@ -8,6 +8,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.io.InputStream
 import java.net.URL
 import java.security.MessageDigest
 import java.util.UUID
@@ -40,7 +42,32 @@ internal object MobsterNativeUpload {
                        shouldContinue: () -> Boolean = { true },
                        expectedSha256: String? = null,
                        postJob: String? = null,
-                       onProgress: (Float) -> Unit): JSONObject = withContext(Dispatchers.IO) {
+                       onProgress: (Float) -> Unit): JSONObject =
+        uploadSource(context, owner, selection, title, customPoster, shouldContinue, expectedSha256,
+            postJob, onProgress, profileAvatar = false) {
+            context.contentResolver.openInputStream(selection.uri) ?: error("Cannot open file.")
+        }
+
+    /** JPEG is already cropped/re-encoded by the profile photo picker. An explicit
+     *  public/rights confirmation at the caller is required before this operation. */
+    suspend fun uploadAvatar(context: Context, owner: String, encoded: ByteArray, operationId: String,
+                             shouldContinue: () -> Boolean): JSONObject {
+        require(encoded.size in 4..(45 * 1024))
+        require(encoded[0] == 0xff.toByte() && encoded[1] == 0xd8.toByte() &&
+            encoded[2] == 0xff.toByte()) { "Profile photo must be JPEG." }
+        val bytes = encoded.copyOf()
+        val hash = MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
+        val source = Selection(Uri.EMPTY, "Profile photo.jpg", "image/jpeg", bytes.size.toLong(),
+            UUID.fromString(operationId).toString())
+        return uploadSource(context, owner, source, "Profile photo", null, shouldContinue, hash,
+            null, {}, profileAvatar = true) { ByteArrayInputStream(bytes) }
+    }
+
+    private suspend fun uploadSource(context: Context, owner: String, selection: Selection, title: String,
+                       customPoster: ByteArray?, shouldContinue: () -> Boolean, expectedSha256: String?,
+                       postJob: String?, onProgress: (Float) -> Unit, profileAvatar: Boolean, openSource: () -> InputStream): JSONObject =
+        withContext(Dispatchers.IO) {
         fun checkOwner() { check(MobsterSession.accountId.value == owner && shouldContinue()) { "Upload no longer active." } }
         checkOwner()
         require(title.isNotBlank() && title.length <= 255 && title.none { it.code < 32 })
@@ -49,8 +76,8 @@ internal object MobsterNativeUpload {
             MobsterUploadPoster.encoded(customPoster).orEmpty()).toByteArray(Charsets.UTF_8)).toString()
         suspend fun createSession() = MobsterSession.authenticated("POST", "/uploads",
             JSONObject().put("displayName", title).put("declaredMimeType", selection.mime)
-                .put("sizeBytes", selection.bytes).put("visibility", "public")
-                .put("publishImmediately", true),
+                .put("sizeBytes", selection.bytes).put("visibility", if (profileAvatar) "private" else "public")
+                .put("publishImmediately", true).apply { if (profileAvatar) put("profileAvatar", true) },
             expectedId = owner, idempotencyKey = requestKey, requestGuard = shouldContinue)
         // A dead transfer session cannot be resumed. Follow a deterministic key
         // chain only after the API confirms expiry. A timeout always retries the
@@ -105,7 +132,7 @@ internal object MobsterNativeUpload {
                 http.setRequestProperty(name, value)
             }
             checkOwner()
-            val input = context.contentResolver.openInputStream(selection.uri) ?: error("Cannot open file.")
+            val input = openSource()
             input.use { source ->
                 http.outputStream.use { output ->
                     val buffer = ByteArray(64 * 1024)
@@ -134,6 +161,7 @@ internal object MobsterNativeUpload {
         check(expectedSha256 == null || expectedSha256 == sha) { "Original media changed; publication stopped." }
         MobsterSession.authenticated("POST", "/uploads/$uploadId/finalize",
             JSONObject().put("sha256", sha).put("postJob", postJob).put("publishImmediately", true).put("attested", true)
+                .apply { if (profileAvatar) put("profileAvatar", true) }
                 .withVideoMetadata(context, selection.uri, selection.mime)
                 .withCustomPoster(customPoster),
             expectedId = owner, idempotencyKey = requestKey + "-finalize", requestGuard = shouldContinue)

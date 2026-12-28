@@ -12,3 +12,6 @@ MEDIA = set(EXTENSIONS)
 AUDIO = {mime for mime in MEDIA if mime.startswith("audio/")}
 VIDEO = {mime for mime in MEDIA if mime.startswith("video/")}
 STATEMENT = "2026-12-13-self-attested"
+
+# Distinguish private, explicitly opted-in profile photos from ordinary uploads.
+AVATAR_STATEMENT = "2026-12-27-profile-avatar-self-attested"

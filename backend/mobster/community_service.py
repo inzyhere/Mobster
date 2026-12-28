@@ -199,7 +199,7 @@ def annotate_posts(connection, account_id, items):
             SELECT i.content_id, a.username, a.display_name, i.duration_ms,
                 (SELECT c.content_id FROM mobster_profile_avatar av JOIN content_item c
                  ON c.content_id=av.asset_id AND c.creator_account_id=av.account_id
-                 WHERE av.account_id=a.account_id AND """ + ASSET_GATE + " AND " + AVATAR_GATE + """),
+                 WHERE av.account_id=a.account_id AND """ + AVATAR_GATE + """),
                 ARRAY(SELECT ARRAY[c.content_id::text,c.media_type] FROM
                      unnest(array_prepend(p.attachment_content_id,p.extra_image_ids))
                      WITH ORDINALITY AS entry(id,idx) JOIN content_item c ON c.content_id=entry.id

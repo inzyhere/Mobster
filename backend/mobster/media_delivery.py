@@ -105,6 +105,8 @@ class NeonMediaDeliveryAdapter:
     ) -> str | dict | list | None:
         if purpose not in {"media", "download", "thumbnail", "renditions", "hls"}:
             return None
+        if isinstance(feed_item, dict) and feed_item.get("sourceType") == "profile_avatar" and purpose != "media":
+            return None
         if purpose in {"renditions", "hls"} and (
             not isinstance(feed_item, dict) or feed_item.get("mediaType") != "video"
         ):
@@ -235,6 +237,24 @@ class NeonMediaDeliveryAdapter:
         if not isinstance(feed_item, dict):
             return None
         source_type = feed_item.get("sourceType")
+        if source_type == "profile_avatar":
+            if download or feed_item.get("contentId") != asset_id or feed_item.get("mediaType") != "image" or not account_id:
+                return None
+            from .creator_assets import AVATAR_GATE
+            with connection.cursor() as cur:
+                cur.execute("""SELECT u.storage_object_key,u.object_version,u.verified_sha256,c.mime_type,c.media_type
+                    FROM fluxhub_upload_session u JOIN content_item c
+                      ON c.content_id=u.content_id AND c.creator_account_id=u.creator_account_id
+                    JOIN mobster_profile_avatar av ON av.asset_id=c.content_id AND av.account_id=c.creator_account_id
+                    JOIN fluxhub_account creator ON creator.account_id=c.creator_account_id AND creator.account_status='active'
+                    JOIN fluxhub_account viewer ON viewer.account_id=%s AND viewer.account_status='active'
+                    WHERE c.content_id=%s AND c.visibility='private' AND u.state='verified'
+                      AND NOT EXISTS (SELECT 1 FROM account_block b
+                        WHERE (b.blocker_account_id=viewer.account_id AND b.blocked_account_id=creator.account_id)
+                           OR (b.blocked_account_id=viewer.account_id AND b.blocker_account_id=creator.account_id))
+                      AND """ + AVATAR_GATE, (account_id, asset_id))
+                avatar = cur.fetchone()
+            return self._verify_asset_row(asset_id, feed_item, avatar)
         if source_type not in {"catalogue_asset", "social_post"}:
             return None
         if feed_item.get("mediaType") not in self._MEDIA_TYPES:

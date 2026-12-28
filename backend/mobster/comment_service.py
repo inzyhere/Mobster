@@ -261,7 +261,7 @@ def list_comments(connection, account_id, post_id, *, limit=20, cursor=None, par
                 c.body, c.state, c.created_at, c.parent_id::text,
                 (SELECT c.content_id FROM mobster_profile_avatar av JOIN content_item c
                  ON c.content_id=av.asset_id AND c.creator_account_id=av.account_id
-                 WHERE av.account_id=a.account_id AND """ + ASSET_GATE + " AND " + AVATAR_GATE + """),
+                 WHERE av.account_id=a.account_id AND """ + AVATAR_GATE + """),
                 c.external_gif_provider, c.external_gif_key, c.external_gif_delivery
                 FROM mobster_post_comment c
                 JOIN fluxhub_account a ON a.account_id = c.author_id
