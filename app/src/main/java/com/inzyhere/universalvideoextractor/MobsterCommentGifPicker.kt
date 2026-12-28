@@ -83,27 +83,31 @@ internal fun JSONObject.gifFromReference(): MobsterGif? {
         .put("id", optString("id")).gifOrNull()
 }
 
-@Composable
-internal fun rememberCommentGifLoader(): ImageLoader {
-    val context = LocalContext.current.applicationContext
-    val loader = remember(context) {
-        val client = okhttp3.OkHttpClient.Builder()
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .addInterceptor { chain ->
-                val url = chain.request().url
-                if (!url.isHttps || url.port != 443 || GifHosts.values.none { url.host in it }) {
-                    throw IOException("Unsupported GIF source")
-                }
-                chain.proceed(chain.request())
-            }.build()
-        ImageLoader.Builder(context)
-            .okHttpClient(client)
+/** A deliberately separate restricted transport: GIF provider URLs cannot
+ * escape the allowlist or persist to disk. Reuse the same client across sheets. */
+private object MobsterRestrictedGifImages {
+    @Volatile private var instance:ImageLoader?=null
+    fun get(context:android.content.Context):ImageLoader=instance ?: synchronized(this) {
+        instance ?: ImageLoader.Builder(context.applicationContext)
+            .okHttpClient(okhttp3.OkHttpClient.Builder()
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .addInterceptor { chain ->
+                    val url=chain.request().url
+                    if(!url.isHttps || url.port!=443 || GifHosts.values.none { url.host in it })
+                        throw IOException("Unsupported GIF source")
+                    chain.proceed(chain.request())
+                }.build())
+            .memoryCachePolicy(CachePolicy.DISABLED)
+            .diskCachePolicy(CachePolicy.DISABLED)
             .components { add(coil.decode.ImageDecoderDecoder.Factory()) }
-            .build()
+            .build().also { instance=it }
     }
-    DisposableEffect(loader) { onDispose { loader.shutdown() } }
-    return loader
+}
+@Composable
+internal fun rememberCommentGifLoader():ImageLoader {
+    val context=LocalContext.current.applicationContext
+    return remember(context) { MobsterRestrictedGifImages.get(context) }
 }
 
 @Composable
