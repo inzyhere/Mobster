@@ -27,14 +27,22 @@ import org.json.JSONObject
 internal fun MobsterProfileAvatar(owner: String, asset: String?, size: Dp = 56.dp) {
     val context = LocalContext.current
     val activeOwner by MobsterSession.accountId.collectAsState()
-    var source by remember(owner, asset) { mutableStateOf<String?>(null) }
-    LaunchedEffect(owner, asset, activeOwner) {
+    val generation by MobsterSession.sessionGeneration.collectAsState()
+    var source by remember(owner, asset, generation) { mutableStateOf<String?>(null) }
+    var cacheKey by remember(owner, asset, generation) { mutableStateOf<String?>(null) }
+    LaunchedEffect(owner, asset, activeOwner, generation) {
         source = null
+        cacheKey = null
         if (asset != null && activeOwner == owner) {
             try {
                 val grant = MobsterCommunityMedia.grant(owner, asset, asset = true)
-                if (grant.optString("mediaType") == "image" && MobsterSession.accountId.value == owner)
-                    source = grant.getString("url")
+                if (grant.optString("mediaType") == "image" && grant.optString("assetId") == asset &&
+                    MobsterSession.accountId.value == owner && MobsterSession.sessionGeneration.value == generation) {
+                    val url = grant.getString("url")
+                    // Reuse decoded immutable bytes only after fresh server authorization.
+                    cacheKey = mobsterImmutableImageKey(owner, generation, asset, url, "avatar")
+                    source = url
+                }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { /* placeholder on unavailable photo */ }
         }
@@ -43,10 +51,13 @@ internal fun MobsterProfileAvatar(owner: String, asset: String?, size: Dp = 56.d
         modifier = Modifier.size(size)) {
         Box(contentAlignment = Alignment.Center) {
             Icon(Icons.Outlined.Person, contentDescription = null, modifier = Modifier.size(size * .5f))
-            if (activeOwner == owner) source?.let {
+            if (activeOwner == owner && MobsterSession.sessionGeneration.value == generation) source?.let {
                 AsyncImage(model = ImageRequest.Builder(context).data(it).size(168)
-                    .diskCachePolicy(CachePolicy.DISABLED).memoryCachePolicy(CachePolicy.DISABLED)
-                    .build(),
+                    .diskCachePolicy(CachePolicy.DISABLED).apply {
+                        val immutable = cacheKey
+                        if (immutable != null) memoryCacheKey(immutable).memoryCachePolicy(CachePolicy.ENABLED)
+                        else memoryCachePolicy(CachePolicy.DISABLED)
+                    }.build(),
                     contentDescription = "Profile photo", modifier = Modifier.fillMaxSize().clip(CircleShape),
                     contentScale = ContentScale.Crop)
             }

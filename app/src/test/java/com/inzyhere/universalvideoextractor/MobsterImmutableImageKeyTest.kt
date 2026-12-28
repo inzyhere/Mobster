@@ -26,6 +26,15 @@ class MobsterImmutableImageKeyTest {
         assertNotEquals(a,mobsterImmutableImageKey("viewer",1,asset,url("b".repeat(64)),"full"))
     }
 
+    @Test fun avatarsReuseOnlyFreshAuthorizedImmutableVersionAndNeverShareOtherRenditions() {
+        val a = mobsterImmutableImageKey("viewer",1,asset,url(),"avatar")
+        assertNotNull(a)
+        assertEquals(a,mobsterImmutableImageKey("viewer",1,asset,url(signature="renewed"),"avatar"))
+        assertNotEquals(a,mobsterImmutableImageKey("viewer",1,asset,url(),"grid"))
+        assertNotEquals(a,mobsterImmutableImageKey("viewer",2,asset,url(),"avatar"))
+        assertNull(mobsterImmutableImageKey("viewer",1,asset,"https://storage.example.test/avatar.jpg?token=x","avatar"))
+    }
+
     @Test fun arbitraryMutableOrMismatchedMediaCannotUseCache() {
         assertNull(mobsterImmutableImageKey("viewer",1,asset,"https://storage.example.test/unverified.jpg?token=x","full"))
         assertNull(mobsterImmutableImageKey("viewer",1,asset,url(id="00000000-0000-4000-8000-000000000000"),"full"))
