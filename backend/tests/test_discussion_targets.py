@@ -264,6 +264,24 @@ class DiscussionCountUnitTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             discussion_count(conn,owner,{"url":"https://youtu.be/abcdefghijk","accountId":owner})
 
+    def test_batch_reactions_reuses_authorized_projection_and_caps_requests(self):
+        from unittest.mock import MagicMock, patch
+        owner, target = str(uuid.uuid4()), str(uuid.uuid4())
+        conn = MagicMock()
+        cur = conn.cursor.return_value.__enter__.return_value
+        cur.fetchone.return_value = (1,)
+        projection = {"items": [{"postId": target, "likeCount": 4, "commentCount": 2}]}
+        with patch("backend.mobster.realtime_scopes.reaction_snapshot", return_value=projection) as read:
+            self.assertEqual(discussion_count(conn, owner, {"postIds": [target]}), projection)
+            read.assert_called_once_with(conn, owner, [target])
+            for invalid in ([], [target,target], [str(uuid.uuid4()) for _ in range(13)], ["invalid"]):
+                with self.assertRaises(ValueError):
+                    discussion_count(conn,owner,{"postIds":invalid})
+            cur.fetchone.return_value = None
+            with self.assertRaises(PermissionError):
+                discussion_count(conn,owner,{"postIds":[target]})
+            self.assertEqual(read.call_count,1)
+
     def test_count_expression_on_relational_fixture(self):
         # Portable SQL fixture checks the exact count predicate without a live server.
         import sqlite3

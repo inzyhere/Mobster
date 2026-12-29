@@ -11,6 +11,7 @@ class FakeCursor:
         self.posts = posts
         self.calls = 0
         self.query = ""
+        self.queries = []
 
     def __enter__(self):
         return self
@@ -20,6 +21,7 @@ class FakeCursor:
 
     def execute(self, query, params):
         self.query = query
+        self.queries.append(query)
         self.calls += 1
 
     def fetchone(self):
@@ -64,6 +66,10 @@ class CreatorProfileServiceTests(unittest.TestCase):
         conn = FakeConnection(row)
         result = get_account_profile(conn, account_id, header_only=True)
         self.assertEqual(conn.cursor_value.calls, 2)  # header totals + avatar lookup, no posts
+        sql = conn.cursor_value.queries[0]
+        self.assertEqual(sql.count("member.account_status='active'"), 2)
+        self.assertEqual(sql.count("b.blocker_account_id=a.account_id"), 2)
+        self.assertEqual(sql.count("b.blocked_account_id=a.account_id"), 2)
         self.assertEqual(result["publishedCount"], 3)
         self.assertNotIn("avatarUrl", result)
         self.assertNotIn("posts", result)

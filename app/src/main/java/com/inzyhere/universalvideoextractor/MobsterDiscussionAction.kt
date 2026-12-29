@@ -15,7 +15,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import org.json.JSONObject
 
-internal data class VideoEngagementCounts(val comments: Long, val likes: Long?)
+internal data class VideoEngagementCounts(val comments: Long, val likes: Long?, val liked:Boolean?=null, val disliked:Boolean?=null)
 
 /** Read Mobster counts for an active player only. Library changes are emitted
  * after the authoritative server reaction commits, not on an optimistic tap. */
@@ -34,22 +34,52 @@ internal fun rememberVideoEngagementCounts(url: String, enabled: Boolean, opened
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val resumed = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
     val revision by MobsterNativeLibrary.reactionChanges.collectAsState()
-    var counts by remember(owner, url) { mutableStateOf<VideoEngagementCounts?>(null) }
-    LaunchedEffect(owner, url, enabled, opened, resumed, revision) {
+    val musicRevision by MobsterMusicFeedApi.feedbackRevision.collectAsState()
+    val nativeId = url.takeIf { MobsterCommunityMedia.isReference(it) }?.substringAfterLast('/')
+    val scoped = nativeId?.let { MobsterRealtimeScope("reactions",it) }
+    MobsterRealtimeLease(owner,scoped,enabled=scoped!=null && !opened)
+    val realtime by MobsterRealtime.view.collectAsState()
+    val nativeSnapshot = realtime.snapshots.entries.firstOrNull {
+        it.key.kind=="reactions" && it.key.ids.any { id -> id==nativeId }
+    }?.value.takeIf { realtime.online && realtime.owner==owner }
+    val latestNativeSnapshot by rememberUpdatedState(nativeSnapshot)
+    val remoteRevision = MobsterRealtimeRevision(owner,"comments","content","library")
+    val refreshTick = MobsterVisibleSocialRefresh(owner,enabled && !opened)
+    val generation by MobsterSession.sessionGeneration.collectAsState()
+    var counts by remember(owner, generation, url) { mutableStateOf<VideoEngagementCounts?>(null) }
+    LaunchedEffect(owner, generation, url, enabled, opened, resumed, revision, musicRevision, remoteRevision, refreshTick) {
         val account = owner ?: return@LaunchedEffect
         if (!enabled) { counts = null; return@LaunchedEffect }
-        if (opened || !resumed) return@LaunchedEffect
-        val native = url.takeIf { MobsterCommunityMedia.isReference(it) }?.substringAfterLast('/')
+        if (opened || !resumed || (nativeId != null && latestNativeSnapshot != null)) return@LaunchedEffect
         try {
-            val body = if (native != null) JSONObject().put("postId", native) else JSONObject().put("url", url)
-            val result = MobsterSession.authenticated("POST", "/community/discussions/count", body, expectedId = account)
+            val body = if (nativeId != null) JSONObject().put("postIds",org.json.JSONArray(listOf(nativeId))) else JSONObject().put("url", url)
+            val response = MobsterSession.authenticated("POST", "/community/discussions/count", body, expectedId = account)
+            val result = if(nativeId==null) response else response.getJSONArray("items").optJSONObject(0)
+                ?.takeIf { it.optString("postId")==nativeId }
+            if (result == null) {
+                if (MobsterSession.accountId.value == account && MobsterSession.sessionGeneration.value == generation && latestNativeSnapshot == null) counts = null
+                return@LaunchedEffect
+            }
             val comments = result.getLong("commentCount").also { require(it >= 0) }
             val likes = result.optLong("likeCount").takeIf {
                 result.has("likeCount") && !result.isNull("likeCount") && it >= 0
             }
-            if (MobsterSession.accountId.value == account) counts = VideoEngagementCounts(comments, likes)
+            // A late HTTP response must not overwrite a newer live snapshot.
+            if (MobsterSession.accountId.value == account && MobsterSession.sessionGeneration.value == generation &&
+                (nativeId == null || latestNativeSnapshot == null)) counts = VideoEngagementCounts(comments, likes,
+                result.optBoolean("liked").takeIf { result.has("liked") },
+                result.optBoolean("disliked").takeIf { result.has("disliked") })
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { counts = null }
+        catch (_: Exception) { /* Keep the last confirmed count when offline. */ }
+    }
+    LaunchedEffect(owner,generation,nativeSnapshot) {
+        if(nativeSnapshot.isNullOrEmpty() || MobsterSession.accountId.value!=owner ||
+            MobsterSession.sessionGeneration.value!=generation) return@LaunchedEffect
+        val snapshot=runCatching {
+            val rows=JSONObject(nativeSnapshot).getJSONArray("items")
+            List(rows.length()) { rows.getJSONObject(it) }.firstOrNull { it.optString("postId")==nativeId }
+        }.getOrNull() ?: return@LaunchedEffect
+        counts=VideoEngagementCounts(snapshot.getLong("commentCount").coerceAtLeast(0),snapshot.getLong("likeCount").coerceAtLeast(0),snapshot.getBoolean("liked"),snapshot.getBoolean("disliked"))
     }
     return counts
 }

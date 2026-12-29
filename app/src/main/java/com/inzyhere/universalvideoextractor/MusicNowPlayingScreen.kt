@@ -99,6 +99,9 @@ internal fun MusicNowPlayingScreen(
     disliked: Boolean = false,
     saved: Boolean = false,
     onLike: (() -> Unit)? = null,
+    likeCount: Long? = null,
+    commentCount: Long? = null,
+    onDiscussion: (() -> Unit)? = null,
     onDislike: (() -> Unit)? = null,
     onSave: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
@@ -260,8 +263,15 @@ internal fun MusicNowPlayingScreen(
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (onShare != null) MusicCompactAction(Icons.Outlined.Share, "Share source", false, buttonBackground, onShare)
-                if (onLike != null) MusicCompactAction(if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                    if (liked) "Unlike" else "Like", liked, buttonBackground, onLike)
+                if (onLike != null) Column(horizontalAlignment=Alignment.CenterHorizontally) {
+                    MusicCompactAction(if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                        if (liked) "Unlike" else "Like", liked, buttonBackground, onLike)
+                    likeCount?.let { Text(it.toString(),style=MaterialTheme.typography.labelSmall,color=secondary) }
+                }
+                if(onDiscussion!=null) Column(horizontalAlignment=Alignment.CenterHorizontally) {
+                    MusicCompactAction(Icons.Outlined.ChatBubbleOutline,"Comments",false,buttonBackground,onDiscussion)
+                    commentCount?.let { Text(it.toString(),style=MaterialTheme.typography.labelSmall,color=secondary) }
+                }
             }
             if (playbackError.isNotBlank()) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

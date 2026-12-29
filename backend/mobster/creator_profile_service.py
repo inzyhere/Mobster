@@ -20,9 +20,19 @@ def get_account_profile(connection, account_id, *, header_only=False):
             """SELECT a.account_id, a.username, a.display_name, a.bio, a.avatar_url,
                       a.created_at,
                       (SELECT count(*) FROM account_follow f
-                       WHERE f.followed_account_id = a.account_id) AS follower_count,
+                       JOIN fluxhub_account member ON member.account_id=f.follower_account_id
+                       WHERE f.followed_account_id = a.account_id
+                         AND member.account_status='active'
+                         AND NOT EXISTS (SELECT 1 FROM account_block b
+                           WHERE (b.blocker_account_id=a.account_id AND b.blocked_account_id=member.account_id)
+                              OR (b.blocked_account_id=a.account_id AND b.blocker_account_id=member.account_id))) AS follower_count,
                       (SELECT count(*) FROM account_follow f
-                       WHERE f.follower_account_id = a.account_id) AS following_count,
+                       JOIN fluxhub_account member ON member.account_id=f.followed_account_id
+                       WHERE f.follower_account_id = a.account_id
+                         AND member.account_status='active'
+                         AND NOT EXISTS (SELECT 1 FROM account_block b
+                           WHERE (b.blocker_account_id=a.account_id AND b.blocked_account_id=member.account_id)
+                              OR (b.blocked_account_id=a.account_id AND b.blocker_account_id=member.account_id))) AS following_count,
                       (""" + PROFILE_PUBLIC_COUNT_SQL + """) AS published_count
                FROM fluxhub_account a
                WHERE a.account_id = %s AND a.account_status = 'active'""",

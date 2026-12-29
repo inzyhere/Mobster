@@ -35,26 +35,31 @@ internal fun MobsterCreatorFollowAction(platform:String,channelId:String,channel
     val scope=rememberCoroutineScope()
     val external by MobsterExternalSubscriptions.state.collectAsState()
     val realtime by MobsterRealtime.view.collectAsState()
-    var busy by remember(owner,target) { mutableStateOf(false) }
-    var nativeFollowing by remember(owner,target) { mutableStateOf<Boolean?>(null) }
+    val generation by MobsterSession.sessionGeneration.collectAsState()
+    var busy by remember(owner,target,generation) { mutableStateOf(false) }
+    var nativeFollowing by remember(owner,target,generation) { mutableStateOf<Boolean?>(null) }
     // A local mutation also re-reads the authoritative state; remote changes
     // are delivered by the existing relationship invalidation stream.
-    var revision by remember(owner,target) { mutableIntStateOf(0) }
-    LaunchedEffect(owner,target,revision,realtime.owner,realtime.revisions["relationships"]) {
+    var revision by remember(owner,target,generation) { mutableIntStateOf(0) }
+    val refreshTick=MobsterVisibleSocialRefresh(owner,target.nativeId!=null,busy)
+    LaunchedEffect(owner,target,generation,revision,realtime.owner,realtime.revisions["relationships"],refreshTick) {
         val account=owner ?: return@LaunchedEffect
         val id=target.nativeId ?: return@LaunchedEffect
         if(busy) return@LaunchedEffect
+        val observed=revision
+        val stamp=generation
         try {
             val result=MobsterSession.authenticated("GET","/community/profiles/"+id,expectedId=account)
-            if(MobsterSession.accountId.value==account) nativeFollowing=result.getBoolean("following")
+            if(MobsterSession.accountId.value==account && MobsterSession.sessionGeneration.value==stamp && observed==revision)
+                nativeFollowing=result.getBoolean("following")
         } catch(cancelled:CancellationException) { throw cancelled }
         catch(_:Exception) { /* Never invent a following state. */ }
     }
-    LaunchedEffect(owner,target) {
+    LaunchedEffect(owner,target,generation) {
         MobsterSocialOutbox.acknowledgements.collect { ack ->
             if(ack.owner==owner && ack.generation==MobsterSession.sessionGeneration.value &&
                 ack.route=="/me/follow" && ack.target==target.nativeId)
-                nativeFollowing=ack.result.getBoolean("following")
+                revision++
         }
     }
     val following=if(target.nativeId!=null) nativeFollowing==true else
@@ -67,13 +72,14 @@ internal fun MobsterCreatorFollowAction(platform:String,channelId:String,channel
             Toast.makeText(context,"Sign in to Mobster to follow creators.",Toast.LENGTH_SHORT).show()
         } else {
             val next=!following
+            val stamp=generation
             busy=true
             scope.launch {
                 try {
                     if(target.nativeId!=null) {
                         val result=MobsterSocialOutbox.submit(account,"/me/follow",
                             JSONObject().put("targetId",target.nativeId).put("following",next))
-                        if(MobsterSession.accountId.value==account) when(result) {
+                        if(MobsterSession.accountId.value==account && MobsterSession.sessionGeneration.value==stamp) when(result) {
                             is MobsterSocialOutbox.Submission.Committed -> nativeFollowing=result.response.getBoolean("following")
                             MobsterSocialOutbox.Submission.Queued -> Toast.makeText(context,"Follow change queued.",Toast.LENGTH_SHORT).show()
                         }

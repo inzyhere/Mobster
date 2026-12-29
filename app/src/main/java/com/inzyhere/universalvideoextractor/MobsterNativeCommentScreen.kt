@@ -289,6 +289,8 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
                     replies.any { it.optString("commentId")==ack.target })) socialRevision++
         }
     }
+    val remoteSocialRevision=MobsterRealtimeRevision(owner,"comments","content")
+    val socialRefreshTick=MobsterVisibleSocialRefresh(owner,busy=busy)
     LaunchedEffect(commentStamp,post,socialRevision,busy) {
         if(busy || socialRevision==appliedSocialRevision || !currentDiscussion()) return@LaunchedEffect
         appliedSocialRevision=socialRevision
@@ -300,6 +302,12 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
         }
     }
 
+    MobsterRealtimeRefresh(owner, maxOf(remoteSocialRevision, 0L), busy, initialApplied=remoteSocialRevision) {
+        if(currentDiscussion()) socialRevision++
+    }
+    LaunchedEffect(commentStamp,post,socialRefreshTick) {
+        if(currentDiscussion() && socialRefreshTick>0) socialRevision++
+    }
     val galleryPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val types = galleryMime
         galleryMime = null

@@ -193,9 +193,51 @@ internal fun MobsterAudioContent(service: MobsterPlaybackService.LocalBinder, in
     val feedback = remember(savedOwner, revision, libraryTrack.url) {
         MobsterSavedMusic.feedback(context, savedOwner, libraryTrack.url)
     }
+    val engagementUrl = if(current!=null && current.localUri==null && current.feedOwner==owner) {
+        MobsterMusicFeedApi.contentId(track.url)?.let { MobsterCommunityMedia.reference(it,asset=true) }
+            ?: track.url.takeIf { it.startsWith("https://") && MobsterSavedMusic.canStore(it) }
+    } else null
+    val externalReactionUrl=engagementUrl?.takeUnless { MobsterCommunityMedia.isReference(it) }
+    val socialRevision=MobsterRealtimeRevision(owner,"library","comments","content")
+    val libraryRevision by MobsterNativeLibrary.reactionChanges.collectAsState()
+    val reactionTick=MobsterVisibleSocialRefresh(owner,externalReactionUrl!=null)
+    val reactionGeneration by MobsterSession.sessionGeneration.collectAsState()
+    var externalReaction by remember(owner,reactionGeneration,externalReactionUrl) { mutableStateOf<MobsterNativeLibrary.ReactionState?>(null) }
+    LaunchedEffect(owner,externalReactionUrl,socialRevision,libraryRevision,reactionTick,reactionGeneration) {
+        val account=owner ?: return@LaunchedEffect
+        val url=externalReactionUrl ?: return@LaunchedEffect
+        val stamp=reactionGeneration
+        try {
+            val result=MobsterNativeLibrary.reactionState(account,url)
+            if(MobsterSession.accountId.value==account && MobsterSession.sessionGeneration.value==stamp)
+                externalReaction=result
+        } catch(cancelled:kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch(_:Exception) { /* keep last server confirmation on network errors */ }
+    }
+    var discussionOpen by remember(owner,engagementUrl) { mutableStateOf(false) }
+    val liveCounts=rememberVideoEngagementCounts(engagementUrl.orEmpty(),engagementUrl!=null,discussionOpen)
+    var sheetCount by remember(owner,engagementUrl) { mutableStateOf<Long?>(null) }
+    LaunchedEffect(liveCounts?.comments) { liveCounts?.comments?.let { sheetCount=it } }
+    if(discussionOpen && engagementUrl!=null)
+        MobsterDiscussionSheet(engagementUrl,onCount={sheetCount=it},onDismiss={discussionOpen=false})
+    val confirmedLiked=if(externalReactionUrl!=null) externalReaction?.liked else liveCounts?.liked
+    val confirmedDisliked=if(externalReactionUrl!=null) externalReaction?.disliked else liveCounts?.disliked
     fun feedbackAction(action: String) {
         if (current == null || current.feedOwner != MobsterSession.accountId.value ||
             !MobsterSavedMusic.canStore(libraryTrack.url)) return
+        // Public music uses the same durable canonical reaction as videos;
+        // local/guest audio and the existing music save flow stay separate.
+        val reactionOwner=owner
+        if(reactionOwner!=null && engagementUrl!=null && action in setOf("like","dislike")) {
+            val selected=if(action=="like") confirmedLiked else confirmedDisliked
+            if(selected==null) return
+            val kind=if(action=="like") "liked" else "disliked"
+            MobsterNativeLibrary.requestReaction(context,reactionOwner,kind,
+                WatchHistoryEntry(engagementUrl,libraryTrack.title,libraryTrack.thumbnail,
+                    libraryTrack.artist.ifBlank { libraryTrack.uploader },libraryTrack.platform),
+                selected = !selected)
+            return
+        }
         val next = MobsterSavedMusic.toggle(context, savedOwner, libraryTrack, action)
         if (MobsterMusicFeedApi.contentId(libraryTrack.url) != null) scope.launch {
             val events = when (action) {
@@ -257,9 +299,15 @@ internal fun MobsterAudioContent(service: MobsterPlaybackService.LocalBinder, in
             runCatching { context.startActivity(Intent.createChooser(send, "Share track source")) }
         }) else null,
         onRetry = if (error == NativePlaybackAccess.MESSAGE) null else ({ service.retryAudio() }),
-        liked = feedback.liked, disliked = feedback.disliked, saved = feedback.saved,
-        onLike = if (current != null && MobsterSavedMusic.canStore(libraryTrack.url)) ({ feedbackAction("like") }) else null,
-        onDislike = if (current != null && MobsterSavedMusic.canStore(libraryTrack.url)) ({ feedbackAction("dislike") }) else null,
+        liked = if(owner!=null && engagementUrl!=null) confirmedLiked==true else feedback.liked,
+        disliked = if(owner!=null && engagementUrl!=null) confirmedDisliked==true else feedback.disliked,
+        saved = feedback.saved,
+        likeCount = liveCounts?.likes, commentCount = sheetCount,
+        onDiscussion = if(engagementUrl!=null) ({ discussionOpen=true }) else null,
+        onLike = if (current != null && MobsterSavedMusic.canStore(libraryTrack.url) &&
+            (owner==null || engagementUrl==null || confirmedLiked!=null)) ({ feedbackAction("like") }) else null,
+        onDislike = if (current != null && MobsterSavedMusic.canStore(libraryTrack.url) &&
+            (owner==null || engagementUrl==null || confirmedDisliked!=null)) ({ feedbackAction("dislike") }) else null,
         onSave = if (current != null && MobsterSavedMusic.canStore(libraryTrack.url)) ({ feedbackAction("save") }) else null,
         onDelete = if (deleteTarget != null && current != null) ({ deletingTrack = true }) else null,
         onDownload = if (ready && current?.localUri == null && owner != null &&

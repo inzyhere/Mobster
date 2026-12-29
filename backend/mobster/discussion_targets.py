@@ -158,6 +158,19 @@ def discussion_count(connection, account_id, payload):
     from .community_reactions import public_post_like_count
     from .library_service import public_video_like_count
     owner = _id(account_id)
+    if isinstance(payload, dict) and set(payload) == {"postIds"}:
+        from .realtime_scopes import reaction_snapshot
+        raw = payload["postIds"]
+        if not isinstance(raw, list) or not 1 <= len(raw) <= 12:
+            raise ValueError("one to twelve post IDs required")
+        ids = [_id(value) for value in raw]
+        if len(set(ids)) != len(ids):
+            raise ValueError("unique post IDs required")
+        with connection.cursor() as cur:
+            cur.execute("SELECT 1 FROM fluxhub_account WHERE account_id=%s AND account_status='active'", (owner,))
+            if not cur.fetchone():
+                raise PermissionError("active account required")
+        return reaction_snapshot(connection, owner, ids)
     if not isinstance(payload, dict) or set(payload) not in ({"url"}, {"postId"}):
         raise ValueError("video URL or post ID required")
     with connection.cursor() as cur:
