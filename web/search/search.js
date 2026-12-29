@@ -218,7 +218,7 @@ async function load(state, action) {
     refresh.hidden = state.page > 0;
     const n = state.seen.size;
     const pending = ['discovering','partial'].includes(data.discovery);
-    const polling = !nextPage && state.page === 0 && data.discovery === 'discovering' &&
+    const polling = !nextPage && state.page === 0 && (data.discovery === 'discovering' || (n > 0 && data.discovery === 'partial')) &&
       'recheck_after_seconds' in data && !state.deferred && state.poll < 4 &&
       performance.now() - state.start < 24000;
     if (n) {
