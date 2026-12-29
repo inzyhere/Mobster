@@ -3,7 +3,7 @@
 Pulse is transient scope state; no per-participant identity or expression is
 copied into a persistent notification.
 """
-from .native_live_control import room_eligibility
+from .native_live_control import room_eligibility,camera_admissions
 from .native_live_grants import viewer_access_enabled
 
 BATCH_SIZE=100
@@ -22,13 +22,14 @@ def drain_live_notices(connect):
                 return 0
             room,admitted,after=job
             followers=[]
-            if viewer_access_enabled(str(room)):
+            activated=camera_admissions(cur)
+            if viewer_access_enabled(str(room),activation=activated,cursor=cur):
                 cur.execute("""SELECT c.creator_account_id FROM native_live_room r
                     JOIN content_item c ON c.content_id=r.content_id
                     JOIN fluxhub_account a ON a.account_id=c.creator_account_id
                     WHERE r.room_id=%s AND r.room_state='broadcasting' AND r.started_at<=now()
                       AND r.scheduled_end>now() AND r.heartbeat_at BETWEEN now()-interval '90 seconds' AND now()
-                      AND """+room_eligibility(),(room,))
+                      AND """+room_eligibility(activation=activated),(room,))
                 row=cur.fetchone()
                 if row:
                     actor=row[0]

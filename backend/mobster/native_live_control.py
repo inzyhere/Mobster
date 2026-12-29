@@ -3,6 +3,7 @@ import hmac
 import os
 import uuid
 from datetime import datetime, timedelta, timezone
+from . import live_rotation as rotation
 
 
 class LiveConflict(Exception):
@@ -67,32 +68,48 @@ def ephemeral_capacity():
         return None
 
 
-def ephemeral_camera_room(owner=None):
-    """Single authorized, nonproduction rehearsal slot; never infer host readiness."""
+def ephemeral_owner(owner=None):
+    """Validate gated owner; no environment-only production activation."""
     flags = ("MOBSTER_NATIVE_EPHEMERAL_LIVE_ENABLED", "MOBSTER_NATIVE_LIVE_ENABLED",
              "MOBSTER_NATIVE_LIVE_CONTROL_ENABLED", "MOBSTER_NATIVE_LIVE_GRANTS_ENABLED",
              "MOBSTER_NATIVE_LIVE_PLAYBACK_ENABLED", "MOBSTER_NATIVE_CAMERA_PUBLISHER_ENABLED",
              "MOBSTER_LIVE_PUBLISHER_GUARD_ENABLED", "MOBSTER_LIVE_PUBLISHER_TLS_ENABLED",
              "MOBSTER_LIVE_HLS_EDGE_ENABLED")
-    if ephemeral_capacity() is None or any(os.environ.get(flag) != "true" for flag in flags):
+    cap=ephemeral_capacity()
+    if cap is None or any(os.environ.get(flag)!="true" for flag in flags):
+        return None
+    if rotation.enabled() and (not owner_pilot_only() or cap>2 or rotation.limit() is None or os.getenv("MOBSTER_NATIVE_CAMERA_WSS_ENABLED")!="true"):
         return None
     try:
-        authorized_owner = identifier(os.environ.get("MOBSTER_NATIVE_EPHEMERAL_OWNER_ID"))
-        room = identifier(os.environ.get("MOBSTER_NATIVE_CAMERA_ROOM_ID"))
-        if owner is not None and identifier(owner) != authorized_owner:
+        configured=identifier(os.environ.get("MOBSTER_NATIVE_EPHEMERAL_OWNER_ID"))
+        if owner is not None and identifier(owner)!=configured:
             return None
-        if any(os.environ.get(key) != room for key in
-               ("MOBSTER_LIVE_ROOM_ID", "MOBSTER_NATIVE_LIVE_HLS_ROOM_ID")):
+        return configured
+    except ValueError:
+        return None
+
+
+def ephemeral_camera_room(owner=None, *, room_id=None):
+    """Fixed room or canonical rotating-room candidate. SQL verifies actual slot."""
+    authorized_owner=ephemeral_owner(owner)
+    if authorized_owner is None:
+        return None
+    try:
+        if rotation.enabled():
+            return identifier(room_id),authorized_owner
+        room=identifier(os.environ.get("MOBSTER_NATIVE_CAMERA_ROOM_ID"))
+        if any(os.environ.get(key)!=room for key in
+               ("MOBSTER_LIVE_ROOM_ID","MOBSTER_NATIVE_LIVE_HLS_ROOM_ID")):
             return None
-        return room, authorized_owner
-    except (ValueError, TypeError):
+        return room,authorized_owner
+    except (ValueError,TypeError):
         return None
 
 
 def ephemeral_viewers():
     """Pilot viewers are explicitly allowlisted; never public before moderation rollout."""
-    slot = ephemeral_camera_room()
-    if slot is None:
+    owner = ephemeral_owner()
+    if owner is None or (not rotation.enabled() and ephemeral_camera_room() is None):
         return frozenset()
     try:
         viewers = [identifier(value.strip()) for value in
@@ -101,23 +118,29 @@ def ephemeral_viewers():
         return frozenset()
     if not 1 <= len(viewers) <= 20:
         return frozenset()
-    return frozenset([slot[1], *viewers])
+    return frozenset([owner, *viewers])
 
 
-def room_eligibility(*, viewer=None, viewer_scoped=False):
+def camera_admissions(cur):
+    return ephemeral_owner() is not None and rotation.admissions(cur)
+
+
+def room_eligibility(*, viewer=None, viewer_scoped=False, activation=False):
     """Existing asset eligibility plus tightly scoped private camera-session metadata.
     Values interpolated here are validated canonical UUIDs only, not raw request values.
     """
     slot = ephemeral_camera_room()
-    if slot is None or (viewer_scoped and not ephemeral_viewer_allowed(viewer)):
+    owner = ephemeral_owner()
+    rotating = rotation.enabled() and owner is not None
+    if not activation or (not rotating and slot is None) or (viewer_scoped and not ephemeral_viewer_allowed(viewer)):
         return "FALSE" if owner_pilot_only() else _ELIGIBLE
-    room, owner = slot
+    room_constraint = rotation.ready_predicate() if rotating else f"r.room_id = '{slot[0]}'::uuid"
     viewer_constraint = ""
     if viewer_scoped:
         # At this point the canonical UUID has passed the operator audience gate.
         viewer_constraint = f" AND mobster_live_allowed(r.room_id, '{identifier(viewer)}'::uuid)"
     private = f"""(
-      r.room_id = '{room}'::uuid AND c.creator_account_id = '{owner}'::uuid
+      {room_constraint} AND c.creator_account_id = '{owner}'::uuid
       AND c.source_type='live_session' AND c.media_type='video'
       AND r.startup_deadline IS NOT NULL
       AND c.visibility='private' AND c.publication_state='draft'
@@ -191,16 +214,19 @@ class LiveRoomControl:
         """Bounded owner-only management view, including rooms no longer public."""
         owner = identifier(owner)
         slot = ephemeral_camera_room(owner)
+        rotating = rotation.enabled() and ephemeral_owner(owner) is not None
         pilot = owner_pilot_only()
         with self.connection.cursor() as cur:
             cur.execute("SELECT account_id FROM fluxhub_account WHERE account_id=%s AND account_status='active'", (owner,))
             if not cur.fetchone():
                 raise PermissionError("active account required")
-            if pilot and slot is None:
+            active = (slot is not None or rotating) and camera_admissions(cur)
+            if pilot and slot is None and not rotating:
                 return {"rooms": [], "eligibleVideos": [], "roomsTruncated": False,
                         "videosTruncated": False, "cameraCreationAvailable": False}
-            room_filter = "AND r.room_id=%s AND c.source_type='live_session'" if pilot else ""
-            room_params = (owner, slot[0]) if pilot else (owner,)
+            room_filter = ("AND c.source_type='live_session'" if rotating else
+                           "AND r.room_id=%s AND c.source_type='live_session'" if pilot else "")
+            room_params = (owner, slot[0]) if pilot and not rotating else (owner,)
             cur.execute(f"""SELECT {_COLUMNS}, c.title, c.source_type
                 FROM native_live_room r JOIN content_item c ON c.content_id=r.content_id
                 WHERE c.creator_account_id=%s {room_filter}
@@ -217,7 +243,9 @@ class LiveRoomControl:
                     ORDER BY c.published_at DESC,c.content_id DESC LIMIT 101""", (owner,))
                 assets = cur.fetchall()
             camera_creation_available = False
-            if slot is not None and ephemeral_viewer_policy_ready():
+            if rotating and active and ephemeral_viewer_policy_ready():
+                camera_creation_available = rotation.prepared(cur) is not None
+            elif slot is not None and active and ephemeral_viewer_policy_ready():
                 # A room ID is single-use; a new authorized room can be provisioned
                 # even when this creator has old terminal session tombstones.
                 cur.execute("SELECT 1 FROM native_live_room WHERE room_id=%s", (slot[0],))
@@ -242,15 +270,21 @@ class LiveRoomControl:
             raise ValueError("invalid live title")
         title = title.strip()
         slot = ephemeral_camera_room(owner)
-        if slot is None or not ephemeral_viewer_policy_ready():
+        rotating = rotation.enabled() and ephemeral_owner(owner) is not None
+        if (slot is None and not rotating) or not ephemeral_viewer_policy_ready():
             raise LiveNotFound("camera publishing unavailable")
-        room_id, owner = slot
+        owner = ephemeral_owner(owner) if rotating else slot[1]
         with self.connection.cursor() as cur:
+            if not rotation.admissions(cur):
+                raise LiveNotFound("camera publishing unavailable")
             cur.execute("SELECT account_id,now() FROM fluxhub_account WHERE account_id=%s AND account_status='active' FOR UPDATE", (owner,))
             account = cur.fetchone()
             if not account:
                 raise LiveNotFound("active account required")
             now = account[1]
+            room_id=rotation.prepared(cur,lock=True,allow_existing=True) if rotating else slot[0]
+            if room_id is None:
+                raise LiveConflict("live server preparing or capacity exhausted")
             cur.execute(f"""SELECT {_COLUMNS},c.title,r.audience FROM native_live_room r
                 JOIN content_item c ON c.content_id=r.content_id
                 WHERE r.room_id=%s AND c.creator_account_id=%s AND c.source_type='live_session'
@@ -278,6 +312,8 @@ class LiveRoomControl:
                             audience,startup_deadline,invite_only)
                             VALUES (%s,%s,%s,%s,%s,%s,%s)""",
                         (room_id,content_id,now,end,audience,now+timedelta(minutes=2),invite_only))
+            if rotating:
+                rotation.reserve(cur,room_id,now)
             if invite_only:
                 invitations = sorted(ephemeral_viewers())
                 cur.execute("""INSERT INTO mobster_live_invite(room_id,account_id)
@@ -370,26 +406,42 @@ class LiveRoomControl:
     def edge_cleanup(self, room_id, payload):
         """Terminal cleanup poll/ack. Independent of admission flags."""
         room_id = identifier(room_id)
-        # The edge credential alone does not grant access to other slots.
-        if room_id != os.environ.get("MOBSTER_LIVE_ROOM_ID"):
-            raise LiveNotFound("room not found")
-        if payload not in ({}, {"acknowledge": True}) or (payload and payload.get("acknowledge") is not True):
-            raise ValueError("invalid cleanup request")
+        # Static acknowledgements use the original fixed-room contract.
+        # Rotating acknowledgements always require the exact owning edge ID,
+        # even if admission or rotation flags were subsequently disabled.
+        dynamic=isinstance(payload,dict) and "edgeId" in payload
+        if dynamic:
+            if set(payload) not in ({"edgeId"},{"edgeId","acknowledge"}) or ("acknowledge" in payload and payload["acknowledge"] is not True):
+                raise ValueError("invalid cleanup request")
+            edge=identifier(payload["edgeId"])
+            acknowledge=payload.get("acknowledge") is True
+        else:
+            if room_id != os.environ.get("MOBSTER_LIVE_ROOM_ID"):
+                raise LiveNotFound("room not found")
+            if payload not in ({}, {"acknowledge": True}) or (payload and payload.get("acknowledge") is not True):
+                raise ValueError("invalid cleanup request")
+            acknowledge=bool(payload)
         with self.connection.cursor() as cur:
+            if dynamic and not rotation.cleanup_scope(cur,room_id,edge):
+                raise LiveNotFound("room not found")
             cur.execute("""SELECT r.room_state, q.requested_at, q.acknowledged_at
                 FROM native_live_room r JOIN content_item c USING(content_id)
                 LEFT JOIN mobster_live_edge_cleanup q USING(room_id)
                 WHERE r.room_id=%s AND c.source_type='live_session' FOR UPDATE OF r""", (room_id,))
             row = cur.fetchone()
             if row is None:
+                if dynamic and rotation.was_cleaned(cur,room_id,edge):
+                    return {"roomId":room_id,"cleanupRequired":True,"acknowledged":True}
                 raise LiveNotFound("room not found")
             terminal = row[0] in ("ended", "cancelled") and row[1] is not None
             acknowledged = row[2] is not None
-            if payload:
+            if acknowledge:
                 if not terminal:
                     raise LiveConflict("room is not terminal")
                 cur.execute("""UPDATE mobster_live_edge_cleanup SET acknowledged_at=COALESCE(acknowledged_at,now())
                     WHERE room_id=%s""", (room_id,))
+                if dynamic:
+                    rotation.mark_cleaned(cur,room_id,edge)
                 acknowledged = True
             return {"roomId": room_id, "cleanupRequired": terminal, "acknowledged": acknowledged}
 
@@ -401,7 +453,8 @@ class LiveRoomControl:
             raise ValueError("invalid ingest event")
         observed = instant(payload["observedAt"])
         with self.connection.cursor() as cur:
-            cur.execute(f"""SELECT {_COLUMNS}, ({room_eligibility()}), now(),r.startup_deadline,c.source_type
+            activated=camera_admissions(cur)
+            cur.execute(f"""SELECT {_COLUMNS}, ({room_eligibility(activation=activated)}), now(),r.startup_deadline,c.source_type
                             FROM native_live_room r JOIN content_item c ON c.content_id=r.content_id
                             JOIN fluxhub_account a ON a.account_id=c.creator_account_id
                             WHERE r.room_id=%s FOR UPDATE OF r""", (room_id,))
@@ -419,6 +472,8 @@ class LiveRoomControl:
                 raise ValueError("ingest observation must be within the last 30 seconds")
             target = transition(row[4], action)
             if action != "end":
+                if row[13]=="live_session" and not activated:
+                    raise LiveConflict("camera publishing unavailable")
                 if not row[10]:
                     raise LiveConflict("content is no longer eligible")
                 if not row[2] <= observed < row[3] or now >= row[3]:

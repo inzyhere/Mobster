@@ -47,7 +47,8 @@ def handle(c, req):
     owner, path, method = req.owner, req.route, req.method
     if req.path=="me/privacy":
         if method=="GET":
-            return privacy(c,owner)
+            from .signup_privacy import private_signup_available
+            return dict(privacy(c,owner),privateEnrollment=private_signup_available(c))
         check(method=="PATCH",405)
         body=req.body("accountMode","allowMessageRequests","expectedRevision")
         current_session(c,owner,req.token,confirm=True)
@@ -61,9 +62,11 @@ def handle(c, req):
             c.execute("SELECT row_security_active('content_item')")
             check(c.fetchone()[0] and enabled("PRIVATE_DELIVERY_VERIFIED") and available(),503,"delivery_not_protected")
             if old["accountMode"]!="private":
+                from .signup_privacy import private_signup_available
+                check(private_signup_available(c),503,"private_enrollment_disabled")
                 pending = start_drain(c,owner)
                 if pending:
-                    return dict(old,privatePendingUntil=pending)
+                    return dict(old,privatePendingUntil=pending,privateEnrollment=True)
             c.execute("UPDATE mobster_story_batch SET audience='followers',revision=revision+1 WHERE owner_id=%s AND state IN ('published','uploading')",(owner,))
             c.execute("""UPDATE native_live_room r SET audience='followers' FROM content_item i
               WHERE r.content_id=i.content_id AND i.creator_account_id=%s AND r.room_state IN ('scheduled','broadcasting')""",(owner,))
@@ -90,7 +93,8 @@ def handle(c, req):
                 c.execute("SELECT mobster_realtime_emit(%s,'relationships')",(requester,))
             c.execute("SELECT mobster_realtime_emit(%s,'relationships')",(owner,))
         c.execute("SELECT mobster_realtime_emit(%s,'profile')",(owner,))
-        return privacy(c,owner)
+        from .signup_privacy import private_signup_available
+        return dict(privacy(c,owner),privateEnrollment=private_signup_available(c))
     if req.path=="me/follow-requests" and method=="GET":
         from .creator_assets import avatar_id
         return req.page(c,"""SELECT a.account_id,a.username,a.display_name FROM mobster_follow_request r

@@ -134,9 +134,10 @@ class PublisherGuard:
 
 
 class GuardedObserver(Observer):
-    def __init__(self, guard, ingest_token):
+    def __init__(self, guard, ingest_token, *, ephemeral=False):
         super().__init__(guard.room,guard.origin,guard.observer,ingest_token,guard.request)
         self.guard = guard
+        self.ephemeral=ephemeral
         self.missing_samples = 0
 
     def missing_source(self, code):
@@ -149,7 +150,7 @@ class GuardedObserver(Observer):
             self.missing_samples = 0
         from .native_live_control import ephemeral_camera_room
         slot = ephemeral_camera_room()
-        if self.started and self.missing_samples >= 2 and slot and slot[0] == self.room:
+        if self.started and self.missing_samples >= 2 and (self.ephemeral or (slot and slot[0] == self.room)):
             outcome = self.report("end")
             if outcome == "conflict":
                 # Owner may have already finished. Stop emitting room events.

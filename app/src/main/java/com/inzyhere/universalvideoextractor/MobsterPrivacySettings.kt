@@ -58,6 +58,7 @@ internal fun MobsterPrivacySettings(owner:String,close:()->Unit) {
         privacy?.let { p ->
             val private=p.getString("accountMode")=="private"
             val accept=p.getBoolean("allowMessageRequests")
+            val enrollment=p.optBoolean("privateEnrollment",false)
             val pending=p.optString("privatePendingUntil").takeUnless { it.isBlank() || it=="null" }
                 ?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }
             var now by remember(pending) { mutableLongStateOf(System.currentTimeMillis()) }
@@ -68,7 +69,7 @@ internal fun MobsterPrivacySettings(owner:String,close:()->Unit) {
             val waiting=pending!=null && seconds>0
             ListItem(headlineContent={Text("Private account")},supportingContent={
                 Text("Only approved followers can see your content. Your current followers keep access.")
-            },trailingContent={Switch(private,{confirm="privacy"},enabled=!busy && !waiting)})
+            },trailingContent={Switch(private,{confirm="privacy"},enabled=!busy && !waiting && (private || enrollment))})
             if(pending!=null && !private) ListItem(headlineContent={
                 Text(if(waiting) "Preparing private account" else "Confirm private account")
             }, supportingContent={
@@ -76,7 +77,7 @@ internal fun MobsterPrivacySettings(owner:String,close:()->Unit) {
                     else "Previous media links have expired. Confirm to make your account private.")
             }, trailingContent={
                 Column {
-                    if(!waiting) TextButton(enabled=!busy,onClick={confirm="privacy"}) { Text("Confirm") }
+                    if(!waiting && enrollment) TextButton(enabled=!busy,onClick={confirm="privacy"}) { Text("Confirm") }
                     TextButton(enabled=!busy,onClick={confirm="cancelPrivacy"}) { Text("Cancel") }
                 }
             })

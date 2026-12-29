@@ -7,6 +7,7 @@ from .account_privacy import privacy
 from .ephemeral_api import Problem, check, enabled, fingerprint, uid
 from .temporary_media_store import FileStore, S3StoryStore, open_store, selected_provider, MIB, PART
 from .resource_budget import charge,limit
+from .feature_activation import active
 from .terabox_delivery import byte_range
 
 POLICY={"photoBytes":10*MIB,"videoBytes":32*MIB,"batchBytes":100*MIB,"maxItems":10,
@@ -25,10 +26,14 @@ def storage_ceiling():
     return int(amount) if amount.isascii() and amount.isdecimal() and len(amount)<19 else 0
 
 
-def available():
+def available(cursor=None):
+    if cursor is None:
+        return False
     if not (enabled("STORIES") and enabled("STORY_VIEWING") and enabled("EPHEMERAL_BUDGET_ENFORCEMENT")
             and enabled("TEMPORARY_MEDIA_GATEWAY") and enabled("EPHEMERAL_CLEANUP")
             and limit("story_ingress") and limit("story_egress") and storage_ceiling()):
+        return False
+    if not active(cursor,'stories'):
         return False
     try:
         provider=selected_provider()
@@ -196,6 +201,7 @@ def mutate(c,r,batch,action):
     return status(c,r.owner,batch)
 
 def media(c,r,key):
+    check(active(c,'stories'),503,"stories_disabled")
     c.execute("SELECT u.upload_id,u.size_bytes,s.mime,u.provider"+ACTIVE+" AND segment_id=%s",(r.owner,key))
     row=c.fetchone()
     check(row,404)
@@ -222,6 +228,8 @@ def media(c,r,key):
         while offset<=last:
             # Never keep a snapshot, cursor or pool checkout while a client is reading.
             with r.api.connection_factory() as db, db.cursor() as gate:
+                if not active(gate,'stories'):
+                    return
                 gate.execute("SELECT 1"+ACTIVE+""" AND segment_id=%s AND EXISTS(
                   SELECT FROM fluxhub_auth_session WHERE session_id=%s AND revoked_at IS NULL
                   AND access_expires_at>clock_timestamp())""",(r.owner,key,r.session))
@@ -272,7 +280,7 @@ def handle(c,r):
         return mutate(c,r,uid(path[2]),path[3] if len(path)==4 else "")
     if len(path)==3 and path[1]=="segments" and method=="DELETE":
         return delete_segment(c,owner,uid(path[2]))
-    check(available(),503,"stories_disabled")
+    check(available(c),503,"stories_disabled")
     if r.path=="stories/policy" and method=="GET":
         return POLICY
     if r.path=="stories/batches" and method=="POST":

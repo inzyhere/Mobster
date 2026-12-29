@@ -190,7 +190,7 @@ def public_profile(connection, account_id, target_id):
         cur.execute(PROFILE_PUBLIC_COUNT_SQL, profile_public_params(owner,target))
         counts["publishedCount"] = int(cur.fetchone()[0])
         from .story_service import available as story_available, ACTIVE as STORY_ACTIVE
-        if story_available():
+        if story_available(cur):
             cur.execute("SELECT EXISTS(SELECT 1"+STORY_ACTIVE+" AND b.owner_id=%s)",(owner,target))
             counts["activeStory"]=bool(cur.fetchone()[0])
     from .creator_assets import avatar_id

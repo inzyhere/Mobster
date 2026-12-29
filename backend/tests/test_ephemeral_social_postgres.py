@@ -54,6 +54,9 @@ class SocialTest(unittest.TestCase):
         flags.update(MOBSTER_STORY_ROOT=self.root,MOBSTER_STORY_STORAGE_BYTES="100000000",
             MOBSTER_STORY_INGRESS_MONTHLY_BYTES="200000000",MOBSTER_STORY_EGRESS_MONTHLY_BYTES="200000000")
         self.enterContext(patch.dict(os.environ,flags))
+        # Legacy admin-role feature-flow fixtures isolate the new runtime DB switch.
+        # Restricted-role activation itself is tested separately.
+        self.enterContext(patch("backend.mobster.story_service.active",return_value=True))
         self.author,self.viewer,self.other=[new() for _ in range(3)]
         self.tokens={}
         with self.db() as db:

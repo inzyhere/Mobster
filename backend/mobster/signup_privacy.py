@@ -14,8 +14,11 @@ def private_signup_available(cursor):
     from .private_media_gateway import available
     if not available():
         return False
-    cursor.execute("SELECT row_security_active('content_item')")
-    return bool(cursor.fetchone()[0])
+    from .feature_activation import active
+    if not active(cursor,"private_enrollment"):
+        return False
+    from .runtime_preflight import inspect_runtime
+    return inspect_runtime(cursor)["ready"]
 
 
 def validate_signup_mode(cursor, mode):

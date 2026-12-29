@@ -138,30 +138,43 @@ class NativeAccountsTests(unittest.TestCase):
                     self.connection, username, "a strong test password", account_mode="private")
             self.assertFalse(self.connection.execute(
                 "SELECT EXISTS(SELECT FROM fluxhub_account WHERE username=%s)", (username,)).fetchone()[0])
-        role=sql.Identifier("signup_privacy_" + uuid.uuid4().hex)
-        schema=sql.Identifier(self.connection.execute("SELECT current_schema()").fetchone()[0])
-        self.connection.execute(sql.SQL("CREATE ROLE {} NOLOGIN NOBYPASSRLS").format(role))
+        role_name="signup_privacy_" + uuid.uuid4().hex
+        role=sql.Identifier(role_name)
+        schema_name=self.connection.execute("SELECT current_schema()").fetchone()[0]
+        schema=sql.Identifier(schema_name)
+        dsn=os.environ["MOBSTER_AUTH_TEST_DATABASE_URL"]
+        from psycopg.conninfo import conninfo_to_dict
+        opts=conninfo_to_dict(dsn); host=opts.get("host", "")
+        assert opts.get("dbname", "").startswith("auth_") and host.startswith("/") and "," not in host and os.path.isdir(host)
+        assert not opts.get("hostaddr") and not opts.get("service") and dsn not in (os.getenv("DATABASE_URL"),os.getenv("MOBSTER_DATABASE_URL"))
+        self.connection.execute(sql.SQL("CREATE ROLE {} LOGIN NOBYPASSRLS NOSUPERUSER NOCREATEROLE").format(role))
         self.connection.execute(sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(schema,role))
         self.connection.execute(sql.SQL("GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA {} TO {}").format(schema,role))
         self.connection.execute(sql.SQL("GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA {} TO {}").format(schema,role))
-        self.connection.execute(sql.SQL("SET LOCAL ROLE {}").format(role))
+        self.connection.execute(sql.SQL("REVOKE INSERT,UPDATE,DELETE ON mobster_feature_activation,fluxhub_schema_migration FROM {}").format(role))
+        self.connection.commit()
         try:
             with patch.dict(os.environ, FLAGS):
-                self.assertTrue(self.connection.execute(
-                    "SELECT row_security_active('content_item')").fetchone()[0])
-                password = self.passwords.create_password_account(
-                    self.connection, username, "a strong test password", account_mode="private")
-                options = self.passkeys.begin_signup(self.connection)
-                passkey = self.passkeys.complete_registration(
-                    self.connection, None, None, options["challengeId"],
-                    self.device.response(options, True), purpose="signup", account_mode="private")
-                for answer in (password, passkey):
-                    self.assertEqual(answer["accountMode"], "private")
-                    self.assertEqual(self.connection.execute(
-                        "SELECT account_mode FROM mobster_account_privacy WHERE account_id=%s",
-                        (answer["accountId"],)).fetchone()[0], "private")
+                with psycopg.connect(dsn,user=role_name,options="-c search_path="+schema_name) as runtime:
+                    self.assertTrue(runtime.execute("SELECT row_security_active('content_item')").fetchone()[0])
+                    with self.assertRaises(InvalidAuthInput):
+                        self.passwords.create_password_account(runtime,username,"a strong test password",account_mode="private")
+                self.connection.execute("UPDATE mobster_feature_activation SET enabled=true,change_ref='isolated signup test' WHERE feature='private_enrollment'")
+                self.connection.commit()
+                with psycopg.connect(dsn,user=role_name,options="-c search_path="+schema_name) as runtime:
+                    password = self.passwords.create_password_account(runtime,username,"a strong test password",account_mode="private")
+                    options = self.passkeys.begin_signup(runtime)
+                    passkey = self.passkeys.complete_registration(runtime,None,None,options["challengeId"],
+                        self.device.response(options, True),purpose="signup",account_mode="private")
+                    for answer in (password, passkey):
+                        self.assertEqual(answer["accountMode"], "private")
+                        self.assertEqual(runtime.execute("SELECT account_mode FROM mobster_account_privacy WHERE account_id=%s",(answer["accountId"],)).fetchone()[0], "private")
+                    runtime.rollback() # keep the fixture isolated from subsequent cases
         finally:
-            self.connection.execute("RESET ROLE")
+            self.connection.execute("UPDATE mobster_feature_activation SET enabled=false,change_ref='isolated rollback' WHERE feature='private_enrollment'")
+            self.connection.execute(sql.SQL("DROP OWNED BY {}").format(role))
+            self.connection.execute(sql.SQL("DROP ROLE {}").format(role))
+            self.connection.commit()
         public = self.passwords.create_password_account(
             self.connection, "public_" + uuid.uuid4().hex[:10], "a strong test password")
         self.assertEqual(public["accountMode"], "public")

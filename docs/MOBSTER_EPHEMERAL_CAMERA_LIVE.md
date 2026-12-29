@@ -19,3 +19,53 @@ The source migration 101 and normal worker reaper must be applied/exercised on a
 - The application cap is an admission limit, not proof of free hosting or sufficient egress. Do not set the capacity verification flag based on unit tests, synthetic capacity estimates, or a successful publisher-only rehearsal. The operator must verify hard budget limits, concurrency and actual audience playback first.
 - Camera publishing cannot create uploaded catalogue media. MediaMTX recording and playback/archive paths remain disabled, and `hlsDirectory` is explicitly empty so generated HLS segments remain transient memory buffers instead of persistent files. Ending a room revokes its credentials, leases and notices and removes discovery metadata immediately. Media disconnect/path cleanup must still be verified on the actual host; a cleanup request row is not an acknowledgment.
 - Live follower notices are admitted only after trusted media start, current playback gate, current audience access and follow/block checks; ending a room removes those notices and pending jobs. No notification contains a replay.
+
+
+## Bounded repeatable one-room scheduler (off by default)
+
+The fixed UUID pilot remains unchanged unless the backend explicitly enables
+`MOBSTER_NATIVE_LIVE_ROTATION_ENABLED=true`, the operator enables the `live`
+database switch through a separate privileged account, all existing camera,
+WSS, playback, audience and capacity proof gates pass, and an edge is running
+in `MOBSTER_LIVE_WSS_MODE=rotating` with
+`MOBSTER_LIVE_ROTATING_EDGE_ENABLED=true`. The trusted edge and ingest tokens
+remain distinct; no public client receives either. The edge claims one fresh
+UUID, starts one loopback-only MediaMTX child, confirms health, marks the
+reserved slot ready, and refreshes a 30-second freshness lease. Only the
+configured creator sees camera creation available when that slot is ready.
+Existing Android WSS paths use the actual room UUID returned by creation;
+no new client route is necessary.
+
+For rotation require `MOBSTER_NATIVE_EPHEMERAL_MAX_VIEWERS` = 1 or 2, and
+explicit integer `MOBSTER_NATIVE_LIVE_ROTATION_MAX_SESSIONS_PER_MONTH` (1–20)
+and `MOBSTER_NATIVE_LIVE_ROTATION_MONTHLY_BUDGET_BYTES` (416 MiB–8320 MiB).
+A session reserves 416 MiB once, durably; the actual media body caps remain
+96 MiB inbound and 256 MiB outbound, with a conservative overhead allowance.
+The lower count/byte ceiling applies, no refunds even after early termination,
+no room can cross the UTC month boundary (10-minute maximum). This is a
+conservative application allocation, **not** measured Render billing, account
+bandwidth or a zero-overage guarantee. Require host quota and actual device
+verification before enabling capacity. The edge never writes video/audio,
+recordings or replay files; all HLS segments remain process-memory buffers.
+
+On terminal owner finish or server expiry, grants are revoked and the existing
+edge cleanup request must be acknowledged by the exact owning worker only
+after its child process exits. A subsequent poll then claims a distinct UUID.
+An unadmitted expired prepared slot may be replaced by a new UUID; an admitted
+room may never be taken over without the verified cleanup acknowledgement.
+If the service crashes mid-room and loses its worker identity before ack, the
+slot remains blocked for manual operator verification; do not clear a slot
+merely to restore service. A lost cleanup receipt is retried by the same
+worker without launching a second child. Kill switches stop new admission,
+not owner finish or media cleanup. Free-tier sleeping can delay slot
+preparation; dashboard truthfully reports unavailable until the edge is awake.
+
+The canonical test-only CI runs the existing fixed pilot and two consecutive
+automatically rotated room sessions against the same disposable local
+PostgreSQL schema and actual restricted login; media plane is loopback
+TLS WSS + RTMP + pinned MediaMTX + protected HLS, generated test pattern and
+silent audio only. It verifies decoded audio/video, authorization, terminal
+acknowledgement, no media files and budget exhaustion. Local runs without
+the explicit disposable DSN simulate only the control fixture. Production
+host budget, actual device camera, free-tier availability and general multi-room
+concurrency are not established by these synthetic tests.

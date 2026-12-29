@@ -26,7 +26,7 @@ class SignupPrivacyTests(unittest.TestCase):
     def test_private_needs_runtime_rls(self):
         c = MagicMock()
         c.fetchone.return_value = (False,)
-        with patch.dict("os.environ", FLAGS, clear=True):
+        with patch.dict("os.environ", FLAGS, clear=True), patch("backend.mobster.feature_activation.active",return_value=True), patch("backend.mobster.runtime_preflight.inspect_runtime",return_value={"ready":False}):
             self.assertFalse(private_signup_available(c))
             with self.assertRaises(InvalidAuthInput):
                 write_signup_privacy(c, "new", "private")
@@ -35,10 +35,18 @@ class SignupPrivacyTests(unittest.TestCase):
     def test_private_atomic_row_and_strict_mode(self):
         c = MagicMock()
         c.fetchone.return_value = (True,)
-        with patch.dict("os.environ", FLAGS, clear=True):
+        with patch.dict("os.environ", FLAGS, clear=True), patch("backend.mobster.feature_activation.active",return_value=True), patch("backend.mobster.runtime_preflight.inspect_runtime",return_value={"ready":True}):
             write_signup_privacy(c, "new", "private")
             self.assertIn("INSERT INTO mobster_account_privacy", c.execute.call_args.args[0])
             self.assertEqual(c.execute.call_args.args[1], ("new",))
             for bad in (None, True, "PRIVATE", [], "friends"):
                 with self.assertRaises(InvalidAuthInput):
                     validate_signup_mode(c, bad)
+
+    def test_database_disabled_prevents_private_with_valid_operational_flags(self):
+        c = MagicMock()
+        with patch.dict("os.environ", FLAGS, clear=True), patch("backend.mobster.feature_activation.active",return_value=False):
+            self.assertFalse(private_signup_available(c))
+            with self.assertRaises(InvalidAuthInput):
+                write_signup_privacy(c,"new","private")
+            c.execute.assert_not_called()

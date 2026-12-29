@@ -20,6 +20,11 @@ def isolated_live_environment(cls):
         isolation = patch.dict(os.environ, clean, clear=True)
         isolation.start()
         self.addCleanup(isolation.stop)
+        # These classes use cursor fakes, not production authentication.
+        # Activation itself is exercised separately with the real restricted DB.
+        activation=patch("backend.mobster.live_rotation.admissions",return_value=True)
+        activation.start()
+        self.addCleanup(activation.stop)
         original_setup(self)
 
     cls.setUp = setup

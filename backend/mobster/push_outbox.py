@@ -64,8 +64,12 @@ def authorized_token(connection, job):
                   AND n.notification_id=q.notification_id AND n.read_at IS NULL)""",
             (job.notification_id,job.binding_id,job.lease_id,job.recipient_id,job.recipient_id))
         row = cur.fetchone()
-    if not row or (row[1] is not None and not viewer_access_enabled(str(row[1]))):
-        return None
+        if not row:
+            return None
+        if row[1] is not None:
+            from .native_live_control import camera_admissions
+            if not viewer_access_enabled(str(row[1]),activation=camera_admissions(cur),cursor=cur):
+                return None
     return row[0]
 
 

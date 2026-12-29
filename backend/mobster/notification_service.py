@@ -154,9 +154,10 @@ def notification_detail(connection, account_id, identifier):
     item = _notification_item(rows[0])
     if item["roomId"]:
         from .native_live_grants import viewer_access_enabled
-        if not viewer_access_enabled(item["roomId"]):
-            return {"item": None}
+        from .native_live_control import camera_admissions
         with connection.cursor() as cur:
+            if not viewer_access_enabled(item["roomId"],activation=camera_admissions(cur),cursor=cur):
+                return {"item": None}
             cur.execute("""SELECT r.content_id,c.title,r.scheduled_start,r.scheduled_end
                 FROM native_live_room r JOIN content_item c ON c.content_id=r.content_id
                 WHERE r.room_id=%s AND mobster_live_notice_visible(r.room_id,%s,%s)""",

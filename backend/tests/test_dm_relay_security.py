@@ -210,18 +210,25 @@ class DMPostgres(unittest.TestCase):
         options=conninfo_to_dict(DSN)
         assert options["dbname"].startswith("ephemeral_") and options["host"].startswith("/")
         self.schema="dm_trial_"+uuid.uuid4().hex
+        self.runtime_role="dm_runtime_"+uuid.uuid4().hex
         with psycopg.connect(DSN) as db:
             db.execute("CREATE SCHEMA "+self.schema)
+            db.execute("CREATE ROLE "+self.runtime_role+" LOGIN NOBYPASSRLS NOSUPERUSER NOCREATEROLE")
         self.addCleanup(self.clean)
         self.db=psycopg.connect(DSN,options="-c search_path="+self.schema+",public")
         self.addCleanup(self.db.close)
         apply_migrations(self.db)
+        self.db.execute("GRANT USAGE ON SCHEMA "+self.schema+" TO "+self.runtime_role)
+        self.db.execute("GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA "+self.schema+" TO "+self.runtime_role)
+        self.db.execute("GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA "+self.schema+" TO "+self.runtime_role)
+        self.db.execute("REVOKE INSERT,UPDATE,DELETE ON mobster_feature_activation FROM "+self.runtime_role)
         self.db.commit()
 
     def clean(self):
         import psycopg
         with psycopg.connect(DSN) as db:
             db.execute("DROP SCHEMA "+self.schema+" CASCADE")
+            db.execute("DROP ROLE "+self.runtime_role)
 
     def test_wsgi_relay_inbox_requests_idempotency_and_block(self):
         from backend.mobster.http_api import FeedHttpApi
@@ -245,7 +252,9 @@ class DMPostgres(unittest.TestCase):
                 con.execute("""INSERT INTO fluxhub_auth_session(session_id,account_id,access_token_sha256,access_expires_at,step_up_at)
                     VALUES(%s,%s,%s,now()+interval '1 hour',now())""",
                     (session,owner,hashlib.sha256(token.encode()).digest()))
-        api=FeedHttpApi(db,b"x"*32,lambda token:next((owner for owner,t in tokens.items() if t==token),None))
+        def runtime():
+            return psycopg.connect(DSN,user=self.runtime_role,options="-c search_path="+self.schema+",public")
+        api=FeedHttpApi(runtime,b"x"*32,lambda token:next((owner for owner,t in tokens.items() if t==token),None))
         def call(owner,path,method="GET",body=None,code=200,operation=None):
             raw=json.dumps(body or {}).encode()
             env={"PATH_INFO":"/dm/"+path,"REQUEST_METHOD":method,"wsgi.input":io.BytesIO(raw),
@@ -257,6 +266,9 @@ class DMPostgres(unittest.TestCase):
             self.assertEqual(int(status[0][:3]),code,(path,response))
             return response
         a,b,c=owners
+        call(a,"sync",code=503)
+        with db() as con:
+            con.execute("UPDATE mobster_feature_activation SET enabled=true,change_ref='isolated dm test' WHERE feature='dm'")
         for owner in owners:
             identity,bundle,key=bundles[owner]
             payload={"deviceId":devices[owner],"device_keys":bundle,"identity":identity}
@@ -292,6 +304,9 @@ class DMPostgres(unittest.TestCase):
             con.execute("INSERT INTO account_block(blocker_account_id,blocked_account_id) VALUES(%s,%s)",(b,a))
         self.assertEqual(call(a,"conversations")["items"],[])
         self.assertEqual(call(b,"conversations")["items"],[])
+        with db() as con:
+            con.execute("UPDATE mobster_feature_activation SET enabled=false,change_ref='isolated rollback' WHERE feature='dm'")
+        call(a,"sync",code=503)
 
     def test_block_revokes_conversation_and_discards_ciphertext(self):
         a,b=sorted([uuid.uuid4(),uuid.uuid4()])

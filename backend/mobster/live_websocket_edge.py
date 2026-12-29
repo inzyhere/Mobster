@@ -232,24 +232,28 @@ def stop_media(process):
     return process.poll() is not None
 
 
-def cleanup_tick(app, process, control_origin, edge_token, request=json_request):
+def cleanup_tick(app, process, control_origin, edge_token, request=json_request, *, edge_id=None):
     """Fail closed before killing the media process; acknowledge only after confirmed exit."""
     url = control_origin + "/v1/live/control/rooms/" + app.room + "/cleanup"
     hdr = {"X-Mobster-Live-Edge-Token": edge_token}
-    status, result = request(url, hdr, {})
+    scope={"edgeId":room_id(edge_id)} if edge_id is not None else {}
+    status, result = request(url, hdr, scope)
     if status != 200 or result.get("roomId") != app.room or result.get("cleanupRequired") is not True:
         return False
     app.terminal = True
     app.live_transport = False
     if not stop_media(process):
         return False
-    status, result = request(url, hdr, {"acknowledge": True})
+    status, result = request(url, hdr, {**scope,"acknowledge": True})
     return status == 200 and result.get("roomId") == app.room and result.get("acknowledged") is True
 
 
 def main():
     import uvicorn
     mode=os.environ.get("MOBSTER_LIVE_WSS_MODE","")
+    if mode=="rotating":
+        from .live_rotating_edge import run
+        return run()
     if mode not in {"rehearsal","guarded"}:
         raise SystemExit("explicit live WSS mode required")
     room=room_id(os.environ.get("MOBSTER_LIVE_ROOM_ID",""))
