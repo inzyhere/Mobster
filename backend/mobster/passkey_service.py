@@ -213,7 +213,7 @@ class PasskeyAuthService:
             )
             return {"challengeId": challenge_id, "publicKey": json.loads(w["options_to_json"](options))}
 
-    def complete_registration(self, connection, account_id, access_token, challenge_id, credential, display_name=None, *, purpose="registration", device_label=None, signup_service=None, signup_ticket=None):
+    def complete_registration(self, connection, account_id, access_token, challenge_id, credential, display_name=None, *, purpose="registration", device_label=None, signup_service=None, signup_ticket=None, account_mode="public"):
         w = self._load_webauthn()
         try:
             challenge_uuid = uuid.UUID(str(challenge_id))
@@ -227,6 +227,11 @@ class PasskeyAuthService:
             elif purpose == "migration":
                 self._require_unmigrated(cursor, account_id)
             elif purpose != "signup" or account_id is not None:
+                raise InvalidPasskey("invalid registration purpose")
+            from .signup_privacy import validate_signup_mode, write_signup_privacy
+            if purpose == "signup":
+                validate_signup_mode(cursor, account_mode)
+            elif account_mode != "public":
                 raise InvalidPasskey("invalid registration purpose")
             ticket_id = None
             if purpose == "signup" and signup_service is not None:
@@ -272,6 +277,7 @@ class PasskeyAuthService:
                 )
                 if not cursor.fetchone():
                     raise UsernameUnavailable("username unavailable")
+                write_signup_privacy(cursor, account_id, account_mode)
                 if signup_service is not None:
                     signup_service.bind_account(cursor, account_id, signup_ticket, ticket_id)
             cursor.execute(
@@ -299,7 +305,7 @@ class PasskeyAuthService:
                 session, session_id = PasswordAuthService._issue_session(cursor, account_id, device_label)
                 self._audit(cursor, account_id, "account_created" if purpose == "signup" else "credential_changed",
                             "success", {"sessionId": str(session_id)})
-                return {**session, "username": username}
+                return {**session, "username": username, **({"accountMode": account_mode} if purpose == "signup" else {})}
             return {"registered": True}
 
     def begin_authentication(self, connection, username):

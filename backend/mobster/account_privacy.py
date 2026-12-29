@@ -46,7 +46,7 @@ def handle(c, req):
         check(method=="PATCH",405)
         body=req.body("accountMode","allowMessageRequests","expectedRevision")
         current_session(c,owner,req.token,confirm=True)
-        c.execute("SELECT account_id FROM fluxhub_account WHERE account_id=%s FOR UPDATE",(owner,))
+        c.execute("SELECT account_id FROM fluxhub_account WHERE account_id=%s FOR NO KEY UPDATE",(owner,))
         old=privacy(c,owner)
         check(body["expectedRevision"]==old["revision"],409,"privacy_changed")
         mode=body["accountMode"]
@@ -62,18 +62,37 @@ def handle(c, req):
             account_mode=excluded.account_mode,allow_message_requests=excluded.allow_message_requests,
             privacy_revision=mobster_account_privacy.privacy_revision+1,updated_at=now()""",
                   (owner,mode,body["allowMessageRequests"]))
+        if old["accountMode"]=="private" and mode=="public":
+            # Existing approved followers remain unchanged. New requests
+            # become approved atomically with the visibility transition.
+            c.execute("""INSERT INTO account_follow(follower_account_id,followed_account_id)
+                SELECT r.requester_id,r.recipient_id FROM mobster_follow_request r
+                JOIN fluxhub_account a ON a.account_id=r.requester_id AND a.account_status='active'
+                WHERE r.recipient_id=%s AND NOT EXISTS(SELECT FROM account_block b WHERE
+                (b.blocker_account_id,b.blocked_account_id) IN ((r.requester_id,r.recipient_id),(r.recipient_id,r.requester_id)))
+                ON CONFLICT DO NOTHING RETURNING follower_account_id""",(owner,))
+            for follower, in c.fetchall():
+                emit_new_follower(c.connection,owner,str(follower))
+            c.execute("DELETE FROM mobster_follow_request WHERE recipient_id=%s RETURNING requester_id",(owner,))
+            for requester, in c.fetchall():
+                c.execute("SELECT mobster_realtime_emit(%s,'relationships')",(requester,))
+            c.execute("SELECT mobster_realtime_emit(%s,'relationships')",(owner,))
         c.execute("SELECT mobster_realtime_emit(%s,'profile')",(owner,))
         return privacy(c,owner)
     if req.path=="me/follow-requests" and method=="GET":
-        return req.page(c,"""SELECT a.account_id,a.username FROM mobster_follow_request r
+        from .creator_assets import avatar_id
+        return req.page(c,"""SELECT a.account_id,a.username,a.display_name FROM mobster_follow_request r
             JOIN fluxhub_account a ON a.account_id=r.requester_id AND a.account_status='active'
             WHERE recipient_id=%s AND NOT EXISTS(SELECT FROM account_block b WHERE
             (b.blocker_account_id,b.blocked_account_id) IN ((r.requester_id,r.recipient_id),(r.recipient_id,r.requester_id)))
             ORDER BY r.created_at DESC,r.requester_id""",(owner,),
-            lambda i,n: {"accountId":i,"username":n})
+            lambda i,n,d: {"accountId":i,"username":"" if n.startswith("m_") else n,
+                           "displayName":d or ("" if n.startswith("m_") else n) or "Mobster member",
+                           "avatarAssetId":avatar_id(c.connection,i)})
     if len(path)<3:
         raise Problem()
     target=uid(path[2])
+    c.execute("SELECT account_id FROM fluxhub_account WHERE account_id=%s FOR SHARE",(owner,))
     pair_lock(c,owner,target)
     if path[1]=="followers" and len(path)==3 and method=="DELETE":
         c.execute("DELETE FROM account_follow WHERE followed_account_id=%s AND follower_account_id=%s",(owner,target))

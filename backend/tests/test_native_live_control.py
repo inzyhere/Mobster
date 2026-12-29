@@ -55,6 +55,25 @@ class LiveControlTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             LiveRoomControl(Connection()).owner_action("owner", ROOM, "start")
 
+    def test_edge_cleanup_terminal_and_idempotent(self):
+        connection = Connection()
+        connection.row = ("broadcasting", None, None)
+        with patch.dict("os.environ", {"MOBSTER_LIVE_ROOM_ID":ROOM}):
+            service=LiveRoomControl(connection)
+            self.assertFalse(service.edge_cleanup(ROOM,{})["cleanupRequired"])
+            with self.assertRaises(LiveConflict):
+                service.edge_cleanup(ROOM,{"acknowledge":True})
+            with self.assertRaises(ValueError):
+                service.edge_cleanup(ROOM,{"acknowledge":1})
+            with self.assertRaises(LiveNotFound):
+                service.edge_cleanup(CONTENT,{})
+            connection.row = ("ended",NOW,None)
+            self.assertTrue(service.edge_cleanup(ROOM,{})["cleanupRequired"])
+            self.assertTrue(service.edge_cleanup(ROOM,{"acknowledge":True})["acknowledged"])
+            connection.row = ("ended",NOW,NOW)
+            self.assertTrue(service.edge_cleanup(ROOM,{"acknowledge":True})["acknowledged"])
+            self.assertIn("COALESCE(acknowledged_at,now())",connection.calls[-1][0])
+
     def test_control_secret_required(self):
         with patch.dict("os.environ", {"MOBSTER_NATIVE_LIVE_INGEST_TOKEN":"x"*43}):
             self.assertTrue(authorized_ingest("x"*43))

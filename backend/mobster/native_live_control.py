@@ -367,6 +367,32 @@ class LiveRoomControl:
             cur.execute("UPDATE native_live_room SET room_state=%s WHERE room_id=%s", (target, room_id))
             return response((*row[:4], target, *row[5:]))
 
+    def edge_cleanup(self, room_id, payload):
+        """Terminal cleanup poll/ack. Independent of admission flags."""
+        room_id = identifier(room_id)
+        # The edge credential alone does not grant access to other slots.
+        if room_id != os.environ.get("MOBSTER_LIVE_ROOM_ID"):
+            raise LiveNotFound("room not found")
+        if payload not in ({}, {"acknowledge": True}) or (payload and payload.get("acknowledge") is not True):
+            raise ValueError("invalid cleanup request")
+        with self.connection.cursor() as cur:
+            cur.execute("""SELECT r.room_state, q.requested_at, q.acknowledged_at
+                FROM native_live_room r JOIN content_item c USING(content_id)
+                LEFT JOIN mobster_live_edge_cleanup q USING(room_id)
+                WHERE r.room_id=%s AND c.source_type='live_session' FOR UPDATE OF r""", (room_id,))
+            row = cur.fetchone()
+            if row is None:
+                raise LiveNotFound("room not found")
+            terminal = row[0] in ("ended", "cancelled") and row[1] is not None
+            acknowledged = row[2] is not None
+            if payload:
+                if not terminal:
+                    raise LiveConflict("room is not terminal")
+                cur.execute("""UPDATE mobster_live_edge_cleanup SET acknowledged_at=COALESCE(acknowledged_at,now())
+                    WHERE room_id=%s""", (room_id,))
+                acknowledged = True
+            return {"roomId": room_id, "cleanupRequired": terminal, "acknowledged": acknowledged}
+
     def ingest(self, room_id, payload):
         room_id = identifier(room_id)
         exact_keys(payload, ("action", "sequence", "observedAt"))

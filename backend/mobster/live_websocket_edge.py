@@ -93,6 +93,7 @@ class LiveWebsocketEdge:
         self.publisher = asyncio.Lock()
         self.live_transport = False
         self.rehearsal_used = False
+        self.terminal = False
         self.viewers = asyncio.Semaphore(2)
 
     async def __call__(self, scope, receive, send):
@@ -123,16 +124,16 @@ class LiveWebsocketEdge:
         path=scope.get("path","")
         if path in ("/health","/ready"):
             ok=await asyncio.to_thread(self.health)
-            body=json.dumps({"status":"ready" if ok else "unavailable","transport":"wss+rtmp-loopback",
+            body=json.dumps({"status":"terminal" if self.terminal else ("ready" if ok else "unavailable"),"transport":"wss+rtmp-loopback",
                              "recording":False,"mode":"private-rehearsal" if self.rehearsal else "guarded-pilot"}).encode()
             return await self.reply(send,200 if ok else 503,body,b"application/json")
         if not path.startswith("/hls/"+self.room+"/"):
             return await self.reply(send,404)
-        if self.rehearsal and self.egress.remaining <= 0:
+        if self.egress.remaining <= 0:
             return await self.reply(send,429)
         if bearer(scope) is None:
             return await self.reply(send,401)
-        if not self.live_transport:
+        if self.terminal or not self.live_transport:
             return await self.reply(send,403)
         # Fail fast instead of accumulating unbounded protected HLS requests.
         if self.viewers.locked():
@@ -148,7 +149,7 @@ class LiveWebsocketEdge:
             except Exception:
                 return await self.reply(send,503)
             if response["code"]==200:
-                if not self.live_transport:
+                if self.terminal or not self.live_transport:
                     return await self.reply(send,403)
                 if not self.egress.reserve(len(data)):
                     return await self.reply(send,429)
@@ -160,7 +161,7 @@ class LiveWebsocketEdge:
         if event["type"]!="websocket.connect":
             return
         if (scope.get("path")!="/ingest/"+self.room or scope.get("query_string") or
-                self.publisher.locked() or self.ingress.remaining <= 0 or (self.rehearsal and self.rehearsal_used)):
+                self.terminal or self.publisher.locked() or self.ingress.remaining <= 0 or self.egress.remaining <= 0 or (self.rehearsal and self.rehearsal_used)):
             return await send({"type":"websocket.close","code":1008})
         token=bearer(scope)
         if token is None:
@@ -168,7 +169,7 @@ class LiveWebsocketEdge:
         # Reserve the one publisher slot before an external auth round trip.
         async with self.publisher:
             expiry=await asyncio.to_thread(self.guard.verify,token)
-            if expiry is None or expiry<=self.clock():
+            if self.terminal or expiry is None or expiry<=self.clock():
                 return await send({"type":"websocket.close","code":1008})
             reader=writer=None
             tasks=[]
@@ -176,7 +177,11 @@ class LiveWebsocketEdge:
             try:
                 # Fixed trusted loopback, never a client-supplied destination.
                 reader,writer=await asyncio.wait_for(self.connect("127.0.0.1",1935),timeout=3)
+                if self.terminal:
+                    return
                 await send({"type":"websocket.accept"}); accepted=True
+                if self.terminal:
+                    return
                 self.live_transport=True
                 if self.rehearsal: self.rehearsal_used=True
                 async def from_client():
@@ -215,6 +220,33 @@ class LiveWebsocketEdge:
                     await send({"type":"websocket.close","code":1000 if accepted else 1011})
 
 
+def stop_media(process):
+    """A successful stop confirms the process that owns its in-memory HLS buffers exited."""
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=5)
+    return process.poll() is not None
+
+
+def cleanup_tick(app, process, control_origin, edge_token, request=json_request):
+    """Fail closed before killing the media process; acknowledge only after confirmed exit."""
+    url = control_origin + "/v1/live/control/rooms/" + app.room + "/cleanup"
+    hdr = {"X-Mobster-Live-Edge-Token": edge_token}
+    status, result = request(url, hdr, {})
+    if status != 200 or result.get("roomId") != app.room or result.get("cleanupRequired") is not True:
+        return False
+    app.terminal = True
+    app.live_transport = False
+    if not stop_media(process):
+        return False
+    status, result = request(url, hdr, {"acknowledge": True})
+    return status == 200 and result.get("roomId") == app.room and result.get("acknowledged") is True
+
+
 def main():
     import uvicorn
     mode=os.environ.get("MOBSTER_LIVE_WSS_MODE","")
@@ -251,6 +283,7 @@ def main():
     # RTMP loopback. The original RTMPS-only local variant is unchanged.
     assert cfg["rtmpAddress"].startswith("127.0.0.1:") and cfg["hlsAddress"].startswith("127.0.0.1:")
     assert cfg["apiAddress"].startswith("127.0.0.1:") and cfg["paths"][room]["record"] is False
+    assert cfg["hlsDirectory"] == "" and cfg["playback"] is False
     stop=threading.Event()
     server=make_server("127.0.0.1",8896,guard,handler_class=QuietHandler)
     auth_thread=threading.Thread(target=server.serve_forever,daemon=True)
@@ -265,27 +298,32 @@ def main():
         local_auth={"Authorization":"Basic "+base64.b64encode(("observer:"+observer).encode()).decode()}
         def health():
             try:
+                if app.terminal:
+                    return process.poll() is not None and auth_thread.is_alive()
                 return process.poll() is None and auth_thread.is_alive() and json_request(
                     "http://127.0.0.1:9997/v3/paths/list",local_auth)[0]==200
             except (OSError,ValueError): return False
+        app=LiveWebsocketEdge(room,guard,hls,health,rehearsal=mode=="rehearsal")
         if mode=="guarded":
             worker=GuardedObserver(guard,ingest)
             def observe():
                 while not stop.is_set():
-                    try: worker.tick()
-                    except (OSError,ValueError,RuntimeError,TypeError,AttributeError): worker.previous=None
+                    try:
+                        if cleanup_tick(app,process,guard.origin,edge_token):
+                            return
+                        if not app.terminal:
+                            worker.tick()
+                    except (OSError,ValueError,RuntimeError,TypeError,AttributeError,subprocess.TimeoutExpired):
+                        worker.previous=None
                     stop.wait(10)
             threading.Thread(target=observe,daemon=True).start()
         try:
-            app=LiveWebsocketEdge(room,guard,hls,health,rehearsal=mode=="rehearsal")
             uvicorn.run(app,host="0.0.0.0",port=int(os.environ.get("PORT","10000")),
                         access_log=False,log_level="warning",ws_max_size=MAX_MESSAGE,ws_max_queue=4,
                         limit_concurrency=20)
         finally:
             stop.set()
-            process.terminate()
-            try: process.wait(timeout=5)
-            except subprocess.TimeoutExpired: process.kill(); process.wait()
+            stop_media(process)
             server.shutdown();server.server_close()
 
 

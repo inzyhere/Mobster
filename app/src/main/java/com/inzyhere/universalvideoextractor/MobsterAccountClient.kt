@@ -193,11 +193,13 @@ internal class MobsterAccountClient(private val activity: Activity) {
         MobsterSession.call("POST", "/auth/signup/email/verify",
             JSONObject().put("requestId", requestId).put("code", code)).getString("signupTicket")
 
-    suspend fun signUp(username: String, signupTicket: String): JSONObject {
+    suspend fun signUp(username: String, signupTicket: String, privateAccount: Boolean = false): JSONObject {
         val options = MobsterSession.call("POST", "/auth/accounts", JSONObject()
-            .put("credentialMethod", "passkey").put("username", username).put("signupTicket", signupTicket))
+            .put("credentialMethod", "passkey").put("username", username).put("signupTicket", signupTicket)
+            .apply { if (privateAccount) put("accountMode", "private") })
         return MobsterSession.call("POST", "/auth/passkeys/signup/verify",
-            register(options).put("signupTicket", signupTicket))
+            register(options).put("signupTicket", signupTicket)
+                .apply { if (privateAccount) put("accountMode", "private") })
     }
 
     // Fetch current legacy proof again after the credential UI returns.
@@ -231,10 +233,11 @@ internal class MobsterAccountClient(private val activity: Activity) {
         return MobsterSession.call("POST", "/auth/passkeys/authentication/verify", body)
     }
 
-    suspend fun passwordSignUp(username: String, password: String, signupTicket: String): JSONObject =
+    suspend fun passwordSignUp(username: String, password: String, signupTicket: String, privateAccount: Boolean = false): JSONObject =
         MobsterSession.call("POST", "/auth/accounts", JSONObject()
             .put("credentialMethod", "password").put("username", username.trim().lowercase(java.util.Locale.ROOT))
-            .put("password", password).put("signupTicket", signupTicket))
+            .put("password", password).put("signupTicket", signupTicket)
+            .apply { if (privateAccount) put("accountMode", "private") })
 
     suspend fun passwordSignIn(username: String, password: String): JSONObject =
         MobsterSession.call("POST", "/auth/username-sessions", JSONObject().put("username", username).put("password", password))

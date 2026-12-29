@@ -367,8 +367,16 @@ def transfers(c,r,device):
     return {"ok":True}
 
 
+def pilot_peer(r, peer):
+    """Never return data for peers outside an explicitly admitted pilot pair."""
+    accounts = getattr(r, "pilot_accounts", frozenset())
+    check(not accounts or peer in accounts, 404, "unavailable")
+    return peer
+
+
 def handle(c,r):
     path,method,owner=r.route,r.method,r.owner
+    pilot_accounts=sorted(getattr(r,"pilot_accounts",())) or None
     if len(path)<2:
         raise Problem()
     if path[1]=="devices":
@@ -379,12 +387,12 @@ def handle(c,r):
     if path[1]=="transfers":
         return transfers(c,r,device)
     if path[1]=="eligibility" and method=="GET":
-        return {"permission":eligibility(c,owner,uid(path[2]))}
+        return {"permission":eligibility(c,owner,pilot_peer(r,uid(path[2])))}
     if r.path=="dm/keys/upload" and method=="POST":
         return keys(c,r,device,r.body("one_time_keys"))
     if r.path in ("dm/keys/query","dm/keys/claim") and method=="POST":
         data=r.body("peerId","devices")
-        peer=uid(data["peerId"])
+        peer=pilot_peer(r,uid(data["peerId"]))
         if peer!=owner:
             pair_lock(c,owner,peer)
             c.execute("""SELECT EXISTS(SELECT FROM mobster_dm_conversation t WHERE
@@ -418,7 +426,11 @@ def handle(c,r):
     if r.path=="dm/ack" and method=="POST":
         ids=list(map(uid,r.body("messageIds")["messageIds"]))
         check(len(ids)<=50)
-        c.execute("DELETE FROM mobster_dm_envelope WHERE device_id=%s AND message_id=ANY(%s::uuid[])",(device,ids))
+        c.execute("""DELETE FROM mobster_dm_envelope e USING mobster_dm_message m, mobster_dm_conversation t
+          WHERE e.message_id=m.message_id AND m.conversation_id=t.conversation_id
+          AND e.device_id=%s AND e.message_id=ANY(%s::uuid[])
+          AND (%s::uuid[] IS NULL OR (t.low_id=ANY(%s::uuid[]) AND t.high_id=ANY(%s::uuid[])))""",
+          (device,ids,pilot_accounts,pilot_accounts,pilot_accounts))
         return {"acknowledged":c.rowcount}
     if r.path=="dm/sync" and method=="GET":
         after=int(r.params.get("after",["0"])[0])
@@ -426,30 +438,35 @@ def handle(c,r):
         c.execute("""SELECT e.message_id,m.conversation_id,d.account_id,e.ciphertext,e.seq
             FROM mobster_dm_envelope e JOIN mobster_dm_message m USING(message_id)
             JOIN mobster_dm_conversation t USING(conversation_id) JOIN mobster_dm_device d ON d.device_id=m.sender_device
-            WHERE e.device_id=%s AND e.seq>%s AND m.expires_at>now() AND t.state IN ('accepted','request')
+            WHERE e.device_id=%s AND e.seq>%s
+            AND (%s::uuid[] IS NULL OR (t.low_id=ANY(%s::uuid[]) AND t.high_id=ANY(%s::uuid[]))) AND m.expires_at>now() AND t.state IN ('accepted','request')
             AND (t.state='accepted' OR t.created_at>now()-interval '7 days')
             AND mobster_audience(d.account_id,CASE WHEN d.account_id=low_id THEN high_id ELSE low_id END,'signed_in')
-            ORDER BY e.seq LIMIT 10""",(device,after))
+            ORDER BY e.seq LIMIT 10""",(device,after,
+                pilot_accounts,pilot_accounts,pilot_accounts))
         return {"items":[dict(messageId=i,conversationId=t,sender=mx(a),ciphertext=json.loads(b),seq=seq)
                          for i,t,a,b,seq in c.fetchall()]}
     if r.path in ("dm/conversations","dm/requests") and method=="GET":
         return r.page(c,"""SELECT conversation_id,a.account_id,a.username,t.state FROM mobster_dm_conversation t
           JOIN fluxhub_account a ON a.account_id=CASE WHEN low_id=%s THEN high_id ELSE low_id END
-          WHERE %s IN (low_id,high_id) AND t.state=%s AND (t.state='accepted' OR
+          WHERE %s IN (low_id,high_id)
+          AND (%s::uuid[] IS NULL OR a.account_id=ANY(%s::uuid[]))
+          AND t.state=%s AND (t.state='accepted' OR
           (initiator<>%s AND t.created_at>now()-interval '7 days' AND EXISTS(
             SELECT FROM mobster_dm_message m WHERE m.conversation_id=t.conversation_id)))
           AND mobster_audience(a.account_id,%s,'signed_in') ORDER BY t.updated_at DESC,t.conversation_id""",
-          (owner,owner,"request" if path[1]=="requests" else "accepted",owner,owner),
+          (owner,owner,pilot_accounts,pilot_accounts,
+           "request" if path[1]=="requests" else "accepted",owner,owner),
           lambda i,p,n,s:dict(conversationId=i,peerId=p,username=n,state=s))
     if r.path=="dm/conversations" and method=="POST":
-        return conversation(c,r,uid(r.body("peerId")["peerId"]))
+        return conversation(c,r,pilot_peer(r,uid(r.body("peerId")["peerId"])))
     if path[1]=="conversations" and method=="POST" and len(path)==4:
         conv=uid(path[2])
         c.execute("""SELECT CASE WHEN low_id=%s THEN high_id ELSE low_id END FROM mobster_dm_conversation
           WHERE conversation_id=%s AND %s IN (low_id,high_id)""",(owner,conv,owner))
         row=c.fetchone()
         check(row,404)
-        peer=str(row[0])
+        peer=pilot_peer(r,str(row[0]))
         pair_lock(c,owner,peer)
         c.execute("""SELECT state,initiator,mobster_audience(%s,%s,'signed_in') FROM mobster_dm_conversation
          WHERE conversation_id=%s AND (state<>'request' OR created_at>now()-interval '7 days') FOR UPDATE""",

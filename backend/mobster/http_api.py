@@ -330,6 +330,7 @@ class FeedHttpApi:
         live_schedule_route = path == "/live/rooms"
         live_owner_match = re.fullmatch(r"/live/rooms/([0-9a-f-]{36})/(cancel|end|finish)", path)
         live_ingest_match = re.fullmatch(r"/live/control/rooms/([0-9a-f-]{36})/events", path)
+        live_cleanup_match = re.fullmatch(r"/live/control/rooms/([0-9a-f-]{36})/cleanup", path)
         live_grant_match = re.fullmatch(r"/live/rooms/([0-9a-f-]{36})/grants/(publish|view)/(issue|revoke|renew)", path)
         live_edge_match = re.fullmatch(r"/live/control/rooms/([0-9a-f-]{36})/authorize(?:/(publish|view))?", path)
         live_grant_route = bool(live_grant_match or live_edge_match)
@@ -343,7 +344,7 @@ class FeedHttpApi:
             return self._response(start_response,"405 Method Not Allowed",
                 self._problem(request_id,405,"method_not_allowed","Method Not Allowed"))
         live_chat_dashboard = path in {"/moderation/live-chat", "/moderation/live-chat-reports"}
-        live_control_route = bool(live_schedule_route or live_owner_match or live_ingest_match or live_grant_route or live_chat_match or live_chat_dashboard)
+        live_control_route = bool(live_schedule_route or live_owner_match or live_ingest_match or live_cleanup_match or live_grant_route or live_chat_match or live_chat_dashboard)
         live_dashboard_route = live_schedule_route and method == "GET"
         live_chat_read = live_chat_match and method == "GET" and live_chat_match.group(2) not in {"remove","report"}
         if live_control_route and method != "POST" and not live_dashboard_route and not live_chat_read and not (live_chat_dashboard and method == "GET"):
@@ -492,7 +493,7 @@ class FeedHttpApi:
         connection = None
         try:
             migration = path in {"/auth/passkeys/migration/options", "/auth/passkeys/migration/verify"}
-            account_id = None if migration or live_ingest_match or live_edge_match else self._account_id(environ)
+            account_id = None if migration or live_ingest_match or live_edge_match or live_cleanup_match else self._account_id(environ)
             if comment_gif_route:
                 if not account_id:
                     raise PermissionError("sign-in is required")
@@ -666,6 +667,16 @@ class FeedHttpApi:
                         result = LiveChatReports(connection).submit(account_id, room, payload)
                     else:
                         result = chat.send(account_id, room, payload)
+                connection.commit()
+                return self._response(start_response, "200 OK", result)
+            if live_cleanup_match:
+                if self._header(environ, "Authorization") or not authorized_edge(self._header(environ, "X-Mobster-Live-Edge-Token")):
+                    raise PermissionError("trusted edge authentication required")
+                if environ.get("QUERY_STRING", ""):
+                    raise ValueError("live cleanup does not accept query parameters")
+                payload = self._read_json(environ)
+                connection = self.connection_factory()
+                result = LiveRoomControl(connection).edge_cleanup(live_cleanup_match.group(1), payload)
                 connection.commit()
                 return self._response(start_response, "200 OK", result)
             if live_grant_route:
@@ -1512,7 +1523,12 @@ class FeedHttpApi:
                     elif set(payload) != {"username"}:
                         raise ValueError("username is required")
                     from .creator_profile_service import username_availability
-                    return self._response(start_response, "200 OK", username_availability(connection, payload["username"]))
+                    result = username_availability(connection, payload["username"])
+                    if account_id is None and signup_gate:
+                        from .signup_privacy import private_signup_available
+                        with connection.cursor() as cursor:
+                            result["privateAccounts"] = private_signup_available(cursor)
+                    return self._response(start_response, "200 OK", result)
                 if path in {"/auth/confirm", "/auth/password"}:
                     if account_id is None:
                         raise PermissionError("sign-in is required")
@@ -1544,13 +1560,17 @@ class FeedHttpApi:
                         result = self.passkey_service.begin_signup(connection, account_id)
                     else:
                         signup_kwargs = {}
+                        verify_fields = {"challengeId", "credential"}
+                        if not migration and "accountMode" in payload:
+                            verify_fields.add("accountMode")
+                            signup_kwargs["account_mode"] = payload["accountMode"]
                         if not migration and signup_gate:
                             if "signupTicket" not in payload:
                                 raise SignupProofRequired("verify your signup identity first")
-                            if set(payload) != {"challengeId", "credential", "signupTicket"}:
+                            if set(payload) != verify_fields | {"signupTicket"}:
                                 raise ValueError("challengeId, credential and signupTicket are required")
-                            signup_kwargs = {"signup_service": signup_service, "signup_ticket": payload["signupTicket"]}
-                        elif set(payload) != {"challengeId", "credential"}:
+                            signup_kwargs.update(signup_service=signup_service, signup_ticket=payload["signupTicket"])
+                        elif set(payload) != verify_fields:
                             raise ValueError("challengeId and credential are required")
                         result = self.passkey_service.complete_registration(
                             connection, account_id, None, payload["challengeId"], payload["credential"],
@@ -1562,7 +1582,7 @@ class FeedHttpApi:
                     if account_id is not None:
                         raise ValueError("already signed in")
                     signup_kwargs = {}
-                    allowed_fields = {"username", "credentialMethod", "password"}
+                    allowed_fields = {"username", "credentialMethod", "password", "accountMode"}
                     if signup_gate:
                         if "signupTicket" not in payload:
                             raise SignupProofRequired("verify your signup identity first")
@@ -1571,6 +1591,10 @@ class FeedHttpApi:
                     if set(payload) - allowed_fields:
                         raise ValueError("unsupported account creation field")
                     method_name = payload.get("credentialMethod")
+                    if "accountMode" in payload:
+                        from .signup_privacy import validate_signup_mode
+                        with connection.cursor() as cursor:
+                            validate_signup_mode(cursor, payload["accountMode"])
                     if method_name == "passkey":
                         if set(payload) - (allowed_fields - {"password"}):
                             raise ValueError("passkey signup accepts only username and credentialMethod")
@@ -1585,6 +1609,8 @@ class FeedHttpApi:
                         connection.commit()
                         return self._response(start_response, "200 OK", result)
                     elif method_name == "password":
+                        if "accountMode" in payload:
+                            signup_kwargs["account_mode"] = payload["accountMode"]
                         if "password" not in payload:
                             raise ValueError("password signup requires username, credentialMethod and password")
                         if not isinstance(payload.get("password"), str):

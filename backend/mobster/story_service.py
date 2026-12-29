@@ -5,7 +5,7 @@ import os
 import uuid
 from .account_privacy import privacy
 from .ephemeral_api import Problem, check, enabled, fingerprint, uid
-from .temporary_media_store import FileStore, MIB, PART
+from .temporary_media_store import FileStore, S3StoryStore, open_store, selected_provider, MIB, PART
 from .resource_budget import charge,limit
 from .terabox_delivery import byte_range
 
@@ -14,7 +14,7 @@ POLICY={"photoBytes":10*MIB,"videoBytes":32*MIB,"batchBytes":100*MIB,"maxItems":
 ACTIVE=""" FROM mobster_story_batch b JOIN mobster_story_segment s USING(batch_id)
  JOIN mobster_story_upload u USING(segment_id) JOIN fluxhub_account a ON a.account_id=b.owner_id
  WHERE b.state='published' AND b.expires_at>clock_timestamp() AND s.deleted_at IS NULL
- AND u.purged_at IS NULL AND u.verified_at IS NOT NULL AND u.provider='private_fs'
+ AND u.purged_at IS NULL AND u.verified_at IS NOT NULL AND u.provider IN ('private_fs','story_s3')
  AND (u.provider_expiry IS NULL OR u.provider_expiry>clock_timestamp())
  AND mobster_audience(%s,b.owner_id,b.audience)"""
 
@@ -31,7 +31,10 @@ def available():
             and limit("story_ingress") and limit("story_egress") and storage_ceiling()):
         return False
     try:
-        FileStore()
+        provider=selected_provider()
+        if provider==S3StoryStore.provider and not (enabled('STORY_S3_VERIFIED') and limit('story_provider_read')):
+            return False
+        open_store(provider)
         return True
     except (OSError,Problem):
         return False
@@ -101,24 +104,24 @@ def reserve(c,r):
         c.execute("""INSERT INTO mobster_story_segment(segment_id,batch_id,position,caption,alt_text,mime)
             VALUES(%s,%s,%s,%s,%s,%s)""",(segment,batch,i,item.get("caption",""),item.get("altText",""),item["mimeType"]))
         c.execute("""INSERT INTO mobster_story_upload(upload_id,segment_id,size_bytes,digest,provider)
-            VALUES(%s,%s,%s,%s,%s)""",(uuid.uuid4(),segment,item["sizeBytes"],bytes.fromhex(item["sha256"]),FileStore.provider))
+            VALUES(%s,%s,%s,%s,%s)""",(uuid.uuid4(),segment,item["sizeBytes"],bytes.fromhex(item["sha256"]),selected_provider()))
     r.status=201
     return status(c,owner,batch)
 
 
 def upload(c,r,key,action):
     check(action in ("chunk","complete"),404)
-    c.execute("""SELECT s.segment_id,u.size_bytes,u.digest,s.mime,u.verified_at,b.state
+    c.execute("""SELECT s.segment_id,u.size_bytes,u.digest,s.mime,u.verified_at,b.state,u.provider
         FROM mobster_story_upload u JOIN mobster_story_segment s USING(segment_id)
         JOIN mobster_story_batch b USING(batch_id) WHERE b.owner_id=%s AND u.upload_id=%s
         AND u.upload_expires_at>clock_timestamp() AND s.deleted_at IS NULL FOR UPDATE OF b,u""",(r.owner,key))
     row=c.fetchone()
     check(row,404)
-    seg,size,digest,mime,verified,state=row
+    seg,size,digest,mime,verified,state,provider=row
     check(state=="uploading",409)
     if verified:
         return {"verified":True}
-    store=FileStore()
+    store=open_store(provider)
     parts=math.ceil(size/PART)
     if action=="chunk":
         number=int(r.env["HTTP_X_PART_NUMBER"])
@@ -139,6 +142,8 @@ def upload(c,r,key,action):
         return {"partNumber":number,"bytes":length}
     c.execute("SELECT count(*) FROM mobster_story_upload_part WHERE upload_id=%s",(key,))
     check(c.fetchone()[0]==parts,409,"missing_parts")
+    if provider==S3StoryStore.provider:
+        charge(c,'story_provider_read',size)
     duration=store.verify(key,parts,digest,mime)
     c.execute("UPDATE mobster_story_segment SET duration_ms=%s WHERE segment_id=%s",(duration,seg))
     c.execute("UPDATE mobster_story_upload SET verified_at=now() WHERE upload_id=%s",(key,))
@@ -179,10 +184,10 @@ def mutate(c,r,batch,action):
     return status(c,r.owner,batch)
 
 def media(c,r,key):
-    c.execute("SELECT u.upload_id,u.size_bytes,s.mime"+ACTIVE+" AND segment_id=%s",(r.owner,key))
+    c.execute("SELECT u.upload_id,u.size_bytes,s.mime,u.provider"+ACTIVE+" AND segment_id=%s",(r.owner,key))
     row=c.fetchone()
     check(row,404)
-    upload_id,size,mime=row
+    upload_id,size,mime,provider=row
     header=r.env.get("HTTP_RANGE")
     try:
         first,last=byte_range(header,size)
@@ -191,7 +196,9 @@ def media(c,r,key):
     length=last-first+1
     if r.method!="HEAD":
         charge(c,"story_egress",length)
-    store=FileStore()
+        if provider==S3StoryStore.provider:
+            charge(c,"story_provider_read",length)
+    store=open_store(provider)
     def stream():
         offset=first
         while offset<=last:

@@ -66,7 +66,7 @@ class StoryHardening(unittest.TestCase):
         folder.mkdir(mode=0o700)
         (folder/"verified").write_bytes(data)
         cur=MagicMock()
-        cur.fetchone.return_value=(self.key,len(data),"image/jpeg")
+        cur.fetchone.return_value=(self.key,len(data),"image/jpeg","private_fs")
         api=MagicMock()
         gate=api.connection_factory.return_value.__enter__.return_value.cursor.return_value.__enter__.return_value
         gate.fetchone.side_effect=[(1,),None]  # Revoked between two chunks.
@@ -82,7 +82,7 @@ class StoryHardening(unittest.TestCase):
 
     def test_head_does_not_charge_or_stream(self):
         cur=MagicMock()
-        cur.fetchone.return_value=(self.key,10,"image/jpeg")
+        cur.fetchone.return_value=(self.key,10,"image/jpeg","private_fs")
         req=SimpleNamespace(owner=str(uuid.uuid4()),method="HEAD",env={"HTTP_RANGE":"bytes=4-8"})
         with patch("backend.mobster.story_service.charge") as charge:
             response=media(cur,req,str(uuid.uuid4()))

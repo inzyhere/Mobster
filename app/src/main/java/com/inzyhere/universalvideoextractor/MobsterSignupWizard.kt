@@ -1,6 +1,11 @@
 package com.inzyhere.universalvideoextractor
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -46,6 +51,8 @@ internal fun MobsterSignupWizard(
     var message by remember { mutableStateOf("") }
     var cooldown by remember { mutableIntStateOf(0) }
     var avatar by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var privateAccountsAvailable by remember { mutableStateOf(false) }
+    var privateAccount by remember { mutableStateOf(false) }
 
     fun act(action: suspend () -> Unit) {
         if (busy || !configured) return
@@ -106,8 +113,11 @@ internal fun MobsterSignupWizard(
                 modifier = Modifier.fillMaxWidth(), onClick = { act {
                     val result = MobsterSession.call("POST", "/auth/usernames/availability",
                         JSONObject().put("username", username).put("signupTicket", ticket))
-                    if (result.optBoolean("available")) usernameConfirmed = true
-                    else message = "That username isn't available."
+                    if (result.optBoolean("available")) {
+                        privateAccountsAvailable = result.optBoolean("privateAccounts")
+                        if (!privateAccountsAvailable) privateAccount = false
+                        usernameConfirmed = true
+                    } else message = "That username isn't available."
                 } }) { Text("Continue") }
         }
         else -> {
@@ -115,6 +125,27 @@ internal fun MobsterSignupWizard(
             Text("@$username", style = MaterialTheme.typography.titleMedium)
             MobsterSignupPhotoPicker(avatar, { avatar = it }, busy)
             Text("Profile photo is optional. If selected, we will upload it privately after account creation. It will not appear publicly until an approved photo can be attached.")
+            if (privateAccountsAvailable) {
+                Text("Account privacy", style = MaterialTheme.typography.titleMedium)
+                Column(Modifier.selectableGroup()) {
+                    listOf(
+                        Triple(false, "Public account", "Anyone can discover your public posts and follow you."),
+                        Triple(true, "Private account", "Only approved followers can see your posts and stories.")
+                    ).forEach { (mode, title, description) ->
+                        Row(Modifier.fillMaxWidth().selectable(selected = privateAccount == mode,
+                            enabled = !busy, role = Role.RadioButton, onClick = { privateAccount = mode })
+                            .padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = privateAccount == mode, onClick = null, enabled = !busy)
+                            Column(Modifier.padding(start = 12.dp).weight(1f)) {
+                                Text(title, style = MaterialTheme.typography.bodyLarge)
+                                Text(description, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+                Text("You can change this in Account privacy later.",
+                    style = MaterialTheme.typography.bodySmall)
+            }
             if (passwordMode) {
                 OutlinedTextField(password, { password = it }, label = { Text("Password") }, singleLine = true,
                     visualTransformation = PasswordVisualTransformation(), enabled = !busy,
@@ -125,8 +156,8 @@ internal fun MobsterSignupWizard(
             }
             Button(enabled = !busy && (!passwordMode || (password == confirm && password.toByteArray().size in 12..1024)),
                 modifier = Modifier.fillMaxWidth(), onClick = { act {
-                    val session = if (passwordMode) client.passwordSignUp(username, password, ticket)
-                    else client.signUp(username, ticket)
+                    val session = if (passwordMode) client.passwordSignUp(username, password, ticket, privateAccount)
+                    else client.signUp(username, ticket, privateAccount)
                     ticket = ""; password = ""; confirm = ""
                     avatar?.let { photo ->
                         val id = session.getString("accountId")
