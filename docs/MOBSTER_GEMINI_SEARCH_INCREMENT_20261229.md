@@ -135,3 +135,34 @@ provider work, confirm that the generation is still active; stale queued
 queries never reach upstream services. An overflow beyond six outstanding
 demands is still bounded. This changes no storage, query disclosure, APK
 contract or actual parallel upstream request count.
+
+### Live results and breadth-first sitemap scheduling
+
+Deployment `dep-dcpgiuvlk1mc739tl5gg` became live at 01:15:55 UTC.
+The subsequent four-query sequential public sample returned (initial /
+refresh): Nanded historical places travel 0/1, James Webb telescope documentary
+2/3 (related talks, low-tier not exact documentaries), Brazilian street food
+documentary 0/0, JavaScript promises Hindi tutorial 2/2. All four submissions
+were accepted as discovering; all results remained partial. The refreshed
+success rate rose from one to three of four compared with the earlier sample,
+but returned domains were still only YouTube and Internet Archive, and cold
+initial latency ranged 2.88–7.19 seconds. This is not an independent
+Google-scale benchmark. Firecrawl logged 12 hints and 11 queued, SearXNG
+returned two batches of 30 and queued 19 + 23, and Archive directly verified
+two records during this run. FreeSerp profile fallback, Tavily ValueError
+(unconfirmed free-plan/provider response), and Commons ValueError remain.
+No protected media or stream URLs were requested.
+
+Of 1,071 enabled watch sources, 960 had no fresh verified primary record; 405
+previously unfinished HTML origins were ready for the sitemap pass. The
+initial 50 due-time-ordered candidates included 37 unvisited origins, and a
+read-only candidate simulation with a finite 12-hour first-pass head start
+included 50. Real query-demand and origin lease checks still apply.
+Give never-completed sources that finite scheduling advantage, avoiding
+permanent starvation of revisits. A genuinely empty, successful single-pass
+sitemap crawl now waits 72 hours rather than 24, without touching source
+permissions, watch jobs, publisher rate limits, or demand-based checks.
+Failed, partial, useful, or multi-map passes retain current scheduling.
+Disable the scheduling adjustment with MOBSTER_SITEMAP_BREADTH_SCHEDULER=false.
+Never claim newly prioritized origins are verified videos; they still require
+publisher evidence. Provider errors are bucketed into fixed safe labels.

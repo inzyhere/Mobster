@@ -122,6 +122,13 @@ def nominate_indexed_origins(connection, *, public_metadata=False):
 
 def claim(connection):
     token=str(uuid.uuid4())
+    # First observations help independent publisher coverage. Give a finite
+    # time advantage rather than a permanent priority class, so established
+    # publishers and older due work still get their normal turns.
+    due_order = ("next_due_at-CASE WHEN last_finished_at IS NULL "
+                 "THEN interval '12 hours' ELSE interval '0' END"
+                 if os.getenv('MOBSTER_SITEMAP_BREADTH_SCHEDULER','true').lower()=='true'
+                 else "next_due_at")
     with connection.cursor() as cur:
         cur.execute(f"""WITH due AS (
             SELECT origin FROM mobster_video_crawl_source s
@@ -134,7 +141,7 @@ def claim(connection):
                   JOIN mobster_video_demand d USING(fingerprint)
                   WHERE j.origin=s.origin AND j.due<=statement_timestamp()
                     AND v.deadline>now() AND d.expires_at>now())
-            ORDER BY next_due_at,origin LIMIT 1 FOR UPDATE SKIP LOCKED
+            ORDER BY {due_order},origin LIMIT 1 FOR UPDATE SKIP LOCKED
         )
         UPDATE mobster_video_crawl_source s
         SET lease_token=%s,lease_until=now()+%s*interval '1 second'
@@ -176,7 +183,15 @@ def finish(connection,job,documents,pending,seen,error,*,weak_candidates=(),vide
             delay=min(86400,300*2**min(failures-1,8)) if pending else 86400
         else:
             failures=0
-            delay=60 if pending else 86400
+            # A fully completed single pass that produced neither video
+            # records nor candidate links can wait longer than a useful
+            # publisher. Never penalize a partial/failed pass or a multi-map
+            # crawl with previously discovered records. Live query jobs and
+            # publisher watch pacing are independent of this sitemap delay.
+            yielded_nothing = (not pending and not job[2] and not documents
+                               and not weak_candidates and not video_candidates)
+            broaden = os.getenv('MOBSTER_SITEMAP_BREADTH_SCHEDULER','true').lower()=='true'
+            delay=60 if pending else (259200 if broaden and yielded_nothing else 86400)
         cur.execute("""UPDATE mobster_video_crawl_source SET
             pending=%s::jsonb,seen=%s::jsonb,consecutive_failures=%s,
             next_due_at=now()+%s*interval '1 second',last_finished_at=now(),

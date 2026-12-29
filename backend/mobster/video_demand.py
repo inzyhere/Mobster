@@ -720,8 +720,14 @@ class Discovery:
                     continue
                 except Exception as error:
                     # Never log a response body, exception text or submitted phrase.
-                    reason = ('profile_fallback' if type(error) is ValueError
-                              and str(error)=='profile fallback' else type(error).__name__)
+                    categories = {
+                        'profile fallback':'profile_fallback',
+                        'Tavily free-credit or spending status unverified':'free_credit_unverified',
+                        'Tavily credential unavailable or ambiguous':'credential_unavailable',
+                        'Commons metadata unavailable':'catalogue_unavailable',
+                    }
+                    reason = (categories.get(str(error),type(error).__name__)
+                              if type(error) is ValueError else type(error).__name__)
                     logging.warning('Video discovery provider=%s failed=%s',
                                     provider.name, reason)
                     headers = getattr(error, 'headers', None)
