@@ -143,3 +143,25 @@ does not suspend safety-critical cleanup, authorization, privacy or revocation.
    account protection and cleanup must still work. Keep source and deploy SHAs
    in the change reference and record a rollback plan. Never enable all four
    merely because CI passed.
+
+## Cleanup on the existing free API service (migration 120)
+
+The regular worker remains supported. Free deployments without an always-on
+worker can configure `MOBSTER_EPHEMERAL_CLEANUP_ENABLED=true` and
+`MOBSTER_EPHEMERAL_MAINTENANCE_RELAY_ENABLED=true` on the API after migration
+120, while the four feature switches remain off. A *completed successful* native
+capability request or authenticated Live control slot request can then wake a
+bounded cleanup: durable DB lease, stale-room reaper, two objects per provider
+lane, and a retry receipt. No public health-check wake or media upload.
+
+For long idle periods, a trusted scheduler can call `POST
+/internal/ephemeral-cleanup` with no body using a separately generated 32-byte
+hex `MOBSTER_EPHEMERAL_MAINTENANCE_TOKEN_HEX` as its bearer credential. Save
+that secret only in the service and scheduler's protected configuration.
+The trigger is default-off without the secret and both relay flags. A 202 is
+only acceptance of a wake, not cleanup or provider deletion proof. Inspect
+`mobster_ephemeral_maintenance.last_completed_at,last_success` and the actual
+cleanup queue; provider errors may still need retry. Never equate a completed
+pass with erasure. Do not deploy a paid worker or keep the free service awake
+without first verifying shared hosting/transfer capacity. Request expiry and
+revocation continue even if a scheduler or worker is unavailable.
