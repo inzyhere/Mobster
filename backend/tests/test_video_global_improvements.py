@@ -51,6 +51,41 @@ class GlobalImprovementTests(unittest.TestCase):
         self.assertNotIn("CROSS JOIN LATERAL",sql)
         self.assertNotIn("UPDATE mobster_video_search_document",sql)
 
+    def test_unused_provider_reservation_only_refunds_exact_unstarted_ticket(self):
+        from backend.mobster.video_demand import reserve, refund_unstarted
+        from backend.mobster.video_discovery_providers import Provider
+        from datetime import datetime, timezone
+        db=MagicMock()
+        cur=db.cursor.return_value.__enter__.return_value
+        stamp=datetime(2026,12,29,tzinfo=timezone.utc)
+        provider=Provider("web",lambda _: [],60,web_hints=True)
+        cur.fetchone.return_value=(stamp,)
+        self.assertEqual(reserve(db,provider,ticket=True),stamp)
+        self.assertTrue(reserve(db,provider))
+        refund_unstarted(db,[(provider,stamp)])
+        sql,args=cur.execute.call_args.args
+        self.assertIn("next_at=%s AND failures=0",sql)
+        self.assertEqual(args,("web",stamp))
+        self.assertNotIn("failures=",sql.split("WHERE")[0])
+        cur.fetchone.return_value=None
+        self.assertIsNone(reserve(db,provider,ticket=True))
+
+    def test_dispatch_refunds_saturated_provider_without_touching_started_call(self):
+        from backend.mobster.video_discovery_providers import Provider
+        from concurrent.futures import Future
+        db=MagicMock()
+        from contextlib import nullcontext
+        p1=Provider("catalogue",lambda _:[],15)
+        p2=Provider("web",lambda _:[],60,web_hints=True)
+        service=Discovery(lambda:nullcontext(db),b'x'*32, [p1,p2])
+        self.addCleanup(service.close)
+        live=Future()
+        with patch.object(service,"reserve_inputs",return_value=[(p1,"a"),(p2,"b")]), \
+                patch.object(service,"_submit_network",side_effect=[live,None]), \
+                patch("backend.mobster.video_demand.refund_unstarted") as refund:
+            self.assertEqual(service._dispatch_inputs(b'k',"generation","telescope"),{live:p2})
+            refund.assert_called_once_with(db,[(p1,"a")])
+
     def test_wikimedia_publisher_metadata_has_no_stream_url(self):
         rows=parse_pages({"query":{"pages":[commons_page()]}})
         self.assertEqual(len(rows),1)
