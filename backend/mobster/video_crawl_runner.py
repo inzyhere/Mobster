@@ -85,7 +85,7 @@ def nominate_open_web(connection, urls, *, metadata_evidence=False, discovery_la
         return len(cur.fetchall())
 
 
-def nominate_indexed_origins(connection):
+def nominate_indexed_origins(connection, *, public_metadata=False):
     """Reuse fresh independently indexed watch metadata to find new origins."""
     with connection.cursor() as cur:
         cur.execute("""WITH candidates AS (
@@ -93,10 +93,11 @@ def nominate_indexed_origins(connection):
                    row_number() OVER (PARTITION BY d.domain
                        ORDER BY d.observed_at DESC,d.canonical_key) AS position
             FROM mobster_video_search_document d
-            WHERE d.admission_kind='primary_watch'
-              AND d.observed_at>=now()-interval '30 days'
-              AND d.domain NOT IN ('youtube.com','youtu.be')
-              AND d.domain NOT LIKE '%.youtube.com'
+            WHERE (d.admission_kind='primary_watch'
+                       AND d.observed_at>=now()-interval '30 days'
+                   OR (%s AND d.admission_kind='legacy'))
+              AND (%s OR (d.domain NOT IN ('youtube.com','youtu.be')
+                          AND d.domain NOT LIKE '%%.youtube.com'))
               AND NOT EXISTS (
                   SELECT 1 FROM mobster_video_crawl_source s
                   WHERE s.origin='https://'||d.domain)
@@ -106,9 +107,17 @@ def nominate_indexed_origins(connection):
                     AND r.classification IN ('blocked','restricted'))
         )
         SELECT watch_url FROM candidates WHERE position<=8
-        ORDER BY position,observed_at DESC,canonical_key LIMIT 512""")
+        ORDER BY position,observed_at DESC,canonical_key LIMIT 512""", (public_metadata, public_metadata))
         urls = [url for url, in cur.fetchall()]
-    return nominate_open_web(connection, urls, metadata_evidence=True)
+    # Legacy metadata is a nomination only. The same bounded source gate,
+    # current robots checks and independently observed evidence apply.
+    count = nominate_open_web(connection, urls, metadata_evidence=True)
+    if public_metadata:
+        from .video_frontier import enqueue_metadata_only
+        # Only recognized official metadata adapters are admitted here;
+        # no raw media, HTML on restricted origins or fixed publisher boundary.
+        enqueue_metadata_only(connection, urls, 1)
+    return count
 
 
 def claim(connection):

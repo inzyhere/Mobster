@@ -82,6 +82,13 @@ def public_url(value):
 
 def document_page(url):
     p=urlsplit(url); host=p.hostname or ""
+    # The official Commons catalogue uses File: pages for actual videos.
+    # This narrow page shape only permits a verified catalogue record to
+    # render. It does not certify arbitrary Wikimedia articles or media URLs.
+    if host=="commons.wikimedia.org":
+        from .video_wikimedia import file_title
+        if file_title(url):
+            return False
     return any(host==d or host.endswith("."+d) for d in _DOCUMENT_HOSTS) or bool(_DOCUMENT_PATH.search(unquote(p.path)))
 
 
@@ -653,6 +660,7 @@ def rank(query,rows,*,semantic_keys=(),suggestions=False):
             best[key]=dict(item,relevance_tier=score,video_id=hashlib.sha256(key.encode()).hexdigest())
             best[key].pop("_publisher_description",None)
             best[key].pop("_publisher_label",None)
+            best[key].pop("_commons_record",None)
     # Reports may accompany a match. A page of bulletins alone would
     # suppress the client's one deferred read for the requested footage.
     if highlights and best and all(_news_highlights(hit['title']) for hit in best.values()):

@@ -31,6 +31,9 @@ services:
       # Keyless web discovery for submitted video searches. Keep paid keys separate.
       - key: MOBSTER_FREE_URL_DISCOVERY
         value: "freeserp,searxng,firecrawl"
+      # Optional public Commons catalogue metadata, independent provider budget.
+      - key: MOBSTER_WIKIMEDIA_DISCOVERY_ENABLED
+        value: "true"
 
   - type: web
     name: mobster-directory

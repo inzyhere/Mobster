@@ -514,12 +514,18 @@ class Discovery:
         from .video_provider_admission import (verify_peer, persist_peer,
                                                verify_archive, persist_public_watch)
         peer = provider.name in ('sepia', 'searxng')
+        commons = provider.name == 'wikimedia'
         public = self.public_index and os.getenv('MOBSTER_WEB_STRICT_ADMISSION','false').lower()!='true'
         persist = persist_peer if peer and not public else persist_public_watch
         matches = discovery_candidates(query, hints)
+        # Sort nominations from the original typed provider hits so the
+        # public ranker's evidence stripping does not drop verified metadata.
+        if commons:
+            originals = {identity(hit['url']): hit for hit in hints}
+            matches = [originals[identity(hit['url'])] for hit in matches]
         pending = self._public_catalogue_turn(matches, hints) if public else matches
         accepted = 0
-        for hit in pending[:2]:
+        for hit in pending[:(6 if commons else 2)]:
             if peer and not hit.get('provider_video_uuid'):
                 continue
             try:
@@ -527,7 +533,17 @@ class Discovery:
                     continue
                 if not self.renew(key, generation):
                     break
-                verified = verify_peer(hit, public_metadata=public) if peer else verify_archive(hit)
+                if commons:
+                    # The publisher's own bounded catalogue search has
+                    # already supplied verified videoinfo. Not a third-party
+                    # search snippet. Verify the tuple is bound to this hit.
+                    verified = hit.get('_commons_record')
+                    if (not public or not isinstance(verified,tuple)
+                            or len(verified)!=11 or verified[0]!=identity(hit['url'])
+                            or verified[1]!=hit['url'] or verified[3]!='commons.wikimedia.org'):
+                        continue
+                else:
+                    verified = verify_peer(hit, public_metadata=public) if peer else verify_archive(hit)
                 if verified is None:
                     continue
                 candidate = row(verified[4], verified[1], provider='verified')
@@ -560,7 +576,7 @@ class Discovery:
         checks = []
         for task in ready_lookups(tasks):
             provider = tasks[task]
-            if (not provider.web_hints and provider.name in ('sepia','archive')
+            if (not provider.web_hints and provider.name in ('sepia','archive','wikimedia')
                     and not task.cancelled() and task.exception() is None):
                 checks.append((task, self.network.submit(self._verify_catalogue,
                     key, generation, query, provider, task.result())))
@@ -667,7 +683,7 @@ class Discovery:
                     continue
                 indexed_before = web_indexed
                 admitted = verified_count if provider.name == 'sepia' else 0
-                if provider.name == 'archive':
+                if provider.name in ('archive','wikimedia'):
                     web_indexed += verified_count
                 # Public metadata uses the single durable watch path below.
                 # Do not fetch the same publisher twice or delay the entire
@@ -761,8 +777,8 @@ class Discovery:
                 withheld |= bool(matches) and queued + admitted + newly_indexed < len(matches)
                 successes += 1
                 state = 'partial'
-                logging.info('video discovery provider=%s eligible_hints=%d queued=%d admitted=%d',
-                             provider.name, len(urls), queued, admitted)
+                logging.info('video discovery provider=%s received=%d matched=%d eligible_hints=%d queued=%d admitted=%d public_indexed=%d',
+                             provider.name, len(hints), len(matches), len(urls), queued, admitted, newly_indexed)
             if peer_check is not None:
                 _, peer_count = peer_check.result()
                 queued_total += peer_count
@@ -927,5 +943,7 @@ class Discovery:
             self.harvest = self.sitemaps.submit(run_round, self.connect, max_sources=1)
         with self.connect() as db, db.cursor() as cur:
             cur.execute('DELETE FROM mobster_video_demand WHERE expires_at<=now()')
-            nominate_indexed_origins(db)
-            enqueue_indexed(db)
+            public = self.public_index and os.getenv(
+                'MOBSTER_WEB_STRICT_ADMISSION','false').lower()!='true'
+            nominate_indexed_origins(db, public_metadata=public)
+            enqueue_indexed(db, public_metadata=public)
