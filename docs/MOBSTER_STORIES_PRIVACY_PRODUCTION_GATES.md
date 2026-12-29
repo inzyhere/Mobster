@@ -69,3 +69,22 @@ avatar exception exposes only the actual selected private verified JPEG,
 not regular uploads. A selected regular source image is not exempt.
 Do not enable `MOBSTER_PRIVATE_DELIVERY_VERIFIED_ENABLED` before these
 runtime checks pass. Already downloaded bytes cannot be remotely revoked.
+
+## Authenticated original-media gateway candidate (migration 115)
+
+The account-transition drain stops new direct provider grants before a public
+account can become private. Its 900-second interval must exceed the longest
+actual public provider/cache grant; the user sees a pending state and confirms
+again after the interval. The authenticated original-media route checks active
+session, current audience, block state, exact publication attachment and
+immutable storage identity on every request and before returning each bounded
+stream chunk. Private or transitioning media never gains a direct provider URL;
+unsupported derivatives, external storage and comment media fail closed.
+The app attaches credentials only to the exact known Mobster gateway and
+bypasses private media caches. Previously downloaded or independently
+redistributed copies cannot be revoked.
+
+Do not enable the new gate until full CI, actual PostgreSQL app credentials,
+real storage-origin reads, multi-account device tests, cache/redirect checks and
+the aggregate free-tier byte/operation budget have all passed. Source tests do
+not prove the current production service can deliver those media safely.

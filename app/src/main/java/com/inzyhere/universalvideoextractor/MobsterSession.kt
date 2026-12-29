@@ -362,6 +362,25 @@ internal object MobsterSession {
 
     private fun staleRead() = AccountError(409, "Account data changed. Refresh to retry.", "stale_read")
 
+    /** Token is copied only into a request to the exact configured media gateway.
+     * Never include it in playback JSON, a URL, or a cache key. */
+    suspend fun privateMediaAuthorization(url: String, generation: Long): String? {
+        if (!MobsterPrivateMedia.isGateway(url)) return null
+        return withContext(Dispatchers.IO) {
+            lock.withLock {
+                val id = accountId.value ?: throw IOException("Private media sign-in required")
+                if (sessionGeneration.value != generation) throw IOException("Private media session changed")
+                var saved = session?.takeIf { it.getString("accountId") == id }
+                    ?: throw IOException("Private media sign-in required")
+                if (Instant.parse(saved.getString("expiresAt")).isBefore(Instant.now().plusSeconds(30)))
+                    saved = rotateAndSave(saved,id)
+                if (sessionGeneration.value != generation || accountId.value != id)
+                    throw IOException("Private media session changed")
+                "Bearer " + saved.getString("accessToken")
+            }
+        }
+    }
+
     private suspend fun readMetadata(path: String, expectedId: String?): JSONObject {
         val requestedOwner = expectedId ?: throw AccountError(401, "Sign in to your Mobster account.")
         // At most one replacement attempt, and only on proven token rotation

@@ -11,6 +11,9 @@ def private_signup_available(cursor):
     if not all(enabled(name) for name in (
             "ACCOUNT_PRIVACY", "FOLLOW_APPROVAL", "PRIVATE_DELIVERY_VERIFIED")):
         return False
+    from .private_media_gateway import available
+    if not available():
+        return False
     cursor.execute("SELECT row_security_active('content_item')")
     return bool(cursor.fetchone()[0])
 

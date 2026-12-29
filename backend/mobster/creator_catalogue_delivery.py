@@ -47,6 +47,11 @@ class CreatorCatalogueDelivery:
                     return None
                 return self.existing.resolve_published_asset(connection,content_id,purpose=purpose,
                     expires_in_seconds=expires_in_seconds,feed_item=feed_item,account_id=account_id)
+            from .private_media_gateway import protected_asset
+            if protected_asset(connection, asset):
+                # Creator-provided mutable/TeraBox/B2 origins are not yet
+                # supported by the authenticated original byte gateway.
+                return None
             if purpose not in {"media","thumbnail"} or not isinstance(feed_item,dict):
                 return None
             source = feed_item.get("sourceType")

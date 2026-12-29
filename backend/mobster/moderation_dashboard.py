@@ -58,7 +58,8 @@ def preview_asset(connection, account_id, asset_id, storage):
                    ORDER BY s.scanned_at DESC,s.assessment_id DESC LIMIT 1) = 'clean'""",
             (asset, reviewer))
         row = cur.fetchone()
-    if not row or storage is None:
+    from .private_media_gateway import protected_asset
+    if not row or storage is None or protected_asset(connection,asset):
         return None
     key, version, digest, mime, kind = row
     from .public_media_policy import MEDIA, AUDIO, VIDEO

@@ -32,6 +32,14 @@ internal object MobsterImageCachePolicy {
 internal class MobsterImageCacheInterceptor:Interceptor {
     override suspend fun intercept(chain:Interceptor.Chain):ImageResult {
         val request=chain.request
+        if (MobsterPrivateMedia.isGateway(request.data.toString())) {
+            val generation = MobsterSession.sessionGeneration.value
+            val authorization = MobsterSession.privateMediaAuthorization(request.data.toString(),generation)
+                ?: throw java.io.IOException("Private media sign-in required")
+            return chain.proceed(request.newBuilder().addHeader("Authorization",authorization)
+                .diskCachePolicy(CachePolicy.DISABLED).memoryCachePolicy(CachePolicy.DISABLED)
+                .networkCachePolicy(CachePolicy.DISABLED).build())
+        }
         val policy=MobsterImageCachePolicy.network(request.data.toString(),request.headers.size>0,
             request.memoryCacheKey?.key) ?: return chain.proceed(request)
         val builder=request.newBuilder()

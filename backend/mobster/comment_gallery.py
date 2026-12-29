@@ -145,6 +145,9 @@ def gallery_grant(connection, account_id, identifier, storage, *, moderation=Fal
         if not row:
             raise ValueError("comment attachment unavailable")
         key,mime,digest,version,author,post,parent,state = row
+        from .private_media_gateway import protected_asset, protected_author
+        if protected_asset(connection,post) or protected_author(cur,author):
+            raise ValueError("private comment attachments unavailable")
         if moderation:
             if (state != ("approved" if report_id else "pending")) or author == viewer:
                 raise ValueError("comment attachment unavailable")

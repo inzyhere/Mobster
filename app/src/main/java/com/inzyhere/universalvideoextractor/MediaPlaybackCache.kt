@@ -120,7 +120,14 @@ private class MeasuringDataSource(
         requireCurrentSession()
         val startedAt = android.os.SystemClock.elapsedRealtime()
         return try {
-            val request = rewrite?.invoke(dataSpec) ?: dataSpec
+            var request = rewrite?.invoke(dataSpec) ?: dataSpec
+            if (MobsterPrivateMedia.isGateway(request.uri.toString())) {
+                val generation = sessionGeneration ?: throw IOException("Private media session missing")
+                val authorization = runBlocking {
+                    MobsterSession.privateMediaAuthorization(request.uri.toString(),generation)
+                } ?: throw IOException("Private media authorization unavailable")
+                request = request.withRequestHeaders(request.httpRequestHeaders + ("Authorization" to authorization))
+            }
             requireCurrentSession()
             upstream.open(request).also {
                 requireCurrentSession()

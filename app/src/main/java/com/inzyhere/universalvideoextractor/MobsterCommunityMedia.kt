@@ -92,7 +92,8 @@ internal object MobsterCommunityMedia {
             val result = grant(owner, post, asset, includeThumbnail = includeThumbnail, position = position)
             check(current())
             val ttl = result.optInt("expiresInSeconds", 0).coerceIn(0, 30) * 1000L
-            if (ttl > 0) previews.put(key, PreviewEntry(result.toString(), started + ttl))
+            if (ttl > 0 && !MobsterPrivateMedia.isGateway(result.optString("url")))
+                previews.put(key, PreviewEntry(result.toString(), started + ttl))
             result
         }
     }

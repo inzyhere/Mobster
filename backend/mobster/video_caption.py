@@ -386,6 +386,9 @@ def optional_caption(connection, asset_id, viewer):
     """
     try:
         with connection.transaction():
+            from .private_media_gateway import protected_asset
+            if protected_asset(connection,asset_id):
+                return None
             with connection.cursor() as cur:
                 cur.execute("""SELECT t.language,t.webvtt FROM mobster_video_caption t
                     JOIN mobster_caption_source s ON s.content_id=t.content_id

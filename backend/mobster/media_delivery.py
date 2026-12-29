@@ -145,9 +145,11 @@ class NeonMediaDeliveryAdapter:
         verified = self._verified_asset(connection, content_id, feed_item, account_id)
         if verified is None:
             return {}
+        from .private_media_gateway import protected_asset
+        protected=protected_asset(connection,verified[0])
         return {
             purpose: self._issue_verified_url(
-                connection, verified, purpose, expires_in_seconds, feed_item, account_id,
+                connection, verified, purpose, expires_in_seconds, feed_item, account_id, protected=protected,
             )
             for purpose in requested
         }
@@ -215,6 +217,8 @@ class NeonMediaDeliveryAdapter:
                             "CROSS JOIN LATERAL (" + lookup + ") verified" + join + " ORDER BY r.idx",
                             params)
                 authorized = cur.fetchall()
+            from .private_media_gateway import protected_assets
+            protected=protected_assets(connection,[entries[index][0] for index,*_ in authorized])
             for index, *row in authorized:
                 asset, item, purposes = entries[index]
                 poster_row = row[5:7] if poster_positions else None
@@ -224,12 +228,13 @@ class NeonMediaDeliveryAdapter:
                     output[index] = {
                         purpose: self._issue_verified_url(connection, verified, purpose,
                                                          expires_in_seconds, item, account_id,
-                                                         poster_row=poster_row, custom_present=custom_present)
+                                                         poster_row=poster_row, custom_present=custom_present,
+                                                         protected=asset in protected)
                         for purpose in purposes
                     }
         return output
 
-    def _verified_asset(self, connection, content_id, feed_item, account_id, *, download=False):
+    def _verified_asset(self, connection, content_id, feed_item, account_id, *, download=False, inspect_origin=True):
         try:
             asset_id = str(uuid.UUID(str(content_id)))
         except (ValueError, TypeError, AttributeError):
@@ -254,7 +259,7 @@ class NeonMediaDeliveryAdapter:
                            OR (b.blocked_account_id=viewer.account_id AND b.blocker_account_id=creator.account_id))
                       AND """ + AVATAR_GATE, (account_id, asset_id))
                 avatar = cur.fetchone()
-            return self._verify_asset_row(asset_id, feed_item, avatar)
+            return self._verify_asset_row(asset_id, feed_item, avatar, inspect_origin=inspect_origin)
         if source_type not in {"catalogue_asset", "social_post"}:
             return None
         if feed_item.get("mediaType") not in self._MEDIA_TYPES:
@@ -289,9 +294,9 @@ class NeonMediaDeliveryAdapter:
                 + ((account_id, account_id) if download else ()),
             )
             row = cur.fetchone()
-        return self._verify_asset_row(asset_id, feed_item, row, download=download)
+        return self._verify_asset_row(asset_id, feed_item, row, download=download, inspect_origin=inspect_origin)
 
-    def _verify_asset_row(self, asset_id, feed_item, row, *, download=False):
+    def _verify_asset_row(self, asset_id, feed_item, row, *, download=False, inspect_origin=True):
         if not row:
             return None
         object_key, stored_version, verified_hash, mime_type, asset_media_type = row
@@ -310,16 +315,22 @@ class NeonMediaDeliveryAdapter:
         if download and not mime_type.startswith("audio/") and mime_type != "application/ogg":
             return None
         try:
-            if self.storage.get_object_version(object_key, verified_hash) != stored_version:
+            if inspect_origin and self.storage.get_object_version(object_key, verified_hash) != stored_version:
                 return None
         except Exception:
             return None
         return asset_id, object_key, stored_version, verified_hash, mime_type, asset_media_type
 
     def _issue_verified_url(self, connection, verified, purpose, expires_in_seconds,
-                            feed_item, account_id, *, poster_row=_POSTER_NOT_LOADED, custom_present=None):
+                            feed_item, account_id, *, poster_row=_POSTER_NOT_LOADED, custom_present=None, protected=None):
         asset_id, object_key, stored_version, verified_hash, mime_type, asset_media_type = verified
         download = purpose == "download"
+        from .private_media_gateway import protected_asset, gateway_url
+        is_protected = protected if protected is not None else protected_asset(connection, asset_id)
+        if is_protected:
+            # No direct provider grant (including adaptive/rendition/poster) for
+            # a private or draining account. Authenticated original gateway only.
+            return gateway_url(asset_id, feed_item) if purpose == "media" and account_id else None
         try:
             if purpose == "hls":
                 if asset_media_type != "video" or account_id is None:
