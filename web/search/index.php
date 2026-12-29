@@ -58,7 +58,7 @@ header('Content-Type: text/html; charset=utf-8');
 <title>Mobster Video Search</title>
 <link rel="icon" href="/logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/search.css?v=c404a7ad">
-<script type="module" src="/search.js?v=dbdc9092"></script>
+<script type="module" src="/search.js?v=5154c7d6"></script>
 </head>
 <body>
 <header>

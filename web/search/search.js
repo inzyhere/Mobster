@@ -218,23 +218,37 @@ async function load(state, action) {
     refresh.hidden = state.page > 0;
     const n = state.seen.size;
     const pending = ['discovering','partial'].includes(data.discovery);
+    const elapsed = performance.now() - state.start;
     const polling = !nextPage && state.page === 0 && (data.discovery === 'discovering' || (n > 0 && data.discovery === 'partial')) &&
       'recheck_after_seconds' in data && !state.deferred && state.poll < 4 &&
-      performance.now() - state.start < 24000;
+      elapsed < 24000;
+    // Workers can finish publisher verification after the quick poll window.
+    // Spend at most one additional read on the same submitted first page.
+    // Respect a concrete server delay, or check at roughly 50s. Never
+    // redispatch a provider, reset cards, or continue after an edit/leave.
+    const advised = data.recheck_after_seconds;
+    const lateDelay = Number.isInteger(advised) && advised >= 10 && advised <= 95
+      ? advised : Math.max(10, Math.ceil((50000 - elapsed) / 1000));
+    const late = !nextPage && state.page === 0 && pending &&
+      'recheck_after_seconds' in data && !state.deferred && !polling &&
+      elapsed + lateDelay*1000 <= 120000;
+    function finalRead() {
+      state.deferred = true;
+      schedule(state,lateDelay);
+    }
     if (n) {
       status.textContent = n + (n === 1 ? ' video' : ' videos') + (pending ? ' · More may appear on refresh' : '');
       if (polling) schedule(state, [2,3,5,9][state.poll++]);
+      else if (late) finalRead();
     } else if (!more.hidden) {
       status.textContent = 'No matches on this page. Try more videos.';
     } else if (!nextPage && pending && 'recheck_after_seconds' in data && !state.deferred) {
-      const delay = data.recheck_after_seconds;
       if (polling) {
         status.textContent = 'Looking for videos across more sources…';
         schedule(state, [2,3,5,9][state.poll++]);
-      } else if (Number.isInteger(delay) && delay >= 10 && delay <= 95) {
-        state.deferred = true;
-        status.textContent = 'Waiting for a publisher. We’ll check again in ' + delay + ' seconds.';
-        schedule(state, delay);
+      } else if (late) {
+        status.textContent = 'Looking for videos across more sources…';
+        finalRead();
       } else {
         status.textContent = 'No matches yet. Refresh later or try a different search.';
       }

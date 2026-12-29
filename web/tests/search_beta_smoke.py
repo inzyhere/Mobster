@@ -83,6 +83,13 @@ def render(browser,url,html,width):
                 '<script>not executable</script>', 12, 'x'*513, 'extra outside limit']})
         if data['q']=='missing':
             return route.fulfill(status=429,body='{}')
+        if data['q']=='late':
+            if 'refresh' not in data:
+                return route.fulfill(json={'discovery':'partial','results':[],
+                                           'recheck_after_seconds':None})
+            return route.fulfill(json={'discovery':'partial',
+                'recheck_after_seconds':None,
+                'results':[dict(row,title='Late publisher match')]})
         if data['q']=='warm':
             if 'refresh' not in data:
                 return route.fulfill(json={'discovery':'partial','results':[row],
@@ -149,6 +156,19 @@ def render(browser,url,html,width):
     assert page.evaluate("document.activeElement===window.initialSearchCard")
     assert page.locator('.card').count()==2
     assert requests[-2:]==[{'q':'warm','page':'0'},{'q':'warm','page':'0','refresh':'1'}]
+    # A verification can finish well past the early poll window.
+    # Advance the browser clock rather than sleeping for a minute.
+    page.clock.install()
+    page.fill('#query','late')
+    page.press('#query','Enter')
+    page.wait_for_selector('text=Looking for videos across more sources')
+    assert not page.locator('.card').count()
+    page.clock.fast_forward(55000)
+    page.wait_for_selector('text=Late publisher match',timeout=5000)
+    assert requests[-2:]==[{'q':'late','page':'0'},{'q':'late','page':'0','refresh':'1'}]
+    late_requests=len(requests)
+    page.clock.fast_forward(70000)
+    assert len(requests)==late_requests  # one late read, never a submit
     page.fill('#query','missing')
     page.press('#query','Enter')
     page.wait_for_selector('text=Too many requests')
