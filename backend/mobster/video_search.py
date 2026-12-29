@@ -1030,6 +1030,31 @@ def diversify(ranked):
     return output
 
 
+def surface_publishers(query, ranked):
+    """Expose each full-phrase publisher before repeats, without dropping rows.
+
+    Run on the serving window only. Leave the original scores, best match,
+    within-host order, episode intent and weaker evidence intact. Discovery
+    nominations, suggestion scoring and lexical recall use their usual order.
+    """
+    if len(ranked)<2 or episode(query) or season_intent(query) is not None:
+        return ranked
+    words=tokens(query)
+    if not words or any(word.isdecimal() for word in words):
+        return ranked
+    first, repeats, seen = [], [], set()
+    for item in ranked:
+        if item['relevance_tier']<75:
+            break
+        title=tokens(item['title'])
+        if not any(title[i:i+len(words)]==words for i in range(len(title)-len(words)+1)):
+            break
+        host=item['domain'].removeprefix('www.')
+        (repeats if host in seen else first).append(item)
+        seen.add(host)
+    return first + repeats + ranked[len(first)+len(repeats):]
+
+
 def gather(lanes,deadline=6.5):
     """Bound concurrent provider calls and preserve partial failures."""
     futures={}; failed=[]; completed={}

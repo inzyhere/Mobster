@@ -40,20 +40,44 @@ def available_web_hints(db, hints):
     urls = [hit['url'] for hit in choices]
     origins = ['https://' + urlsplit(url).hostname for url in urls]
     # Keep the deferred-job exception in sync with enqueue below.
-    blocked = {url for url, in db.execute(f"""SELECT c.url
+    status = dict(db.execute(f"""SELECT c.url, CASE
+            WHEN NOT s.enabled OR NOT s.watch_allowed
+              OR (j.due > statement_timestamp() AND
+                  (({html_origin_predicate('s.origin')}) OR coalesce(j.outcome,'retry')<>'retry'))
+                THEN 'blocked'
+            WHEN j.watch_url IS NOT NULL THEN 'queued'
+        END
         FROM unnest(%s::text[], %s::text[]) AS c(url,origin)
         LEFT JOIN mobster_video_crawl_source s ON s.origin=c.origin
-        LEFT JOIN mobster_video_watch_job j ON j.watch_url=c.url
-        WHERE NOT s.enabled OR NOT s.watch_allowed
-           OR (j.due > statement_timestamp() AND
-               (({html_origin_predicate('s.origin')}) OR coalesce(j.outcome,'retry')<>'retry'))""",
-        (urls, origins))}
-    eligible = [hit for hit in choices if hit['url'] not in blocked]
+        LEFT JOIN mobster_video_watch_job j ON j.watch_url=c.url""", (urls, origins)))
+    eligible = [hit for hit in choices if status.get(hit['url'])!='blocked']
     # The first dozen also contains articles and directories. Use the rest
     # of the existing 24-job batch for direct watch links already found in
     # the provider response, even when they all share the same publisher.
     selected = eligible[:len(hints)]
-    selected.extend(hit for hit in eligible[len(hints):] if target(hit['url']))
+    remaining = eligible[len(hints):]
+    direct = [hit for hit in remaining if target(hit['url'])]
+    if len(selected)+len(direct)>24:
+        # Even an all-watch response can exceed this batch. Prefer unseen
+        # pages on each repeat, without evicting the original shortlist.
+        direct.sort(key=lambda hit: status.get(hit['url'])=='queued')
+    selected.extend(direct)
+    # Keep every existing direct slot. A programme or article with video
+    # evidence can use spare capacity even without a /watch/ path. Prefer
+    # previously unqueued pages, so repeated responses reach new origins.
+    # The parser already ordered these topic-bearing alternatives. They
+    # remain hints, never trusted video rows or HTML grants.
+    if len(selected)<24:
+        represented = {r['domain'].removeprefix('www.') for r in selected}
+        for hit in sorted(remaining, key=lambda r: status.get(r['url'])=='queued'):
+            host = hit['domain'].removeprefix('www.')
+            if (host in represented or metadata_only_origin(hit['url']) or
+                    not (hit.get('_web_page_hint') or hit.get('_landing_page_hint'))):
+                continue
+            selected.append(hit)
+            represented.add(host)
+            if len(selected)==24:
+                break
     return selected[:24] if selected != hints else hints
 
 
