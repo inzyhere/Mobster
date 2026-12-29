@@ -21,9 +21,12 @@ def set_follow(connection, account_id, payload):
     with connection.cursor() as cur:
         # Serialize relationship changes on an unordered account pair. Future
         # native block/unblock writers must acquire this same lock.
+        from .ephemeral_api import enabled
+        if enabled("ACCOUNT_PRIVACY"):
+            cur.execute("""SELECT account_id FROM fluxhub_account WHERE account_id IN (%s,%s)
+                ORDER BY account_id FOR SHARE""",(owner,target))
         cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
                     ("mobster:relationship:" + ":".join(sorted((owner, target))),))
-        from .ephemeral_api import enabled
         from .account_privacy import requested
         if not following and enabled("ACCOUNT_PRIVACY"):
             requested(cur,owner,target,False)
@@ -69,6 +72,10 @@ def set_block(connection, account_id, payload):
     if owner == target:
         raise ValueError("cannot block yourself")
     with connection.cursor() as cur:
+        from .ephemeral_api import enabled
+        if enabled("ACCOUNT_PRIVACY"):
+            cur.execute("""SELECT account_id FROM fluxhub_account WHERE account_id IN (%s,%s)
+                ORDER BY account_id FOR SHARE""",(owner,target))
         cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
                     ("mobster:relationship:" + ":".join(sorted((owner, target))),))
         if payload["blocked"]:
@@ -81,6 +88,10 @@ def set_block(connection, account_id, payload):
                            WHERE (follower_account_id = %s AND followed_account_id = %s)
                               OR (follower_account_id = %s AND followed_account_id = %s)""",
                         (owner, target, target, owner))
+            if enabled("ACCOUNT_PRIVACY"):
+                from .account_privacy import clear_request
+                clear_request(cur,owner,target)
+                clear_request(cur,target,owner)
         else:
             cur.execute("""DELETE FROM account_block
                            WHERE blocker_account_id = %s AND blocked_account_id = %s""", (owner, target))
@@ -146,10 +157,26 @@ def public_profile(connection, account_id, target_id):
             accessible,pending=cur.fetchone()
             if not accessible:
                 username="" if row[1].startswith("m_") else row[1]
+                from .creator_assets import avatar_id
+                # Public aggregate relationship counts are profile metadata;
+                # list membership and protected media still require approval.
+                summary={}
+                for label, anchor, member in (
+                    ("followerCount", "followed_account_id", "follower_account_id"),
+                    ("followingCount", "follower_account_id", "followed_account_id"),
+                ):
+                    cur.execute("SELECT count(*) FROM account_follow r JOIN fluxhub_account a ON a.account_id=r." +
+                        member + " WHERE r." + anchor + "=%s AND a.account_status='active'" +
+                        _PUBLIC_RELATION_FILTER, (target,owner,owner,target,target))
+                    summary[label]=int(cur.fetchone()[0])
                 return {"accountId":target,"username":username,"displayName":row[2] or username or "Mobster member",
-                    "private":True,"following":False,"relationshipState":"requested" if pending else "none",
-                    "followerCount":0,"followingCount":0,"publishedCount":0,"bio":""}
-        counts = {}
+                    "avatarAssetId":avatar_id(connection,target),"private":True,"canViewContent":False,"following":False,
+                    "relationshipState":"requested" if pending else "none",
+                    "publishedCount":None,"bio":row[3] or "",**summary}
+            from .account_privacy import privacy
+            counts = {"private":privacy(cur,target)["accountMode"]=="private","canViewContent":True}
+        else:
+            counts = {}
         for label, anchor, member in (
             ("followerCount", "followed_account_id", "follower_account_id"),
             ("followingCount", "follower_account_id", "followed_account_id"),

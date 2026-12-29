@@ -1,6 +1,10 @@
 package com.inzyhere.universalvideoextractor
 
 import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -21,15 +25,14 @@ internal fun MobsterPrivacySettings(owner:String,close:()->Unit) {
     val scope=rememberCoroutineScope()
     val activity=LocalActivity.current
     var privacy by remember {mutableStateOf<JSONObject?>(null)}
-    var requests by remember {mutableStateOf(emptyList<JSONObject>())}
+    var requestsOpen by remember(owner) { mutableStateOf(false) }
     var busy by remember {mutableStateOf(false)}
     var error by remember {mutableStateOf(false)}
     var confirm by remember {mutableStateOf<String?>(null)}
     val revision=MobsterRealtimeRevision(owner,"relationships","profile")
     suspend fun load() {
         privacy=MobsterSession.authenticated("GET","/me/privacy",expectedId=owner)
-        requests=MobsterSession.authenticated("GET","/me/follow-requests?limit=50",expectedId=owner)
-            .getJSONArray("items").objects()
+
     }
     fun run(operation:suspend ()->Unit) {
         if(busy) return
@@ -43,6 +46,11 @@ internal fun MobsterPrivacySettings(owner:String,close:()->Unit) {
         }
     }
     LaunchedEffect(revision){run{}}
+    if(requestsOpen) {
+        BackHandler { requestsOpen=false }
+        MobsterFollowRequestsScreen(owner) { requestsOpen=false }
+        return
+    }
     Column(Modifier.fillMaxSize()) {
         CreationHeader("Account privacy",close)
         if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -74,20 +82,81 @@ internal fun MobsterPrivacySettings(owner:String,close:()->Unit) {
                     }){Text("Continue")}})
             }
         }
-        Text("Follow requests",Modifier.padding(16.dp),style=MaterialTheme.typography.titleMedium)
-        if(!busy && requests.isEmpty() && !error) Text("No pending requests",Modifier.padding(horizontal=16.dp))
-        LazyColumn {
+        ListItem(headlineContent={Text("Follow requests")},
+            supportingContent={Text("Approve or decline people who want to follow you.")},
+            modifier=Modifier.clickable { requestsOpen=true })
+    }
+}
+
+/** One screen shared by notifications and account privacy. No separate model or
+ * permission inference: every request is fetched and mutated by the owner API. */
+@Composable
+internal fun MobsterFollowRequestsScreen(owner:String,close:()->Unit) {
+    val context=LocalContext.current
+    val scope=rememberCoroutineScope()
+    val generation by MobsterSession.sessionGeneration.collectAsState()
+    val revision=MobsterRealtimeRevision(owner,"relationships","notifications")
+    var requests by remember(owner,generation) {mutableStateOf(emptyList<JSONObject>())}
+    var cursor by remember(owner,generation) {mutableStateOf<String?>(null)}
+    var busy by remember(owner,generation) {mutableStateOf(false)}
+    var error by remember(owner,generation) {mutableStateOf(false)}
+    fun current()=MobsterSession.accountId.value==owner && MobsterSession.sessionGeneration.value==generation
+    suspend fun load(next:String?=null) {
+        val page=MobsterSession.authenticated("GET","/me/follow-requests?limit=50"+
+            (next?.let { "&cursor="+android.net.Uri.encode(it) } ?: ""), expectedId=owner)
+        if (!current()) return
+        val rows=page.getJSONArray("items").objects()
+        requests=if(next==null) rows else (requests+rows).distinctBy { it.getString("accountId") }
+        cursor=page.optString("nextCursor").takeUnless { it.isBlank() || it=="null" || it==next }
+    }
+    fun run(operation:suspend ()->Unit) {
+        if(busy || !current()) return
+        busy=true;error=false
+        scope.launch {
+            try { operation() }
+            catch(e:CancellationException){throw e}
+            catch(_:Exception){error=true}
+            finally {busy=false}
+        }
+    }
+    LaunchedEffect(owner,generation) {
+        try { busy=true; load() }
+        catch(e:CancellationException){throw e}
+        catch(_:Exception){error=true}
+        finally {busy=false}
+    }
+    MobsterRealtimeRefresh(owner,revision,busy,initialApplied=revision) { run { load() } }
+    Column(Modifier.fillMaxSize()) {
+        CreationHeader("Follow requests",close)
+        if(busy && requests.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if(error) TextButton(onClick={run { load() }}){Text("Couldn't load follow requests · Retry")}
+        if(!busy && requests.isEmpty() && !error) Text("No pending requests",Modifier.padding(16.dp))
+        LazyColumn(Modifier.weight(1f)) {
             items(requests,key={it.getString("accountId")}) { user ->
-                ListItem(headlineContent={Text("@"+user.getString("username"))},trailingContent={
-                    Row {
-                        listOf("approve","decline").forEach { action ->
-                            TextButton(enabled=!busy,onClick={run {
-                                MobsterSession.authenticated("POST","/me/follow-requests/"+user.getString("accountId")+
-                                    "/"+action,JSONObject(),owner)
-                            }}){Text(action.replaceFirstChar { it.uppercaseChar() })}
-                        }
+                val id=user.getString("accountId")
+                val name=user.optString("displayName").ifBlank { user.getString("username") }
+                val avatar=user.optString("avatarAssetId").takeUnless { it.isBlank() || it=="null" }
+                Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically,
+                    horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.clickable { openMobsterPublicProfile(context,owner,id) }) {
+                        MobsterProfileAvatar(owner,avatar,size=44.dp)
                     }
-                })
+                    Column(Modifier.weight(1f).clickable { openMobsterPublicProfile(context,owner,id) }) {
+                        Text(name,style=MaterialTheme.typography.bodyLarge,maxLines=1)
+                        Text("@"+user.getString("username"),style=MaterialTheme.typography.bodySmall,maxLines=1)
+                    }
+                    Button(enabled=!busy,onClick={run {
+                        MobsterSession.authenticated("POST","/me/follow-requests/$id/approve",JSONObject(),owner)
+                        load()
+                    }}) { Text("Confirm") }
+                    TextButton(enabled=!busy,onClick={run {
+                        MobsterSession.authenticated("POST","/me/follow-requests/$id/decline",JSONObject(),owner)
+                        load()
+                    }}) { Text("Delete") }
+                }
+            }
+            if(cursor!=null) item {
+                TextButton(enabled=!busy,onClick={run { load(cursor) }}) { Text("Load more") }
             }
         }
     }

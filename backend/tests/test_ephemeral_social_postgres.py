@@ -186,3 +186,15 @@ class SocialTest(unittest.TestCase):
         self.call("/me/privacy","PATCH",dict(accountMode="private",allowMessageRequests=True,
                   expectedRevision=0),code=503)
         self.assertEqual(self.call("/me/privacy")["accountMode"],"public")
+
+    def test_making_private_public_approves_pending_but_keeps_existing(self):
+        with self.db() as db:
+            set_follow(db,self.other,dict(targetId=self.author,following=True))
+            db.execute("INSERT INTO mobster_account_privacy(account_id,account_mode) VALUES (%s,'private')",(self.author,))
+            set_follow(db,self.viewer,dict(targetId=self.author,following=True))
+        self.assertEqual(len(self.call("/me/follow-requests")["items"]),1)
+        self.call("/me/privacy","PATCH",dict(accountMode="public",allowMessageRequests=True,expectedRevision=0))
+        with self.db() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM account_follow WHERE followed_account_id=%s",(self.author,)).fetchone()[0],2)
+            self.assertEqual(db.execute("SELECT count(*) FROM mobster_follow_request WHERE recipient_id=%s",(self.author,)).fetchone()[0],0)
+        self.assertEqual(self.call("/me/follow-requests")["items"],[])

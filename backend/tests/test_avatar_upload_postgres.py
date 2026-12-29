@@ -116,6 +116,28 @@ class AvatarUploadRegression(PostDatabase):
         self.assertFalse(any(item["creatorId"] == self.author for item in feed))
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM content_item WHERE content_id=%s",(aid,)).fetchone()[0],1)
 
+    def test_private_creator_selected_avatar_only_visible_with_rls(self):
+        from psycopg import sql
+        post, stage, jpeg = self.fixture()
+        avatar=stage(jpeg(128,128),"image/jpeg",avatar=True)["contentId"]
+        ordinary=stage(jpeg(128,128),"image/jpeg")["contentId"]
+        post("/me/avatar",dict(assetId=avatar))
+        # No real accounts; the role is NOLOGIN and all changes roll back.
+        if not self.db.execute("SELECT rolcreaterole OR rolsuper FROM pg_roles WHERE rolname=current_user").fetchone()[0]:
+            self.skipTest("requires temporary role creation in disposable DB")
+        self.db.execute("INSERT INTO mobster_account_privacy(account_id,account_mode) VALUES(%s,'private')",(self.author,))
+        role=sql.Identifier("avatar_test_"+uid().replace("-",""))
+        schema=sql.Identifier(self.db.execute("SELECT current_schema()").fetchone()[0])
+        self.db.execute(sql.SQL("CREATE ROLE {} NOLOGIN NOBYPASSRLS").format(role))
+        self.db.execute(sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(schema,role))
+        self.db.execute(sql.SQL("GRANT SELECT ON ALL TABLES IN SCHEMA {} TO {}").format(schema,role))
+        self.db.execute(sql.SQL("SET LOCAL ROLE {}").format(role))
+        self.db.execute("SELECT set_config('mobster.viewer',%s,true)",(self.viewer,))
+        self.assertTrue(self.db.execute("SELECT row_security_active('content_item')").fetchone()[0])
+        rows=self.db.execute("SELECT content_id FROM content_item WHERE content_id IN (%s,%s)",(avatar,ordinary)).fetchall()
+        self.assertEqual({str(row[0]) for row in rows},{avatar})
+        self.db.execute("RESET ROLE")
+
     @unittest.skipUnless(shutil.which("ffmpeg"), "generated silent MP4 requires ffmpeg")
     def test_automatic_local_video_poster_published_atomically(self):
         from PIL import Image

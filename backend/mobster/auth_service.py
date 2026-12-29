@@ -134,7 +134,8 @@ class PasswordAuthService:
         }, session_id
 
     def create_password_account(self, connection, username, password, device_label=None, *,
-                                signup_service=None, signup_ticket=None):
+                                signup_service=None, signup_ticket=None, account_mode="public"):
+        from .signup_privacy import validate_signup_mode, write_signup_privacy
         account_id = uuid.uuid4()
         if signup_service is not None:
             from .phone_signup import normalize_signup_username
@@ -148,6 +149,7 @@ class PasswordAuthService:
         password = self.validate_password(password)
         try:
             with connection.cursor() as cursor:
+                validate_signup_mode(cursor, account_mode)
                 if signup_service is not None:
                     signup_service.require_ticket(cursor, signup_ticket)
                 password_hash = self.password_hasher.hash(password)
@@ -156,6 +158,7 @@ class PasswordAuthService:
                        (account_id, username) VALUES (%s, %s)""",
                     (account_id, username),
                 )
+                write_signup_privacy(cursor, account_id, account_mode)
                 if signup_service is not None:
                     signup_service.bind_account(cursor, account_id, signup_ticket)
                 cursor.execute(
@@ -165,7 +168,7 @@ class PasswordAuthService:
                 session, session_id = self._issue_session(cursor, account_id, device_label)
                 self._audit(cursor, account_id, session_id, "account_created", "success",
                             {"credential": "password"})
-            return session
+            return {**session, "accountMode": account_mode}
         except Exception as exc:
             # PostgreSQL unique violation; do not reveal whether username exists
             # through a database-specific error body.

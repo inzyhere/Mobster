@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from backend.mobster import dm_relay as dm
-from backend.mobster.ephemeral_api import Problem
+from backend.mobster.ephemeral_api import Problem, dm_messaging_enabled, dm_pilot_accounts
 
 
 def b64(v):
@@ -137,6 +137,66 @@ class PermissionPolicy(unittest.TestCase):
                 dm.transfers(c,req,source)
         self.assertEqual(c.execute.call_count,1)
 
+
+
+class PilotAuthorization(unittest.TestCase):
+    def setUp(self):
+        self.a,self.b,self.c,self.outsider = [str(uuid.uuid4()) for _ in range(4)]
+        self.env = {"MOBSTER_DM_ENABLED":"true","MOBSTER_DM_PILOT_ENABLED":"true",
+                    "MOBSTER_DM_PILOT_ACCOUNTS":self.a+","+self.b}
+
+    def test_pilot_is_two_or_three_explicit_accounts_and_not_a_reviewed_release(self):
+        with patch.dict(os.environ,self.env,clear=True):
+            self.assertEqual(dm_pilot_accounts(),{self.a,self.b})
+            self.assertTrue(dm_messaging_enabled(self.a))
+            self.assertTrue(dm_messaging_enabled(self.b))
+            self.assertFalse(dm_messaging_enabled(self.outsider))
+            self.assertFalse(dm_messaging_enabled())
+            with patch.dict(os.environ,{"MOBSTER_DM_ENABLED":"false"}):
+                self.assertFalse(dm_messaging_enabled(self.a))
+            with patch.dict(os.environ,{"MOBSTER_DM_PILOT_ENABLED":"false"}):
+                self.assertFalse(dm_messaging_enabled(self.a))
+            for raw in ("",self.a,self.a+","+self.a,self.a+",invalid",
+                        self.a+","+self.b+","+self.c+","+self.outsider):
+                with patch.dict(os.environ,{"MOBSTER_DM_PILOT_ACCOUNTS":raw}):
+                    self.assertFalse(dm_messaging_enabled(self.a))
+
+            with patch.dict(os.environ,{"MOBSTER_DM_PILOT_ACCOUNTS":",".join((self.a,self.b,self.c))}):
+                self.assertTrue(dm_messaging_enabled(self.c))
+                self.assertFalse(dm_messaging_enabled(self.outsider))
+                self.assertEqual(dm_pilot_accounts(),{self.a,self.b,self.c})
+
+    def test_peer_guard_precedes_eligibility_and_key_queries(self):
+        for method,path,body in [
+            ("GET","dm/eligibility/"+self.outsider,{}),
+            ("POST","dm/keys/query",{"peerId":self.outsider}),
+            ("POST","dm/keys/claim",{"peerId":self.outsider}),
+            ("POST","dm/conversations",{"peerId":self.outsider})]:
+            c=Mock()
+            r=Mock(owner=self.a,method=method,path=path,route=path.split("/"),
+                   pilot_accounts=frozenset((self.a,self.b)))
+            r.body.return_value=body
+            with patch.object(dm,"verified",return_value=str(uuid.uuid4())):
+                with self.assertRaises(Problem) as err:
+                    dm.handle(c,r)
+                self.assertEqual(err.exception.status,404)
+                c.execute.assert_not_called()
+        self.assertEqual(dm.pilot_peer(Mock(pilot_accounts={self.a,self.b}),self.b),self.b)
+
+    def test_pilot_lists_sync_and_ack_include_counterparty_scope(self):
+        for method,path in [("GET","dm/conversations"),("GET","dm/requests"),
+                            ("GET","dm/sync"),("POST","dm/ack")]:
+            c=Mock()
+            c.fetchall.return_value=[]
+            r=Mock(owner=self.a,method=method,path=path,route=path.split("/"),params={},
+                   pilot_accounts=frozenset((self.a,self.b)))
+            r.body.return_value={"messageIds":[str(uuid.uuid4())]}
+            with patch.object(dm,"verified",return_value=str(uuid.uuid4())):
+                dm.handle(c,r)
+            call=r.page.call_args.args if path in ("dm/conversations","dm/requests") else c.execute.call_args.args
+            query,args=call[1:3] if path in ("dm/conversations","dm/requests") else call
+            self.assertIn("ANY(%s::uuid[])",query)
+            self.assertIn(sorted([self.a,self.b]),args)
 
 DSN=os.getenv("MOBSTER_EPHEMERAL_TEST_DATABASE_URL")
 

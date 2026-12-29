@@ -101,11 +101,27 @@ class Request:
         return {"items": [mapper(*r) for r in rows[:limit]], "nextCursor": cursor}
 
 
-def capabilities():
+def dm_pilot_accounts():
+    """Explicit two- or three-account pilot. Invalid/unset configuration fails closed."""
+    if not (enabled("DM") and enabled("DM_PILOT") and not enabled("DM_REVIEWED")):
+        return frozenset()
+    raw = os.environ.get("MOBSTER_DM_PILOT_ACCOUNTS", "").split(",")
+    try:
+        accounts = frozenset(uid(item.strip()) for item in raw)
+    except (ValueError, TypeError, AttributeError):
+        return frozenset()
+    return accounts if 2 <= len(raw) == len(accounts) <= 3 else frozenset()
+
+
+def dm_messaging_enabled(owner=None):
+    return (enabled("DM") and enabled("DM_REVIEWED")) or owner in dm_pilot_accounts()
+
+
+def capabilities(owner=None):
     from .story_service import available
     return {"stories": available(), "storyUpload": available() and enabled("STORY_UPLOAD"),
             "privateAccounts": enabled("ACCOUNT_PRIVACY") and enabled("FOLLOW_APPROVAL"),
-            "messages": enabled("DM") and enabled("DM_REVIEWED")}
+            "messages": dm_messaging_enabled(owner)}
 
 
 def dispatch(api, environ, start, request_id):
@@ -119,13 +135,14 @@ def dispatch(api, environ, start, request_id):
         with api.connection_factory() as db, db.cursor() as c:
             req.session = current_session(c, owner, req.token)
             if req.path == "me/social-capabilities" and req.method == "GET":
-                result = capabilities()
+                result = capabilities(owner)
             elif req.route[0] == "stories":
                 from .story_service import handle
                 result = handle(c, req)
             elif req.route[0] == "dm":
                 from .dm_relay import handle
-                check(capabilities()["messages"], 503, "messaging_disabled")
+                check(dm_messaging_enabled(owner), 503, "messaging_disabled")
+                req.pilot_accounts = dm_pilot_accounts()
                 result = handle(c, req)
             else:
                 from .account_privacy import handle

@@ -7,6 +7,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.font.FontWeight
@@ -43,6 +44,13 @@ internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: (
 
     val remoteRevision=MobsterRealtimeRevision(owner,"relationships","profile","content")
     val latestRevision=rememberUpdatedState(remoteRevision)
+    var verifiedRevision by remember(owner,target,generation) { mutableLongStateOf(-1L) }
+    val privacyRequired=MobsterSocial.privateAccounts || profile?.has("canViewContent")==true ||
+        profile?.optBoolean("private")==true
+    val allowedProjection=profile?.let { if(it.has("canViewContent"))
+        it.optBoolean("canViewContent") else !it.optBoolean("private") } ?: false
+    val contentAuthorized=current() && !denied &&
+        (!privacyRequired || (headerVerified && verifiedRevision==remoteRevision && allowedProjection))
     var remoteReload by remember(owner,target,generation) { mutableIntStateOf(0) }
     var explicitRefresh by remember(owner,target,generation) { mutableIntStateOf(0) }
     val refreshTick=MobsterVisibleSocialRefresh(owner,list==null && openPost==null, busy)
@@ -52,12 +60,13 @@ internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: (
             revision={latestRevision.value},active={current() && !denied})
     }
     val media=rememberMobsterProfileContent(owner,target,generation,remoteRevision,
-        refreshKey=explicitRefresh,active=current() && !denied)
+        refreshKey=explicitRefresh,active=contentAuthorized)
     val content=media.rows
     MobsterRealtimeRefresh(owner,remoteRevision,busy,initialApplied=remoteRevision) { remoteReload++ }
-    LaunchedEffect(owner,target,generation,remoteReload,refreshTick,list) {
-        if(list!=null) return@LaunchedEffect
+    LaunchedEffect(owner,target,generation,remoteReload,refreshTick,list,remoteRevision) {
+        if(list!=null && (!privacyRequired || verifiedRevision==remoteRevision)) return@LaunchedEffect
         val requestReload=remoteReload
+        val requestRevision=remoteRevision
         if(!current()) return@LaunchedEffect
         busy=true
         try {
@@ -67,16 +76,21 @@ internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: (
             }
             val result=MobsterSession.authenticated("GET","/community/profiles/"+Uri.encode(target),
                 expectedId=owner,requestGuard={current()})
-            if(current() && requestReload==remoteReload) {
+            if(current() && requestReload==remoteReload && requestRevision==latestRevision.value) {
                 check(result.optString("accountId")==target)
-                denied=false; profile=result; headerVerified=true; error=""
+                denied=false; profile=result; headerVerified=true; verifiedRevision=requestRevision; error=""
+                val accessible=if(result.has("canViewContent")) result.optBoolean("canViewContent") else !result.optBoolean("private")
+                if(!accessible) {
+                    openPost=null; list=null
+                    try { repository.clearTarget() } catch(c:CancellationException) { throw c } catch(_:Exception) {}
+                }
                 try { repository.saveHeader(result) } catch(c:CancellationException) { throw c } catch(_:Exception) {}
             }
         } catch(c:CancellationException) { throw c }
         catch(e:AccountError) {
             if(current() && requestReload==remoteReload && e.status in setOf(400,401,403,404)) {
                 try { repository.clearTarget() } catch(c:CancellationException) { throw c } catch(_:Exception) {}
-                denied=true; profile=null
+                denied=true; profile=null; headerVerified=false; openPost=null; list=null
             }
             if(current() && requestReload==remoteReload) error="Profile unavailable."
         } catch(_:Exception) { if(current() && requestReload==remoteReload) error="Profile unavailable." }
@@ -94,7 +108,10 @@ internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: (
             }
         }
     }
-    openPost?.let { post ->
+    LaunchedEffect(contentAuthorized) {
+        if(!contentAuthorized && privacyRequired) { openPost=null; list=null }
+    }
+    openPost?.takeIf { contentAuthorized }?.let { post ->
         BackHandler { openPost = null }
         Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
             MobsterV3SocialHeader("", onBack = { openPost = null }, close = true)
@@ -104,7 +121,7 @@ internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: (
         }
         return
     }
-    list?.let { kind ->
+    list?.takeIf { contentAuthorized }?.let { kind ->
         BackHandler { list = null }
         key(kind) {
             if (kind == "posts") MobsterNativeCommunityScreen(owner, onBack = { list = null }, creatorId = target)
@@ -114,8 +131,8 @@ internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: (
         return
     }
 
-    val contentBusy=content?.loadState?.refresh is LoadState.Loading
-    val contentError=content?.loadState?.refresh is LoadState.Error
+    val contentBusy=contentAuthorized && content?.loadState?.refresh is LoadState.Loading
+    val contentError=contentAuthorized && content?.loadState?.refresh is LoadState.Error
     fun run(action: suspend () -> Unit) {
         if (busy || !current()) return
         busy = true
@@ -144,12 +161,12 @@ internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: (
         if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
         if (contentError) TextButton(onClick = { explicitRefresh++; remoteReload++ }) { Text("Could not load creator media. Retry") }
         MobsterProfileMediaGrid(owner, media.grid, emptyList(), modifier = Modifier.weight(1f),
-            pagedPosts=content,
+            pagedPosts=content.takeIf { contentAuthorized },
             header = {
                 profile?.let { value ->
                     val avatar = value.optString("avatarAssetId").takeIf { it != "null" && it.isNotBlank() }
                     MobsterProfileIdentity(owner, value, value.optString("displayName"), handle, avatar,
-                        onStat = { field -> when(field) {
+                        onStat = { field -> if(contentAuthorized) when(field) {
                             "followerCount" -> list = "followers"
                             "followingCount" -> list = "following"
                             else -> media.select(MobsterProfileTab.Posts)
@@ -172,20 +189,30 @@ internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: (
                                         profile?.let { repository.saveHeader(it) }
                                     }
                                 }
-                            }) { Text(if (following) "Unfollow" else if(requested) "Requested" else "Follow") }
+                            }) { Text(if (following) "Following" else if(requested) "Requested" else "Follow") }
                         }
                     }
                     if(owner!=target) Row(verticalAlignment=Alignment.CenterVertically) {
                         if(MobsterSocial.messages) TextButton(onClick={MobsterSocial.chat(target)}) { Text("Message") }
-                        if(headerVerified && MobsterSocial.stories && value.optBoolean("activeStory"))
+                        if(contentAuthorized && headerVerified && MobsterSocial.stories && value.optBoolean("activeStory"))
                             TextButton(onClick={MobsterSocial.viewerSegment=null;MobsterSocial.viewer=target}) { Text("View Story") }
                     }
-                    MobsterProfileTabs(media)
+                    if(contentAuthorized) MobsterProfileTabs(media)
+                    else if(headerVerified && verifiedRevision==remoteRevision && !allowedProjection) {
+                        Column(Modifier.fillMaxWidth().padding(vertical=32.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Outlined.Lock, null, Modifier.size(32.dp))
+                            Text("This account is private", style=MaterialTheme.typography.titleMedium)
+                            Text("Follow this account to see its posts and media.",
+                                style=MaterialTheme.typography.bodyMedium, color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
                 }
-                if (!contentBusy && !contentError && !denied && (content?.itemCount ?: 0)==0) Text("No published "+media.tab.label.lowercase()+".",
+                if (contentAuthorized && !contentBusy && !contentError && !denied && (content?.itemCount ?: 0)==0) Text("No published "+media.tab.label.lowercase()+".",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             },
-            footer = if(content?.loadState?.append is LoadState.Error) ({
+            footer = if(contentAuthorized && content?.loadState?.append is LoadState.Error) ({
                 TextButton(onClick={content?.retry()}) { Text("Retry loading media") }
             }) else null,
             onOpen = { openPost = it })

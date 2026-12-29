@@ -86,6 +86,8 @@ class LivePilotPostgresTests(unittest.TestCase):
             base="/live/rooms/"+room
             control="/live/control/rooms/"+room
             edge={"HTTP_X_MOBSTER_LIVE_EDGE_TOKEN":"e"*43}
+            self.assertFalse(call(control+"/cleanup",{},**edge)["cleanupRequired"])
+            call(control+"/cleanup",{"acknowledge":True},expected=409,**edge)
             pub=call(base+"/grants/publish/issue",{"mode":"native_camera"},actor=owner)["grant"]
             self.assertTrue(call(control+"/authorize/publish",{"purpose":"publish","grant":pub},**edge)["allowed"])
             call(control+"/events",{"action":"start","sequence":1,
@@ -118,6 +120,13 @@ class LivePilotPostgresTests(unittest.TestCase):
             call(control+"/authorize/view",{"purpose":"view","grant":third},expected=401,**edge)
             call(base+"/grants/view/renew",{"grant":third},actor=outsider,expected=404)
             call(base+"/finish",{},actor=owner)
+            self.assertTrue(call(control+"/cleanup",{},**edge)["cleanupRequired"])
+            call(control+"/cleanup",{},actor=owner,expected=401)
+            with patch.dict(os.environ,{"MOBSTER_NATIVE_LIVE_CONTROL_ENABLED":"false"}):
+                self.assertTrue(call(control+"/cleanup",{"acknowledge":True},**edge)["acknowledged"])
+                self.assertTrue(call(control+"/cleanup",{"acknowledge":True},**edge)["acknowledged"])
+            with db() as con:
+                self.assertIsNotNone(con.execute("SELECT acknowledged_at FROM mobster_live_edge_cleanup WHERE room_id=%s",(room,)).fetchone()[0])
             call(control+"/authorize/publish",{"purpose":"publish","grant":pub},expected=401,**edge)
             with db() as con:
                 for table in ("native_live_grant","mobster_live_viewer_lease",

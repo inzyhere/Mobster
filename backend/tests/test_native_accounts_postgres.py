@@ -127,6 +127,48 @@ class NativeAccountsTests(unittest.TestCase):
                                          (account,)).fetchone()[0]
         self.assertTrue(stored.startswith("$argon2id$"))
 
+    def test_private_signup_is_atomic_for_both_credentials(self):
+        from unittest.mock import patch
+        from backend.mobster.auth_service import InvalidAuthInput
+        from backend.tests.test_signup_privacy import FLAGS
+        username = "private_" + uuid.uuid4().hex[:10]
+        with patch.dict(os.environ, {}, clear=True):
+            with self.assertRaises(InvalidAuthInput):
+                self.passwords.create_password_account(
+                    self.connection, username, "a strong test password", account_mode="private")
+            self.assertFalse(self.connection.execute(
+                "SELECT EXISTS(SELECT FROM fluxhub_account WHERE username=%s)", (username,)).fetchone()[0])
+        role=sql.Identifier("signup_privacy_" + uuid.uuid4().hex)
+        schema=sql.Identifier(self.connection.execute("SELECT current_schema()").fetchone()[0])
+        self.connection.execute(sql.SQL("CREATE ROLE {} NOLOGIN NOBYPASSRLS").format(role))
+        self.connection.execute(sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(schema,role))
+        self.connection.execute(sql.SQL("GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA {} TO {}").format(schema,role))
+        self.connection.execute(sql.SQL("GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA {} TO {}").format(schema,role))
+        self.connection.execute(sql.SQL("SET LOCAL ROLE {}").format(role))
+        try:
+            with patch.dict(os.environ, FLAGS):
+                self.assertTrue(self.connection.execute(
+                    "SELECT row_security_active('content_item')").fetchone()[0])
+                password = self.passwords.create_password_account(
+                    self.connection, username, "a strong test password", account_mode="private")
+                options = self.passkeys.begin_signup(self.connection)
+                passkey = self.passkeys.complete_registration(
+                    self.connection, None, None, options["challengeId"],
+                    self.device.response(options, True), purpose="signup", account_mode="private")
+                for answer in (password, passkey):
+                    self.assertEqual(answer["accountMode"], "private")
+                    self.assertEqual(self.connection.execute(
+                        "SELECT account_mode FROM mobster_account_privacy WHERE account_id=%s",
+                        (answer["accountId"],)).fetchone()[0], "private")
+        finally:
+            self.connection.execute("RESET ROLE")
+        public = self.passwords.create_password_account(
+            self.connection, "public_" + uuid.uuid4().hex[:10], "a strong test password")
+        self.assertEqual(public["accountMode"], "public")
+        self.assertIsNone(self.connection.execute(
+            "SELECT account_mode FROM mobster_account_privacy WHERE account_id=%s",
+            (public["accountId"],)).fetchone())
+
     def test_second_passkey_and_revocation(self):
         first = self.signup()
         account, token = first["accountId"], first["accessToken"]

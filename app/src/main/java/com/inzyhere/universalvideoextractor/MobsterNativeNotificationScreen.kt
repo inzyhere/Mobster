@@ -30,6 +30,7 @@ internal fun MobsterNativeNotificationScreen(owner: String, launchId: String? = 
     var diskEpoch by remember(stamp) { mutableLongStateOf(0L) }
     fun current() = MobsterSession.accountId.value == owner && MobsterSession.sessionGeneration.value == stamp.generation
     var selectedLive by remember(stamp) { mutableStateOf<MobsterNativeLiveApi.Room?>(null) }
+    var followRequestsOpen by remember(stamp) { mutableStateOf(false) }
     val revision = MobsterRealtimeRevision(owner,"notifications","relationships","content","comments")
     val latestRevision=rememberUpdatedState(revision)
     val initial = remember(stamp) { if (current()) cache.read(stamp, MobsterNotificationSnapshot.ROUTE, revision) else null }
@@ -132,6 +133,11 @@ internal fun MobsterNativeNotificationScreen(owner: String, launchId: String? = 
         load()
     }
 
+    if(followRequestsOpen) {
+        androidx.activity.compose.BackHandler { followRequestsOpen=false }
+        MobsterFollowRequestsScreen(owner) { followRequestsOpen=false }
+        return
+    }
     selectedLive?.let { room ->
         androidx.activity.compose.BackHandler { selectedLive=null }
         MobsterImmersiveLiveViewer(owner,room,onClose={ selectedLive=null })
@@ -142,6 +148,11 @@ internal fun MobsterNativeNotificationScreen(owner: String, launchId: String? = 
         MobsterV3SocialHeader("Notifications", onBack, trailing = {
             IconButton(enabled = !busy, onClick = { run { load() } }) { Icon(Icons.Outlined.Refresh, "Refresh") }
         })
+        if(MobsterSocial.privateAccounts) ListItem(
+            headlineContent={Text("Follow requests")},
+            leadingContent={Icon(Icons.Outlined.PersonAdd,null)},
+            trailingContent={Icon(Icons.Outlined.ChevronRight,null)},
+            modifier=Modifier.clickable { followRequestsOpen=true })
         if (busy && !loaded) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (error.isNotBlank()) MobsterStateMessage("Notifications unavailable", error,
             actionLabel = "Retry", onAction = { if (!busy) run { load() } })
