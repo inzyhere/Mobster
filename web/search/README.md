@@ -12,10 +12,15 @@ updated the notice in `index.php` to name FreeSerp, Sepia Search and
 Internet Archive. The hosted file and public HTML matched `efb474e0`.
 The SearXNG integration adds Dailymotion to that disclosure. The December 28
 revision also discloses keyless Firecrawl web discovery. Deploy the notice
-before enabling the additional search input. While discovery is running the
-first page can refresh even with cached matches, within its existing poll
-budget. Scrolling, focusing a result or requesting a later page stops automatic
-replacement of a populated page.
+before enabling the additional search input. While discovery is running the first page can refresh even with cached matches
+within its existing poll budget. New verified videos append without replacing
+existing result cards, losing focus, or resetting the issued next-page cursor.
+While typing a draft, previously submitted results remain visible and existing
+requests are cancelled. The suggestion overlay uses the existing local index
+only: queries are debounced by 260 ms and do not dispatch external discovery.
+Arrow keys, Escape, and the Enter key operate the suggestion list; choosing a
+suggestion explicitly submits it. The notice includes optional Wikimedia
+Commons metadata discovery when enabled.
 Keep the disclosure current with [API discovery settings](../../docs/MOBSTER_GLOBAL_SEARCH_ROADMAP.md#public-web-search-on-december-27).
 
 ## Deployment
@@ -35,7 +40,10 @@ DNS, certificate and branch before publishing any update.
   `web/public/assets` beside them. Publish the entry point last.
   Preserve files already present and check for concurrent changes.
 - The guest form sends a same-origin JSON POST without cookies.
-  The gateway allows the search operation only. Refresh uses the
+  The guest endpoint separately admits a local-only suggestion request
+  with kind=suggest and a fixed six-item limit; it returns only titles, never
+  the raw upstream rows. Request bodies cannot set pagination, refresh, session,
+  or caller-selected upstream options in suggestion mode. Refresh uses the
   existing read-only search mode. No account or browser history is
   required. The page discloses possible query sharing before submission.
 
@@ -46,9 +54,11 @@ and `python web/tests/search_beta_smoke.py` from the repository root.
 The smoke test uses PHP CLI, Python Playwright and Chromium. Set
 `PHPBIN` and `CHROMIUM_BIN` for local binaries if needed.
 
-The 18 gateway checks and four core tests passed. Local browser checks
-at 360 and 1280 pixels exercised delayed results, video filtering,
-deduplication, cursor continuation and rate limits with test responses.
+Gateway tests cover the strict local-only six-item suggestion contract.
+Local browser checks at 360 and 1280 pixels exercise suggestions, keyboard
+selection, draft preservation, delayed results, existing-card identity/focus
+during refresh, video filtering, deduplication, cursor continuation and rate
+limits with test responses.
 
 On the public host, HTTP redirected to HTTPS. The HTML and four static
 files matched the merged source. The hosting placeholder returned 403.

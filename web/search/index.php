@@ -19,6 +19,13 @@ if ($method === 'POST') {
     }
     try {
         $request = web_body();
+        if (array_key_exists('kind', $request)) {
+            [$path, $params] = mobster_guest_suggest_request($request);
+            [$status, $body] = web_upstream($path, 'GET', $params);
+            if ($status !== 200) web_json($status, ['code' => 'suggestions_unavailable']);
+            if (!is_array($body['results'] ?? null)) web_json(503, ['code' => 'suggestions_unavailable']);
+            web_json(200, ['suggestions' => mobster_guest_suggest_titles($body)]);
+        }
         if (array_diff(array_keys($request), ['q', 'page', 'cursor', 'refresh'])) {
             throw new InvalidArgumentException();
         }
@@ -73,10 +80,11 @@ header('Content-Type: text/html; charset=utf-8');
     </svg>
     <h1>Video search</h1>
     <form role="search" id="form">
-      <input id="query" aria-label="Search videos" aria-describedby="notice" type="search" enterkeyhint="search" maxlength="512" required placeholder="Search videos" dir="auto" autocomplete="off">
+      <input id="query" role="combobox" aria-label="Search videos" aria-describedby="notice" aria-autocomplete="list" aria-expanded="false" aria-controls="suggestions" type="search" enterkeyhint="search" maxlength="512" required placeholder="Search videos" dir="auto" autocomplete="off">
       <button id="go" aria-label="Search" type="submit"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg></button>
+      <ul id="suggestions" role="listbox" aria-label="Search suggestions" hidden></ul>
     </form>
-    <p id="notice">Search terms may go to Dailymotion, Sepia Search, Firecrawl, FreeSerp and Internet Archive. Leave out personal details.</p>
+    <p id="notice">Suggestions come from Mobster’s local index. Submitted search terms may go to public search sources: SearXNG (Dailymotion and Sepia Search), Firecrawl, FreeSerp, Internet Archive, and Wikimedia Commons when available. Leave out personal details.</p>
     <noscript>Enable JavaScript to search for videos.</noscript>
   </section>
   <section id="matches" hidden aria-label="Search results">

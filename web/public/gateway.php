@@ -55,3 +55,36 @@ function mobster_gateway_request(array $args, string $session): array {
     }
     throw new InvalidArgumentException();
 }
+
+/** The guest search host's local-only suggestion operation.
+ * Not admitted by mobster_gateway_request(), so the authenticated public
+ * API proxy cannot attach session/account/personalization headers to it.
+ */
+function mobster_guest_suggest_request(array $args): array {
+    if (array_diff(array_keys($args), ['kind', 'q']) ||
+        ($args['kind'] ?? null) !== 'suggest' || !is_string($args['q'] ?? null)) {
+        throw new InvalidArgumentException();
+    }
+    $q = trim($args['q']);
+    if (strlen($q) > 2048 || preg_match('/[\x00-\x1f\x7f]/', $args['q']) ||
+        !preg_match('/^.{2,}$/usD', $q)) throw new InvalidArgumentException();
+    return ['/v1/search', ['q'=>$q, 'kind'=>'suggest', 'page'=>'0', 'limit'=>'6']];
+}
+
+/** Return bounded text only: no IDs, URLs, metadata or account data. */
+function mobster_guest_suggest_titles(array $body): array {
+    if (!is_array($body['results'] ?? null)) throw new InvalidArgumentException();
+    $titles = [];
+    $seen = [];
+    foreach (array_slice($body['results'], 0, 6) as $row) {
+        if (!is_array($row) || !is_string($row['title'] ?? null)) continue;
+        $title = trim($row['title']);
+        if ($title === '' || strlen($title) > 512 ||
+            preg_match('/[\x00-\x1f\x7f]/', $row['title']) || !preg_match('//u', $title)) continue;
+        $key = strtolower($title);
+        if (isset($seen[$key])) continue;
+        $seen[$key] = true;
+        $titles[] = $title;
+    }
+    return $titles;
+}
