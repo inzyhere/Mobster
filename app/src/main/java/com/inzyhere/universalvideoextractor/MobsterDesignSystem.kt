@@ -36,7 +36,7 @@ import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.SmartDisplay
-import androidx.compose.material3.Icon
+import com.inzyhere.universalvideoextractor.MobsterArtworkIcon as Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -184,14 +184,14 @@ internal fun MobsterBottomBar(
     immersive: Boolean = false,
     onSelect: (Int) -> Unit
 ) {
-    data class Destination(val tab: Int, val label: String, val icon: ImageVector)
+    data class Destination(val tab: Int, val label: String, val icon: MbGlyph)
 
     val destinations = listOf(
-        Destination(0, "Home", Icons.Outlined.Home),
-        Destination(2, "Discover", Icons.Outlined.SmartDisplay),
-        Destination(13, "Create", Icons.Outlined.AddCircleOutline),
-        Destination(12, "Music", Icons.Outlined.MusicNote),
-        Destination(5, "Me", Icons.Outlined.PersonOutline)
+        Destination(0, "Home", MbGlyph.HOME),
+        Destination(2, "Discover", MbGlyph.DISCOVER),
+        Destination(13, "Create", MbGlyph.CREATE),
+        Destination(12, "Music", MbGlyph.MUSIC),
+        Destination(5, "Me", MbGlyph.ME)
     )
 
     val light = !immersive && MaterialTheme.colorScheme.background.luminance() > .5f
@@ -239,11 +239,13 @@ internal fun MobsterBottomBar(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Icon(
-                            imageVector = destination.icon,
-                            contentDescription = null,
+                        MbIcon(
+                            glyph = destination.icon,
+                            description = null,
+                            selected = selected,
+                            animateChange = false,
                             modifier = Modifier.size(24.dp).graphicsLayer { scaleX = iconScale; scaleY = iconScale },
-                            tint = if (selected) MobsterPalette.BrandRed else foreground
+                            tint = foreground, selectedTint = MobsterPalette.BrandRed
                         )
                         Text(
                             destination.label,
@@ -360,11 +362,13 @@ internal fun MobsterStateMessage(
     description: String? = null,
     modifier: Modifier = Modifier,
     actionLabel: String? = null,
-    onAction: (() -> Unit)? = null
+    onAction: (() -> Unit)? = null,
+    scene: MbScene? = null
 ) {
     Column(modifier.fillMaxWidth().padding(MobsterSpacing.lg),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
+        if (scene != null) MbSwap(scene) { current -> MbIllustration(current, modifier = Modifier.width(180.dp)) }
         Text(title, style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onBackground)
         if (!description.isNullOrBlank()) Text(description,
@@ -408,7 +412,14 @@ internal fun MobsterFeedAction(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
     ) {
-        Icon(icon, description, Modifier.size(21.dp),
+        val glyph = when (icon.name.substringAfterLast('.')) {
+            "ThumbUp", "Favorite", "FavoriteBorder" -> MbGlyph.LIKE
+            "Bookmark", "BookmarkBorder" -> MbGlyph.SAVE
+            else -> null
+        }
+        if (glyph != null) MbIcon(glyph, description, Modifier.size(21.dp), selected = selected,
+            tint = MaterialTheme.colorScheme.onBackground, selectedTint = MaterialTheme.colorScheme.primary)
+        else Icon(icon, description, Modifier.size(21.dp),
             tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground)
         if (!label.isNullOrBlank()) Text(label, Modifier.padding(start = 5.dp),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -11,6 +11,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material3.*
+import com.inzyhere.universalvideoextractor.MobsterArtworkIcon as Icon
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -142,7 +143,7 @@ internal fun MobsterSavedMusicScreen(owner: String, onBack: () -> Unit) {
         MobsterV3SocialHeader("Saved music", onBack)
         if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
         if (opening) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (rows.isEmpty()) Text("No saved music yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (rows.isEmpty() && error.isBlank()) MobsterStateMessage("No saved music yet.", scene = MbScene.SAVED)
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             items(rows, key = { it.url }) { track ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

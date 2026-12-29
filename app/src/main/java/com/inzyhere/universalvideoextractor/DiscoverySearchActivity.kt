@@ -78,7 +78,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
+import com.inzyhere.universalvideoextractor.MobsterArtworkIcon as Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.TextField
@@ -1577,6 +1577,7 @@ private fun DiscoverySearchScreen(
                     }
                     if (!loading && (directoryError.isNotBlank() || (directoryResults.isEmpty() && !directoryHasMore))) item {
                         Column(Modifier.fillMaxWidth().padding(MobsterSpacing.md)) {
+                            if (directoryResults.isEmpty()) MbIllustration(mobsterEmptyScene(context), modifier = Modifier.width(180.dp).align(Alignment.CenterHorizontally))
                             Text(directoryError.ifBlank { "No matching videos found" },
                                 style = MaterialTheme.typography.bodyMedium)
                             TextButton(onClick = {
@@ -1610,6 +1611,7 @@ private fun DiscoverySearchScreen(
                         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                             if (loading && visibleShorts.isNotEmpty()) CircularProgressIndicator(Modifier.padding(16.dp).size(22.dp))
                             else if (!loading && visibleShorts.isEmpty()) {
+                                MbIllustration(mobsterEmptyScene(context), modifier = Modifier.width(160.dp))
                                 Text("No Shorts found", style = MaterialTheme.typography.titleSmall)
                                 TextButton(onClick = {
                                     if (selectedProvider != "All providers") selectedProvider = "All providers"
@@ -1734,6 +1736,7 @@ private fun DiscoverySearchScreen(
                             Column(Modifier.fillMaxWidth().padding(20.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                MbIllustration(mobsterEmptyScene(context), modifier = Modifier.width(180.dp))
                                 Text(if (selectedTab == "Music") "No playable audio tracks found" else "No results found",
                                     style = MaterialTheme.typography.titleMedium)
                                 TextButton(onClick = {

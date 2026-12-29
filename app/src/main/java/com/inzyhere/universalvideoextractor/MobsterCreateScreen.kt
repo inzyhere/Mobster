@@ -12,6 +12,7 @@ import org.json.JSONObject
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
+import com.inzyhere.universalvideoextractor.MobsterArtworkIcon as Icon
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 

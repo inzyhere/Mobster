@@ -218,7 +218,7 @@ internal fun ClipboardDownloadPrompt(
                         enabled = !loading && canDownload,
                         modifier = Modifier.weight(1f).height(52.dp)
                     ) {
-                        androidx.compose.material3.Icon(
+                        MobsterArtworkIcon(
                             Icons.Outlined.Download,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)

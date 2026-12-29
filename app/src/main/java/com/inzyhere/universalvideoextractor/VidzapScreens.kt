@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import com.inzyhere.universalvideoextractor.MobsterArtworkIcon as Icon
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.runtime.*
@@ -581,6 +582,7 @@ fun DownloadsScreen(onBack: (() -> Unit)? = null) {
             MobsterSectionHeading("Standalone downloads")
         }
         if (standaloneFiles.isEmpty()) {
+            if (playlistGroups.isEmpty()) MbIllustration(MbScene.DOWNLOADS, modifier = Modifier.width(160.dp).align(androidx.compose.ui.Alignment.CenterHorizontally))
             Text(if (playlistGroups.isNotEmpty()) "No standalone downloads." else "Completed downloads will appear here.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
