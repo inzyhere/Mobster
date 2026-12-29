@@ -90,3 +90,72 @@ the aggregate free-tier byte/operation budget have all passed. Source tests do
 not prove the current production service can deliver those media safely.
 
 The original gateway is disabled unless explicit positive monthly private-provider-read bytes, private-egress bytes and private-origin operation allowances are configured. Each original GET reserves its entire requested range and two origin operations atomically before touching storage; failed/abandoned requests remain charged. Set `MOBSTER_PRIVATE_PROVIDER_READ_MONTHLY_BYTES`, `MOBSTER_PRIVATE_EGRESS_MONTHLY_BYTES`, and `MOBSTER_PRIVATE_ORIGIN_OPERATIONS_MONTHLY_BYTES` (the latter is an operation count using the existing ledger setting naming convention). These are conservative sub-budgets, not a substitute for a verified aggregate provider hard cap across other service traffic.
+
+## Backblaze B2 version-aware alternative (not enabled)
+
+Use `MOBSTER_STORY_STORAGE_PROVIDER=story_b2` with dedicated
+`MOBSTER_STORY_B2_ENDPOINT`, `..._REGION`, `..._ACCESS_KEY_ID`,
+`..._SECRET_ACCESS_KEY`, `..._BUCKET`. Endpoint must be the HTTPS B2 S3
+regional endpoint. Do not share credentials or switch the configured bucket
+while any uploads or cleanup jobs reference it. Restrict the key to a
+dedicated private bucket and `mobster-stories-v1/` prefix, with only the
+list/read/write/permanent-delete permissions needed. Object Lock/legal hold
+and backup/replication of Story bytes must be disabled.
+
+Migration 116 adds exact provider-version receipts and durable counters.
+The gateway never exposes B2 URLs. It reads committed versions, verifies
+returned version IDs, and validates bounded ranges. A write is counted
+in a separately committed DB transaction before sending the API request.
+SDK automatic retries are disabled; each part/final object permits at
+most three write attempts, including uncertain failures and lost responses.
+A conservative 7× storage reservation covers three full staged sets,
+three final object versions, and one unnamed local verification inode.
+No provider write is attempted when its attempt or usage reservation fails.
+
+Separate UTC-day controls, all nonzero and below provider-enforced caps:
+
+- `MOBSTER_STORY_B2_GET_DAILY`: read requests.
+- `MOBSTER_STORY_B2_PUT_DAILY`: write requests.
+- `MOBSTER_STORY_B2_READ_BYTES_DAILY`: upstream bytes, charged before every read.
+- `MOBSTER_STORY_B2_CLEANUP_LIST_DAILY`: dedicated listing budget.
+- `MOBSTER_STORY_B2_CLEANUP_DELETE_DAILY`: dedicated version-delete budget.
+
+The storage cap, ingress/egress budgets, and `MOBSTER_STORY_PROVIDER_READ_MONTHLY_BYTES`
+also apply. Provider timeout/failure never refunds a dispatched reservation.
+For cleanup, list *versions and delete markers*, permanently delete with
+each exact VersionId, then list again. A versionless delete is forbidden.
+Do not release quota until an empty result is confirmed, followed by
+another empty check at least 10 minutes later. Recent writes get 10 minutes
+for uncertain remote responses to settle. This reduces late-write risk;
+it is not proof that a provider could not commit after the settling
+period. Alerts, periodic operator orphan inventory and provider lifecycle
+fallback are mandatory. Any unexpectedly excessive version count is a
+fail-closed condition requiring operator intervention. Keep cleanup running
+when admission is closed; blocked cleanup must be alerted and storage
+reservations must remain held.
+
+Before setting `MOBSTER_STORY_B2_VERIFIED_ENABLED=true` verify the exact
+dedicated account's provider-side spending/usage caps and payment status,
+current pricing, private bucket access, scoped permissions, current-version
+and older-version deletion including hide markers, list pagination,
+and physical purge under lost responses/restarts. Configure fallback
+provider lifecycle rules with enough time for six-hour staging plus
+24-hour publication; monitor actual purge. Test on generated media only
+with a temporary bucket, not actual user data.
+
+B2 provides 10 GB free account storage, but its free egress is tied to
+three times average monthly stored volume. Short-lived media can have
+very low monthly average storage and therefore little free egress.
+Provider spending caps exist, but apply by day and changes can take
+up to ten minutes. Class D cannot be capped; do not enable event
+notification integrations. Never represent the code's limits as a
+guarantee of a zero bill. Obtain real provider proof before activation.
+
+Official references: [Permanent version deletion](https://www.backblaze.com/apidocs/s3-delete-object),
+[version listing](https://www.backblaze.com/apidocs/s3-list-object-versions),
+[multi-delete](https://www.backblaze.com/apidocs/s3-delete-objects),
+[scoped S3 keys](https://www.backblaze.com/docs/cloud-storage-s3-compatible-app-keys),
+[lifecycle rules](https://www.backblaze.com/docs/cloud-storage-lifecycle-rules),
+[caps](https://www.backblaze.com/docs/cloud-storage-data-caps-and-alerts),
+[cap propagation](https://www.backblaze.com/docs/en/cloud-storage-create-and-manage-caps-and-alerts),
+[transaction pricing](https://www.backblaze.com/cloud-storage/transaction-pricing).

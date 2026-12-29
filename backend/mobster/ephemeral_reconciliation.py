@@ -3,7 +3,7 @@ from .temporary_media_store import open_store
 from .ephemeral_api import Problem
 
 
-def reconcile(db):
+def reconcile(db,*,budget_factory=None):
     with db.cursor() as c:
         c.execute("SELECT pg_try_advisory_xact_lock(1782319,112)")
         if not c.fetchone()[0]:
@@ -22,23 +22,40 @@ def reconcile(db):
         # Worker runs independently of Story admission. Completion marks the
         # row verified only after fsync/rename; a later transaction discards
         # upload parts to preserve restart recovery without keeping copies.
-        c.execute("""SELECT u.upload_id,u.provider FROM mobster_story_upload u
-            WHERE u.provider IN ('private_fs','story_s3') AND u.verified_at IS NOT NULL
+        c.execute("""SELECT u.upload_id,u.provider,u.provider_version FROM mobster_story_upload u
+            WHERE u.provider IN ('private_fs','story_s3','story_b2') AND u.verified_at IS NOT NULL
             AND u.purged_at IS NULL AND EXISTS(
               SELECT FROM mobster_story_upload_part p WHERE p.upload_id=u.upload_id)
             AND NOT EXISTS(SELECT FROM mobster_ephemeral_cleanup q WHERE q.upload_id=u.upload_id)
+            AND (u.provider<>'story_b2' OR NOT EXISTS(SELECT FROM mobster_story_b2_write_attempt w
+                WHERE w.upload_id=u.upload_id AND w.last_attempt_at>clock_timestamp()-interval '10 minutes'))
             ORDER BY u.verified_at,u.upload_id LIMIT 25 FOR UPDATE OF u SKIP LOCKED""")
-        for key,provider in c.fetchall():
+        for key,provider,version in c.fetchall():
             try:
-                open_store(provider).clear_parts(key)
+                if provider=='story_b2':
+                    open_store(provider,budget_factory=budget_factory).clear_parts(key,version)
+                else:
+                    open_store(provider).clear_parts(key)
             except (OSError,Problem):
                 continue
             c.execute("DELETE FROM mobster_story_upload_part WHERE upload_id=%s",(key,))
-        c.execute("""SELECT q.upload_id,u.segment_id,u.provider FROM mobster_ephemeral_cleanup q JOIN mobster_story_upload u USING(upload_id)
-            WHERE q.next_attempt_at<=now() AND provider IN ('private_fs','story_s3') ORDER BY next_attempt_at LIMIT 25 FOR UPDATE SKIP LOCKED""")
-        for key,segment,provider in c.fetchall():
+        c.execute("""SELECT q.upload_id,u.segment_id,u.provider,u.provider_first_empty_at FROM mobster_ephemeral_cleanup q JOIN mobster_story_upload u USING(upload_id)
+            WHERE q.next_attempt_at<=now() AND provider IN ('private_fs','story_s3','story_b2')
+            AND (u.provider<>'story_b2' OR (
+                (u.provider_first_empty_at IS NULL OR u.provider_first_empty_at<=clock_timestamp()-interval '10 minutes')
+                AND NOT EXISTS(SELECT FROM mobster_story_b2_write_attempt w
+                WHERE w.upload_id=u.upload_id AND w.last_attempt_at>clock_timestamp()-interval '10 minutes')))
+            ORDER BY next_attempt_at LIMIT 25 FOR UPDATE SKIP LOCKED""")
+        for key,segment,provider,first_empty in c.fetchall():
             try:
-                open_store(provider).remove(key)
+                if provider=='story_b2':
+                    removed=open_store(provider,budget_factory=budget_factory).remove(key)
+                    if first_empty is None or removed:
+                        c.execute("UPDATE mobster_story_upload SET provider_first_empty_at=clock_timestamp() WHERE upload_id=%s",(key,))
+                        c.execute("UPDATE mobster_ephemeral_cleanup SET next_attempt_at=clock_timestamp()+interval '10 minutes' WHERE upload_id=%s",(key,))
+                        continue
+                else:
+                    open_store(provider).remove(key)
             except (OSError,Problem):
                 c.execute("""UPDATE mobster_ephemeral_cleanup SET attempts=attempts+1,
                  next_attempt_at=now()+(ARRAY[1,5,15,60])[least(4,attempts+1)]*interval '1 minute' WHERE upload_id=%s""",(key,))
@@ -67,3 +84,6 @@ def reconcile(db):
             RETURNING content_id) DELETE FROM content_item WHERE content_id IN (SELECT content_id FROM gone)
             AND source_type='live_session' AND publication_state='removed'""")
         c.execute("DELETE FROM mobster_resource_reservation WHERE created_at<now()-interval '32 days'")
+        c.execute("DELETE FROM mobster_story_b2_daily_usage WHERE period<(clock_timestamp() AT TIME ZONE 'UTC')::date-32")
+        c.execute("""DELETE FROM mobster_story_b2_write_attempt w WHERE last_attempt_at<now()-interval '32 days'
+            AND NOT EXISTS(SELECT FROM mobster_story_upload u WHERE u.upload_id=w.upload_id AND u.purged_at IS NULL)""")

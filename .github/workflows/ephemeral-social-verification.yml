@@ -32,6 +32,16 @@ jobs:
           sudo apt-get install -y --no-install-recommends postgresql-16 postgresql-16-pgvector ffmpeg
           echo /usr/lib/postgresql/16/bin >> "$GITHUB_PATH"
           python -m pip install --disable-pip-version-check -r backend/requirements.txt
+      - name: Prepare checksum-pinned synthetic live media runtime
+        run: |
+          set -euo pipefail
+          directory=$(mktemp -d "$RUNNER_TEMP/mobster-mediamtx.XXXXXX")
+          curl -fsSL --proto '=https' --proto-redir '=https' --max-time 120 --retry 2 \
+            https://github.com/bluenviron/mediamtx/releases/download/v1.22.1/mediamtx_v1.22.1_linux_amd64.tar.gz -o "$directory/mediamtx.tar.gz"
+          printf '%s  %s\n' 654fefeaefacec7af6b439ab918cddef24189111a50a6df23ee29aa0c0c31d13 "$directory/mediamtx.tar.gz" | sha256sum -c -
+          tar -xzf "$directory/mediamtx.tar.gz" -C "$directory" mediamtx
+          printf 'MOBSTER_SYNTHETIC_MEDIAMTX_BIN=%s\n' "$directory/mediamtx" >> "$GITHUB_ENV"
+          python -m pip install --disable-pip-version-check uvicorn==0.52.1 websockets==16.0
       - name: Run full backend suite with isolated databases
         run: |
           set -euo pipefail
@@ -52,6 +62,7 @@ jobs:
           export MOBSTER_TEST_DB_POOL_DSN="host=$root/socket dbname=pool_ci user=mobster_test"
           # The private media test uses generated fixtures only, never user data or a live provider.
           python -m unittest discover -s backend/tests -v
+          MOBSTER_SYNTHETIC_REAL_DB_REQUIRED=true python -m backend.tests.live_media_e2e
       - name: Test verification receipt
         if: success()
         run: echo "Backend suite passed with disposable PostgreSQL at $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"

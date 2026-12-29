@@ -266,14 +266,17 @@ class S3StoryStore:
 
 def selected_provider():
     name=os.getenv("MOBSTER_STORY_STORAGE_PROVIDER","private_fs")
-    check(name in (FileStore.provider,S3StoryStore.provider),503,"unsafe_storage")
+    check(name in (FileStore.provider,S3StoryStore.provider,"story_b2"),503,"unsafe_storage")
     return name
 
 
-def open_store(provider=None):
+def open_store(provider=None,*,budget_factory=None):
     provider=selected_provider() if provider is None else provider
     if provider==FileStore.provider:
         return FileStore()
     if provider==S3StoryStore.provider:
         return S3StoryStore()
+    if provider=="story_b2":
+        from .story_b2_storage import B2StoryStore
+        return B2StoryStore(budget_factory=budget_factory)
     raise Problem(503,"unsupported_story_storage")

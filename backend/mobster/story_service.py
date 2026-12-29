@@ -14,7 +14,7 @@ POLICY={"photoBytes":10*MIB,"videoBytes":32*MIB,"batchBytes":100*MIB,"maxItems":
 ACTIVE=""" FROM mobster_story_batch b JOIN mobster_story_segment s USING(batch_id)
  JOIN mobster_story_upload u USING(segment_id) JOIN fluxhub_account a ON a.account_id=b.owner_id
  WHERE b.state='published' AND b.expires_at>clock_timestamp() AND s.deleted_at IS NULL
- AND u.purged_at IS NULL AND u.verified_at IS NOT NULL AND u.provider IN ('private_fs','story_s3')
+ AND u.purged_at IS NULL AND u.verified_at IS NOT NULL AND u.provider IN ('private_fs','story_s3','story_b2') AND (u.provider<>'story_b2' OR u.provider_version IS NOT NULL)
  AND (u.provider_expiry IS NULL OR u.provider_expiry>clock_timestamp())
  AND mobster_audience(%s,b.owner_id,b.audience)"""
 
@@ -34,6 +34,10 @@ def available():
         provider=selected_provider()
         if provider==S3StoryStore.provider and not (enabled('STORY_S3_VERIFIED') and limit('story_provider_read')):
             return False
+        if provider=='story_b2':
+            from .story_b2_budget import configured
+            if not (enabled('STORY_B2_VERIFIED') and configured() and limit('story_provider_read')):
+                return False
         open_store(provider)
         return True
     except (OSError,Problem):
@@ -86,7 +90,7 @@ def reserve(c,r):
             check(isinstance(item.get(field,""),str) and len(item.get(field,""))<=500)
         total+=size
     check(total<=POLICY["batchBytes"],413)
-    c.execute("""SELECT coalesce(sum(size_bytes),0),coalesce(sum(size_bytes) FILTER(WHERE owner_id=%s),0),
+    c.execute("""SELECT coalesce(sum(size_bytes*CASE WHEN provider='story_b2' THEN 7 ELSE 2 END),0),coalesce(sum(size_bytes) FILTER(WHERE owner_id=%s),0),
         count(*) FILTER(WHERE owner_id=%s) FROM mobster_story_upload
         JOIN mobster_story_segment USING(segment_id) JOIN mobster_story_batch USING(batch_id)
         WHERE purged_at IS NULL""",(owner,owner))
@@ -94,7 +98,8 @@ def reserve(c,r):
     # Keep room for both the uploaded parts and the assembled verified file.
     # Completion and a crash between filesystem and DB commits cannot exceed
     # the physical configured reservation, even with concurrent uploads.
-    check(2*(held+total)<=storage_ceiling() and
+    factor=7 if selected_provider()=='story_b2' else 2
+    check(held+factor*total<=storage_ceiling() and
           mine+total<=128*MIB and count+len(items)<=20,429,"story_capacity")
     batch=uuid.uuid4()
     c.execute("""INSERT INTO mobster_story_batch(batch_id,owner_id,client_operation_id,request_digest,audience,expected_segments)
@@ -121,7 +126,8 @@ def upload(c,r,key,action):
     check(state=="uploading",409)
     if verified:
         return {"verified":True}
-    store=open_store(provider)
+    b2=provider=='story_b2'
+    store=open_store(provider,budget_factory=r.api.connection_factory) if b2 else open_store(provider)
     parts=math.ceil(size/PART)
     if action=="chunk":
         number=int(r.env["HTTP_X_PART_NUMBER"])
@@ -137,16 +143,22 @@ def upload(c,r,key,action):
             check(old[0]==checksum,409,"part_conflict")
         else:
             charge(c,"story_ingress",length)
-            store.stage(key,number,data)
-            c.execute("INSERT INTO mobster_story_upload_part VALUES(%s,%s,%s,%s)",(key,number,length,checksum))
+            version=store.stage(key,number,data)
+            c.execute("""INSERT INTO mobster_story_upload_part(upload_id,part_number,size_bytes,checksum,provider_version)
+                VALUES(%s,%s,%s,%s,%s)""",(key,number,length,checksum,version if b2 else None))
         return {"partNumber":number,"bytes":length}
     c.execute("SELECT count(*) FROM mobster_story_upload_part WHERE upload_id=%s",(key,))
     check(c.fetchone()[0]==parts,409,"missing_parts")
-    if provider==S3StoryStore.provider:
+    if provider in (S3StoryStore.provider,'story_b2'):
         charge(c,'story_provider_read',size)
-    duration=store.verify(key,parts,digest,mime)
+    if b2:
+        c.execute("""SELECT part_number,provider_version,size_bytes FROM mobster_story_upload_part
+            WHERE upload_id=%s ORDER BY part_number""",(key,))
+        duration,version=store.verify(key,{number:(version,nbytes) for number,version,nbytes in c.fetchall()},digest,mime)
+    else:
+        duration,version=store.verify(key,parts,digest,mime),None
     c.execute("UPDATE mobster_story_segment SET duration_ms=%s WHERE segment_id=%s",(duration,seg))
-    c.execute("UPDATE mobster_story_upload SET verified_at=now() WHERE upload_id=%s",(key,))
+    c.execute("UPDATE mobster_story_upload SET verified_at=now(),provider_version=%s WHERE upload_id=%s",(version,key))
     return {"verified":True,"durationMs":duration}
 
 
@@ -162,7 +174,7 @@ def mutate(c,r,batch,action):
         check(enabled("STORY_UPLOAD") and state=="uploading",409)
         c.execute("""SELECT count(*) FROM mobster_story_segment JOIN mobster_story_upload USING(segment_id)
           WHERE batch_id=%s AND verified_at IS NOT NULL AND upload_expires_at>clock_timestamp()
-          AND deleted_at IS NULL AND (provider_expiry IS NULL OR provider_expiry>=now()+interval '24 hours')""",(batch,))
+          AND deleted_at IS NULL AND (provider<>'story_b2' OR provider_version IS NOT NULL) AND (provider_expiry IS NULL OR provider_expiry>=now()+interval '24 hours')""",(batch,))
         check(c.fetchone()[0]==expected,409,"incomplete_story")
         c.execute("""UPDATE mobster_story_batch SET state='published',revision=revision+1,published_at=now(),
             expires_at=now()+interval '24 hours' WHERE batch_id=%s""",(batch,))
@@ -188,6 +200,12 @@ def media(c,r,key):
     row=c.fetchone()
     check(row,404)
     upload_id,size,mime,provider=row
+    b2=provider=='story_b2'
+    version=None
+    if b2:
+        c.execute("SELECT provider_version FROM mobster_story_upload WHERE upload_id=%s",(upload_id,))
+        version=c.fetchone()[0]
+        check(version,503,"story_version_missing")
     header=r.env.get("HTTP_RANGE")
     try:
         first,last=byte_range(header,size)
@@ -196,9 +214,9 @@ def media(c,r,key):
     length=last-first+1
     if r.method!="HEAD":
         charge(c,"story_egress",length)
-        if provider==S3StoryStore.provider:
+        if provider in (S3StoryStore.provider,'story_b2'):
             charge(c,"story_provider_read",length)
-    store=open_store(provider)
+    store=open_store(provider,budget_factory=r.api.connection_factory) if b2 else open_store(provider)
     def stream():
         offset=first
         while offset<=last:
@@ -209,7 +227,11 @@ def media(c,r,key):
                   AND access_expires_at>clock_timestamp())""",(r.owner,key,r.session))
                 if not gate.fetchone():
                     return
-            chunk=store.read(upload_id,offset,min(512*1024,last-offset+1))
+            size=min(512*1024,last-offset+1)
+            try:
+                chunk=store.read(upload_id,offset,size,version) if b2 else store.read(upload_id,offset,size)
+            except (OSError,Problem):
+                return
             if not chunk:
                 return
             yield chunk
