@@ -84,3 +84,58 @@ At this checkpoint zero exact matches were independently established. Three of s
 ## Follow-up quality repair
 
 Reject generic product ads, affiliate/purchase titles and diagnostic results with neither a troubleshooting title nor the rare symptom anchor. Keep explicit shopping intent separate. Archive’s title-only candidate query returned zero frequently; one real public test for clay/pottery/wheel across title and description returned 29 candidate items, including an educational film about clay pottery production. A first broader formulation returned HTTP 400, so keep the final expression factored and bounded. All Archive candidates still require original item metadata and media-type verification; no media files are fetched. Publisher prose is normalized to at most 1024 UTF-8 bytes, excluding HTML/script and pathological words. Tavily usage refusal now records only a fixed non-sensitive reason code; it does not relax free-credit verification.
+
+## Final live checkpoint: PR #324
+
+Render deploy `dep-dcphgdt9fdbs73brcs50` is live on
+`0f28866276eb6c8d133c44bb4fdb28cf4b02a30e`. All 16 initial/refresh
+requests across six re-tested queries and two newly registered holdouts
+returned HTTP 200. The two new holdouts remain empty.
+
+| ID | Final initial / refresh results | Qualitative evaluation |
+|---|---|---|
+| R01 | 0 / 1 | Eight promotional/weak rows gone; one related streaky-wiper result, not verified judder diagnosis |
+| R02 | 1 / 1 | Related Pandas GroupBy aggregations lesson |
+| R03 | 0 / 0 | No result |
+| R04 | 1 / 1 | Related Hindi guitar buzz troubleshooting (YouTube source-page metadata) |
+| R05 | 0 / 0 | No result |
+| R06 | 0 / 1 | Related clay wheel shaping footage |
+| N01 | 0 / 0 | New: bicycle chain too long after replacing cassette gear change problem |
+| N02 | 0 / 0 | New: old newspaper rotary press paper rolls printing factory archive footage |
+
+Four of eight refreshes had some related result; three were clearly useful
+related hits by title/metadata assessment. Zero exact full-intent matches
+were independently established. This is progress over the 0/6 paired
+baseline, **not a passing global coverage benchmark**.
+
+The actual Tavily usage check logged `paygo_zero_unverified`. Official
+[free-plan billing documentation](https://help.tavily.com/articles/8298987937-billing-credits-usage-limits)
+says the Researcher plan may charge if pay-as-you-go has been enabled.
+An ambiguous/null limit cannot safely be treated as disabled. Billing
+dashboard account authorization was unavailable, so the free-credit
+guard remains closed; no paid search request was made.
+
+## Semantic feasibility experiment (not deployed)
+
+Downloaded the publisher's MIT-licensed
+[intfloat/multilingual-e5-small](https://huggingface.co/intfloat/multilingual-e5-small)
+quantized ONNX and tokenizer at explicit model revision
+`614241f622f53c4eeff9890bdc4f31cfecc418b3`, verified publisher SHA-256
+checksums (118,346,824 and 17,082,730 bytes respectively). Executed the
+repository's existing local ONNX encoder on five labeled synthetic
+Hindi, Hinglish, Tamil and English query/description triples.
+Four of five correct passages ranked first; Tamil failed. These are
+calibration fixtures, not discovered video results. Cold peak RSS
+551.6 MiB, 2.54 seconds wall, 3.38 CPU seconds. Disabling ORT graph
+optimization and memory arena/pattern did not materially reduce peak
+RSS (550.9 MiB). The production service has a 512 MiB limit, 0.15 CPU
+core and recent actual usage ~227 MiB rising under the test. Therefore
+this model is **not safe to activate on the current free instance**.
+No optional semantic migration, model deployment or paid compute.
+
+Next dependency: a working, authorized broad web-video metadata
+search input with free-only spending confirmed, or materially larger
+independent public-video index and an appropriately bounded semantic
+runtime. Do not report Google-like coverage on the basis of this
+checkpoint's counts, or replace empty results with irrelevant media.
+
