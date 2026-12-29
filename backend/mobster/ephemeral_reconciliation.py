@@ -3,11 +3,13 @@ from .temporary_media_store import open_store
 from .ephemeral_api import Problem
 
 
-def reconcile(db,*,budget_factory=None):
+def reconcile(db,*,budget_factory=None,batch_limit=25):
+    if type(batch_limit) is not int or not 1<=batch_limit<=25:
+        raise ValueError("invalid cleanup batch limit")
     with db.cursor() as c:
         c.execute("SELECT pg_try_advisory_xact_lock(1782319,112)")
         if not c.fetchone()[0]:
-            return
+            return False
         c.execute("""UPDATE mobster_story_batch SET state='expired'
             WHERE (state='published' AND expires_at<=now()) OR
               (state='uploading' AND created_at<=now()-interval '6 hours') OR
@@ -29,7 +31,7 @@ def reconcile(db,*,budget_factory=None):
             AND NOT EXISTS(SELECT FROM mobster_ephemeral_cleanup q WHERE q.upload_id=u.upload_id)
             AND (u.provider<>'story_b2' OR NOT EXISTS(SELECT FROM mobster_story_b2_write_attempt w
                 WHERE w.upload_id=u.upload_id AND w.last_attempt_at>clock_timestamp()-interval '10 minutes'))
-            ORDER BY u.verified_at,u.upload_id LIMIT 25 FOR UPDATE OF u SKIP LOCKED""")
+            ORDER BY u.verified_at,u.upload_id LIMIT %s FOR UPDATE OF u SKIP LOCKED""",(batch_limit,))
         for key,provider,version in c.fetchall():
             try:
                 if provider=='story_b2':
@@ -45,7 +47,7 @@ def reconcile(db,*,budget_factory=None):
                 (u.provider_first_empty_at IS NULL OR u.provider_first_empty_at<=clock_timestamp()-interval '10 minutes')
                 AND NOT EXISTS(SELECT FROM mobster_story_b2_write_attempt w
                 WHERE w.upload_id=u.upload_id AND w.last_attempt_at>clock_timestamp()-interval '10 minutes')))
-            ORDER BY next_attempt_at LIMIT 25 FOR UPDATE SKIP LOCKED""")
+            ORDER BY next_attempt_at LIMIT %s FOR UPDATE SKIP LOCKED""",(batch_limit,))
         for key,segment,provider,first_empty in c.fetchall():
             try:
                 if provider=='story_b2':
@@ -87,3 +89,5 @@ def reconcile(db,*,budget_factory=None):
         c.execute("DELETE FROM mobster_story_b2_daily_usage WHERE period<(clock_timestamp() AT TIME ZONE 'UTC')::date-32")
         c.execute("""DELETE FROM mobster_story_b2_write_attempt w WHERE last_attempt_at<now()-interval '32 days'
             AND NOT EXISTS(SELECT FROM mobster_story_upload u WHERE u.upload_id=w.upload_id AND u.purged_at IS NULL)""")
+
+    return True

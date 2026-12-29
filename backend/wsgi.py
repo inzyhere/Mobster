@@ -304,3 +304,8 @@ app = RemoteUploadWorker(connect_database, upload_storage).wrap(app)
 # Optional bounded poster generation for free deployments without a dedicated worker.
 from mobster.video_thumbnail_relay import VideoThumbnailRelay
 app = VideoThumbnailRelay(connect_database, upload_storage).wrap(app)
+
+# Cleanup does not require a paid dedicated worker; explicit relay and trigger
+# remain off until configured. Admission and provider verification stay separate.
+from mobster.ephemeral_maintenance_relay import EphemeralMaintenanceRelay
+app = EphemeralMaintenanceRelay(connect_database).wrap(app)
