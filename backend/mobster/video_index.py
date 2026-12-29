@@ -180,6 +180,18 @@ def demand_predicate(terms):
     return concept_predicate(groups)
 
 
+# The verified oEmbed and PeerTube API paths place the public display name
+# on the first line of the context when available. Treat an exact line as
+# a ranking signal only. It is not proof of identity or a badge. Ordinary
+# HTML descriptions, catalogue snippets and web search hints do not qualify.
+_API_LABEL = """CASE WHEN video_description IS NOT NULL
+    AND publisher_sitemap<>watch_url
+    AND starts_with(publisher_sitemap,'https://'||domain||'/')
+    AND (position('/oembed' in lower(publisher_sitemap))>0
+         OR starts_with(publisher_sitemap,'https://'||domain||'/api/v1/videos/'))
+    THEN split_part(video_description,chr(10),1) END"""
+
+
 def verified_discoveries(connection, keys):
     """Recall recent web matches by identity, independently of lexical paging.
 
@@ -189,8 +201,8 @@ def verified_discoveries(connection, keys):
     if not keys:
         return []
     with connection.cursor() as cur:
-        cur.execute("""SELECT title,watch_url,thumbnail_url,duration_seconds,published_at,
-                              video_description
+        cur.execute(f"""SELECT title,watch_url,thumbnail_url,duration_seconds,published_at,
+                              video_description,{_API_LABEL}
                        FROM mobster_public_video_search_document
                        WHERE canonical_key=ANY(%s::text[])
                          AND admission_kind='primary_watch'
@@ -264,9 +276,9 @@ def search_index(connection,query,page,count,*,safe_only=False,public_index=Fals
                     published_at DESC NULLS LAST,canonical_key
                 LIMIT %s OFFSET %s""",(term,requested_season,requested_season,term,count+1,page*count))
         elif public_index and not suggestions and contextual_query(query):
-            # One candidate set and one pagination contract: complete title
-            # matches and existing spelling/alias recall precede context-only
-            # matches. Context uses the bounded publisher description, not body.
+            # Select exact titles and API labels before the page cut. A long
+            # list of clips mentioning a creator would otherwise push their
+            # own videos beyond the first page before ranking can see them.
             conditions, alias_params = concept_predicate(groups)
             fuzzy = " OR title_tokens @@ to_tsquery('simple',%s)" if spelling else ""
             fuzzy_params = (spelling,) if spelling else ()
@@ -297,7 +309,8 @@ def search_index(connection,query,page,count,*,safe_only=False,public_index=Fals
                 course_params=(*lesson_params,*subject_params)
             # Keep this expression identical to the migration's GIN expression.
             context_vector = "(title_tokens || to_tsvector('simple'::regconfig,coalesce(video_description,'')))"
-            cur.execute(f"""SELECT title,watch_url,thumbnail_url,duration_seconds,published_at,video_description
+            cur.execute(f"""SELECT title,watch_url,thumbnail_url,duration_seconds,published_at,
+                    video_description,{_API_LABEL}
                 FROM {source}
                 WHERE admission_kind='primary_watch'
                   AND observed_at >= now()-interval '30 days'
@@ -305,8 +318,9 @@ def search_index(connection,query,page,count,*,safe_only=False,public_index=Fals
                        OR (video_description IS NOT NULL AND
                            ({context_vector} @@ plainto_tsquery('simple',%s)
                             OR {context_vector} @@ ({conditions}))))
-                ORDER BY {title_match} DESC,
-                    (lower(normalize(title,NFKC))=%s) DESC,
+                ORDER BY (lower(normalize(title,NFKC))=%s) DESC,
+                    coalesce(lower(normalize(({_API_LABEL}),NFKC))=%s,false) DESC,
+                    {title_match} DESC,
                     (title_tokens @@ plainto_tsquery('simple',%s)) DESC,
                     (title_tokens @@ ({conditions})) DESC,
                     (title_tokens @@ phraseto_tsquery('simple',%s)) DESC,
@@ -314,7 +328,7 @@ def search_index(connection,query,page,count,*,safe_only=False,public_index=Fals
                     ts_rank_cd({context_vector},plainto_tsquery('simple',%s)) DESC,
                     published_at DESC NULLS LAST,canonical_key
                 LIMIT %s OFFSET %s""",(*alias_params,*fuzzy_params,raw_query,*tag_params,*course_params,term,*alias_params,
-                    *alias_params,*fuzzy_params,raw_query,normalized,term,*alias_params,
+                    normalized,normalized,*alias_params,*fuzzy_params,raw_query,term,*alias_params,
                     term,term,term,count+1,page*count))
         elif alternatives or spelling:
             # Complete concept matches precede one-edit recall, before paging.
@@ -373,8 +387,10 @@ def _video_rows(records):
         item=row(title,url,thumbnail=thumb,duration=duration,
             published=date.isoformat() if date else None,provider="Mobster Index")
         if item and specific_video_metadata(item['title'],item['url'],item['thumbnail_url']):
-            if len(record)==6 and isinstance(record[5],str) and record[5]:
+            if len(record)>=6 and isinstance(record[5],str) and record[5]:
                 item["_publisher_description"]=record[5]
+            if len(record)==7 and isinstance(record[6],str) and 0<len(record[6])<=160:
+                item["_publisher_label"]=record[6]
             out.append(item)
     return out
 

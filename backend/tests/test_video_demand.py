@@ -3418,6 +3418,47 @@ class DurableTests(unittest.TestCase):
         self.assertEqual(self.search(query,kind='refresh')['results'],[])
         self.assertEqual(len(self.search('new publisher',kind='refresh')['results']),1)
 
+    def test_exact_publisher_credit_reaches_first_page_among_many_title_mentions(self):
+        from backend.mobster.video_provider_admission import persist_public_watch
+        from backend.mobster.video_index import search_index, verified_discoveries
+        self.service.public_index=True
+        query='Ocean Band'
+        official='https://video.example.org/watch/tour'
+        exact=ORIGIN+'/watch/exact'
+        ordinary=ORIGIN+'/watch/story'
+        other=ORIGIN+'/watch/different-artist'
+        with self.connect() as db:
+            def insert(url,title,source,description=None):
+                host=url.split('/')[2]
+                self.assertTrue(persist_public_watch(db,(identity(url),url,source,host,title,
+                    'https://'+host+'/cover.jpg',180,None,None,None,description)))
+            for i in range(24):
+                url=ORIGIN+'/watch/mention'+str(i)
+                insert(url,'Ocean Band interview '+str(i),url)
+            insert(exact,query,exact)
+            insert(official,'Tour diary','https://video.example.org/oembed','Ocean Band\nParis')
+            insert(ordinary,'A documentary',ordinary,query)
+            insert(other,'A different group',ORIGIN+'/oembed','Ocean Band Orchestra')
+            first,more=search_index(db,query,0,5,public_index=True)
+            self.assertTrue(more)
+            self.assertIn(official,[r['url'] for r in first])
+            self.assertNotIn(other,[r['url'] for r in first])
+            pages=first[:]
+            for i in range(1,6):
+                pages.extend(search_index(db,query,i,5,public_index=True)[0])
+            self.assertEqual((len(pages),len({r['url'] for r in pages})),(28,28))
+            live=verified_discoveries(db,[identity(u) for u in (ordinary,other,official,exact)])
+            for values in (pages,live):
+                ordered=rank(query,values)
+                self.assertEqual(ordered[0]['url'],exact)
+                self.assertIn(official,[r['url'] for r in ordered[:3]])
+                self.assertTrue(all(r['relevance_tier']<60 for r in ordered if r['url'] in (ordinary,other)))
+                self.assertNotIn('_publisher_',repr(ordered))
+        result=self.search('ocean band',kind='refresh',limit=5)
+        self.assertIn(official,[r['url'] for r in result['results'][:3]])
+        self.assertNotIn('Paris',repr(result))
+        self.assertNotIn('_publisher_',repr(result))
+
     def test_publisher_head_context_reaches_the_index_only_after_verification(self):
         self.service.public_index=True
         query='submarine canyon habitats'

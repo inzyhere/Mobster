@@ -132,6 +132,23 @@ information. Suggestions, refresh and continuation still stay local.
 Existing providers, budgets, access checks and API contracts are unchanged.
 Restore `video_discovery_providers.py` from `b5aa2351` to roll this change back.
 
+### First-page creator coverage on December 29
+
+On the observed creator search, a publisher-confirmed upload appeared
+sixteenth behind clips mentioning the creator. With more title matches,
+pagination could hide it entirely from the first page. Prefer an exact
+publisher API label before cutting the candidate page and again when
+ranking verified hits. Keep exact video titles ahead. Apply the existing
+publisher rotation within the title-prefix tier and keep other videos
+available through continuation.
+
+The first line of oEmbed or local PeerTube API context can hold the public
+display name. An exact match is a relevance signal. It does not authenticate
+a creator. Never expose private ranking fields or apply the boost to engine
+snippets, ordinary HTML descriptions or partial handles. Suggestions and
+structured episode matching stay on their existing paths. Restore
+`video_index.py` and `video_search.py` from `131d2c77` to revert this ordering.
+
 ### Live checks and tutorial relevance on December 28
 
 [PR 254](https://github.com/inzyhere/Mobster/pull/254) went live on Render
