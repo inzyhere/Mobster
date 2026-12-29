@@ -36,3 +36,7 @@ Legacy phone endpoints cannot satisfy the email gate. Firebase compatibility can
 ## Validation before release
 
 Run targeted tests, apply migration to disposable PostgreSQL, test legitimate and duplicate email signups, code retry/failure, passkey challenge mismatches, existing logins and device delivery, then verify no raw address/code in logs or telemetry. Keep signup gate disabled until staged provider and migration validation pass.
+
+## Verification email presentation
+
+Both server-side mail transports send a matching plain-text and branded HTML body with the subject `Your Mobster verification code`, a contiguous six-digit code on its own line (leading zeros intact), expiry and security guidance. The HTML code is selectable text, not an image, link, or scripted button. Mail clients may offer their own automatic copy-code shortcut, but Gmail does not document a supported OTP markup action in its [email action catalogue](https://developers.google.com/workspace/gmail/markup/overview). Detection is client-controlled; confirm it with a new delivered message in the actual Gmail Android app. The user can always select the code text. This presentation-only change needs no APK, new permissions, migration, or change to rate limits and OTP verification.
