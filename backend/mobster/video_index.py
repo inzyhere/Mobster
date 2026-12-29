@@ -14,7 +14,7 @@ import unicodedata
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from urllib.parse import urlsplit
-from .video_search import public_url,document_page,row,identity,episode,tokens,_EPISODE,watch_page,specific_video_metadata,cjk_query_parts,suggestion_terms,season_intent,entity_terms,contextual_query,topic_query,related_subject_groups,compact_intent_groups
+from .video_search import public_url,document_page,row,identity,episode,tokens,_EPISODE,watch_page,specific_video_metadata,cjk_query_parts,suggestion_terms,season_intent,entity_terms,contextual_query,topic_query,related_subject_groups,compact_intent_groups,long_related_groups
 from .video_query_expansion import (concept_groups, spelling_tsquery, hashtag_groups,
                                     tutorial_subjects, LESSON_TITLES)
 
@@ -332,6 +332,19 @@ def search_index(connection,query,page,count,*,safe_only=False,public_index=Fals
                 context_order_params=alias_params
                 compact_order=f"({context_vector} @@ ({compact_sql})) DESC,"
                 compact_order_params=compact_params
+            long_clause=''
+            long_params=()
+            _,anchors=long_related_groups(query)
+            if anchors:
+                from itertools import combinations
+                probes=[]
+                parameters=[]
+                for subset in combinations(anchors,3):
+                    expression, values=concept_predicate(subset)
+                    probes.append('('+expression+')')
+                    parameters.extend(values)
+                long_clause=f" OR (video_description IS NOT NULL AND {context_vector} @@ ({' || '.join(probes)}))"
+                long_params=tuple(parameters)
             cur.execute(f"""SELECT title,watch_url,thumbnail_url,duration_seconds,published_at,
                     video_description,{_API_LABEL}
                 FROM {source}
@@ -341,7 +354,7 @@ def search_index(connection,query,page,count,*,safe_only=False,public_index=Fals
                        OR (video_description IS NOT NULL AND
                            ({context_vector} @@ plainto_tsquery('simple',%s)
                             OR {context_vector} @@ ({conditions})))
-                        {related_clause}{compact_clause})
+                        {related_clause}{compact_clause}{long_clause})
                 ORDER BY (lower(normalize(title,NFKC))=%s) DESC,
                     coalesce(lower(normalize(({_API_LABEL}),NFKC))=%s,false) DESC,
                     {title_match} DESC,
@@ -353,7 +366,7 @@ def search_index(connection,query,page,count,*,safe_only=False,public_index=Fals
                     ts_rank_cd({context_vector},plainto_tsquery('simple',%s)) DESC,
                     published_at DESC NULLS LAST,canonical_key
                 LIMIT %s OFFSET %s""",(*alias_params,*fuzzy_params,raw_query,*tag_params,*course_params,term,*alias_params,
-                    *related_params,*compact_params,normalized,normalized,*alias_params,*fuzzy_params,raw_query,*context_order_params,*compact_order_params,
+                    *related_params,*compact_params,*long_params,normalized,normalized,*alias_params,*fuzzy_params,raw_query,*context_order_params,*compact_order_params,
                     term,*alias_params,term,term,term,count+1,page*count))
         elif alternatives or spelling:
             # Complete concept matches precede one-edit recall, before paging.

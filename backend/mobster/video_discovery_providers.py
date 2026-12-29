@@ -160,7 +160,8 @@ class Provider:
     def fetch(self, word):
         """Consume lazy adapters on the lookup thread, keeping same-page alternatives."""
         hits = self.lookup(word)
-        return hits if isinstance(hits, WebShortlist) else list(hits)
+        from .video_dailymotion import CatalogueBatch
+        return hits if isinstance(hits, (WebShortlist, CatalogueBatch)) else list(hits)
 
 
 def _client():
@@ -475,7 +476,14 @@ def providers(*, video_paths=False, public_index=False):
     from . import video_metasearch
     grants = set(os.getenv('MOBSTER_FREE_URL_DISCOVERY', '').split(','))
     public = public_index and os.getenv('MOBSTER_WEB_STRICT_ADMISSION', 'false').lower() != 'true'
-    if public and 'searxng' in grants and video_metasearch.installed():
+    direct = (public and 'searxng' in grants and
+              os.getenv('MOBSTER_DAILYMOTION_DIRECT_ENABLED', 'false').lower() == 'true')
+    if direct:
+        # The existing metasearch queried Dailymotion and Sepia together.
+        # Replace it with those same publisher endpoints, not duplicate calls.
+        from .video_dailymotion import search as dailymotion_search
+        yield Provider('dailymotion', dailymotion_search, 8, lookup_seconds=11)
+    if public and 'searxng' in grants and video_metasearch.installed() and not direct:
         # SearXNG already searches Sepia. Never send a second copy of the phrase.
         yield Provider('searxng', video_metasearch.videos, 8, web_hints=True,
                        lookup_seconds=video_metasearch.PROCESS_SECONDS + 1)
