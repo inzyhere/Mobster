@@ -1192,7 +1192,21 @@ private fun ShortVideoPage(
                 }
         }
     }
-    val nativeUnavailable = NativePlaybackAccess.requiresAuthorizedStream(video.url)
+    // A selected Short uses the same verified publisher-copy lookup as Watch.
+    // Keep the original URL as the social/history/queue identity, and never
+    // prefetch another provider or transmit origin headers across providers.
+    val requiresVerifiedSource = NativePlaybackAccess.requiresAuthorizedStream(video.url)
+    var verifiedPublisherPage by remember(video.url, nativeLibraryOwner) { mutableStateOf<String?>(null) }
+    LaunchedEffect(video.url, nativeLibraryOwner, isActive, shouldPrepare) {
+        if (requiresVerifiedSource && isActive && shouldPrepare && verifiedPublisherPage == null) {
+            val owner = MobsterFeedOwner.capture()
+            val page = MobsterPublicDomainMirror.find(context, video.url)
+            if (owner.matchesCurrent() && MobsterSession.accountId.value == nativeLibraryOwner) {
+                verifiedPublisherPage = page
+            }
+        }
+    }
+    val nativeUnavailable = requiresVerifiedSource && verifiedPublisherPage == null
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         Box(
             Modifier.fillMaxSize()
@@ -1237,7 +1251,8 @@ private fun ShortVideoPage(
                 isActive = isActive,
                 shouldPlay = isActive && !manuallyPaused,
                 shouldPrepare = shouldPrepare,
-                muted = muted
+                muted = muted,
+                verifiedPublisherPage = verifiedPublisherPage
             )
         }
         if (boostState != MobsterBoostState.Normal) Text(
@@ -1648,12 +1663,17 @@ private fun ShortInlinePlayer(
     isActive: Boolean,
     shouldPlay: Boolean,
     shouldPrepare: Boolean,
-    muted: Boolean
+    muted: Boolean,
+    verifiedPublisherPage: String?
 ) {
     val context = LocalContext.current
     val pageUrl = video.url
     val thumbnail = video.thumbnail
-    if (NativePlaybackAccess.requiresAuthorizedStream(pageUrl)) {
+    val playbackPageUrl = verifiedPublisherPage ?: pageUrl
+    // Only an exact independently verified publisher page may satisfy a
+    // provider identity requiring an authorized stream. No raw provider
+    // media URL is handed to the generic extractor.
+    if (NativePlaybackAccess.requiresAuthorizedStream(pageUrl) && verifiedPublisherPage == null) {
         LaunchedEffect(isActive, coordinator, coordinator.routeEpoch, pageUrl) {
             if (isActive) coordinator.pause()
         }
@@ -1682,14 +1702,14 @@ private fun ShortInlinePlayer(
         }
     }
 
-    val resolverHeadersJson = remember(pageUrl) {
+    val resolverHeadersJson = remember(pageUrl, playbackPageUrl) {
         JSONObject().apply {
-            put("referer", pageUrl)
+            put("referer", playbackPageUrl)
             put("user-agent", runCatching { WebSettings.getDefaultUserAgent(context) }.getOrDefault(""))
         }.toString()
     }
 
-    LaunchedEffect(pageUrl, index, shouldPrepare, prepared, resolverRefreshToken, manualRetryGeneration, routeEpoch,
+    LaunchedEffect(pageUrl, playbackPageUrl, index, shouldPrepare, prepared, resolverRefreshToken, manualRetryGeneration, routeEpoch,
         if (MediaPlaybackCache.isAccountScoped(pageUrl)) currentNativeSession else null) {
         if (!shouldPrepare || failure.isNotBlank() || !coordinator.ownsEpoch(routeEpoch)) return@LaunchedEffect
         if (prepared) {
@@ -1711,7 +1731,7 @@ private fun ShortInlinePlayer(
             }
             val raw = PlaybackStreamResolver.resolve(
                 context,
-                pageUrl,
+                playbackPageUrl,
                 resolverHeadersJson,
                 forceRefresh = resolverRefreshToken > 0 || manualRetryGeneration > 0,
                 preferredVideoCodec = if (resolverRefreshToken > 0) "avc1" else null,

@@ -48,6 +48,20 @@ class PersistentPlaybackContract(unittest.TestCase):
         self.assertIn('ticket != requestEpoch || !owner.matchesCurrent()', presentation)
         self.assertIn('MobsterPublicDomainMirror.rewrite(captured, page)', presentation)
 
+    def test_shorts_resolve_only_active_verified_publisher_copy_and_keep_original_identity(self):
+        source = (ROOT / "ShortsFeedScreen.kt").read_text()
+        self.assertIn("requiresVerifiedSource && isActive && shouldPrepare && verifiedPublisherPage == null", source)
+        self.assertIn("val page = MobsterPublicDomainMirror.find(context, video.url)", source)
+        self.assertIn("owner.matchesCurrent() && MobsterSession.accountId.value == nativeLibraryOwner", source)
+        self.assertIn("val nativeUnavailable = requiresVerifiedSource && verifiedPublisherPage == null", source)
+        self.assertIn("verifiedPublisherPage = verifiedPublisherPage", source)
+        self.assertIn("val pageUrl = video.url", source)
+        self.assertIn("val playbackPageUrl = verifiedPublisherPage ?: pageUrl", source)
+        self.assertIn("if (NativePlaybackAccess.requiresAuthorizedStream(pageUrl) && verifiedPublisherPage == null)", source)
+        self.assertIn('put("referer", playbackPageUrl)', source)
+        self.assertIn("PlaybackStreamResolver.resolve(\n                context,\n                playbackPageUrl,", source)
+        self.assertIn("setMediaId(pageUrl)", source)
+
     def test_carousel_uses_common_controls_and_only_service_lease(self):
         carousel = (ROOT / "MobsterPostMedia.kt").read_text()
         controls = (ROOT / "MobsterPlayerControls.kt").read_text()
