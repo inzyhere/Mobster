@@ -158,7 +158,12 @@ def main():
         return 0 if result.get("ready", True) else 1
     except Exception as exc:
         # SQL/DSN exceptions may contain sensitive details; do not print them.
-        print(json.dumps({"ready": False, "errorType": type(exc).__name__}))
+        report = {"ready": False, "errorType": type(exc).__name__}
+        if (args.action in ("migrate", "verify") and
+                os.environ.get("MOBSTER_PORTABLE_REHEARSAL") == "synthetic-ci-only"):
+            report["sqlstate"] = getattr(exc, "sqlstate", None)
+            report["diagnostic"] = getattr(getattr(exc, "diag", None), "message_primary", None)
+        print(json.dumps(report))
         return 1
 
 
