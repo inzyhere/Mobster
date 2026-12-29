@@ -901,10 +901,15 @@ class Discovery:
                         eligible = set(urls).union(metadata)
                         ordered = [r['url'] for r in matches if r['url'] in eligible]
                         hosts = {r['domain'].removeprefix('www.') for r in matches if r['url'] in eligible}
+                        alternatives = getattr(hints, 'alternatives', ())
+                        received_hosts = {r['domain'].removeprefix('www.')
+                                          for r in [*hints, *alternatives]}
+                        shortlisted_hosts = {r['domain'].removeprefix('www.') for r in matches}
                         _PROVIDER_LOG.info('Web discovery provider=%s initial=%d alternatives=%d '
-                                           'shortlisted=%d candidate_hosts=%d new_html_origins=%d',
-                                           provider.name, len(hints), len(getattr(hints,'alternatives',())),
-                                           len(matches),len(hosts),origins)
+                                           'received_hosts=%d shortlisted=%d shortlisted_hosts=%d '
+                                           'candidate_hosts=%d new_html_origins=%d',
+                                           provider.name, len(hints), len(alternatives), len(received_hosts),
+                                           len(matches), len(shortlisted_hosts),len(hosts),origins)
                         queued = enqueue(db,ordered,2,key,metadata_evidence=True,
                                          discovery_landing=allow_landing,deferred_metadata=metadata,
                                          public_results=allow_landing,live_expansion=allow_landing,
