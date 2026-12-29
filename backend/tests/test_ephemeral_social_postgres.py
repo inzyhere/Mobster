@@ -198,3 +198,47 @@ class SocialTest(unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*) FROM account_follow WHERE followed_account_id=%s",(self.author,)).fetchone()[0],2)
             self.assertEqual(db.execute("SELECT count(*) FROM mobster_follow_request WHERE recipient_id=%s",(self.author,)).fetchone()[0],0)
         self.assertEqual(self.call("/me/follow-requests")["items"],[])
+
+    def test_b2_storage_version_receipts_and_two_phase_purge(self):
+        # Synthetic media, the provider never leaves this process. Actual
+        # PostgreSQL independently commits each provider call reservation.
+        from backend.tests.test_story_b2_storage import FakeB2
+        from backend.mobster.story_b2_storage import B2StoryStore
+        from backend.mobster.story_b2_budget import RESOURCES
+        flags={"MOBSTER_STORY_STORAGE_PROVIDER":"story_b2",
+               "MOBSTER_STORY_B2_VERIFIED_ENABLED":"true",
+               "MOBSTER_STORY_PROVIDER_READ_MONTHLY_BYTES":"200000000"}
+        flags.update({f"MOBSTER_STORY_B2_{r.upper()}_DAILY":"200000000" for r in RESOURCES})
+        fake=FakeB2()
+        store=B2StoryStore(fake,"fixture",budget_factory=self.db)
+        self.enterContext(patch.dict(os.environ,flags))
+        self.enterContext(patch("backend.mobster.story_service.open_store",return_value=store))
+        self.enterContext(patch("backend.mobster.ephemeral_reconciliation.open_store",return_value=store))
+        photo=self.photo()
+        batch=self.stage([(photo,"image/jpeg")])
+        up=batch["uploads"][0]
+        route="/stories/uploads/"+up["uploadId"]
+        fake.fail_upload_response=True
+        self.call(route+"/chunk","POST",photo,HTTP_X_PART_NUMBER="1",code=503)
+        fake.fail_upload_response=False
+        self.send(up,photo)
+        with self.db() as db:
+            self.assertTrue(db.execute("SELECT provider_version FROM mobster_story_upload WHERE upload_id=%s",(up["uploadId"],)).fetchone()[0])
+            row=db.execute("SELECT attempts FROM mobster_story_b2_write_attempt WHERE upload_id=%s AND object_part='1'",(up["uploadId"],)).fetchone()
+            self.assertEqual(row[0],2)
+        self.call("/stories/batches/"+batch["batchId"]+"/publish","POST")
+        self.assertEqual(self.call("/stories/segments/"+up["segmentId"]+"/media",actor=self.viewer),photo)
+        self.call("/stories/batches/"+batch["batchId"],"DELETE")
+        self.call("/stories/segments/"+up["segmentId"]+"/media",actor=self.viewer,code=404)
+        with self.db() as db:
+            db.execute("UPDATE mobster_story_b2_write_attempt SET last_attempt_at=now()-interval '11 minutes' WHERE upload_id=%s",(up["uploadId"],))
+            reconcile(db,budget_factory=self.db)
+            self.assertFalse(fake.objects)
+            first,purged=db.execute("SELECT provider_first_empty_at,purged_at FROM mobster_story_upload WHERE upload_id=%s",(up["uploadId"],)).fetchone()
+            self.assertIsNotNone(first)
+            self.assertIsNone(purged)
+            db.execute("UPDATE mobster_story_upload SET provider_first_empty_at=now()-interval '11 minutes' WHERE upload_id=%s",(up["uploadId"],))
+            db.execute("UPDATE mobster_ephemeral_cleanup SET next_attempt_at=now()-interval '1 minute' WHERE upload_id=%s",(up["uploadId"],))
+        with self.db() as db:
+            reconcile(db,budget_factory=self.db)
+            self.assertIsNotNone(db.execute("SELECT purged_at FROM mobster_story_upload WHERE upload_id=%s",(up["uploadId"],)).fetchone()[0])

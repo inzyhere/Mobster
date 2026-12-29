@@ -261,7 +261,7 @@ def main() -> None:
                     from mobster.ephemeral_reconciliation import reconcile
                 with psycopg.connect(database_url, connect_timeout=10) as social_db:
                     social_db.execute("SET LOCAL statement_timeout='5s'")
-                    reconcile(social_db)
+                    reconcile(social_db,budget_factory=lambda: psycopg.connect(database_url,connect_timeout=10))
             except Exception:
                 logger.exception("Temporary resource cleanup failed")
         if not args.drain and pulse_cleanup_enabled and time.monotonic() >= next_pulse_cleanup:
