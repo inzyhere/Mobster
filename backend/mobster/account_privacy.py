@@ -6,7 +6,12 @@ def privacy(c, owner):
     c.execute("""SELECT account_mode,allow_message_requests,privacy_revision
         FROM mobster_account_privacy WHERE account_id=%s""", (owner,))
     mode, requests, rev = c.fetchone() or ("public", True, 0)
-    return {"accountMode":mode, "allowMessageRequests":requests, "revision":rev}
+    c.execute("SELECT drain_until FROM mobster_private_media_transition WHERE account_id=%s", (owner,))
+    pending = c.fetchone()
+    result={"accountMode":mode, "allowMessageRequests":requests, "revision":rev}
+    if pending:
+        result["privatePendingUntil"]=pending[0].isoformat()
+    return result
 
 
 def clear_request(c,owner,target):
@@ -52,8 +57,13 @@ def handle(c, req):
         mode=body["accountMode"]
         check(mode in ("public","private") and type(body["allowMessageRequests"]) is bool)
         if mode=="private":
+            from .private_media_gateway import available, start_drain
             c.execute("SELECT row_security_active('content_item')")
-            check(c.fetchone()[0] and enabled("PRIVATE_DELIVERY_VERIFIED"),503,"delivery_not_protected")
+            check(c.fetchone()[0] and enabled("PRIVATE_DELIVERY_VERIFIED") and available(),503,"delivery_not_protected")
+            if old["accountMode"]!="private":
+                pending = start_drain(c,owner)
+                if pending:
+                    return dict(old,privatePendingUntil=pending)
             c.execute("UPDATE mobster_story_batch SET audience='followers',revision=revision+1 WHERE owner_id=%s AND state IN ('published','uploading')",(owner,))
             c.execute("""UPDATE native_live_room r SET audience='followers' FROM content_item i
               WHERE r.content_id=i.content_id AND i.creator_account_id=%s AND r.room_state IN ('scheduled','broadcasting')""",(owner,))
@@ -62,6 +72,8 @@ def handle(c, req):
             account_mode=excluded.account_mode,allow_message_requests=excluded.allow_message_requests,
             privacy_revision=mobster_account_privacy.privacy_revision+1,updated_at=now()""",
                   (owner,mode,body["allowMessageRequests"]))
+        from .private_media_gateway import clear_drain
+        clear_drain(c,owner)
         if old["accountMode"]=="private" and mode=="public":
             # Existing approved followers remain unchanged. New requests
             # become approved atomically with the visibility transition.

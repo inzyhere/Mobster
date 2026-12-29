@@ -136,6 +136,9 @@ def serve(api, environ, start_response):
         # Public catalogue only, always recheck eligibility. Never serve drafts.
         with api.connection_factory() as db:
             with db.cursor() as cur:
+                from .private_media_gateway import protected_asset
+                if protected_asset(db,asset):
+                    return reply("404 Not Found")
                 cur.execute("SELECT t.jpeg_bytes" + GATE, (asset,))
                 row = cur.fetchone()
         return reply("200 OK", bytes(row[0])) if row else reply("404 Not Found")

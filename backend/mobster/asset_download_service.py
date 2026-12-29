@@ -30,7 +30,8 @@ def create_owner_download_url(connection, storage, creator_account_id, content_i
         )
         row = cur.fetchone()
 
-    if not row:
+    from .private_media_gateway import protected_asset
+    if not row or protected_asset(connection,asset_id):
         raise ValueError("owned downloadable asset not found")
     display_name, mime_type, object_key = row
     url, lifetime = storage.create_download_url(
@@ -133,7 +134,8 @@ def create_published_owner_download(connection, delivery, creator_account_id, co
                  AND (""" + PUBLIC_DOMAIN + " OR " + OPT_IN + "))) AND "
             + PUBLIC_MEDIA_GATE + " LIMIT 1", (asset, viewer, viewer))
         row = cur.fetchone()
-    if not row:
+    from .private_media_gateway import protected_asset
+    if not row or protected_asset(connection,asset):
         raise PermissionError("published media unavailable for download")
     name, mime, digest, size = row
     if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest) or not size or int(size) <= 0:

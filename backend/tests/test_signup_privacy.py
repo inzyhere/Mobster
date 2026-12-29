@@ -5,7 +5,9 @@ from backend.mobster.auth_service import InvalidAuthInput
 from backend.mobster.signup_privacy import private_signup_available, validate_signup_mode, write_signup_privacy
 
 FLAGS = {"MOBSTER_ACCOUNT_PRIVACY_ENABLED": "true", "MOBSTER_FOLLOW_APPROVAL_ENABLED": "true",
-         "MOBSTER_PRIVATE_DELIVERY_VERIFIED_ENABLED": "true"}
+         "MOBSTER_PRIVATE_DELIVERY_VERIFIED_ENABLED": "true",
+         "MOBSTER_PRIVATE_ORIGINAL_GATEWAY_ENABLED": "true",
+         "MOBSTER_PRIVATE_MEDIA_ORIGIN": "https://media.example"}
 
 
 class SignupPrivacyTests(unittest.TestCase):

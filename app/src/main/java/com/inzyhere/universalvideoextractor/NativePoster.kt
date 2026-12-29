@@ -154,6 +154,9 @@ internal fun nativePoster(reference: String, audioOnly: Boolean = false, positio
                     asset, includeThumbnail = true, position = position)
                 val attachment = grant.optString(if (asset) "assetId" else "attachmentContentId")
                 if (expectedAttachment != null && attachment != expectedAttachment) return@produceState
+                // Private derivatives are deliberately unavailable; do not
+                // decode a frame using a bearer-only source or retain it.
+                if (MobsterPrivateMedia.isGateway(grant.optString("url"))) return@produceState
                 val kind = grant.optString("mediaType")
                 if (kind != "audio" && !nativePosterCanReadMedia(kind, audioOnly)) return@produceState
                 // A missing or withdrawn audio cover must not use a stale cached frame.

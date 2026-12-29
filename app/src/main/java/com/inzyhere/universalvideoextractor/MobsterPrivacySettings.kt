@@ -58,9 +58,28 @@ internal fun MobsterPrivacySettings(owner:String,close:()->Unit) {
         privacy?.let { p ->
             val private=p.getString("accountMode")=="private"
             val accept=p.getBoolean("allowMessageRequests")
+            val pending=p.optString("privatePendingUntil").takeUnless { it.isBlank() || it=="null" }
+                ?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }
+            var now by remember(pending) { mutableLongStateOf(System.currentTimeMillis()) }
+            LaunchedEffect(pending) {
+                while(pending!=null && now<pending) { delay(1000); now=System.currentTimeMillis() }
+            }
+            val seconds=(pending?.let { ((it-now+999)/1000).coerceAtLeast(0) } ?: 0L)
+            val waiting=pending!=null && seconds>0
             ListItem(headlineContent={Text("Private account")},supportingContent={
                 Text("Only approved followers can see your content. Your current followers keep access.")
-            },trailingContent={Switch(private,{confirm="privacy"},enabled=!busy)})
+            },trailingContent={Switch(private,{confirm="privacy"},enabled=!busy && !waiting)})
+            if(pending!=null && !private) ListItem(headlineContent={
+                Text(if(waiting) "Preparing private account" else "Confirm private account")
+            }, supportingContent={
+                Text(if(waiting) "Account remains public until existing media links expire. Try again in ${seconds/60}m ${seconds%60}s."
+                    else "Previous media links have expired. Confirm to make your account private.")
+            }, trailingContent={
+                Column {
+                    if(!waiting) TextButton(enabled=!busy,onClick={confirm="privacy"}) { Text("Confirm") }
+                    TextButton(enabled=!busy,onClick={confirm="cancelPrivacy"}) { Text("Cancel") }
+                }
+            })
             if(MobsterSocial.messages) ListItem(headlineContent={Text("Allow message requests")},
                 supportingContent={Text(if(private)"From approved followers" else "From other signed-in accounts")},
                 trailingContent={Switch(accept,{confirm="requests"},enabled=!busy)})
@@ -72,7 +91,11 @@ internal fun MobsterPrivacySettings(owner:String,close:()->Unit) {
                         confirm=null
                         run {
                             confirmSocialChange(requireNotNull(activity),owner)
-                            val mode=if(action=="privacy") !private else private
+                            val mode=when(action) {
+                                "privacy" -> !private
+                                "cancelPrivacy" -> false
+                                else -> private
+                            }
                             MobsterSession.authenticated("PATCH","/me/privacy",JSONObject()
                                 .put("accountMode",if(mode)"private" else "public")
                                 .put("allowMessageRequests",if(action=="requests") !accept else accept)

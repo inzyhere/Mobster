@@ -58,6 +58,11 @@ class FakeStorage:
 
 class MediaDeliveryTests(unittest.TestCase):
     def setUp(self):
+        # These existing tests isolate verified PUBLIC-path storage behaviour.
+        # Private guard and actual access/range enforcement have dedicated tests.
+        for name,value in (("protected_asset",False),("protected_assets",set())):
+            patcher=patch("backend.mobster.private_media_gateway."+name,return_value=value)
+            patcher.start();self.addCleanup(patcher.stop)
         self.row = (
             "private/fluxhub/immutable/" + ASSET + "/" + HASH,
             VERSION, HASH, "image/jpeg", "image",

@@ -229,8 +229,8 @@ internal fun PostMediaPage(owner: String, item: PostAttachment, index: Int, coun
                         }
                         player.addListener(listener)
                         player.setPlaybackSpeed(1f)
-                        player.setMediaSource(DefaultMediaSourceFactory(context).createMediaSource(
-                            MediaItem.Builder().setMediaId(key).setUri(url).setMimeType(mime).build()), position)
+                        player.setMediaSource(MediaPlaybackCache.accountScopedSourceFactory(context,
+                            sessionGeneration = generation).createMediaSource(MediaItem.Builder().setMediaId(key).setUri(url).setMimeType(mime).build()), position)
                         mediaOwned = ownsMedia()
                         player.prepare()
                         player.play()

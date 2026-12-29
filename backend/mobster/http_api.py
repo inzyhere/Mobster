@@ -312,6 +312,9 @@ class FeedHttpApi:
                 ("/stories/","/dm/","/me/follow-requests/","/me/followers/")):
             from .ephemeral_api import dispatch
             return dispatch(self,environ,start_response,request_id)
+        from .private_media_gateway import PREFIX as private_original_prefix, serve as serve_private_original
+        if path.startswith(private_original_prefix):
+            return serve_private_original(self,environ,start_response)
         from .custom_video_thumbnail import PREFIX as custom_thumbnail_prefix, serve as serve_custom_thumbnail
         if path.startswith(custom_thumbnail_prefix):
             return serve_custom_thumbnail(self, environ, start_response)

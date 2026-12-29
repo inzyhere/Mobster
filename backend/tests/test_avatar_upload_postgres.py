@@ -119,7 +119,7 @@ class AvatarUploadRegression(PostDatabase):
     def test_private_creator_selected_avatar_only_visible_with_rls(self):
         from psycopg import sql
         post, stage, jpeg = self.fixture()
-        avatar=stage(jpeg(128,128),"image/jpeg",avatar=True)["contentId"]
+        avatar=stage(jpeg(256,256),"image/jpeg",avatar=True)["contentId"]
         ordinary=stage(jpeg(128,128),"image/jpeg")["contentId"]
         post("/me/avatar",dict(assetId=avatar))
         # No real accounts; the role is NOLOGIN and all changes roll back.
