@@ -21,7 +21,7 @@ from .video_frontier import (available_web_hints, enqueue, enqueue_indexed, nomi
                              pending_metadata_fallback, promote_discovery_hints,
                              run_one, validation_delay, watch_origin_gate)
 from . import video_metasearch
-from .video_search import episode, identity, rank, rank_discoveries, row, tokens, _EPISODE, topic_query
+from .video_search import episode, identity, rank, rank_discoveries, row, tokens, _EPISODE, topic_query, compact_provider_phrase, catalogue_probe_phrase
 from .video_watch import landing_target, target
 
 
@@ -645,9 +645,18 @@ class Discovery:
         allowed = sorted(self.reserve_inputs(key, generation, tickets=True),
                          key=lambda pair: not pair[0].web_hints)
         tasks, unused = {}, []
+        # Compute the optional lexical catalogue probe once per demand.
+        catalogues = {'archive','sepia','searxng','wikimedia'}
+        catalogue_word = word
+        if self.public_index and any(p.name in catalogues for p,_ in allowed):
+            catalogue_word = lookup_phrase(catalogue_probe_phrase(word)) or word
         for provider, stamp in allowed:
+            # Web indexes receive the compact complete intent. Lexical
+            # video catalogues may use a bounded multi-concept probe; no
+            # extra request, source whitelist or query-specific rank boost.
+            phrase = catalogue_word if provider.name in catalogues else word
             try:
-                task = self._submit_network(lambda p=provider: p.fetch(word))
+                task = self._submit_network(lambda p=provider, q=phrase: p.fetch(q))
             except RuntimeError:
                 task = None
             if task is None:
@@ -670,6 +679,12 @@ class Discovery:
             if not word:
                 state = 'limited'
                 return state
+            # One query per existing provider, no extra translated variants.
+            # Preserve the original query for recall and relevance, and run
+            # the compact phrase through the same outbound privacy gate.
+            projected = lookup_phrase(compact_provider_phrase(word))
+            if projected:
+                word=projected
             try:
                 tasks = self._dispatch_inputs(key, generation, word)
             except Exception as error:

@@ -21,7 +21,7 @@ _PRIVATE_MARKER = (
     r'(?:my|mine|me|our|password|passcode|token|secret|address|email|phone|private|'
     r'login|patient|diagnosis|medical|bank|account|suicide|pregnant|hiv|cancer|porn|sex|'
     r'depression|anxiety|therapy|prescription|disease|symptoms|pregnancy|abortion|'
-    r'addiction|assault|abuse|passport|ssn|otp|pin|key|wallet|near|address|family|'
+    r'addiction|assault|abuse|passport|ssn|otp|pin|key|wallet|address|family|'
     r'मेरा|मेरी|पासवर्ड|میرا|پاسورڈ)')
 # Keep every existing boundary check. Also match whole whitespace-delimited
 # tokens, since a final Devanagari vowel sign is not a Python word character.
@@ -36,6 +36,12 @@ _MEDIA_CONTEXT = _WEAK | {
     'वीडियो', 'एपिसोड', 'भाग', 'جائزہ', 'فلم',
 }
 _MEDIA_FORMAT = re.compile(r'(?:(?:2|4|8|16)k|[234]d|(?:360|480|720|1080|1440|2160|4320)p)')
+_FILM_FORMAT = re.compile(r'(?:8|16|35|65|70)mm')
+_FILM_CUES = frozenset({'footage','film','camera','lens','projector','cinema','macro'})
+_PRIVATE_LOCATION = re.compile(r'\b(?:(?:near|around|close to)\s+(?:me|my|mine|our|home|house|flat|office|workplace|current location)|(?:mera|meri|mere)\s+(?:ghar|makan|address|office|number))\b',re.I)
+_HINGLISH_CUES = frozenset({'subah','shaam','dhund','raat','kaise','kyu','kyun','ka','ki','ke','ko',
+                           'mein','hai','hain','nahi','nahin','wala','wali','karke',
+                           'karen','karna','karo','dala','milra','milta','hota','hoti','se','par','tak','kyunki'})
 _IDENTIFIER_CONTEXT = {'id','uid','user','username','code','card','number','room','unit',
                        'street','house','flat','zip','postal','mobile','contact','pass'}
 
@@ -51,6 +57,8 @@ def _numbered_media(parts):
         return False
     if _MEDIA_FORMAT.fullmatch(term):
         return True
+    if _FILM_FORMAT.fullmatch(term) and words & _FILM_CUES:
+        return True
     # A standalone sequel number after a title, or a short model number
     # with a media cue. Preserve it for the literal numbered ranker.
     if re.fullmatch(r'[1-9][0-9]?', term):
@@ -63,15 +71,38 @@ def _numbered_media(parts):
                 and not _PRIVATE.search(code[1]))
 
 
+def _public_projection(query):
+    """Normalize ordinary search language without exposing private identifiers.
+
+    A submitted public landmark or physical relation such as "near the
+    horizon" is not an attached location. Preserve explicit personal
+    proximity, identifiers, URLs, and all other existing private markers.
+    A romanized Hindi locative me is removed only in clearly mixed-language
+    context, never from a private location expression or English-only query.
+    """
+    text=' '.join(unicodedata.normalize('NFKC',query).casefold().split())
+    if len(text)>100 or _PRIVATE_LOCATION.search(text):
+        return None
+    # Punctuation for a natural-language question is not an identifier.
+    # Keep dots, @, slashes, numeric delimiters and other symbols for the
+    # existing deny checks rather than normalizing them into acceptable text.
+    text=re.sub(r'[!?]+$', '', text).rstrip()
+    words=set(text.split())
+    if 'me' in words and len(words & _HINGLISH_CUES)>=2:
+        text=re.sub(r'(?<!\S)me(?!\S)', ' ',text)
+        text=' '.join(text.split())
+    return text if text and not _PRIVATE.search(text) else None
+
+
 def public_words(query):
-    text = unicodedata.normalize('NFKC', query).casefold().strip()
-    if len(text) > 100 or _PRIVATE.search(text):
+    text = _public_projection(query)
+    if not text:
         return None
     title = _SEASON.sub(' ', _EPISODE.sub(' ', text))
     # Validate word-internal punctuation only. URLs, addresses and handles
     # remain local. lookup_phrase sends the original normalized title.
     checked = re.sub(r"(?<=[^\W\d_])[-'’](?=[^\W\d_])", ' ', title)
-    if checked != title and _PRIVATE.search(checked):
+    if checked != title and (_PRIVATE.search(checked) or _PRIVATE_LOCATION.search(checked)):
         return None
     if any(c != ' ' and unicodedata.category(c)[0] not in 'LM' and not c.isdecimal()
            for c in checked):
@@ -80,7 +111,7 @@ def public_words(query):
         if title != text or not _numbered_media(checked.split()):
             return None
     words = tokens(title)
-    if not 1 <= len(words) <= 10:
+    if not 1 <= len(words) <= 18:
         return None
     return words
 
@@ -110,8 +141,8 @@ def lookup_phrase(query):
     Keep complete entity names and structured season/episode identifiers.
     External providers receive this bounded phrase, not search history.
     """
-    normalized = ' '.join(unicodedata.normalize('NFKC', query).casefold().split())
-    if not public_words(normalized):
+    normalized = _public_projection(query)
+    if not normalized or not public_words(normalized):
         return None
     return normalized
 

@@ -12,11 +12,12 @@ import threading
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor, wait
 from itertools import combinations
+from functools import lru_cache
 from urllib.parse import urlencode, urlsplit, urlunsplit, parse_qsl, unquote
 from urllib.request import Request
 
 from .video_provider_discovery import normalize_video
-from .video_query_expansion import (expanded_match, spelling_match, topic_concept,
+from .video_query_expansion import (expanded_match, spelling_match, spelling_groups, topic_concept,
                                     hashtag_groups, concept_groups, interview_subject_matches, tutorial_subjects,
                                     landform_context, landform_relation, counted_tool, tool_evidence,
                                     LESSON_TITLES)
@@ -527,6 +528,137 @@ def contextual_query(query):
     return True
 
 
+# Grammar projection is separate from strong original-query matching.
+# It handles natural spoken questions across scripts without guessing names
+# or sending multiple upstream variants. Negation, quantities, comparisons,
+# spatial/temporal conditions and substantive nouns/verbs stay intact.
+_EN_QUESTION_FILLERS = frozenset(("why","how","what","does","do","did","is","are",
+                                  "was","were","please","but","then","to","at"))
+_ROMAN_QUESTION_FILLERS = frozenset(("ka","ki","ke","ko","se","me","mein","par","pe",
+    "hai","hain","ho","hota","hoti","krna","karna","karo","dala","milra","milta","kyu","kyun","kaise"))
+_HINDI_QUESTION_FILLERS = frozenset(("में","से","को","के","की","का","पर","है","हैं",
+    "था","थे","जाता","जाती","कैसे","करें"))
+_PROGRAMMING_CUES = frozenset(("array","map","async","await","promise","function",
+                                "programming","node","react","kotlin","typescript"))
+
+
+@lru_cache(maxsize=512)
+def _confidence_edit(word):
+    """Return only a clearly dominant common one-edit alternative.
+
+    Bounded local lexicon, never an external request. Rare proper names
+    with ambiguous alternatives remain literal. Caller preserves the
+    original token and the other independent concepts.
+    """
+    if not word.isascii() or not word.isalpha() or not 5<=len(word)<=12:
+        return None
+    try:
+        from wordfreq import get_frequency_dict
+        frequency=get_frequency_dict('en','small')
+        actual=frequency.get(word,0)
+        if actual>=1e-6:
+            return None
+        edits=spelling_groups((word,))
+        if not edits:
+            return None
+        choices=sorted(((frequency.get(edit,0),edit) for edit in edits[0][1]),reverse=True)
+        best, candidate = choices[0]
+        runner=choices[1][0] if len(choices)>1 else 0
+        if best>=3e-6 and best>=30*actual and best>=4*runner:
+            return candidate
+    except Exception:
+        return None
+    return None
+
+
+def compact_intent_groups(query):
+    """Keep every substantive concept in a bounded colloquial query projection.
+
+    Only ordinary long phrases qualify; numeric/episode/full intent, short
+    names and suggestions retain their original routes. Mixed romanized
+    Hindi needs at least two recognized grammar cues before removing them.
+    """
+    terms=tokens(topic_query(query))
+    if not contextual_query(query) or not 5<=len(terms)<=18:
+        return ()
+    roman = len(set(terms) & _ROMAN_QUESTION_FILLERS)>=2
+    hindi = len(set(terms) & _HINDI_QUESTION_FILLERS)>=2
+    filler=_EN_QUESTION_FILLERS | (_ROMAN_QUESTION_FILLERS if roman else frozenset()) | (
+        _HINDI_QUESTION_FILLERS if hindi else frozenset())
+    tech=bool(set(terms) & _PROGRAMMING_CUES)
+    core=[]
+    for w in terms:
+        if w in filler:
+            continue
+        if w=="js" and tech:
+            w="javascript"
+        elif w=="slomo":
+            core.extend(("slow","motion"))
+            continue
+        core.append(w)
+    core=list(dict.fromkeys(core))
+    if not 3<=len(core)<=14:
+        return ()
+    groups=list(concept_groups(core))
+    # Up to two high-confidence edits in a long English query, preserving
+    # literal alternatives. Don't infer corrections for the leading named
+    # subject, multilingual/romanized phrases, or short/structured requests.
+    corrected=0
+    if not roman and not hindi and len(core)>=5 and all(w.isascii() for w in core):
+        for i,group in enumerate(groups[1:],1):
+            if corrected>=2:
+                break
+            if len(group)==1 and (alternative:=_confidence_edit(group[0])):
+                groups[i]=(group[0],alternative)
+                corrected+=1
+    if core==terms and not corrected:
+        return ()
+    # Retain the short original technical spelling as alternate evidence.
+    return tuple(("javascript","js") if group[0]=="javascript" and "js" in terms else group
+                 for group in groups)
+
+
+def compact_provider_phrase(query):
+    groups=compact_intent_groups(query)
+    if not groups:
+        return query
+    candidate=' '.join(group[0] for group in groups)
+    return candidate if len(candidate)<=100 else query
+
+
+_CATALOGUE_FRAME = frozenset({"pov","clip","footage","video","close","up","macro",
+    "slow","motion","old","new","near","inside","after","before","looks","looking","bigger","real",
+    "why","how","what","does","do","and","with","without","not"})
+
+
+def catalogue_probe_phrase(query):
+    """One bounded multi-concept candidate probe for lexical catalogues.
+
+    Long ordinary English/romanized requests may be poor catalogue queries.
+    Keep up to six distinct informative terms in original order, rather
+    than one keyword or a cascade of external calls. The full submitted
+    intent still controls evidence, ranking and admission. Do not
+    shorten structured, numeric, negated or mixed-script queries.
+    """
+    terms=list(dict.fromkeys(tokens(query)))
+    if (not contextual_query(query) or not 7<=len(terms)<=18
+            or any(not w.isascii() or not w.isalpha() for w in terms)
+            or set(terms)&{"no","not","without","never"}):
+        return query
+    useful=[w for w in terms if w not in _CATALOGUE_FRAME]
+    if len(useful)<4:
+        return query
+    try:
+        from wordfreq import zipf_frequency
+        ordered=sorted(useful,key=lambda w:(zipf_frequency(w,"en"),terms.index(w)))
+    except Exception:
+        return query
+    chosen=set(ordered[:6])
+    if len(chosen)<4:
+        return query
+    return " ".join(w for w in terms if w in chosen)
+
+
 _RELATED_MODIFIERS = frozenset({'documentary','travel','tourism'})
 
 
@@ -610,6 +742,7 @@ def rank(query,rows,*,semantic_keys=(),suggestions=False):
     normalized_query=unicodedata.normalize("NFKC",query).casefold().strip() if contextual_enabled else None
     tutorial=tutorial_subjects(concept_groups(terms)) if contextual_enabled else ()
     related=related_subject_groups(query) if contextual_enabled else ()
+    compact=compact_intent_groups(query) if contextual_enabled else ()
     anchors={c for w in terms if (c:=topic_concept(w))}
     unknown=[w for w in terms if not topic_concept(w) and
              w not in {'how','what','why','for','with','from','about','latest','exclusive'}]
@@ -633,6 +766,14 @@ def rank(query,rows,*,semantic_keys=(),suggestions=False):
                 evidence=set(tokens(item['title']))
                 if all(evidence.intersection(group) for group in related):
                     score=max(score or 0,18)
+            if compact:
+                title_words=set(tokens(item['title']))
+                all_words=title_words|set(tokens(item.get('_publisher_description') or ''))
+                if all(title_words.intersection(group) for group in compact):
+                    literal=all(group[0] in title_words for group in compact)
+                    score=max(score or 0,32 if literal else 29)
+                elif all(all_words.intersection(group) for group in compact):
+                    score=max(score or 0,28)
             contextual=contextual_relevance(terms,item,tutorial)
             if contextual is not None and (score is None or contextual>score):
                 score=contextual

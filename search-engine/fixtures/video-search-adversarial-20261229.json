@@ -1,0 +1,14 @@
+[
+ {"id":"A01","query":"nanded hazur sahib godavari ghat subah dhund me walking video","intent":"Nanded place plus morning fog walking footage; not general tourism"},
+ {"id":"A02","query":"js array map async await dala but promise ka array milra hai","intent":"JavaScript async mapping returns array of promises; needs implementation explanation"},
+ {"id":"A03","query":"கிராமத்து பழைய கிணற்றில் தண்ணீர் எடுக்கும் முறை","intent":"Tamil: method of drawing water from old village well"},
+ {"id":"A04","query":"pov last local train mumbai rain drops window inside","intent":"Inside Mumbai local train nighttime/late ride, rain-on-window POV"},
+ {"id":"A05","query":"why moon looks bigger near horizn camra zoom vs real eyes","intent":"Moon illusion and/or camera lens perspective compared with eyes; typos"},
+ {"id":"A06","query":"पुरानी सिलाई मशीन में धागा नीचे उलझ जाता कैसे ठीक करें","intent":"Hindi: diagnose thread tangling underneath fabric on older sewing machine"},
+ {"id":"A07","query":"old 16mm footage typewriter keys striking paper macro","intent":"Vintage film or macro footage of mechanical typewriter mechanism"},
+ {"id":"A08","query":"talkback android add new contact without looking at screen gestures","intent":"Android TalkBack gesture-based contact creation, accessibility"},
+ {"id":"A09","query":"brazil bahia street tapioca vendor folding beiju close up","intent":"Brazilian Bahia street vendor preparing tapioca/beiju closeup"},
+ {"id":"A10","query":"kotlin callbackflow listener not unregister on activity rotation why","intent":"Kotlin callbackFlow cleanup/lifecycle on rotation; specific dev bug"},
+ {"id":"A11","query":"frog jumps wet fallen leaves after rain slomo macro","intent":"Slow motion or close-up frog jumping in wet leaves"},
+ {"id":"A12","query":"museum conservator old copper coin removing dirt without polishing","intent":"Conservation-focused old copper coin cleaning; not generic polishing"}
+]
