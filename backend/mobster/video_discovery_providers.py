@@ -30,16 +30,56 @@ _PRIVATE = re.compile(rf'\b{_PRIVATE_MARKER}\b|(?<!\S){_PRIVATE_MARKER}(?!\S)', 
 _SEASON = re.compile(r'\b(?:season|series)\s+0*\d{1,3}\b', re.I)
 _WEAK = {'season', 'episode', 'movie', 'series', 'interviews', 'interview',
          'tutorial', 'tutorials', 'highlights', 'music', 'official', 'live', 'songs'}
+_MEDIA_CONTEXT = _WEAK | {
+    'trailer', 'teaser', 'gameplay', 'review', 'reviews', 'unboxing', 'comparison',
+    'walkthrough', 'stream', 'part', 'film', 'demo', 'ट्रेलर', 'फिल्म', 'समीक्षा',
+    'वीडियो', 'एपिसोड', 'भाग', 'جائزہ', 'فلم',
+}
+_MEDIA_FORMAT = re.compile(r'(?:(?:2|4|8|16)k|[234]d|(?:360|480|720|1080|1440|2160|4320)p)')
+_IDENTIFIER_CONTEXT = {'id','uid','user','username','code','card','number','room','unit',
+                       'street','house','flat','zip','postal','mobile','contact','pass'}
+
+
+def _numbered_media(parts):
+    """Recognize a single media notation without admitting general numeric IDs."""
+    numbered = [part for part in parts if any(c.isdecimal() for c in part)]
+    if len(numbered) != 1 or len(parts) < 2:
+        return False
+    term = numbered[0]
+    words = set(parts) - {term}
+    if words & _IDENTIFIER_CONTEXT or not any(tokens(word) for word in words):
+        return False
+    if _MEDIA_FORMAT.fullmatch(term):
+        return True
+    # A standalone sequel number after a title, or a short model number
+    # with a media cue. Preserve it for the literal numbered ranker.
+    if re.fullmatch(r'[1-9][0-9]?', term):
+        sequel = len(parts) == 2 and len(term) == 1 and parts[-1] == term
+        return sequel or (bool(words & _MEDIA_CONTEXT) and len(parts) >= 3)
+    # Compact labels such as F1 and PS5 require a second, media-specific
+    # word. Check the stem separately so digits cannot mask a private term.
+    code = re.fullmatch(r'([a-z]{1,3})[1-9]', term)
+    return bool(code and words & _MEDIA_CONTEXT and code[1] not in _IDENTIFIER_CONTEXT
+                and not _PRIVATE.search(code[1]))
 
 
 def public_words(query):
     text = unicodedata.normalize('NFKC', query).casefold().strip()
     if len(text) > 100 or _PRIVATE.search(text):
         return None
-    text = _SEASON.sub(' ', _EPISODE.sub(' ', text))
-    if any(c != ' ' and unicodedata.category(c)[0] not in 'LM' for c in text):
+    title = _SEASON.sub(' ', _EPISODE.sub(' ', text))
+    # Validate word-internal punctuation only. URLs, addresses and handles
+    # remain local. lookup_phrase sends the original normalized title.
+    checked = re.sub(r"(?<=[^\W\d_])[-'’](?=[^\W\d_])", ' ', title)
+    if checked != title and _PRIVATE.search(checked):
         return None
-    words = tokens(text)
+    if any(c != ' ' and unicodedata.category(c)[0] not in 'LM' and not c.isdecimal()
+           for c in checked):
+        return None
+    if any(c.isdecimal() for c in checked):
+        if title != text or not _numbered_media(checked.split()):
+            return None
+    words = tokens(title)
     if not 1 <= len(words) <= 10:
         return None
     return words

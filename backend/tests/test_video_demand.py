@@ -1066,6 +1066,25 @@ class WatchTests(unittest.TestCase):
         self.assertIsNone(lookup_phrase('alice@example.org'))
         self.assertIsNone(lookup_phrase('Suits season 1 5551234'))
 
+    def test_numbered_media_and_compound_titles_keep_the_full_phrase(self):
+        for phrase in ('GTA 6', 'F1 highlights', 'iPhone 16 review', 'PS5 gameplay',
+                       '4K nature', '1080p wildlife', 'Spider-Man trailer', 'K-pop dance',
+                       'Creator’s interview', 'मूवी 2 ट्रेलर', 'कंप्यूटर 3D वीडियो',
+                       'Mythpat GTA 6 live stream'):
+            with self.subTest(phrase=phrase):
+                self.assertEqual(lookup_phrase(phrase),phrase.casefold())
+
+    def test_numeric_ids_and_contact_data_stay_local_even_with_media_words(self):
+        for phrase in ('123456', 'actor 123456 trailer', 'john42 video', 'id 7', 'room 2',
+                       'my 4K video', 'OTP4 review', 'pin1 tutorial', 'phone 16 review',
+                       'video 12 34 56','user 77 live','user-123 film', 'account-42 trailer',
+                       'player ００７ highlights', 'suits S1E2 4', 'a@b.io video',
+                       'https://media.example.org/4k', 'name.example video', 'bank-account video',
+                       'street 25 review','GTA 6 9999999', 'password-clip', '123-456-7890',
+                       'मेरी 4K वीडियो', 'actor 1234p', 'john_smith5', '12345 1080p'):
+            with self.subTest(phrase=phrase):
+                self.assertIsNone(lookup_phrase(phrase))
+
     def test_season_only_discovery_preserves_privacy_boundary(self):
         self.assertEqual(public_words('Suits season 1'), ['suits'])
         self.assertEqual(public_words('Suits series 02'), ['suits'])
@@ -2251,6 +2270,21 @@ class DurableTests(unittest.TestCase):
                 self.assertEqual(self.service.discover(*ticket),'partial')
                 self.assertEqual(len(calls),2*(i+1))
         self.assertEqual(set(calls),{hit['url'] for hit in hits})
+
+    def test_numbered_submission_starts_discovery_but_refresh_and_ids_stay_local(self):
+        self.service.public_index=True
+        seen=[]
+        self.service.sources=(Provider('fixture',lambda word:seen.append(word) or [],5),)
+        with patch.object(self.service,'start'):
+            self.search('GTA 6',kind='refresh')
+            self.search('account 1234 trailer')
+            self.search('GTA 6',kind='suggest')
+            self.assertEqual(seen,[])
+            self.search('GTA 6')
+            self.service.workers.shutdown(wait=True)
+            self.assertEqual(seen,['gta 6'])
+            self.search('GTA 6',kind='refresh')
+            self.assertEqual(seen,['gta 6'])
 
     def test_disabled_catalogue_origins_are_skipped_before_publisher_verification(self):
         uid = '550e8400-e29b-41d4-a716-446655440000'

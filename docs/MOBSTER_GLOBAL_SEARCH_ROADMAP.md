@@ -111,6 +111,27 @@ engine hint can nominate a creator match but only publisher metadata can
 establish it. Restore the affected backend modules from `8f51bd31` to roll
 back these changes. No database migration or client update is required.
 
+### Numbered and compound video titles on December 29
+
+The seven-query public sample on `de3dfbf7` returned 50 distinct videos on
+first read and 61 after a 25-second refresh, across four domains. All 30
+distinct IDs from the earlier warm sample remained in the refreshed pages.
+Four queries reached at least three domains. One local food query still
+had no matches. A separate Blender tutorial search grew from four to nine
+results across four domains, including a Berlin university. These are
+changing first pages, with background indexing between measurements.
+
+Four submitted public titles containing numbers returned only local results
+with discovery marked limited. Allow one short sequel number, a short model
+label with media context, or a recognized video format. Also recognize
+apostrophes and hyphens within words. Validate the whole phrase before
+dispatch and preserve the number when matching. Keep unrelated numeric
+identifiers, private markers, contact data and URLs local. This heuristic
+does not identify every possible title or guarantee detection of private
+information. Suggestions, refresh and continuation still stay local.
+Existing providers, budgets, access checks and API contracts are unchanged.
+Restore `video_discovery_providers.py` from `b5aa2351` to roll this change back.
+
 ### Live checks and tutorial relevance on December 28
 
 [PR 254](https://github.com/inzyhere/Mobster/pull/254) went live on Render
