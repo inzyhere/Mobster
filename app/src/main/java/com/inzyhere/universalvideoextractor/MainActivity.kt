@@ -411,6 +411,7 @@ private fun ExtractorScreen(
         }
     }
     MobsterRealtimeLease(nativeFeedOwner)
+    MobsterSocialHost(nativeFeedOwner)
     val legacyAuth = remember { com.google.firebase.auth.FirebaseAuth.getInstance() }
     var legacyFeedOwner by remember(legacyAuth) { mutableStateOf(legacyAuth.currentUser?.uid) }
     DisposableEffect(legacyAuth) {

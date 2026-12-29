@@ -53,6 +53,20 @@ def ephemeral_viewer_allowed(viewer):
     return public_pilot_viewers() or viewer in ephemeral_viewers()
 
 
+def ephemeral_capacity():
+    """Operator-attested zero-overage capacity; 20 distinct accounts is a hard pilot ceiling."""
+    if os.environ.get("MOBSTER_NATIVE_EPHEMERAL_CAPACITY_VERIFIED") != "true":
+        return None
+    try:
+        raw = os.environ.get("MOBSTER_NATIVE_EPHEMERAL_MAX_VIEWERS", "")
+        if not raw.isascii() or not raw.isdecimal() or len(raw) > 2:
+            return None
+        value = int(raw)
+        return value if 1 <= value <= 20 else None
+    except (ValueError, TypeError):
+        return None
+
+
 def ephemeral_camera_room(owner=None):
     """Single authorized, nonproduction rehearsal slot; never infer host readiness."""
     flags = ("MOBSTER_NATIVE_EPHEMERAL_LIVE_ENABLED", "MOBSTER_NATIVE_LIVE_ENABLED",
@@ -60,7 +74,7 @@ def ephemeral_camera_room(owner=None):
              "MOBSTER_NATIVE_LIVE_PLAYBACK_ENABLED", "MOBSTER_NATIVE_CAMERA_PUBLISHER_ENABLED",
              "MOBSTER_LIVE_PUBLISHER_GUARD_ENABLED", "MOBSTER_LIVE_PUBLISHER_TLS_ENABLED",
              "MOBSTER_LIVE_HLS_EDGE_ENABLED")
-    if any(os.environ.get(flag) != "true" for flag in flags):
+    if ephemeral_capacity() is None or any(os.environ.get(flag) != "true" for flag in flags):
         return None
     try:
         authorized_owner = identifier(os.environ.get("MOBSTER_NATIVE_EPHEMERAL_OWNER_ID"))
@@ -92,19 +106,24 @@ def ephemeral_viewers():
 
 def room_eligibility(*, viewer=None, viewer_scoped=False):
     """Existing asset eligibility plus tightly scoped private camera-session metadata.
-    Values interpolated here are canonical UUIDs from validated operator config, never requests.
+    Values interpolated here are validated canonical UUIDs only, not raw request values.
     """
     slot = ephemeral_camera_room()
     if slot is None or (viewer_scoped and not ephemeral_viewer_allowed(viewer)):
         return "FALSE" if owner_pilot_only() else _ELIGIBLE
     room, owner = slot
+    viewer_constraint = ""
+    if viewer_scoped:
+        # At this point the canonical UUID has passed the operator audience gate.
+        viewer_constraint = f" AND mobster_live_allowed(r.room_id, '{identifier(viewer)}'::uuid)"
     private = f"""(
       r.room_id = '{room}'::uuid AND c.creator_account_id = '{owner}'::uuid
       AND c.source_type='live_session' AND c.media_type='video'
+      AND r.startup_deadline IS NOT NULL
       AND c.visibility='private' AND c.publication_state='draft'
       AND c.rights_state='pending' AND c.moderation_state='pending'
       AND c.safety_state='pending' AND c.availability_state='unavailable'
-      AND c.deleted_at IS NULL AND a.account_status='active')"""
+      AND c.deleted_at IS NULL AND a.account_status='active'{viewer_constraint})"""
     return private if owner_pilot_only() else f"(({_ELIGIBLE}) OR {private})"
 
 
@@ -210,7 +229,12 @@ class LiveRoomControl:
                 "cameraCreationAvailable": camera_creation_available}
 
     def create_ephemeral(self, owner, payload):
-        exact_keys(payload, ("mode", "title", "rightsConfirmed"))
+        if not isinstance(payload, dict) or set(payload) not in (
+                {"mode", "title", "rightsConfirmed"}, {"mode", "title", "rightsConfirmed", "audience"}):
+            raise ValueError("invalid live request fields")
+        audience = payload.get("audience", "signed_in")
+        if audience not in ("signed_in", "followers"):
+            raise ValueError("invalid live audience")
         if payload["mode"] != "ephemeral_camera" or payload["rightsConfirmed"] is not True:
             raise ValueError("camera broadcast permission required")
         title = payload["title"]
@@ -227,7 +251,7 @@ class LiveRoomControl:
             if not account:
                 raise LiveNotFound("active account required")
             now = account[1]
-            cur.execute(f"""SELECT {_COLUMNS},c.title FROM native_live_room r
+            cur.execute(f"""SELECT {_COLUMNS},c.title,r.audience FROM native_live_room r
                 JOIN content_item c ON c.content_id=r.content_id
                 WHERE r.room_id=%s AND c.creator_account_id=%s AND c.source_type='live_session'
                 FOR UPDATE OF r""", (room_id, owner))
@@ -235,18 +259,32 @@ class LiveRoomControl:
             if previous:
                 if previous[4] not in ("scheduled", "broadcasting") or previous[3] <= now:
                     raise LiveConflict("camera session has ended")
-                if previous[10] != title:
+                if previous[10] != title or previous[11] != audience:
                     raise LiveConflict("camera session already exists")
-                return dict(response(previous), title=title, ephemeral=True)
+                return dict(response(previous), title=title, ephemeral=True, audience=previous[11])
+            cur.execute("""SELECT 1 FROM native_live_room r JOIN content_item c USING(content_id)
+                WHERE c.creator_account_id=%s AND c.source_type='live_session'
+                  AND r.room_state IN ('scheduled','broadcasting') AND r.scheduled_end>now()
+                LIMIT 1""",(owner,))
+            if cur.fetchone():
+                raise LiveConflict("another camera session is still active")
             content_id = str(uuid.uuid4())
             end = now + timedelta(minutes=10)
             # Never create an asset, upload, storage location, or published catalogue row.
             cur.execute("""INSERT INTO content_item(content_id,creator_account_id,source_type,media_type,title)
                             VALUES (%s,%s,'live_session','video',%s)""", (content_id,owner,title))
-            cur.execute("""INSERT INTO native_live_room(room_id,content_id,scheduled_start,scheduled_end)
-                            VALUES (%s,%s,%s,%s)""", (room_id,content_id,now,end))
+            invite_only = not public_pilot_viewers()
+            cur.execute("""INSERT INTO native_live_room(room_id,content_id,scheduled_start,scheduled_end,
+                            audience,startup_deadline,invite_only)
+                            VALUES (%s,%s,%s,%s,%s,%s,%s)""",
+                        (room_id,content_id,now,end,audience,now+timedelta(minutes=2),invite_only))
+            if invite_only:
+                invitations = sorted(ephemeral_viewers())
+                cur.execute("""INSERT INTO mobster_live_invite(room_id,account_id)
+                    SELECT %s,account_id FROM fluxhub_account WHERE account_id=ANY(%s::uuid[])
+                      AND account_status='active' ON CONFLICT DO NOTHING""", (room_id,invitations))
             return dict(response((room_id,content_id,now,end,"scheduled",None,None,0,None,None)),
-                        title=title,ephemeral=True)
+                        title=title,ephemeral=True,audience=audience)
 
     def schedule(self, owner, payload):
         if isinstance(payload, dict) and payload.get("mode") == "ephemeral_camera":
@@ -297,16 +335,21 @@ class LiveRoomControl:
 
     def owner_action(self, owner, room_id, action):
         room_id = identifier(room_id)
-        if owner_pilot_only():
-            slot = ephemeral_camera_room(owner)
-            if slot is None or room_id != slot[0]:
+        pilot=owner_pilot_only()
+        if pilot:
+            try:
+                configured_owner=identifier(os.getenv("MOBSTER_NATIVE_EPHEMERAL_OWNER_ID"))
+            except (TypeError,ValueError):
+                raise LiveNotFound("room not found") from None
+            if owner != configured_owner:
                 raise LiveNotFound("room not found")
         if action not in {"cancel", "end", "finish"}:
             raise ValueError("unsupported owner action")
         with self.connection.cursor() as cur:
             cur.execute(f"""SELECT {_COLUMNS} FROM native_live_room r
                             JOIN content_item c ON c.content_id=r.content_id
-                            WHERE r.room_id=%s AND c.creator_account_id=%s FOR UPDATE OF r""", (room_id, owner))
+                            WHERE r.room_id=%s AND c.creator_account_id=%s
+                            {"AND c.source_type='live_session'" if pilot else ""} FOR UPDATE OF r""", (room_id, owner))
             row = cur.fetchone()
             if not row:
                 raise LiveNotFound("room not found")
@@ -332,7 +375,7 @@ class LiveRoomControl:
             raise ValueError("invalid ingest event")
         observed = instant(payload["observedAt"])
         with self.connection.cursor() as cur:
-            cur.execute(f"""SELECT {_COLUMNS}, ({room_eligibility()}), now()
+            cur.execute(f"""SELECT {_COLUMNS}, ({room_eligibility()}), now(),r.startup_deadline,c.source_type
                             FROM native_live_room r JOIN content_item c ON c.content_id=r.content_id
                             JOIN fluxhub_account a ON a.account_id=c.creator_account_id
                             WHERE r.room_id=%s FOR UPDATE OF r""", (room_id,))
@@ -354,6 +397,11 @@ class LiveRoomControl:
                     raise LiveConflict("content is no longer eligible")
                 if not row[2] <= observed < row[3] or now >= row[3]:
                     raise LiveConflict("room is outside its broadcast window")
+                if row[13] == "live_session":
+                    if action == "start" and (row[12] is None or now >= row[12]):
+                        raise LiveConflict("camera startup deadline elapsed")
+                    if action == "heartbeat" and (row[6] is None or row[6] <= now-timedelta(seconds=30)):
+                        raise LiveConflict("camera heartbeat expired; cannot revive room")
             started = observed if action == "start" else row[5]
             heartbeat = observed if action in ("start", "heartbeat") else row[6]
             cur.execute("""UPDATE native_live_room SET room_state=%s, started_at=%s, heartbeat_at=%s,
@@ -369,7 +417,11 @@ def cleanup_ephemeral(connection):
             SELECT r.room_id FROM native_live_room r JOIN content_item c ON c.content_id=r.content_id
             WHERE c.source_type='live_session' AND r.room_state IN ('scheduled','broadcasting')
               AND (r.scheduled_end<=now() OR
-                   (r.room_state='broadcasting' AND r.heartbeat_at<=now()-interval '90 seconds'))
+                   (r.room_state='scheduled' AND
+                    COALESCE(r.startup_deadline,r.scheduled_start+interval '2 minutes')<=now()) OR
+                   (r.room_state='broadcasting' AND r.heartbeat_at<=now()-interval '30 seconds') OR
+                   EXISTS(SELECT 1 FROM fluxhub_account a WHERE a.account_id=c.creator_account_id
+                           AND a.account_status<>'active'))
             ORDER BY r.scheduled_end LIMIT 100 FOR UPDATE OF r SKIP LOCKED)
             UPDATE native_live_room r SET room_state=CASE WHEN r.room_state='scheduled'
                       THEN 'cancelled' ELSE 'ended' END

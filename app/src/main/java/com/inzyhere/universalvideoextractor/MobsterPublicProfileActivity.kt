@@ -80,6 +80,7 @@ internal class MobsterPublicProfileActivity : ComponentActivity() {
                     states.SaveableStateProvider(selected) {
                         Box(Modifier.fillMaxSize().systemBarsPadding()) {
                             MobsterNativePublicProfile(owner, selected, onBack = back)
+                            MobsterSocialHost(owner)
                         }
                     }
                 }

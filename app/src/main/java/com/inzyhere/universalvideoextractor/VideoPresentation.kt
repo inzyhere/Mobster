@@ -93,6 +93,18 @@ internal object VideoPresentation {
         val ticket = ++requestEpoch
         val owner = MobsterFeedOwner.capture()
         val captured = Intent(request)
+        val selectedUrl = captured.getStringExtra(VideoRequest.EXTRA_PLAYER_URL).orEmpty()
+        if (captured.getStringExtra(VideoRequest.EXTRA_PLAYER_SURFACE) !in setOf("music", "live", "shorts") &&
+            !captured.getBooleanExtra(VideoRequest.EXTRA_ATTACH_ACTIVE_VIDEO, false) &&
+            MobsterMediaSurfacePolicy.shortCandidate(selectedUrl, 0)) {
+            launchSingleShort(context, selectedUrl,
+                captured.getStringExtra(VideoRequest.EXTRA_PLAYER_TITLE).orEmpty(),
+                captured.getStringExtra(VideoRequest.EXTRA_PLAYER_UPLOADER).orEmpty(),
+                captured.getStringExtra(VideoRequest.EXTRA_PLAYER_PLATFORM).orEmpty(),
+                captured.getStringExtra(VideoRequest.EXTRA_PLAYER_THUMBNAIL).orEmpty(),
+                channelId = captured.getStringExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_ID).orEmpty())
+            return
+        }
         if (MobsterPublicDomainMirror.eligible(captured)) {
             activity.lifecycleScope.launch {
                 val original = captured.getStringExtra(VideoRequest.EXTRA_PLAYER_URL) ?: return@launch

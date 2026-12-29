@@ -46,6 +46,11 @@ internal fun Modifier.mobsterWatchSurfaceGestures(
                     val event = awaitPointerEvent()
                     if (!allowed()) break
                     val pointers = event.changes.count { it.pressed }
+                    if (event.changes.any { it.isConsumed }) {
+                        if (dragging && !fullscreen) motion.cancel()
+                        dragging = false
+                        break
+                    }
                     if (pointers >= 2) {
                         if (dragging && !fullscreen) motion.cancel()
                         dragging = false

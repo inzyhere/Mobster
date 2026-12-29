@@ -48,7 +48,7 @@ def config(room, publisher, reader, observer):
                               user("observer", observer, "api")],
         "api": True, "apiAddress": ":9997", "rtmp": True, "rtmpAddress": ":1935",
         "hls": True, "hlsAddress": ":8888", "hlsVariant": "fmp4",
-        "hlsAlwaysRemux": False, "hlsSegmentCount": 7, "hlsSegmentDuration": "2s",
+        "hlsAlwaysRemux": False, "hlsDirectory": "", "hlsSegmentCount": 7, "hlsSegmentDuration": "2s",
         "hlsSegmentMaxSize": "10M", "hlsAllowOrigins": [],
         "rtsp": False, "webrtc": False, "srt": False, "moq": False,
         "playback": False, "metrics": False, "pprof": False,

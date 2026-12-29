@@ -3,6 +3,9 @@ package com.inzyhere.universalvideoextractor
 import android.widget.Toast
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.CancellationException
@@ -27,7 +30,8 @@ internal data class CreatorFollowTarget(val externalKey:String?=null,val nativeI
 
 @Composable
 internal fun MobsterCreatorFollowAction(platform:String,channelId:String,channelUrl:String,
-                                       name:String,allowNative:Boolean=false) {
+                                       name:String,allowNative:Boolean=false,
+                                       tint: Color = MaterialTheme.colorScheme.primary) {
     val target=CreatorFollowTarget.resolve(platform,channelId,channelUrl,allowNative) ?: return
     val owner by MobsterSession.accountId.collectAsState()
     if(target.nativeId!=null && target.nativeId==owner) return
@@ -66,7 +70,7 @@ internal fun MobsterCreatorFollowAction(platform:String,channelId:String,channel
         external.owner==owner && external.entries.any { it.key==target.externalKey }
     val ready=owner==null || (if(target.nativeId!=null) nativeFollowing!=null else external.owner==owner)
     val subscribe=platform.contains("youtube",true)
-    TextButton(enabled=ready && !busy,onClick={
+    TextButton(enabled=ready && !busy, colors=ButtonDefaults.textButtonColors(contentColor=tint),onClick={
         val account=owner
         if(account==null) {
             Toast.makeText(context,"Sign in to Mobster to follow creators.",Toast.LENGTH_SHORT).show()

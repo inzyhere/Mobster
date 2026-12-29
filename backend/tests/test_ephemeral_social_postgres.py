@@ -1,0 +1,188 @@
+"""Disposable PostgreSQL + WSGI + actual files. No provider, production credentials or network."""
+import hashlib
+import io
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+import uuid
+from unittest.mock import patch
+
+from backend.mobster.http_api import FeedHttpApi
+from backend.mobster.migrations import apply_migrations
+from backend.mobster.ephemeral_reconciliation import reconcile
+from backend.mobster.relationship_service import set_follow, set_block
+
+DSN=os.environ.get("MOBSTER_EPHEMERAL_TEST_DATABASE_URL")
+def new():
+    return str(uuid.uuid4())
+
+
+@unittest.skipUnless(DSN,"requires disposable PostgreSQL")
+class SocialTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import psycopg
+        from psycopg.conninfo import conninfo_to_dict
+        options=conninfo_to_dict(DSN)
+        assert options["dbname"].startswith("ephemeral_") and options["host"].startswith("/")
+        cls.schema="trial_"+uuid.uuid4().hex
+        with psycopg.connect(DSN) as db:
+            db.execute("CREATE SCHEMA "+cls.schema)
+        cls.addClassCleanup(cls.teardown_schema)
+        with cls.db() as db:
+            apply_migrations(db)
+        with cls.db() as db:
+            apply_migrations(db)
+
+    @classmethod
+    def db(cls):
+        import psycopg
+        return psycopg.connect(DSN,options="-c search_path="+cls.schema+",public")
+
+    @classmethod
+    def teardown_schema(cls):
+        import psycopg
+        with psycopg.connect(DSN) as db:
+            db.execute("DROP SCHEMA "+cls.schema+" CASCADE")
+
+    def setUp(self):
+        self.root=self.enterContext(tempfile.TemporaryDirectory())
+        flags={f"MOBSTER_{x}_ENABLED":"true" for x in ("STORIES","STORY_UPLOAD","STORY_VIEWING","EPHEMERAL_CLEANUP",
+            "EPHEMERAL_BUDGET_ENFORCEMENT","TEMPORARY_MEDIA_GATEWAY","ACCOUNT_PRIVACY","FOLLOW_APPROVAL","DM","DM_REVIEWED")}
+        flags.update(MOBSTER_STORY_ROOT=self.root,MOBSTER_STORY_STORAGE_BYTES="100000000",
+            MOBSTER_STORY_INGRESS_MONTHLY_BYTES="200000000",MOBSTER_STORY_EGRESS_MONTHLY_BYTES="200000000")
+        self.enterContext(patch.dict(os.environ,flags))
+        self.author,self.viewer,self.other=[new() for _ in range(3)]
+        self.tokens={}
+        with self.db() as db:
+            for owner in (self.author,self.viewer,self.other):
+                db.execute("INSERT INTO fluxhub_account(account_id,username) VALUES (%s,%s)",(owner,"test_"+owner[:8]))
+                token=new()
+                self.tokens[owner]=token
+                db.execute("""INSERT INTO fluxhub_auth_session(session_id,account_id,access_token_sha256,access_expires_at,step_up_at)
+                   VALUES (%s,%s,%s,now()+interval '1 hour',now())""",(new(),owner,hashlib.sha256(token.encode()).digest()))
+        self.api=FeedHttpApi(self.db,b'x'*32,lambda t: next((k for k,v in self.tokens.items() if v==t),None))
+
+    def call(self,path,method="GET",data=None,actor=None,code=200,op=None,**headers):
+        response=[]
+        binary=isinstance(data,bytes)
+        raw=data if binary else json.dumps(data or {}).encode()
+        env={"PATH_INFO":path,"REQUEST_METHOD":method,"wsgi.input":io.BytesIO(raw),"CONTENT_LENGTH":str(len(raw)),
+            "CONTENT_TYPE":"application/octet-stream" if binary else "application/json",
+            "HTTP_AUTHORIZATION":"Bearer "+self.tokens.get(actor or self.author,"invalid"),
+            "HTTP_IDEMPOTENCY_KEY":op or new(),**headers}
+        result=b"".join(self.api(env,lambda s,h:response.append(s)))
+        self.assertEqual(int(response[0][:3]),code,(path,result[:400]))
+        return result if path.endswith("/media") else json.loads(result)
+
+    def photo(self):
+        from PIL import Image
+        stream=io.BytesIO()
+        Image.new("RGB",(12,17),"green").save(stream,"JPEG")
+        return stream.getvalue()
+
+    def stage(self,blobs):
+        items=[dict(position=n,sizeBytes=len(b),mimeType=m,sha256=hashlib.sha256(b).hexdigest()) for n,(b,m) in enumerate(blobs)]
+        body=dict(segments=items,audience="signed_in")
+        op=new()
+        batch=self.call("/stories/batches","POST",body,op=op,code=201)
+        self.assertEqual(self.call("/stories/batches","POST",body,op=op),batch)
+        self.call("/stories/batches","POST",dict(body,audience="followers"),op=op,code=409)
+        return batch
+
+    def send(self,u,b,code=200):
+        route="/stories/uploads/"+u["uploadId"]
+        for _ in range(2):
+            self.call(route+"/chunk","POST",b,HTTP_X_PART_NUMBER="1")
+        self.call(route+"/complete","POST",code=code)
+
+    def test_order_integrity_range_expiry_and_purge(self):
+        photo=self.photo()
+        video=subprocess.check_output(["ffmpeg","-v","error","-f","lavfi","-i","color=size=96x64:duration=1",
+            "-c:v","libx264","-movflags","frag_keyframe+empty_moov","-f","mp4","pipe:1"])
+        batch=self.stage([(video,"video/mp4"),(photo,"image/jpeg")])
+        first,last=batch["uploads"]
+        self.send(last,photo)
+        base="/stories/batches/"+batch["batchId"]
+        self.call(base+"/publish","POST",code=409)
+        self.assertFalse(self.call("/stories/tray")["items"])
+        self.send(first,video)
+        with self.db() as db:
+            reconcile(db)
+        # A committed completion permits the worker to discard staging parts;
+        # immutable verified bytes remain readable and publication retryable.
+        for upload in (first,last):
+            self.assertEqual(os.listdir(os.path.join(self.root,upload["uploadId"])),["verified"])
+        self.assertTrue(all(u["verified"] and not u["parts"] for u in self.call(base)["uploads"]))
+        result=self.call(base+"/publish","POST")
+        self.assertEqual(result,self.call(base+"/publish","POST"))
+        self.assertEqual([i["segmentId"] for i in self.call("/stories/creators/"+self.author,actor=self.viewer)["items"]],
+            [first["segmentId"],last["segmentId"]])
+        segment="/stories/segments/"+last["segmentId"]
+        self.assertEqual(self.call(segment+"/media",actor=self.viewer,code=206,HTTP_RANGE="bytes=4-8"),photo[4:9])
+        for _ in range(2):
+            self.call(segment+"/view","POST",actor=self.viewer)
+        self.assertEqual(len(self.call(segment+"/views")["items"]),1)
+        self.call(segment+"/views",actor=self.viewer,code=404)
+        self.call(base,"PATCH",dict(expectedRevision=1,audience="followers"))
+        self.call(segment+"/media",actor=self.viewer,code=404)
+        with self.db() as db:
+            db.execute("""UPDATE mobster_story_batch SET published_at=now()-interval '24 hours',
+                 expires_at=now() WHERE batch_id=%s""",(batch["batchId"],))
+        self.call(segment+"/media",code=404)
+        with self.db() as db:
+            reconcile(db)
+            reconcile(db)
+        self.assertEqual(os.listdir(self.root),[])
+
+    def test_auth_cancel_and_invalid(self):
+        self.call("/stories/tray",actor="destroyed",code=401)
+        bad=b"not a jpeg"
+        batch=self.stage([(bad,"image/jpeg")])
+        self.send(batch["uploads"][0],bad,415)
+        route="/stories/batches/"+batch["batchId"]
+        self.call(route,"DELETE",actor=self.viewer,code=404)
+        with patch.dict(os.environ,{"MOBSTER_STORIES_ENABLED":"false"}):
+            self.call(route,"DELETE")
+        self.call(route+"/publish","POST",code=409)
+        with self.db() as db:
+            reconcile(db)
+        self.assertFalse(os.listdir(self.root))
+
+    def test_follow_approval_and_block(self):
+        with self.db() as db:
+            db.execute("INSERT INTO mobster_account_privacy(account_id,account_mode) VALUES (%s,'private')",(self.author,))
+            request=set_follow(db,self.viewer,dict(targetId=self.author,following=True))
+            self.assertEqual(request["relationshipState"],"requested")
+            self.assertFalse(request["following"])
+            self.assertNotIn("followerCount",request)
+        self.assertEqual(len(self.call("/me/follow-requests")["items"]),1)
+        with self.db() as db:
+            set_block(db,self.author,dict(targetId=self.viewer,blocked=True))
+        self.assertEqual(self.call("/me/follow-requests")["items"],[])
+        self.call("/me/follow-requests/"+self.viewer+"/approve","POST",code=404)
+        with self.db() as db:
+            set_block(db,self.author,dict(targetId=self.viewer,blocked=False))
+            set_follow(db,self.viewer,dict(targetId=self.author,following=True))
+        self.call("/me/follow-requests/"+self.viewer+"/approve","POST")
+        with self.db() as db:
+            query="SELECT mobster_audience(%s,%s,'followers')"
+            self.assertTrue(db.execute(query,(self.viewer,self.author)).fetchone()[0])
+            set_block(db,self.author,dict(targetId=self.viewer,blocked=True))
+            self.assertFalse(db.execute(query,(self.viewer,self.author)).fetchone()[0])
+
+    def test_physical_storage_budget_accounts_for_assembly_copy(self):
+        photo=self.photo()
+        request=dict(audience="signed_in",segments=[dict(position=0,sizeBytes=len(photo),
+            mimeType="image/jpeg",sha256=hashlib.sha256(photo).hexdigest())])
+        # Final bytes alone fit; parts plus assembly scratch do not.
+        with patch.dict(os.environ,{"MOBSTER_STORY_STORAGE_BYTES":str(2*len(photo)-1)}):
+            self.call("/stories/batches","POST",request,code=429)
+        self.assertFalse(os.listdir(self.root))
+
+    def test_private_mode_requires_verified_existing_content_delivery(self):
+        self.call("/me/privacy","PATCH",dict(accountMode="private",allowMessageRequests=True,
+                  expectedRevision=0),code=503)
+        self.assertEqual(self.call("/me/privacy")["accountMode"],"public")

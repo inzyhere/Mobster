@@ -57,7 +57,8 @@ internal class NativePost(val row: JSONObject, private val exposureOwner:String?
     val kind = row.optString("mediaType", row.optString("postType", "text"))
     // The server classifies uploaded media; do not route a mixed post or long video to Shorts.
     val isKnownShort: Boolean get() = kind == "video" && !carousel &&
-        row.opt("isShort") == true && row.optLong("durationMs") <= 180_000L
+        MobsterMediaSurfacePolicy.nativeShort(row.optLong("durationMs"), row.opt("isShort") == true,
+            row.optInt("width"), row.optInt("height"))
     val creatorId = row.optString("authorId", row.optString("creatorId"))
     val creator = row.valueOrEmpty("username").takeIf { it.isNotBlank() && !it.startsWith("m_") }?.let { "@$it" }
         ?: row.valueOrEmpty("displayName").ifBlank { row.valueOrEmpty("creatorName") }
@@ -176,6 +177,7 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
     val scope = rememberCoroutineScope()
     var comments by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
+    var visualDownloadAsset by remember(owner, post.id) { mutableStateOf<String?>(null) }
     var report by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var liked by remember(owner, post.row) { mutableStateOf(post.row.optBoolean("liked")) }
@@ -306,6 +308,7 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
         launchMobsterAudioOrActivity(context, intent
             .putExtra(VideoRequest.EXTRA_PLAYER_URL, post.reference)
             .putExtra(VideoRequest.EXTRA_PLAYER_TITLE, post.title)
+            .putExtra(VideoRequest.EXTRA_PLAYER_DESCRIPTION, post.caption)
             .putExtra(VideoRequest.EXTRA_PLAYER_UPLOADER, post.creator)
             .putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, "Mobster")
             .putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_ID, post.creatorId)
@@ -360,6 +363,9 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
             TextButton(onClick={shareSheet=false;shareOutside()},enabled=!sendingShare) { Text("Share outside Mobster") }
         }
     }
+    visualDownloadAsset?.let { id ->
+        VisualDownloadPermissionDialog(owner, id) { visualDownloadAsset = null }
+    }
     val overflow: @Composable () -> Unit = {
         Box {
             IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreHoriz, "More actions") }
@@ -368,15 +374,18 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
                     DropdownMenuItem(text = { Text(if (disliked) "Undo dislike" else "Dislike") },
                         leadingIcon = { Icon(if (disliked) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown, null) },
                         enabled = !busy, onClick = { menu = false; react(if (disliked) "none" else "dislike") })
-                    if (post.creatorId == owner && post.kind in setOf("image", "video", "audio")) {
-                        if (!post.asset) DropdownMenuItem(text = { Text("Edit caption") },
+                    if (post.creatorId == owner && !post.asset && post.kind in setOf("image", "video", "audio")) {
+                        DropdownMenuItem(text = { Text("Edit caption") },
                             onClick = { menu = false; editing = true })
-                        val downloadReferences = post.pages.mapIndexed { index, item ->
-                            if (index == 0) post.reference else MobsterCommunityMedia.reference(item.key, true)
-                        }
-                        downloadReferences.forEachIndexed { index, reference ->
+                    }
+                    post.pages.forEachIndexed { index, item ->
+                        val visual = item.kind in setOf("image", "video")
+                        val owns = post.creatorId == owner
+                        if (visual || (owns && item.kind == "audio")) {
+                            val reference = if (index == 0) post.reference
+                                else MobsterCommunityMedia.reference(item.key, true)
                             DropdownMenuItem(
-                                text = { Text(if (downloadReferences.size > 1) "Download item ${index + 1}" else "Download original") },
+                                text = { Text(if (post.pages.size > 1) "Download item ${index + 1}" else "Download") },
                                 leadingIcon = { Icon(Icons.Outlined.Download, null) },
                                 onClick = {
                                     menu = false
@@ -385,6 +394,11 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
                                             PlayerQueueItem(reference, post.title), owner)
                                     }
                                 })
+                        }
+                        if (visual && owns && (post.asset || item.key != post.id)) {
+                            DropdownMenuItem(
+                                text = { Text(if (post.pages.size > 1) "Item ${index + 1} download permission" else "Download permission") },
+                                onClick = { menu = false; visualDownloadAsset = item.key })
                         }
                     }
 

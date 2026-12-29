@@ -17,6 +17,19 @@ class MobsterBackgroundJobPolicyTest {
         assertTrue(MobsterBackgroundJobPolicy.mayFinish("cancelled","a","a","published"))
         assertTrue(MobsterBackgroundJobPolicy.mayFinish("running","a","a","retrying"))
     }
+    @Test fun storyStagingHasBoundedLifetime() {
+        val t=MobsterBackgroundJobPolicy.STORY_DRAFT_TTL_MS
+        assertFalse(MobsterBackgroundJobPolicy.storyDraftExpired(1, t))
+        assertTrue(MobsterBackgroundJobPolicy.storyDraftExpired(1, t+1))
+        assertFalse(MobsterBackgroundJobPolicy.storyDraftExpired(0, t+1))
+    }
+    @Test fun cancelledStoryRequiresANewDraft() {
+        assertFalse(MobsterBackgroundJobPolicy.retryable("story","cancelled"))
+        assertTrue(MobsterBackgroundJobPolicy.retryable("story","failed"))
+        assertTrue(MobsterBackgroundJobPolicy.retryable("media","cancelled"))
+        assertFalse(MobsterBackgroundJobPolicy.retryable("story","published"))
+        assertTrue(MobsterBackgroundJobPolicy.confirmed("story","published",""))
+    }
     @Test fun completeRequiresRealServerPublicationAndPostApproval() {
         assertFalse(MobsterBackgroundJobPolicy.confirmed("media","draft","approved"))
         assertFalse(MobsterBackgroundJobPolicy.confirmed("post","published","pending"))

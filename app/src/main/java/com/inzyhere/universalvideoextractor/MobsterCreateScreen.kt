@@ -21,6 +21,7 @@ internal enum class MobsterCreateMode(val label: String, val mimeTypes: List<Str
     PHOTO("Upload photo", listOf("image/jpeg", "image/png", "image/gif", "image/webp")),
     AUDIO("Upload audio", listOf("video/*", "audio/*")),
     POST("Create post"),
+    STORY("Story"),
     LIVE("Go live")
 }
 
@@ -37,11 +38,12 @@ internal fun MobsterCreateSheet(onDismiss: () -> Unit, onSelect: (MobsterCreateM
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 4.dp)) {
             Text("Create", style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.padding(start = 16.dp, bottom = 8.dp))
-            MobsterCreateMode.entries.forEach { mode ->
+            MobsterCreateMode.entries.filter { it!=MobsterCreateMode.STORY || MobsterSocial.upload }.forEach { mode ->
                 val icon = when (mode) {
                     MobsterCreateMode.VIDEO -> Icons.Outlined.SmartDisplay
                     MobsterCreateMode.PHOTO -> Icons.Outlined.Image
                     MobsterCreateMode.AUDIO -> Icons.Outlined.MusicNote
+                    MobsterCreateMode.STORY -> Icons.Outlined.AddCircleOutline
                     MobsterCreateMode.POST -> Icons.Outlined.Edit
                     MobsterCreateMode.LIVE -> Icons.Outlined.LiveTv
                 }
@@ -49,6 +51,7 @@ internal fun MobsterCreateSheet(onDismiss: () -> Unit, onSelect: (MobsterCreateM
                     MobsterCreateMode.VIDEO -> "Video"
                     MobsterCreateMode.PHOTO -> "Photo"
                     MobsterCreateMode.AUDIO -> "Audio"
+                    MobsterCreateMode.STORY -> "Story"
                     MobsterCreateMode.POST -> "Post"
                     MobsterCreateMode.LIVE -> "Go live"
                 }
@@ -68,6 +71,7 @@ internal fun MobsterCreateSheet(onDismiss: () -> Unit, onSelect: (MobsterCreateM
 @Composable
 internal fun MobsterCreateScreen(owner: String, mode: MobsterCreateMode, onBack: () -> Unit) {
     when (mode) {
+        MobsterCreateMode.STORY -> MobsterStoryEditor(owner,onBack)
         MobsterCreateMode.POST, MobsterCreateMode.PHOTO -> MobsterNativeCommunityScreen(
             owner, onBack = onBack, startComposing = true, startGallery = mode == MobsterCreateMode.PHOTO)
         MobsterCreateMode.LIVE -> Column(Modifier.fillMaxSize()) {

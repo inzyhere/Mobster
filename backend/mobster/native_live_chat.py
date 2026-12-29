@@ -118,6 +118,7 @@ class LiveChat:
                 m.body, m.created_at, c.title,
                 COALESCE(({room_eligibility()}
                     AND sender.account_status='active' AND r.room_state='broadcasting'
+                    AND (c.source_type<>'live_session' OR mobster_live_allowed(r.room_id,m.author_id))
                     AND r.started_at<=now() AND r.scheduled_end>now()
                     AND r.heartbeat_at BETWEEN now()-interval '90 seconds' AND now()
                     AND NOT EXISTS (SELECT 1 FROM account_block b

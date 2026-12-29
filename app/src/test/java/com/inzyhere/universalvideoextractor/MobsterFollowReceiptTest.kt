@@ -18,6 +18,15 @@ class MobsterFollowReceiptTest {
         assertFalse(replay.has("_etag"))
         assertEquals(2L, old.getLong("followerCount"))
     }
+    @Test fun privateFollowRequestAndCancellationAreNotFollowed() {
+        val old = JSONObject().put("following",false).put("followerCount",3)
+        val pending = mobsterMergeFollowReceipt(old,JSONObject().put("following",false).put("relationshipState","requested"))
+        assertEquals("requested",pending.getString("relationshipState"))
+        assertFalse(pending.getBoolean("following"))
+        assertFalse(pending.has("followerCount"))
+        val cancelled = mobsterMergeFollowReceipt(pending,JSONObject().put("following",false))
+        assertFalse(cancelled.has("relationshipState"))
+    }
     @Test fun legacyReceiptDoesNotInventCount() {
         val old = JSONObject().put("following", true).put("followerCount", 3)
         val next = mobsterMergeFollowReceipt(old, JSONObject().put("following", false))

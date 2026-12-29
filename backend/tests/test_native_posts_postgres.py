@@ -67,7 +67,7 @@ class CarouselHttp(PostDatabase):
         from PIL import Image
         from backend.mobster.http_api import FeedHttpApi
         from backend.mobster.media_delivery import NeonMediaDeliveryAdapter
-        from backend.mobster.asset_download_service import create_published_owner_download
+        from backend.mobster.asset_download_service import create_published_owner_download, visual_download_policy
         from backend.tests.test_http_api import FeedHttpApiTests
         from backend.mobster.community_service import edit_caption, shared_post, resolve_post_media
         from backend.mobster.report_service import withdraw_post
@@ -200,6 +200,32 @@ class CarouselHttp(PostDatabase):
             self.assertEqual(create_published_owner_download(self.db,delivery,self.author,
                              parent if not position else expected,post=not position)["contentId"],expected)
             self.assertEqual(grant["attachmentContentId"],expected)
+        # Public viewing is not a distribution license. Only explicit creator
+        # permission, current audience eligibility, and verified bytes qualify.
+        with self.assertRaises(PermissionError):
+            create_published_owner_download(self.db,delivery,self.viewer,parent,post=True)
+        with self.assertRaises(PermissionError):
+            visual_download_policy(self.db,self.viewer,ids[0],{"enabled":True,"attested":True})
+        with self.assertRaises(ValueError):
+            visual_download_policy(self.db,self.author,ids[0],{"enabled":True})
+        self.assertTrue(visual_download_policy(self.db,self.author,ids[0],
+                        {"enabled":True,"attested":True})["enabled"])
+        self.assertEqual(create_published_owner_download(self.db,delivery,self.viewer,
+                         parent,post=True)["contentId"],ids[0])
+        # Another attachment has not been authorized.
+        with self.assertRaises(PermissionError):
+            create_published_owner_download(self.db,delivery,self.viewer,ids[1])
+        self.db.execute("INSERT INTO account_block(blocker_account_id,blocked_account_id) VALUES(%s,%s)",(self.author,self.viewer))
+        with self.assertRaises(PermissionError):
+            create_published_owner_download(self.db,delivery,self.viewer,parent,post=True)
+        self.db.execute("DELETE FROM account_block WHERE blocker_account_id=%s AND blocked_account_id=%s",(self.author,self.viewer))
+        self.db.execute("INSERT INTO mobster_account_privacy(account_id,account_mode) VALUES(%s,'private')",(self.author,))
+        with self.assertRaises(PermissionError):
+            create_published_owner_download(self.db,delivery,self.viewer,parent,post=True)
+        self.db.execute("DELETE FROM mobster_account_privacy WHERE account_id=%s",(self.author,))
+        self.assertFalse(visual_download_policy(self.db,self.author,ids[0],{"enabled":False})["enabled"])
+        with self.assertRaises(PermissionError):
+            create_published_owner_download(self.db,delivery,self.viewer,parent,post=True)
         self.assertIsNone(resolve_post_media(self.db,self.viewer,parent,delivery,position=3))
         for _ in range(2):
             self.assertEqual(set_post_like(self.db,self.viewer,dict(postId=parent,liked=True))["likeCount"],1)

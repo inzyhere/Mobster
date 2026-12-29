@@ -539,8 +539,7 @@ private fun DiscoverySearchScreen(
             return
         }
         if (!attach) FeedEngagement.record(context, "watch_start", item.url, item.title, item.uploader, item.platform, query)
-        val shortSelection = !item.isLive && (selectedTab == "Shorts" ||
-            (selectedTab != "Music" && isShortSearchResult(item)))
+        val shortSelection = !item.isLive && selectedTab != "Music" && isShortSearchResult(item)
         if (!attach && !shortSelection) clearVideoPreview()
         else activePreviewUrl = null
         if (shortSelection) {

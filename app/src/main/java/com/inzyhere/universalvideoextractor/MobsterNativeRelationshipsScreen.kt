@@ -156,10 +156,11 @@ internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: (
                         } }) {
                         if (owner != target) {
                             val following = value.optBoolean("following")
+                            val requested=value.optString("relationshipState")=="requested"
                             FilledTonalButton(enabled = !busy && headerVerified, onClick = {
                                 run {
                                     val submission=MobsterSocialOutbox.submit(owner,"/me/follow",
-                                        JSONObject().put("targetId",target).put("following",!following),guard={ current() })
+                                        JSONObject().put("targetId",target).put("following",!following && !requested),guard={ current() })
                                     if(submission is MobsterSocialOutbox.Submission.Queued) {
                                         error="Follow change queued."
                                         return@run
@@ -171,8 +172,13 @@ internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: (
                                         profile?.let { repository.saveHeader(it) }
                                     }
                                 }
-                            }) { Text(if (following) "Unfollow" else "Follow") }
+                            }) { Text(if (following) "Unfollow" else if(requested) "Requested" else "Follow") }
                         }
+                    }
+                    if(owner!=target) Row(verticalAlignment=Alignment.CenterVertically) {
+                        if(MobsterSocial.messages) TextButton(onClick={MobsterSocial.chat(target)}) { Text("Message") }
+                        if(headerVerified && MobsterSocial.stories && value.optBoolean("activeStory"))
+                            TextButton(onClick={MobsterSocial.viewerSegment=null;MobsterSocial.viewer=target}) { Text("View Story") }
                     }
                     MobsterProfileTabs(media)
                 }
@@ -290,5 +296,9 @@ internal fun mobsterMergeFollowReceipt(profile:JSONObject,result:JSONObject):JSO
     JSONObject(profile.toString()).apply {
         put("following",result.getBoolean("following"))
         result.optLong("followerCount",-1).takeIf { it>=0 }?.let { put("followerCount",it) }
+        if(result.optString("relationshipState")=="requested") {
+            put("relationshipState","requested")
+            if(!result.has("followerCount")) remove("followerCount")
+        } else remove("relationshipState")
         remove("_etag")
     }

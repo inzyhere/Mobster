@@ -9,13 +9,15 @@ from pathlib import Path
 from unittest.mock import patch
 
 from backend.mobster.native_live_control import (
-    LiveRoomControl, LiveNotFound, cleanup_ephemeral, ephemeral_camera_room,
+    LiveRoomControl, LiveNotFound, LiveConflict, cleanup_ephemeral, ephemeral_camera_room,
     ephemeral_viewers, room_eligibility, ephemeral_viewer_allowed,
 )
 from backend.mobster.live_publisher_guard import guarded_config, PublisherGuard, GuardedObserver
 from backend.mobster.native_live_grants import LiveGrantService
 
 ROOM="11111111-1111-4111-8111-111111111111"
+SESSION="55555555-5555-4555-8555-555555555555"
+SESSION_TOKEN="s"*43
 OWNER="22222222-2222-4222-8222-222222222222"
 VIEWER="33333333-3333-4333-8333-333333333333"
 CONTENT="44444444-4444-4444-8444-444444444444"
@@ -27,7 +29,8 @@ FLAGS={flag: "true" for flag in ("MOBSTER_NATIVE_EPHEMERAL_LIVE_ENABLED",
     "MOBSTER_LIVE_PUBLISHER_TLS_ENABLED","MOBSTER_LIVE_HLS_EDGE_ENABLED")}
 FLAGS.update(MOBSTER_NATIVE_EPHEMERAL_OWNER_ID=OWNER,MOBSTER_NATIVE_CAMERA_ROOM_ID=ROOM,
     MOBSTER_LIVE_ROOM_ID=ROOM,MOBSTER_NATIVE_LIVE_HLS_ROOM_ID=ROOM,
-    MOBSTER_NATIVE_EPHEMERAL_VIEWER_IDS=VIEWER)
+    MOBSTER_NATIVE_EPHEMERAL_VIEWER_IDS=VIEWER,
+    MOBSTER_NATIVE_EPHEMERAL_CAPACITY_VERIFIED="true",MOBSTER_NATIVE_EPHEMERAL_MAX_VIEWERS="2")
 PAYLOAD={"mode":"ephemeral_camera","title":"Test stream","rightsConfirmed":True}
 
 class Connection:
@@ -54,17 +57,17 @@ class EphemeralLiveTests(unittest.TestCase):
 
     def test_create_no_asset_and_idempotent_retry(self):
         with patch.dict(os.environ,FLAGS,clear=True):
-            db=Connection([(OWNER,NOW),None])
+            db=Connection([(OWNER,NOW),None,None])
             result=LiveRoomControl(db).schedule(OWNER,PAYLOAD)
             self.assertEqual(result["roomId"],ROOM)
             self.assertEqual(result["roomState"],"scheduled")
             self.assertTrue(result["ephemeral"])
             self.assertEqual(datetime.fromisoformat(result["scheduledEnd"])-NOW,timedelta(minutes=10))
-            self.assertIn("'live_session','video'",db.calls[-2][0])
+            self.assertIn("'live_session','video'",db.calls[3][0])
             self.assertNotIn("upload"," ".join(x[0] for x in db.calls))
             self.assertNotIn("storage"," ".join(x[0] for x in db.calls))
-            self.assertNotIn("published",db.calls[-2][0])
-            existing=(ROOM,CONTENT,NOW,NOW+timedelta(minutes=10),"scheduled",None,None,0,None,None,PAYLOAD["title"])
+            self.assertNotIn("published",db.calls[3][0])
+            existing=(ROOM,CONTENT,NOW,NOW+timedelta(minutes=10),"scheduled",None,None,0,None,None,PAYLOAD["title"],"signed_in")
             retry=Connection([(OWNER,NOW),existing])
             self.assertEqual(LiveRoomControl(retry).schedule(OWNER,PAYLOAD)["contentId"],CONTENT)
             self.assertEqual(len(retry.calls),2)
@@ -127,21 +130,51 @@ class EphemeralLiveTests(unittest.TestCase):
             self.assertEqual(len(outsider.calls),1)
             with self.assertRaises(PermissionError):
                 LiveRoomControl(Connection([None])).dashboard(VIEWER)
-            room=LiveRoomControl(Connection([(OWNER,NOW),None])).schedule(OWNER,PAYLOAD)
+            room=LiveRoomControl(Connection([(OWNER,NOW),None,None])).schedule(OWNER,PAYLOAD)
             self.assertTrue(room["ephemeral"])
-            pub=LiveGrantService(Connection([(ROOM,),(NOW+timedelta(minutes=5),)])).issue(
-                OWNER,ROOM,"publish",native_camera=True)
+            pub=LiveGrantService(Connection([(ROOM,),(SESSION,),(NOW+timedelta(minutes=5),)])).issue(
+                OWNER,ROOM,"publish",native_camera=True,session_token=SESSION_TOKEN)
             self.assertEqual(pub["publisherPolicy"],"native_wss_pilot")
-            viewdb=Connection([(ROOM,), (NOW+timedelta(minutes=2),)])
-            view=LiveGrantService(viewdb).issue(CONTENT,ROOM,"view")
+            viewdb=Connection([(ROOM,), (SESSION,), (True,), (NOW+timedelta(minutes=2),)])
+            view=LiveGrantService(viewdb).issue(CONTENT,ROOM,"view",session_token=SESSION_TOKEN)
             self.assertEqual(view["playbackPolicy"],"protected_hls")
             self.assertIn("account_block",viewdb.calls[0][0])
+            self.assertIn("mobster_live_allowed",viewdb.calls[0][0])
+            self.assertIn("FOR UPDATE OF r",viewdb.calls[0][0])
+            self.assertIn("mobster_live_viewer_lease",viewdb.calls[2][0])
+            self.assertEqual(viewdb.calls[2][1],(2,2,CONTENT,ROOM))
+            self.assertIn("INSERT INTO mobster_live_viewer_lease",viewdb.calls[-1][0])
             checkdb=Connection([(CONTENT,NOW+timedelta(minutes=2))])
             self.assertTrue(LiveGrantService(checkdb).check(ROOM,"view",view["grant"])["allowed"])
             self.assertIn("account_block",checkdb.calls[0][0])
+            for term in ("mobster_live_allowed","mobster_live_viewer_lease","s.revoked_at IS NULL"):
+                self.assertIn(term,checkdb.calls[0][0])
             self.assertNotIn("g.account_id IN (",checkdb.calls[0][0])
             with self.assertRaises(PermissionError):
                 LiveGrantService(Connection()).check(VIEWER,"publish",pub["grant"])
+
+    def test_capacity_and_native_session_fail_closed_then_slot_denial(self):
+        for key,value in (("MOBSTER_NATIVE_EPHEMERAL_CAPACITY_VERIFIED","false"),
+                          ("MOBSTER_NATIVE_EPHEMERAL_MAX_VIEWERS","0"),
+                          ("MOBSTER_NATIVE_EPHEMERAL_MAX_VIEWERS","21")):
+            with patch.dict(os.environ,dict(FLAGS,**{key:value}),clear=True):
+                self.assertIsNone(ephemeral_camera_room(OWNER))
+                with self.assertRaises(LiveNotFound):
+                    LiveRoomControl(Connection()).schedule(OWNER,PAYLOAD)
+        with patch.dict(os.environ,FLAGS,clear=True):
+            no_session=Connection([(ROOM,)])
+            with self.assertRaises(PermissionError):
+                LiveGrantService(no_session).issue(VIEWER,ROOM,"view")
+            full=Connection([(ROOM,), (SESSION,), (False,)])
+            with self.assertRaises(LiveConflict):
+                LiveGrantService(full).issue(VIEWER,ROOM,"view",session_token=SESSION_TOKEN)
+            self.assertEqual(len(full.calls),3)
+            self.assertNotIn("INSERT INTO native_live_grant",full.calls[-1][0])
+            expired=Connection([(ROOM,), (SESSION,), (True,), None])
+            with self.assertRaises(PermissionError):
+                LiveGrantService(expired).renew_view(VIEWER,ROOM,"a"*43,session_token=SESSION_TOKEN)
+            self.assertIn("g.session_id=%s",expired.calls[-1][0])
+            self.assertIn("l.expires_at>now()",expired.calls[-1][0])
 
     def test_owner_pilot_closed_audience_and_disabled_slot_fail_closed(self):
         flags=dict(FLAGS,MOBSTER_NATIVE_LIVE_OWNER_PILOT_ONLY="true")
@@ -155,6 +188,16 @@ class EphemeralLiveTests(unittest.TestCase):
         flags["MOBSTER_NATIVE_CAMERA_ROOM_ID"]=CONTENT
         with patch.dict(os.environ,flags,clear=True):
             self.assertEqual(room_eligibility(),"FALSE")
+
+    def test_stalled_camera_heartbeat_cannot_revive_before_worker(self):
+        with patch.dict(os.environ,FLAGS,clear=True):
+            row=(ROOM,CONTENT,NOW-timedelta(minutes=3),NOW+timedelta(minutes=7),
+                 "broadcasting",NOW-timedelta(minutes=2),NOW-timedelta(seconds=31),
+                 1,"start",NOW-timedelta(seconds=31),True,NOW,NOW-timedelta(minutes=1),"live_session")
+            db=Connection([row])
+            with self.assertRaises(LiveConflict):
+                LiveRoomControl(db).ingest(ROOM,{"action":"heartbeat","sequence":2,"observedAt":NOW.isoformat()})
+            self.assertEqual(len(db.calls),1)
 
     def test_finish_and_timeout_cleanup(self):
         row=(ROOM,CONTENT,NOW,NOW+timedelta(minutes=10),"broadcasting",NOW,NOW,1,"start",NOW)
@@ -190,7 +233,7 @@ class EphemeralRouteTests(unittest.TestCase):
     def test_authenticated_create_http_route(self):
         from backend.mobster.http_api import FeedHttpApi
         def request(owner):
-            db=Connection([(OWNER,NOW),None])
+            db=Connection([(OWNER,NOW),None,None])
             app=FeedHttpApi(lambda:db,b"s"*32,lambda _:owner)
             payload=json.dumps(PAYLOAD).encode()
             env={"PATH_INFO":"/live/rooms","REQUEST_METHOD":"POST","QUERY_STRING":"",

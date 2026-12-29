@@ -415,9 +415,14 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit,
                         LinearProgressIndicator(progress={status.percent/100f},modifier=Modifier.fillMaxWidth())
                         TextButton(onClick={runOperation { MobsterBackgroundUploads.cancel(context,owner,status.item.id) }},
                             enabled=!busy) { Text("Cancel") }
-                    } else if(status.state in setOf("failed","cancelled")) {
-                        TextButton(onClick={runOperation { MobsterBackgroundUploads.retry(context,owner,status.item.id) }},
-                            enabled=!busy) { Text("Retry") }
+                    } else if(MobsterBackgroundJobPolicy.retryable(status.item.kind,status.state)) {
+                        Row {
+                            TextButton(onClick={runOperation { MobsterBackgroundUploads.retry(context,owner,status.item.id) }},
+                                enabled=!busy) { Text("Retry") }
+                            if(status.item.kind=="story") TextButton(onClick={runOperation {
+                                MobsterBackgroundUploads.cancel(context,owner,status.item.id)
+                            }},enabled=!busy) { Text("Discard") }
+                        }
                     }
                 }
             }
@@ -672,4 +677,62 @@ private fun CompactUploadRow(owner: String, asset: JSONObject, status: String, o
         }
         if (onClick != null) Icon(Icons.Outlined.ExpandMore, "Show upload actions")
     }
+}
+
+@Composable
+internal fun VisualDownloadPermissionDialog(owner: String, id: String, onDismiss: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val path = "/catalogue/assets/$id/download-policy"
+    var loaded by remember(owner, id) { mutableStateOf(false) }
+    var enabled by remember(owner, id) { mutableStateOf(false) }
+    var publicDomain by remember(owner, id) { mutableStateOf(false) }
+    var attested by remember(owner, id) { mutableStateOf(false) }
+    var busy by remember(owner, id) { mutableStateOf(true) }
+    var error by remember(owner, id) { mutableStateOf(false) }
+    LaunchedEffect(owner, id) {
+        try {
+            val policy = MobsterSession.authenticated("GET", path, expectedId = owner)
+            enabled = policy.optBoolean("enabled")
+            publicDomain = policy.optBoolean("publicDomain")
+            loaded = true
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { error = true }
+        finally { busy = false }
+    }
+    AlertDialog(onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text("Download permission") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (publicDomain) Text("This asset is independently confirmed as public domain.")
+                if (loaded) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Switch(enabled, { enabled = it; attested = false }, enabled = !busy)
+                        Text("Allow others to download", modifier = Modifier.padding(start = 12.dp))
+                    }
+                    if (enabled) Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(attested, { attested = it }, enabled = !busy)
+                        Text("I own or have explicit permission to distribute downloadable copies of this media.")
+                    }
+                    Text("Turning this off prevents future downloads but cannot remove copies already saved.",
+                        style = MaterialTheme.typography.bodySmall)
+                }
+                if (error) Text("Could not confirm download permission.", color = MaterialTheme.colorScheme.error)
+                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = loaded && !busy && (!enabled || attested), onClick = {
+                busy = true
+                scope.launch {
+                    try {
+                        val body = JSONObject().put("enabled", enabled)
+                        if (enabled) body.put("attested", true)
+                        MobsterSession.authenticated("PATCH", path, body, expectedId = owner)
+                        onDismiss()
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { error = true }
+                    finally { busy = false }
+                }
+            }) { Text("Save") }
+        }, dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("Cancel") } })
 }

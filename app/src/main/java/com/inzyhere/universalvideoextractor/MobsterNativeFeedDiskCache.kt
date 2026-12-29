@@ -54,7 +54,7 @@ internal object MobsterNativeFeedDiskCache {
             !id(post.creatorId) || row.optBoolean("notInterested") ||
             row.optString("sourceType") !in setOf("social_post","catalogue_asset") ||
             surface !in setOf("home","shorts","shorts-images")) return null
-        if(surface=="shorts" && (post.kind!="video" || !row.optBoolean("isShort") || post.carousel)) return null
+        if(surface=="shorts" && (!post.isKnownShort)) return null
         if(surface=="shorts-images" && post.kind!="image") return null
         val out=JSONObject().put("sourceType",row.optString("sourceType"))
             .put("contentId",post.id).put("creatorId",post.creatorId).put("mediaType",post.kind)

@@ -16,7 +16,8 @@ import org.json.JSONObject
 @Composable
 internal fun MobsterNativeAccountSearch(owner: String, onBack: () -> Unit,
     embeddedQuery: String? = null, embeddedSubmitGeneration: Int = 0,
-    onEmbeddedProfileVisibility: (Boolean) -> Unit = {}) {
+    onEmbeddedProfileVisibility: (Boolean) -> Unit = {},
+    onSelectAccount: ((String) -> Unit)? = null) {
     val embedded = embeddedQuery != null
     val context = LocalContext.current
     var query by rememberSaveable(owner) { mutableStateOf("") }
@@ -80,10 +81,12 @@ internal fun MobsterNativeAccountSearch(owner: String, onBack: () -> Unit,
             MobsterStateMessage("No matching accounts", "Try another username.")
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(rows, key = { it.getString("accountId") }) { row ->
+                val target=row.getString("accountId")
+                if(onSelectAccount!=null && target==owner) return@items
                 MobsterV3AccountRow(owner, row.optString("displayName"),
                     row.optString("username").takeIf { it.isNotBlank() }?.let { "@$it" }.orEmpty(),
                     avatarAsset = row.optString("avatarAssetId").takeIf { it.isNotBlank() && it != "null" },
-                    onClick = { openMobsterPublicProfile(context, owner, row.getString("accountId")) })
+                    onClick = { if(onSelectAccount!=null) onSelectAccount(target) else openMobsterPublicProfile(context, owner, target) })
             }
         }
     }

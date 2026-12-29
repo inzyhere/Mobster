@@ -1,0 +1,101 @@
+from .ephemeral_api import check, uid, current_session, enabled, pair_lock, Problem
+from .notification_service import emit_new_follower
+
+
+def privacy(c, owner):
+    c.execute("""SELECT account_mode,allow_message_requests,privacy_revision
+        FROM mobster_account_privacy WHERE account_id=%s""", (owner,))
+    mode, requests, rev = c.fetchone() or ("public", True, 0)
+    return {"accountMode":mode, "allowMessageRequests":requests, "revision":rev}
+
+
+def clear_request(c,owner,target):
+    c.execute("DELETE FROM mobster_follow_request WHERE requester_id=%s AND recipient_id=%s",(owner,target))
+    if c.rowcount:
+        c.execute("SELECT mobster_realtime_emit(%s,'relationships')",(target,))
+        c.execute("SELECT mobster_realtime_emit(%s,'relationships')",(owner,))
+
+
+def requested(c, owner, target, following):
+    c.execute("SELECT account_id FROM fluxhub_account WHERE account_id=%s FOR SHARE", (target,))
+    if not following:
+        clear_request(c,owner,target)
+        return False
+    c.execute("""SELECT EXISTS(SELECT FROM account_follow WHERE follower_account_id=%s AND followed_account_id=%s),
+        mobster_audience(%s,%s,'signed_in')""", (owner,target,owner,target))
+    already, allowed = c.fetchone()
+    if allowed or already:
+        clear_request(c,owner,target)
+        return False
+    if privacy(c,target)["accountMode"]!="private" or not enabled("FOLLOW_APPROVAL"):
+        # Legacy relationship writer maps ValueError to a public client error.
+        raise ValueError("account unavailable")
+    c.execute("""INSERT INTO mobster_follow_request(requester_id,recipient_id)
+        VALUES(%s,%s) ON CONFLICT DO NOTHING""", (owner,target))
+    if c.rowcount:
+        c.execute("SELECT mobster_realtime_emit(%s,'relationships')",(target,))
+        c.execute("SELECT mobster_realtime_emit(%s,'relationships')",(owner,))
+    return True
+
+
+def handle(c, req):
+    owner, path, method = req.owner, req.route, req.method
+    if req.path=="me/privacy":
+        if method=="GET":
+            return privacy(c,owner)
+        check(method=="PATCH",405)
+        body=req.body("accountMode","allowMessageRequests","expectedRevision")
+        current_session(c,owner,req.token,confirm=True)
+        c.execute("SELECT account_id FROM fluxhub_account WHERE account_id=%s FOR UPDATE",(owner,))
+        old=privacy(c,owner)
+        check(body["expectedRevision"]==old["revision"],409,"privacy_changed")
+        mode=body["accountMode"]
+        check(mode in ("public","private") and type(body["allowMessageRequests"]) is bool)
+        if mode=="private":
+            c.execute("SELECT row_security_active('content_item')")
+            check(c.fetchone()[0] and enabled("PRIVATE_DELIVERY_VERIFIED"),503,"delivery_not_protected")
+            c.execute("UPDATE mobster_story_batch SET audience='followers',revision=revision+1 WHERE owner_id=%s AND state IN ('published','uploading')",(owner,))
+            c.execute("""UPDATE native_live_room r SET audience='followers' FROM content_item i
+              WHERE r.content_id=i.content_id AND i.creator_account_id=%s AND r.room_state IN ('scheduled','broadcasting')""",(owner,))
+        c.execute("""INSERT INTO mobster_account_privacy(account_id,account_mode,allow_message_requests,privacy_revision)
+            VALUES(%s,%s,%s,1) ON CONFLICT(account_id) DO UPDATE SET
+            account_mode=excluded.account_mode,allow_message_requests=excluded.allow_message_requests,
+            privacy_revision=mobster_account_privacy.privacy_revision+1,updated_at=now()""",
+                  (owner,mode,body["allowMessageRequests"]))
+        c.execute("SELECT mobster_realtime_emit(%s,'profile')",(owner,))
+        return privacy(c,owner)
+    if req.path=="me/follow-requests" and method=="GET":
+        return req.page(c,"""SELECT a.account_id,a.username FROM mobster_follow_request r
+            JOIN fluxhub_account a ON a.account_id=r.requester_id AND a.account_status='active'
+            WHERE recipient_id=%s AND NOT EXISTS(SELECT FROM account_block b WHERE
+            (b.blocker_account_id,b.blocked_account_id) IN ((r.requester_id,r.recipient_id),(r.recipient_id,r.requester_id)))
+            ORDER BY r.created_at DESC,r.requester_id""",(owner,),
+            lambda i,n: {"accountId":i,"username":n})
+    if len(path)<3:
+        raise Problem()
+    target=uid(path[2])
+    pair_lock(c,owner,target)
+    if path[1]=="followers" and len(path)==3 and method=="DELETE":
+        c.execute("DELETE FROM account_follow WHERE followed_account_id=%s AND follower_account_id=%s",(owner,target))
+        clear_request(c,target,owner)
+        return {"removed": True}
+    if path[1]=="follow-requests" and len(path)==4 and method=="POST":
+        check(path[3] in ("approve","decline"))
+        c.execute("""SELECT 1 FROM mobster_follow_request WHERE requester_id=%s AND recipient_id=%s FOR UPDATE""",(target,owner))
+        check(c.fetchone(),404)
+        if path[3]=="approve":
+            c.execute("""SELECT 1 FROM fluxhub_account a WHERE account_id=%s AND account_status='active'
+                AND NOT EXISTS(SELECT FROM account_block b WHERE
+                  (b.blocker_account_id,b.blocked_account_id) IN ((%s,%s),(%s,%s)))""",
+                (target,owner,target,target,owner))
+            check(c.fetchone(),404)
+            c.execute("SELECT set_config('mobster.approver',%s,true)",(owner,))
+            c.execute("""INSERT INTO account_follow(follower_account_id,followed_account_id)
+                SELECT %s,%s WHERE NOT EXISTS(SELECT FROM account_block
+                WHERE (blocker_account_id,blocked_account_id) IN ((%s,%s),(%s,%s)))
+                ON CONFLICT DO NOTHING""",(target,owner,target,owner,owner,target))
+            if c.rowcount:
+                emit_new_follower(c.connection,owner,target)
+        clear_request(c,target,owner)
+        return {"approved":path[3]=="approve"}
+    raise Problem()
