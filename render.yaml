@@ -6,7 +6,8 @@ services:
     region: ohio
     branch: feature/mobster-discovery-feed
     autoDeploy: true
-    buildCommand: pip install -r backend/requirements.txt && PYTHONPATH=backend python -m unittest discover -s backend/tests -v
+    # Build tests must not inherit live service credentials or feature switches.
+    buildCommand: pip install -r backend/requirements.txt && env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 TZ=UTC PYTHONPATH="$PWD:$PWD/backend" python -m unittest discover -s backend/tests -v
     # Keep a single process on the free tier; health and light requests can
     # proceed while a bounded search waits on network/DB work.
     startCommand: cd backend && gunicorn --workers 1 --worker-class gthread --threads 4 --bind 0.0.0.0:$PORT wsgi:app
