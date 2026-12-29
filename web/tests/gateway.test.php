@@ -29,4 +29,21 @@ same(mobster_device_host($root+['HTTP_USER_AGENT'=>'Mozilla iPad']), null);
 same(mobster_device_host(array_replace($root,['HTTP_HOST'=>'m.mobster.online','HTTP_USER_AGENT'=>'Mozilla Chrome'])), 'mobster.online');
 same(mobster_device_host(array_replace($root,['REQUEST_URI'=>'/.well-known/assetlinks.json','HTTP_USER_AGENT'=>'Mozilla Android Mobile'])),null);
 same(mobster_device_host(array_replace($root,['HTTP_HOST'=>'invalid.example','HTTP_USER_AGENT'=>'Mozilla Android Mobile'])),null);
-echo "18 gateway and host checks passed\n";
+same(mobster_guest_suggest_request(['kind'=>'suggest','q'=>'  星の動画  ']), ['/v1/search',['q'=>'星の動画','kind'=>'suggest','page'=>'0','limit'=>'6']]);
+same(mobster_guest_suggest_titles(['results'=>[
+    ['title'=>'Ocean currents','url'=>'https://video.example/'], ['title'=>' ocean currents '],
+    ['title'=>str_repeat('x',513)], ['title'=>"Bad\nTitle"], ['title'=>42], ['title'=>'Ocean waves'],
+    ['title'=>'Not within six'],
+]]), ['Ocean currents','Ocean waves']);
+foreach ([
+    ['kind'=>'suggest','q'=>'x'], ['kind'=>'video','q'=>'ocean'],
+    ['kind'=>'suggest','q'=>['x']], ['kind'=>'suggest','q'=>'ocean','cursor'=>'abc'],
+    ['kind'=>'suggest','q'=>'ocean','limit'=>'99'], ['kind'=>'suggest','q'=>"ocean\n"],
+    ['kind'=>'suggest','q'=>str_repeat('x',2049)], ['kind'=>'suggest','q'=>'ocean','personalized'=>'1'],
+] as $args) {
+    try { mobster_guest_suggest_request($args); throw new RuntimeException('Expected rejected suggestion'); }
+    catch (InvalidArgumentException $e) {}
+}
+rejects(['operation'=>'search-suggest','q'=>'ocean']);
+rejects(['operation'=>'search','kind'=>'suggest','q'=>'ocean']);
+echo "30 gateway and host checks passed\n";

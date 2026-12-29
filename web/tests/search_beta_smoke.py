@@ -54,6 +54,11 @@ def test_api(url):
     assert call(dict(q='test',page='1',refresh='1')) == 400
     assert call(dict(q='test',page='0',cursor='unexpected')) == 400
     assert call(dict(q='test',personalized='1')) == 400
+    assert call(dict(q='test',kind='suggest',personalized='1')) == 400
+    assert call(dict(q='test',kind='suggest',refresh='1')) == 400
+    assert call(dict(q='x',kind='suggest')) == 400
+    assert call(dict(q='ocean',kind='suggest',page='1')) == 400
+    assert call(dict(q='ocean',kind='suggest')) == 503  # no cURL
     return urllib.request.urlopen(urllib.request.Request(url,headers={'Host':host})).read()
 
 
@@ -72,6 +77,10 @@ def render(browser,url,html,width):
         data=request.post_data_json
         requests.append(data)
         assert 'cookie' not in request.headers
+        if data.get('kind') == 'suggest':
+            assert set(data) == {'q','kind'}
+            return route.fulfill(json={'suggestions':['Ocean currents','Ocean waves','Ocean currents',
+                '<script>not executable</script>', 12, 'x'*513, 'extra outside limit']})
         if data['q']=='missing':
             return route.fulfill(status=429,body='{}')
         if data['q']=='warm':
@@ -92,6 +101,21 @@ def render(browser,url,html,width):
     assert notice.is_visible()
     assert all(name in notice.inner_text() for name in ('Firecrawl', 'Dailymotion', 'FreeSerp', 'Sepia Search', 'Internet Archive'))
     assert not requests
+    page.fill('#query','o')
+    page.wait_for_timeout(350)
+    assert not requests
+    page.fill('#query','oc')
+    page.fill('#query','ocean')
+    page.wait_for_selector('#suggestions li')
+    assert requests == [{'q':'ocean','kind':'suggest'}]
+    assert page.locator('#suggestions li').count()==3
+    assert page.locator('#suggestions script').count()==0
+    assert page.locator('#query').get_attribute('aria-expanded') == 'true'
+    page.press('#query','ArrowDown')
+    assert page.locator('#query').get_attribute('aria-activedescendant')=='suggestion-0'
+    page.press('#query','Escape')
+    assert page.locator('#suggestions').is_hidden()
+    requests.clear()
     if os.getenv('PREVIEW_DIR'):
         page.screenshot(path=f"{os.environ['PREVIEW_DIR']}/search-{width}.png")
     page.click('#theme')
@@ -104,16 +128,32 @@ def render(browser,url,html,width):
     page.click('#more')
     page.wait_for_selector('text=Lesson two')
     assert len(page.locator('.card').all())==2 and requests[-1]['cursor']=='signed'
+    page.fill('#query','ocean')
+    page.wait_for_selector('#suggestion-0')
+    assert page.locator('.card').count()==2  # drafts never erase submitted results
+    assert page.locator('#status').inner_text()=='Results for “topic”'
+    assert requests[-1]=={'q':'ocean','kind':'suggest'}
+    page.press('#query','ArrowDown')
+    page.press('#query','Enter')
+    page.wait_for_selector('.card')
+    assert requests[-2:]==[{'q':'Ocean currents','page':'0'},{'q':'Ocean currents','page':'0','refresh':'1'}]
+    assert page.locator('#suggestions').is_hidden()
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
     page.fill('#query','warm')
     page.press('#query','Enter')
+    page.wait_for_selector('.card')
+    page.locator('.card').first.focus()
+    page.evaluate("window.initialSearchCard=document.querySelector('.card')")
     page.wait_for_selector('text=Live match', timeout=5000)
+    assert page.evaluate("window.initialSearchCard===document.querySelector('.card')")
+    assert page.evaluate("document.activeElement===window.initialSearchCard")
     assert page.locator('.card').count()==2
     assert requests[-2:]==[{'q':'warm','page':'0'},{'q':'warm','page':'0','refresh':'1'}]
     page.fill('#query','missing')
     page.press('#query','Enter')
     page.wait_for_selector('text=Too many requests')
     assert not page.locator('.card').count() and not errors
+    assert 'missing' not in page.url
     page.close()
     print(width, 'passed')
 

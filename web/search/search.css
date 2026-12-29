@@ -44,3 +44,11 @@ h2{font-weight:620;font-size:17px;letter-spacing:-.02em;line-height:1.38;margin:
 [hidden]{display:none!important}
 @media(hover:hover){button:hover{filter:brightness(.94)}.card:hover h2{color:var(--focus)}}
 @media(max-width:540px){header{padding-block:16px}header,main,footer{width:calc(100% - 36px)}form{padding:6px 6px 6px 17px}input{font-size:16px}.mark{width:92px}.bar{min-height:64px}#notice{max-width:360px}.intro{padding-bottom:12vh}}
+
+/* The list overlays the search form; it never pushes existing results down. */
+form{position:relative}
+#suggestions{position:absolute;top:calc(100% + 8px);left:0;right:0;z-index:5;text-align:start;list-style:none;margin:0;padding:6px;background:var(--bg);border:1px solid var(--stroke);border-radius:20px;box-shadow:0 12px 28px var(--shadow);max-height:min(46vh,320px);overflow:auto}
+#suggestions li{padding:10px 15px;min-height:42px;border-radius:12px;cursor:pointer;overflow-wrap:anywhere;line-height:1.4}
+#suggestions li[aria-selected=true],#suggestions li:hover{background:var(--soft)}
+#suggestions li[aria-selected=true]{box-shadow:inset 3px 0 var(--focus)}
+@media(max-width:540px){#suggestions{border-radius:16px}#suggestions li{padding:10px 12px}}
