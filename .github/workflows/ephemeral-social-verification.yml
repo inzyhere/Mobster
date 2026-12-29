@@ -38,10 +38,10 @@ jobs:
           unset DATABASE_URL MOBSTER_DATABASE_URL
           root=$(mktemp -d "$RUNNER_TEMP/mobster-ephemeral.XXXXXX")
           mkdir "$root/socket"
-          initdb -D "$root/data" -A trust -U mobster_test --no-locale >/dev/null
+          initdb -D "$root/data" -A trust -U mobster_test --no-locale --encoding=UTF8 >/dev/null
           pg_ctl -D "$root/data" -l "$root/postgres.log" -o "-h '' -k '$root/socket' -p 5432" -w start
           trap 'pg_ctl -D "$root/data" -m fast -w stop; rm -rf "$root"' EXIT
-          for database in ephemeral_ci auth_ci expression_ci library_ci; do
+          for database in ephemeral_ci auth_ci expression_ci library_ci pool_ci; do
             createdb -h "$root/socket" -U mobster_test "$database"
           done
           export PYTHONPATH="$PWD:$PWD/backend"
@@ -49,6 +49,7 @@ jobs:
           export MOBSTER_AUTH_TEST_DATABASE_URL="host=$root/socket dbname=auth_ci user=mobster_test"
           export MOBSTER_EXPRESSION_TEST_DATABASE_URL="host=$root/socket dbname=expression_ci user=mobster_test"
           export MOBSTER_LIBRARY_OUTBOX_TEST_DATABASE_URL="host=$root/socket dbname=library_ci user=mobster_test"
+          export MOBSTER_TEST_DB_POOL_DSN="host=$root/socket dbname=pool_ci user=mobster_test"
           # The private media test uses generated fixtures only, never user data or a live provider.
           python -m unittest discover -s backend/tests -v
       - name: Test verification receipt
