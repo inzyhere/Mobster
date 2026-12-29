@@ -12,8 +12,10 @@ CREATE TABLE mobster_dm_device (
 CREATE INDEX mobster_dm_device_owner ON mobster_dm_device(account_id,state);
 CREATE TABLE mobster_dm_one_time_key (
  device_id uuid REFERENCES mobster_dm_device ON DELETE CASCADE,key_id text,public_key jsonb NOT NULL,
- claimed_at timestamptz, PRIMARY KEY(device_id,key_id)
+ claimed_at timestamptz, claimed_by_device uuid REFERENCES mobster_dm_device ON DELETE SET NULL,
+ PRIMARY KEY(device_id,key_id)
 );
+CREATE INDEX mobster_dm_key_claim_rate ON mobster_dm_one_time_key(claimed_by_device,claimed_at);
 CREATE TABLE mobster_dm_conversation (
  conversation_id uuid PRIMARY KEY, low_id uuid NOT NULL REFERENCES fluxhub_account ON DELETE CASCADE,
  high_id uuid NOT NULL REFERENCES fluxhub_account ON DELETE CASCADE,
@@ -41,10 +43,12 @@ CREATE INDEX mobster_dm_queue ON mobster_dm_envelope(device_id,seq);
 CREATE TABLE mobster_dm_transfer (
  transfer_id uuid PRIMARY KEY, source uuid NOT NULL REFERENCES mobster_dm_device ON DELETE CASCADE,
  destination uuid NOT NULL REFERENCES mobster_dm_device ON DELETE CASCADE, CHECK(source<>destination),
- expires_at timestamptz NOT NULL DEFAULT now()+interval '1 hour',acknowledged integer NOT NULL DEFAULT -1
+ expires_at timestamptz NOT NULL DEFAULT now()+interval '1 hour',
+ acknowledged integer NOT NULL DEFAULT -1 CHECK(acknowledged BETWEEN -1 AND 255),
+ page_count integer CHECK(page_count BETWEEN 0 AND 256)
 );
 CREATE TABLE mobster_dm_transfer_page (
- transfer_id uuid REFERENCES mobster_dm_transfer ON DELETE CASCADE, page integer CHECK(page>=0),
+ transfer_id uuid REFERENCES mobster_dm_transfer ON DELETE CASCADE, page integer CHECK(page BETWEEN 0 AND 255),
  ciphertext bytea NOT NULL CHECK(octet_length(ciphertext) BETWEEN 1 AND 65536),PRIMARY KEY(transfer_id,page)
 );
 CREATE TABLE mobster_dm_verification_event (
@@ -55,3 +59,22 @@ CREATE TABLE mobster_dm_verification_event (
  expires_at timestamptz NOT NULL DEFAULT now()+interval '10 minutes', CHECK (source<>destination)
 );
 CREATE INDEX mobster_dm_sas ON mobster_dm_verification_event(destination,id);
+
+-- A block must invalidate queued ciphertext; removing a block must not silently
+-- revive the previous conversation. This applies to every block writer.
+CREATE FUNCTION mobster_dm_on_block() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE conversation uuid;
+BEGIN
+ SELECT conversation_id INTO conversation FROM mobster_dm_conversation
+ WHERE low_id=least(NEW.blocker_account_id,NEW.blocked_account_id)
+   AND high_id=greatest(NEW.blocker_account_id,NEW.blocked_account_id)
+ FOR UPDATE;
+ IF conversation IS NOT NULL THEN
+   DELETE FROM mobster_dm_message WHERE conversation_id=conversation;
+   UPDATE mobster_dm_conversation SET state='revoked',updated_at=now()
+     WHERE conversation_id=conversation;
+ END IF;
+ RETURN NEW;
+END $$;
+CREATE TRIGGER mobster_dm_block_revoke AFTER INSERT ON account_block
+ FOR EACH ROW EXECUTE FUNCTION mobster_dm_on_block();

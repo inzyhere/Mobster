@@ -15,7 +15,7 @@ class Connection:
     def __init__(self, state="scheduled", sequence=0, action=None, observed=None, eligible=True):
         self.row = (ROOM, CONTENT, NOW-timedelta(minutes=10), NOW+timedelta(hours=1),
                     state, observed if state=="broadcasting" else None, observed, sequence,
-                    action, observed, eligible, NOW)
+                    action, observed, eligible, NOW, None, "catalogue_asset")
         self.calls = []
     def cursor(self): return self
     def __enter__(self): return self

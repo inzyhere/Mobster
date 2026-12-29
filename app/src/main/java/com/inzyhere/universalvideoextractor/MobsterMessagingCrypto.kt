@@ -83,26 +83,35 @@ internal class MobsterMessagingCrypto(context:Context,private val owner:String):
         sdk.markRequestAsSent(key,type,response.toString())
     suspend fun enroll():String=gate.withLock {
         val pending=vault.read("enroll") ?: run {
-            val boot=sdk.bootstrapCrossSigning()
-            val signing=boot.uploadSigningKeysRequest
-            val upload=boot.uploadKeysRequest as? Request.KeysUpload
-                ?:sdk.outgoingRequests().filterIsInstance<Request.KeysUpload>().first()
-            val body=JSONObject(upload.body)
-            val signed=JSONObject(boot.uploadSignatureRequest.body).getJSONObject(user).getJSONObject(id)
-            JSONObject().put("requestId",upload.requestId).put("payload",JSONObject()
-                .put("deviceId",id).put("device_keys",signed)
-                .put("one_time_keys",body.optJSONObject("one_time_keys")?:JSONObject())
-                .put("identity",JSONObject().put("master_keys",JSONObject(signing.masterKey))
-                    .put("self_signing_keys",JSONObject(signing.selfSigningKey))
-                    .put("user_signing_keys",JSONObject(signing.userSigningKey))))
-                .also {vault.save("enroll",it)}
+            // Second devices must not generate a replacement account master key.
+            // Enroll only their own device keys, then let a trusted device cross-sign.
+            val initialized=get("devices").getBoolean("identityInitialized")
+            val payload=JSONObject().put("deviceId",id)
+            val upload:Request.KeysUpload
+            if(initialized) {
+                ingest(JSONArray())
+                upload=sdk.outgoingRequests().filterIsInstance<Request.KeysUpload>().first()
+                payload.put("device_keys",JSONObject(upload.body).getJSONObject("device_keys"))
+            } else {
+                val boot=sdk.bootstrapCrossSigning()
+                val signing=boot.uploadSigningKeysRequest
+                upload=boot.uploadKeysRequest as? Request.KeysUpload
+                    ?:sdk.outgoingRequests().filterIsInstance<Request.KeysUpload>().first()
+                val signed=JSONObject(boot.uploadSignatureRequest.body).getJSONObject(user).getJSONObject(id)
+                payload.put("device_keys",signed)
+                    .put("identity",JSONObject().put("master_keys",JSONObject(signing.masterKey))
+                        .put("self_signing_keys",JSONObject(signing.selfSigningKey))
+                        .put("user_signing_keys",JSONObject(signing.userSigningKey)))
+            }
+            payload.put("one_time_keys",JSONObject(upload.body).optJSONObject("one_time_keys")?:JSONObject())
+            JSONObject().put("requestId",upload.requestId).put("payload",payload).also {vault.save("enroll",it)}
         }
         val response=post("devices",pending.getJSONObject("payload"))
         mark(pending.getString("requestId"),RequestType.KEYS_UPLOAD,response)
         vault.remove("enroll")
         response.getString("state")
     }
-    private suspend fun directory(peer:String,link:Boolean=false):JSONObject {
+    private suspend fun directory(peer:String,link:Boolean=false,claim:Boolean=true):JSONObject {
         val users=listOf(user,mx(peer)).distinct()
         sdk.updateTrackedUsers(users)
         ingest(JSONArray(),users)
@@ -115,7 +124,7 @@ internal class MobsterMessagingCrypto(context:Context,private val owner:String):
         val pin="pin-"+UUID.fromString(peer)
         val stored=vault.read(pin)
         if(stored==null) vault.save(pin,master) else check(master.toString()==stored.toString()) {"Identity changed"}
-        val missing=sdk.getMissingSessions(users) as? Request.KeysClaim
+        val missing=if(claim) sdk.getMissingSessions(users) as? Request.KeysClaim else null
         if(missing!=null) {
             val destinations=missing.oneTimeKeys.values.flatMap { it.keys }
             val response=post("keys/claim",JSONObject().put("peerId",peer).put("devices",JSONArray(destinations)))
@@ -150,8 +159,16 @@ internal class MobsterMessagingCrypto(context:Context,private val owner:String):
         vault.remove("outbox")
     }
     suspend fun send(conv:String,peer:String,text:String,story:String?=null,mention:Boolean=false)=gate.withLock {
-        if(vault.read("outbox")!=null) {flush();return@withLock}
         require(text.isNotBlank() && text.length<=2000)
+        val pending=vault.read("outbox")
+        if(pending!=null) {
+            val prior=pending.getJSONObject("message")
+            val same=pending.getString("conversation")==conv && prior.optString("text")==text &&
+                prior.optString("storySegmentId").ifBlank { null }==story &&
+                prior.optString("type")==when { mention->"story_mention";story!=null->"story_reply";else->"text" }
+            flush()
+            if(same)return@withLock
+        }
         val message=UUID.randomUUID().toString()
         val content=JSONObject().put("conversationId",conv).put("messageId",message).put("sender",user)
             .put("text",text).put("type",when { mention->"story_mention";story!=null->"story_reply";else->"text" })
@@ -170,26 +187,154 @@ internal class MobsterMessagingCrypto(context:Context,private val owner:String):
         vault.save("outbox",JSONObject().put("payload",payload).put("message",content).put("conversation",conv))
         flush()
     }
-    suspend fun sync()=gate.withLock {
-        val incoming=get("sync").getJSONArray("items").objects()
-        val ids=JSONArray()
-        for(row in incoming) {
-            val message=row.getString("messageId")
-            val conv=row.getString("conversationId")
-            if(history(conv).none { it.optString("messageId")==message }) {
-                val event=JSONObject().put("type","m.room.encrypted").put("sender",row.getString("sender"))
-                    .put("content",row.getJSONObject("ciphertext"))
-                val result=ingest(JSONArray().put(event)).toDeviceEvents.single()
-                val decrypted=JSONObject(result)
-                check(decrypted.getString("type")=="online.mobster.message")
-                val content=decrypted.getJSONObject("content")
-                check(content.getString("messageId")==message && content.getString("conversationId")==conv &&
-                    content.getString("sender")==row.getString("sender"))
-                record(conv,content)
+    suspend fun sync():Int=gate.withLock {
+        // Unreadable ciphertext must neither be acknowledged nor stall later
+        // messages. Start from the beginning each refresh; bounded pages give
+        // correct devices a chance to retry missing keys without losing data.
+        var after=0L
+        var unavailable=0
+        val queried=mutableSetOf<String>()
+        repeat(10) {
+            val incoming=get("sync?after=$after").getJSONArray("items").objects()
+            if(incoming.isEmpty()) {
+                replenishKeys()
+                return@withLock unavailable
             }
-            ids.put(message)
+            val ids=JSONArray()
+            for(row in incoming) {
+                after=row.getLong("seq")
+                val message=row.getString("messageId")
+                val conv=row.getString("conversationId")
+                try {
+                    UUID.fromString(message);UUID.fromString(conv)
+                    if(history(conv).none { it.optString("messageId")==message }) {
+                        val sender=row.getString("sender")
+                        val peer=UUID.fromString(sender.removePrefix("@").substringBefore(":")).toString()
+                        check(sender==mx(peer))
+                        if(peer !in queried) {
+                            directory(peer,claim=false)
+                            queried.add(peer)
+                        }
+                        val event=JSONObject().put("type","m.room.encrypted").put("sender",sender)
+                            .put("content",row.getJSONObject("ciphertext"))
+                        val result=ingest(JSONArray().put(event)).toDeviceEvents.single()
+                        val decrypted=JSONObject(result)
+                        check(decrypted.getString("type")=="online.mobster.message")
+                        val content=decrypted.getJSONObject("content")
+                        check(content.getString("messageId")==message && content.getString("conversationId")==conv &&
+                            content.getString("sender")==sender)
+                        check(content.getString("text").length<=2000)
+                        record(conv,content)
+                    }
+                    ids.put(message)
+                } catch(e:CancellationException){throw e}
+                catch(_:Exception){unavailable++}
+            }
+            if(ids.length()>0) post("ack",JSONObject().put("messageIds",ids))
+            if(incoming.size<10) {
+                replenishKeys()
+                return@withLock unavailable
+            }
         }
-        if(ids.length()>0) post("ack",JSONObject().put("messageIds",ids))
+        replenishKeys()
+        unavailable
+    }
+    private suspend fun replenishKeys() {
+        for(request in sdk.outgoingRequests().filterIsInstance<Request.KeysUpload>()) {
+            val keys=JSONObject(request.body).optJSONObject("one_time_keys")?:JSONObject()
+            val response=post("keys/upload",JSONObject().put("one_time_keys",keys))
+            mark(request.requestId,RequestType.KEYS_UPLOAD,response)
+        }
+    }
+
+    // A history page is encrypted by the existing Matrix Olm machine for the
+    // specific linked device. The relay never receives the account's vault or
+    // SDK credentials. Persist each encrypted retry until acknowledged.
+    suspend fun sendHistory(destination:String)=gate.withLock {
+        val target=UUID.fromString(destination).toString()
+        require(target!=id)
+        var plan=vault.read("historyTransfer")
+        if(plan==null) {
+            val roster=directory(owner).getJSONObject("device_keys").getJSONObject(user)
+            check(roster.has(target))
+            val transfer=post("transfers",JSONObject().put("destination",target)).getString("transferId")
+            val pages=JSONArray()
+            var page=JSONArray()
+            val files=vault.root.listFiles()?.filter { it.name.startsWith("thread-") }?.sortedBy { it.name }.orEmpty()
+            for(file in files) {
+                val conv=file.name.removePrefix("thread-")
+                if(runCatching { UUID.fromString(conv) }.isFailure) continue
+                for(message in history(conv)) {
+                    val item=JSONObject().put("conversationId",conv).put("message",message)
+                    if(page.length()>0 && page.toString().toByteArray().size+item.toString().toByteArray().size>12000) {
+                        pages.put(page);page=JSONArray()
+                    }
+                    check(item.toString().toByteArray().size<12000)
+                    page.put(item)
+                }
+            }
+            if(page.length()>0) pages.put(page)
+            check(pages.length()<=256) { "History is too large for one transfer" }
+            plan=JSONObject().put("destination",target).put("transferId",transfer).put("pages",pages).put("next",0)
+            vault.save("historyTransfer",plan)
+        }
+        val state=requireNotNull(plan)
+        check(state.getString("destination")==target)
+        val transfer=state.getString("transferId")
+        val pages=state.getJSONArray("pages")
+        while(state.getInt("next")<pages.length()) {
+            val index=state.getInt("next")
+            val pending=state.optJSONObject("pending") ?: run {
+                directory(owner)
+                encrypt(user,target,"online.mobster.history",JSONObject()
+                    .put("transferId",transfer).put("page",index).put("items",pages.getJSONArray(index)))
+                    .also {state.put("pending",it);vault.save("historyTransfer",state)}
+            }
+            MobsterSession.authenticated("PUT","/dm/transfers/$transfer/pages/$index",
+                JSONObject().put("ciphertext",pending),owner)
+            state.remove("pending")
+            state.put("next",index+1)
+            vault.save("historyTransfer",state)
+        }
+        post("transfers/$transfer/finish",JSONObject().put("pageCount",pages.length()))
+        vault.remove("historyTransfer")
+    }
+
+    suspend fun receiveHistory()=gate.withLock {
+        val incoming=get("transfers").getJSONArray("items").objects().filter {
+            it.optString("destination")==id && !it.isNull("pageCount")
+        }
+        for(row in incoming) {
+            val transfer=UUID.fromString(row.getString("transferId")).toString()
+            val count=row.getInt("pageCount")
+            val source=UUID.fromString(row.getString("source")).toString()
+            val roster=directory(owner).getJSONObject("device_keys").getJSONObject(user)
+            check(source!=id && roster.has(source) && count in 0..256)
+            val key=roster.getJSONObject(source).getJSONObject("keys").getString("curve25519:"+source)
+            for(page in row.getInt("acknowledged")+1 until count) {
+                val receipt="transfer-$transfer-$page"
+                if(vault.read(receipt)==null) {
+                    val cipher=get("transfers/$transfer/pages/$page").getJSONObject("ciphertext")
+                    check(cipher.getString("sender_key")==key)
+                    val event=JSONObject().put("type","m.room.encrypted").put("sender",user).put("content",cipher)
+                    val decrypted=JSONObject(ingest(JSONArray().put(event)).toDeviceEvents.single())
+                    check(decrypted.getString("type")=="online.mobster.history")
+                    val content=decrypted.getJSONObject("content")
+                    check(content.getString("transferId")==transfer && content.getInt("page")==page)
+                    for(item in content.getJSONArray("items").objects()) {
+                        val conv=UUID.fromString(item.getString("conversationId")).toString()
+                        val message=item.getJSONObject("message")
+                        check(message.getString("conversationId")==conv)
+                        UUID.fromString(message.getString("messageId"))
+                        record(conv,message)
+                    }
+                    vault.save(receipt,JSONObject().put("received",true))
+                }
+                post("transfers/$transfer/ack",JSONObject().put("page",page))
+                vault.remove(receipt)
+            }
+            MobsterSession.authenticated("DELETE","/dm/transfers/$transfer",expectedId=owner)
+        }
     }
 
     private suspend fun forward(request:OutgoingVerificationRequest,device:String) {

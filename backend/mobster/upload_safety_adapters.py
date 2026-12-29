@@ -125,7 +125,7 @@ class ClamAVScanner:
 
 
 class FFprobeMetadataExtractor:
-    """Extract verified media duration using FFprobe; non-media gets duration 0."""
+    """Extract verified duration and display dimensions; non-media gets duration 0."""
 
     def __init__(self, executable="ffprobe", timeout_seconds=180):
         self.executable = executable
@@ -146,7 +146,7 @@ class FFprobeMetadataExtractor:
             try:
                 completed = subprocess.run(
                     [self.executable, "-v", "error", "-protocol_whitelist", "file",
-                     "-show_entries", "format=duration", "-of", "json", path],
+                     "-show_entries", "format=duration:stream=codec_type,width,height:stream_disposition=attached_pic:stream_tags=rotate:stream_side_data=rotation", "-of", "json", path],
                     capture_output=True, text=True, timeout=self.timeout_seconds,
                     check=False,
                 )
@@ -164,7 +164,29 @@ class FFprobeMetadataExtractor:
             if seconds < 0 or seconds > 86_400:
                 raise WorkerToolError("ffprobe_duration_out_of_range")
             duration_ms = int(round(seconds * 1000))
-            return {"sha256": digest, "durationMs": duration_ms}
+            result = {"sha256": digest, "durationMs": duration_ms}
+            if mime_type.startswith("video/"):
+                for stream in metadata.get("streams", []):
+                    if (stream.get("codec_type") != "video" or
+                            stream.get("disposition", {}).get("attached_pic") == 1):
+                        continue
+                    width, height = stream.get("width"), stream.get("height")
+                    if (type(width) is not int or type(height) is not int or
+                            not 1 <= width <= 16384 or not 1 <= height <= 16384):
+                        continue
+                    rotation = stream.get("tags", {}).get("rotate", 0)
+                    for side in stream.get("side_data_list", []):
+                        if "rotation" in side:
+                            rotation = side["rotation"]
+                            break
+                    try:
+                        rotated = int(rotation) % 180 == 90
+                    except (TypeError, ValueError, OverflowError):
+                        rotated = False
+                    result.update(width=height if rotated else width,
+                                  height=width if rotated else height)
+                    break
+            return result
         finally:
             try:
                 os.unlink(path)

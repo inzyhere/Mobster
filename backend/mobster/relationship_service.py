@@ -41,7 +41,7 @@ def set_follow(connection, account_id, payload):
         if not cur.fetchone():
             raise ValueError("account unavailable")
         if enabled("ACCOUNT_PRIVACY") and requested(cur,owner,target,True):
-            return dict(_follow_result(cur,owner,target,False),relationshipState="requested")
+            return {"targetId":target,"following":False,"relationshipState":"requested"}
         cur.execute("""INSERT INTO account_follow (follower_account_id, followed_account_id)
                        VALUES (%s, %s) ON CONFLICT DO NOTHING
                        RETURNING follower_account_id""", (owner, target))
@@ -111,7 +111,13 @@ _PUBLIC_RELATION_FILTER = """ AND NOT EXISTS (SELECT 1 FROM account_block b
 
 
 def _follow_result(cur, owner, target, following):
-    # Match public-profile/list visibility; the owner is the viewing account.
+    # Match public-profile/list visibility; never reveal a count through a
+    # mutation result when an unapproved visitor cannot view the profile.
+    from .ephemeral_api import enabled
+    if enabled("ACCOUNT_PRIVACY"):
+        cur.execute("SELECT mobster_audience(%s,%s,'signed_in')",(owner,target))
+        if not cur.fetchone()[0]:
+            return {"targetId":target,"following":following}
     cur.execute("SELECT (SELECT count(*) FROM account_follow r "
                 "JOIN fluxhub_account a ON a.account_id = r.follower_account_id "
                 "WHERE r.followed_account_id = %s AND a.account_status = 'active'" +
@@ -139,7 +145,8 @@ def public_profile(connection, account_id, target_id):
              (owner,target,owner,target))
             accessible,pending=cur.fetchone()
             if not accessible:
-                return {"accountId":target,"username":row[1],"displayName":row[2] or row[1],
+                username="" if row[1].startswith("m_") else row[1]
+                return {"accountId":target,"username":username,"displayName":row[2] or username or "Mobster member",
                     "private":True,"following":False,"relationshipState":"requested" if pending else "none",
                     "followerCount":0,"followingCount":0,"publishedCount":0,"bio":""}
         counts = {}
@@ -155,6 +162,10 @@ def public_profile(connection, account_id, target_id):
         from .profile_media import PROFILE_PUBLIC_COUNT_SQL, profile_public_params
         cur.execute(PROFILE_PUBLIC_COUNT_SQL, profile_public_params(owner,target))
         counts["publishedCount"] = int(cur.fetchone()[0])
+        from .story_service import available as story_available, ACTIVE as STORY_ACTIVE
+        if story_available():
+            cur.execute("SELECT EXISTS(SELECT 1"+STORY_ACTIVE+" AND b.owner_id=%s)",(owner,target))
+            counts["activeStory"]=bool(cur.fetchone()[0])
     from .creator_assets import avatar_id
     username = "" if row[1].startswith("m_") else row[1]
     return {"accountId": str(row[0]), "username": username,

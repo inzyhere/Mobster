@@ -25,6 +25,15 @@ internal object MobsterStoryPublication {
         folder(context,item).deleteRecursively()
     }
 
+    // WorkManager holds the shared transfer mutex while this sweep runs.
+    // Only derived files under the private Story staging tree are removed.
+    fun discardExpired(context:Context,now:Long=System.currentTimeMillis()) {
+        File(context.noBackupFilesDir,"stories").listFiles()?.filter { it.isDirectory }?.forEach { account ->
+            account.listFiles()?.filter { it.isDirectory &&
+                MobsterBackgroundJobPolicy.storyDraftExpired(it.lastModified(),now) }?.forEach { it.deleteRecursively() }
+        }
+    }
+
     private suspend fun prepareVideo(context:Context, attachment:PostAttachment, edit:JSONObject, target:File) =
         withContext(Dispatchers.Main) {
             suspendCancellableCoroutine { continuation ->
@@ -59,8 +68,8 @@ internal object MobsterStoryPublication {
             decoder.allocator=ImageDecoder.ALLOCATOR_SOFTWARE
             decoder.setTargetSampleSize(((maxOf(w,h)+2047)/2048).coerceAtLeast(1))
         }
-        val w=minOf(original.width,original.height*9/16)
-        val h=minOf(original.height,original.width*16/9)
+        val w=minOf(original.width,(original.height*9/16).coerceAtLeast(1))
+        val h=minOf(original.height,(original.width*16/9).coerceAtLeast(1))
         val image=if(portrait) Bitmap.createBitmap(original,(original.width-w)/2,(original.height-h)/2,w,h) else original
         try { target.outputStream().use { check(image.compress(Bitmap.CompressFormat.JPEG,90,it)) } }
         finally { if(image!==original) image.recycle(); original.recycle() }

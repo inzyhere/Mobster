@@ -144,16 +144,9 @@ private data class FeedVideo(
 ) {
     val isShort: Boolean
         get() {
-            if (nativeShort) return true
-            val normalizedUrl = url.lowercase()
-            val host = runCatching { Uri.parse(url).host.orEmpty().lowercase() }.getOrDefault("")
-            if (normalizedUrl.contains("/shorts/") || normalizedUrl.contains("/reel/") ||
-                (host.endsWith("tiktok.com") && normalizedUrl.contains("/video/")) ||
-                (host.endsWith("twitch.tv") && (normalizedUrl.contains("/clip/") || host.startsWith("clips."))) ||
-                (host.endsWith("kick.com") && (normalizedUrl.contains("/clip/") || normalizedUrl.contains("/clips/")))) return true
-            if (duration !in 1..180 || width !in 1..16384 || height !in 1..16384) return false
-            val ratio = width.toFloat() / height.toFloat()
-            return ratio.isFinite() && ratio in 0.45f..0.85f
+            if (isLive || isMusic) return false
+            if (nativeShort) return duration in 0..180
+            return MobsterMediaSurfacePolicy.shortCandidate(url, duration, width, height)
         }
 
     /** Home uses a landscape frame for long-form videos; only explicit Shorts/Reels
@@ -2115,7 +2108,7 @@ private fun findMobsterActivity(context: Context): android.app.Activity? {
 
 private fun NativePost.asFeedVideo() = FeedVideo(id, title, reference, "", creator, duration, "Mobster",
     channelId = creatorId, viewCount = row.optLong("viewCount"), likeCount = row.optLong("likeCount"),
-    nativeShort = row.optBoolean("isShort"))
+    width = row.optInt("width"), height = row.optInt("height"), nativeShort = isKnownShort)
 
 @Composable
 internal fun NativeFeedVideo(post: NativePost, play: () -> Unit, like: () -> Unit, footer: @Composable () -> Unit) {

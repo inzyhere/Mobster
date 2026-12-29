@@ -13,6 +13,7 @@ internal interface MobsterStoryDao {
     @Query("SELECT * FROM story_tray WHERE owner=:owner") suspend fun read(owner:String):StoryTraySnapshot?
     @Insert(onConflict=OnConflictStrategy.REPLACE) suspend fun save(value:StoryTraySnapshot)
     @Query("DELETE FROM story_tray WHERE owner!=:owner OR updated<:cutoff") suspend fun prune(owner:String,cutoff:Long)
+    @Query("DELETE FROM story_tray") suspend fun clear()
 }
 
 internal val ADD_STORY_TRAY=object:Migration(2,3) {

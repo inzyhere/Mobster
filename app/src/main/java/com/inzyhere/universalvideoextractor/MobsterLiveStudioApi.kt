@@ -63,10 +63,10 @@ internal object MobsterLiveStudioApi {
             result.start == draft.start && result.end == draft.end)
         return result
     }
-    suspend fun createCameraRoom(owner:String,title:String):Room {
-        require(title.trim().length in 1..300)
+    suspend fun createCameraRoom(owner:String,title:String,audience:String="signed_in"):Room {
+        require(title.trim().length in 1..300 && audience in setOf("signed_in","followers"))
         val result=room(request(owner,"POST","/live/rooms",JSONObject().put("mode","ephemeral_camera")
-            .put("title",title.trim()).put("rightsConfirmed",true)))
+            .put("title",title.trim()).put("rightsConfirmed",true).put("audience",audience)))
         require(result.ephemeral && result.state in setOf("scheduled","broadcasting") && result.end.isAfter(Instant.now()))
         return result
     }

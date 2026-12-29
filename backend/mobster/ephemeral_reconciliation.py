@@ -19,6 +19,21 @@ def reconcile(db):
             (s.deleted_at IS NOT NULL OR b.state IN ('deleted','expired','cancelled'))
             AND NOT EXISTS(SELECT FROM mobster_ephemeral_cleanup q WHERE q.upload_id=u.upload_id)
             LIMIT 100 ON CONFLICT DO NOTHING""")
+        # Worker runs independently of Story admission. Completion marks the
+        # row verified only after fsync/rename; a later transaction discards
+        # upload parts to preserve restart recovery without keeping copies.
+        c.execute("""SELECT u.upload_id FROM mobster_story_upload u
+            WHERE u.provider='private_fs' AND u.verified_at IS NOT NULL
+            AND u.purged_at IS NULL AND EXISTS(
+              SELECT FROM mobster_story_upload_part p WHERE p.upload_id=u.upload_id)
+            AND NOT EXISTS(SELECT FROM mobster_ephemeral_cleanup q WHERE q.upload_id=u.upload_id)
+            ORDER BY u.verified_at,u.upload_id LIMIT 25 FOR UPDATE OF u SKIP LOCKED""")
+        for key, in c.fetchall():
+            try:
+                FileStore().clear_parts(key)
+            except (OSError,Problem):
+                continue
+            c.execute("DELETE FROM mobster_story_upload_part WHERE upload_id=%s",(key,))
         c.execute("""SELECT q.upload_id,u.segment_id FROM mobster_ephemeral_cleanup q JOIN mobster_story_upload u USING(upload_id)
             WHERE q.next_attempt_at<=now() AND provider='private_fs' ORDER BY next_attempt_at LIMIT 25 FOR UPDATE SKIP LOCKED""")
         for key,segment in c.fetchall():

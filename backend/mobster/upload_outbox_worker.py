@@ -253,11 +253,21 @@ class UploadOutboxWorker:
             raise InvalidScanEvidence("metadata_duration_invalid")
         return duration_ms
 
+    @staticmethod
+    def _metadata_short(result, duration_ms):
+        width, height = result.get("width"), result.get("height")
+        if width is None and height is None:
+            return None
+        if (type(width) is not int or type(height) is not int or
+                not 1 <= width <= 16384 or not 1 <= height <= 16384):
+            raise InvalidScanEvidence("metadata_dimensions_invalid")
+        return 0 < duration_ms <= 180_000 and height > width
+
     def process_metadata_one(self, *, claimed_job=None):
         """Process one metadata job using an explicitly configured trusted extractor.
 
-        Extractors may return durationMs only. This intentionally avoids trusting
-        client metadata or writing dimensions/codecs without schema-backed fields.
+        Extractors may return durationMs only. Verified dimensions update the short
+        classification; no dimensions or codecs are persisted.
         """
         if self.metadata_extractor is None:
             return {"processed": False, "state": "unavailable",
@@ -320,17 +330,31 @@ class UploadOutboxWorker:
                 # Passing expected_sha256 into an adapter is not proof that it
                 # inspected the correct object; require its independently observed hash.
                 duration_ms = self._validate_metadata_result(result, expected_hash)
+                short = self._metadata_short(result, duration_ms)
                 with connection.cursor() as cur:
                     self._assert_active_claim(cur, job)
                     cur.execute(
                         """UPDATE content_item
-                           SET duration_ms = %s, updated_at = now()
+                           SET duration_ms = %s,
+                               is_short = CASE WHEN media_type <> 'video' OR %s > 180000
+                                   THEN false ELSE COALESCE(%s, is_short) END,
+                               updated_at = now()
                            WHERE content_id = %s AND source_type = 'catalogue_asset'
                              AND deleted_at IS NULL""",
-                        (duration_ms, job[2]),
+                        (duration_ms, duration_ms, short, job[2]),
                     )
                     if cur.rowcount != 1:
                         raise InvalidScanEvidence("metadata_content_missing")
+                    # A single-video social post inherits actual asset classification.
+                    # A mixed carousel remains a post even if one attachment is short.
+                    cur.execute("""UPDATE content_item p
+                        SET duration_ms = asset.duration_ms, is_short = asset.is_short, updated_at = now()
+                        FROM social_post sp, content_item asset
+                        WHERE asset.content_id = %s AND sp.attachment_content_id = asset.content_id
+                          AND p.content_id = sp.post_id AND p.media_type = 'video'
+                          AND p.source_type = 'social_post' AND p.deleted_at IS NULL
+                          AND cardinality(COALESCE(sp.extra_image_ids, ARRAY[]::uuid[])) = 0""",
+                        (job[2],))
                     cur.execute(
                         """UPDATE fluxhub_upload_outbox
                            SET state = 'completed', completed_at = now(),

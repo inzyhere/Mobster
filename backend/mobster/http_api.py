@@ -373,6 +373,8 @@ class FeedHttpApi:
         asset_status_route = asset_status_match is not None
         asset_download_match = re.fullmatch(r"/catalogue/assets/([0-9a-fA-F-]{36})/download-url", path)
         asset_download_route = asset_download_match is not None
+        asset_download_policy_match = re.fullmatch(r"/catalogue/assets/([0-9a-fA-F-]{36})/download-policy", path)
+        asset_download_policy_route = asset_download_policy_match is not None
         asset_publish_match = re.fullmatch(r"/catalogue/assets/([0-9a-fA-F-]{36})/publish", path)
         asset_publish_route = asset_publish_match is not None
         upload_finalize_match = re.fullmatch(
@@ -478,10 +480,10 @@ class FeedHttpApi:
             return self._response(start_response, "405 Method Not Allowed", self._problem(request_id, 405, "method_not_allowed", "Method Not Allowed"))
         if (music_playback_match or music_download_match or music_eligibility_match or music_library_match or music_playlist_tracks_match or music_creator_route or music_open_route or video_provider_route) and method != "GET":
             return self._response(start_response, "405 Method Not Allowed", self._problem(request_id, 405, "method_not_allowed", "Method Not Allowed"))
-        if path not in {"/feed", "/feed/events", "/feed/feedback", "/social/posts", "/topics", "/me/events"} and not is_rights_route and not is_review_route and not is_review_queue_route and not is_content_review_route and not is_content_review_queue_route and not asset_rights_submit_route and not asset_rights_review_route and not asset_rights_queue_route and not asset_moderation_route and not asset_moderation_queue_route and not asset_status_route and not asset_download_route and not asset_publish_route and not is_upload_create_route and not is_upload_finalize_route and not is_auth_route and not is_account_security_route and not is_owner_uploads_route and not is_my_profile_route and not is_account_profile_route and not is_username_claim_route and not is_library_route and not is_engagement_sync_route and not is_creator_suppression_route and not is_external_subscription_route and not is_community_route and not is_notification_route and not is_follow_route and not is_post_like_route and not is_post_share_route and not is_comment_route and not discussion_resolve and not gallery_submit and not gallery_match and not comment_gif_route and not is_comment_review_route and not is_community_media_route and not is_relationship_read and not is_block_route and not is_account_search and not is_asset_grant and not is_avatar_route and not is_report_route and not is_report_review_route and not is_withdraw_route and not is_review_access_route and not is_safety_queue_route and not is_preview_route and not music_playback_match and not music_download_match and not music_eligibility_match and not music_policy_match and not music_policy_queue and not music_library_match and not music_playlist_route and not music_playlist_tracks_match and not music_creator_route and not music_open_route and not video_provider_route and not provider_batch_route and not live_control_route and not pulse_match and not external_pulse_match:
+        if path not in {"/feed", "/feed/events", "/feed/feedback", "/social/posts", "/topics", "/me/events"} and not is_rights_route and not is_review_route and not is_review_queue_route and not is_content_review_route and not is_content_review_queue_route and not asset_rights_submit_route and not asset_rights_review_route and not asset_rights_queue_route and not asset_moderation_route and not asset_moderation_queue_route and not asset_status_route and not asset_download_route and not asset_download_policy_route and not asset_publish_route and not is_upload_create_route and not is_upload_finalize_route and not is_auth_route and not is_account_security_route and not is_owner_uploads_route and not is_my_profile_route and not is_account_profile_route and not is_username_claim_route and not is_library_route and not is_engagement_sync_route and not is_creator_suppression_route and not is_external_subscription_route and not is_community_route and not is_notification_route and not is_follow_route and not is_post_like_route and not is_post_share_route and not is_comment_route and not discussion_resolve and not gallery_submit and not gallery_match and not comment_gif_route and not is_comment_review_route and not is_community_media_route and not is_relationship_read and not is_block_route and not is_account_search and not is_asset_grant and not is_avatar_route and not is_report_route and not is_report_review_route and not is_withdraw_route and not is_review_access_route and not is_safety_queue_route and not is_preview_route and not music_playback_match and not music_download_match and not music_eligibility_match and not music_policy_match and not music_policy_queue and not music_library_match and not music_playlist_route and not music_playlist_tracks_match and not music_creator_route and not music_open_route and not video_provider_route and not provider_batch_route and not live_control_route and not pulse_match and not external_pulse_match:
             return self._response(start_response, "404 Not Found",
                                   self._problem(request_id, 404, "not_found", "Not Found"))
-        if (path in {"/feed", "/feed/feedback", "/topics", "/moderation/rights-declarations", "/moderation/social-posts", "/moderation/asset-rights-declarations", "/moderation/catalogue-assets"} and method != "GET") or ((asset_status_route or asset_download_route) and method != "GET") or (
+        if (path in {"/feed", "/feed/feedback", "/topics", "/moderation/rights-declarations", "/moderation/social-posts", "/moderation/asset-rights-declarations", "/moderation/catalogue-assets"} and method != "GET") or ((asset_status_route or asset_download_route) and method != "GET") or (asset_download_policy_route and method not in {"GET", "PATCH"}) or (
             (path in {"/feed/events", "/social/posts", "/uploads"} or is_rights_route or is_upload_finalize_route or asset_rights_submit_route or asset_publish_route) and method != "POST"
         ) or ((is_review_route or is_content_review_route or asset_rights_review_route or asset_moderation_route) and method != "PATCH") or (is_auth_route and method != "POST") or (is_credentials_route or is_owner_uploads_route or (is_my_profile_route and method == "GET")) and method != "GET" or (is_my_profile_route and method not in {"GET", "PATCH"}) or (is_account_profile_route and method != "POST") or (is_username_claim_route and method != "POST") or (is_passkey_revoke_route and method != "DELETE") or ((is_library_route or is_engagement_sync_route or is_creator_suppression_route or is_external_subscription_route) and method not in {"GET", "POST"}) or (is_community_route and method != "GET") or (is_notification_route and method not in {"GET", "POST"}) or ((is_follow_route or is_post_like_route or is_post_share_route) and method != "POST") or ((is_comment_route or is_comment_review_route) and method not in {"GET", "POST"}) or (is_community_media_route and method != "POST") or (is_block_route and method != "POST") or (is_relationship_read and method != "GET") or ((is_account_search or is_asset_grant or is_avatar_route or is_report_route or is_withdraw_route) and method != "POST") or (is_report_review_route and method not in {"GET","POST"}) or ((is_review_access_route or is_safety_queue_route) and method != "GET") or (is_preview_route and method != "POST"):
             return self._response(start_response, "405 Method Not Allowed",
@@ -689,12 +691,13 @@ class FeedHttpApi:
                     result = grants.check(live_edge_match.group(1), payload["purpose"], payload["grant"])
                 else:
                     room, role, operation = live_grant_match.groups()
+                    session_token=self._header(environ,"Authorization").split()[1]
                     if operation == "renew":
                         if role != "view" or set(payload) != {"grant"}:
                             raise ValueError("only exact viewer leases may renew")
-                        result = grants.renew_view(account_id, room, payload["grant"])
+                        result = grants.renew_view(account_id, room, payload["grant"], session_token=session_token)
                     elif payload == {"mode": "native_camera"} and role == "publish" and operation == "issue":
-                        result = grants.issue(account_id, room, role, native_camera=True)
+                        result = grants.issue(account_id, room, role, native_camera=True, session_token=session_token)
                     elif set(payload) == {"grant"} and operation == "revoke":
                         result = grants.revoke(account_id, room, role, grant=payload["grant"]) if isinstance(payload["grant"], str) else None
                         if result is None:
@@ -702,7 +705,7 @@ class FeedHttpApi:
                     elif payload:
                         raise ValueError("invalid grant request")
                     else:
-                        result = grants.issue(account_id, room, role) if operation == "issue" else grants.revoke(account_id, room, role)
+                        result = grants.issue(account_id, room, role, session_token=session_token) if operation == "issue" else grants.revoke(account_id, room, role)
                 connection.commit()
                 return self._response(start_response, "200 OK", result)
             if live_control_route:
@@ -1911,6 +1914,15 @@ class FeedHttpApi:
                     raise PermissionError("sign-in is required to read catalogue asset status")
                 result = repository.get_catalogue_asset_status(
                     account_id, asset_status_match.group(1))
+            elif asset_download_policy_route:
+                if not account_id:
+                    raise PermissionError("sign-in is required to manage download policy")
+                if environ.get("QUERY_STRING"):
+                    raise ValueError("download policy does not accept query parameters")
+                from .asset_download_service import visual_download_policy
+                result = visual_download_policy(connection, account_id,
+                    asset_download_policy_match.group(1),
+                    self._read_json(environ) if method == "PATCH" else None)
             elif asset_download_route:
                 if not account_id:
                     raise PermissionError("sign-in is required to download an uploaded asset")

@@ -9,21 +9,32 @@ def privacy(c, owner):
     return {"accountMode":mode, "allowMessageRequests":requests, "revision":rev}
 
 
+def clear_request(c,owner,target):
+    c.execute("DELETE FROM mobster_follow_request WHERE requester_id=%s AND recipient_id=%s",(owner,target))
+    if c.rowcount:
+        c.execute("SELECT mobster_realtime_emit(%s,'relationships')",(target,))
+        c.execute("SELECT mobster_realtime_emit(%s,'relationships')",(owner,))
+
+
 def requested(c, owner, target, following):
     c.execute("SELECT account_id FROM fluxhub_account WHERE account_id=%s FOR SHARE", (target,))
     if not following:
-        c.execute("DELETE FROM mobster_follow_request WHERE requester_id=%s AND recipient_id=%s", (owner,target))
+        clear_request(c,owner,target)
         return False
     c.execute("""SELECT EXISTS(SELECT FROM account_follow WHERE follower_account_id=%s AND followed_account_id=%s),
         mobster_audience(%s,%s,'signed_in')""", (owner,target,owner,target))
     already, allowed = c.fetchone()
     if allowed or already:
+        clear_request(c,owner,target)
         return False
-    check(privacy(c,target)["accountMode"]=="private",404)
+    if privacy(c,target)["accountMode"]!="private" or not enabled("FOLLOW_APPROVAL"):
+        # Legacy relationship writer maps ValueError to a public client error.
+        raise ValueError("account unavailable")
     c.execute("""INSERT INTO mobster_follow_request(requester_id,recipient_id)
         VALUES(%s,%s) ON CONFLICT DO NOTHING""", (owner,target))
     if c.rowcount:
         c.execute("SELECT mobster_realtime_emit(%s,'relationships')",(target,))
+        c.execute("SELECT mobster_realtime_emit(%s,'relationships')",(owner,))
     return True
 
 
@@ -56,7 +67,9 @@ def handle(c, req):
     if req.path=="me/follow-requests" and method=="GET":
         return req.page(c,"""SELECT a.account_id,a.username FROM mobster_follow_request r
             JOIN fluxhub_account a ON a.account_id=r.requester_id AND a.account_status='active'
-            WHERE recipient_id=%s ORDER BY r.created_at DESC,r.requester_id""",(owner,),
+            WHERE recipient_id=%s AND NOT EXISTS(SELECT FROM account_block b WHERE
+            (b.blocker_account_id,b.blocked_account_id) IN ((r.requester_id,r.recipient_id),(r.recipient_id,r.requester_id)))
+            ORDER BY r.created_at DESC,r.requester_id""",(owner,),
             lambda i,n: {"accountId":i,"username":n})
     if len(path)<3:
         raise Problem()
@@ -64,12 +77,18 @@ def handle(c, req):
     pair_lock(c,owner,target)
     if path[1]=="followers" and len(path)==3 and method=="DELETE":
         c.execute("DELETE FROM account_follow WHERE followed_account_id=%s AND follower_account_id=%s",(owner,target))
+        clear_request(c,target,owner)
         return {"removed": True}
     if path[1]=="follow-requests" and len(path)==4 and method=="POST":
         check(path[3] in ("approve","decline"))
         c.execute("""SELECT 1 FROM mobster_follow_request WHERE requester_id=%s AND recipient_id=%s FOR UPDATE""",(target,owner))
         check(c.fetchone(),404)
         if path[3]=="approve":
+            c.execute("""SELECT 1 FROM fluxhub_account a WHERE account_id=%s AND account_status='active'
+                AND NOT EXISTS(SELECT FROM account_block b WHERE
+                  (b.blocker_account_id,b.blocked_account_id) IN ((%s,%s),(%s,%s)))""",
+                (target,owner,target,target,owner))
+            check(c.fetchone(),404)
             c.execute("SELECT set_config('mobster.approver',%s,true)",(owner,))
             c.execute("""INSERT INTO account_follow(follower_account_id,followed_account_id)
                 SELECT %s,%s WHERE NOT EXISTS(SELECT FROM account_block
@@ -77,7 +96,6 @@ def handle(c, req):
                 ON CONFLICT DO NOTHING""",(target,owner,target,owner,owner,target))
             if c.rowcount:
                 emit_new_follower(c.connection,owner,target)
-        c.execute("DELETE FROM mobster_follow_request WHERE requester_id=%s AND recipient_id=%s",(target,owner))
-        c.execute("SELECT mobster_realtime_emit(%s,'relationships')",(target,))
+        clear_request(c,target,owner)
         return {"approved":path[3]=="approve"}
     raise Problem()

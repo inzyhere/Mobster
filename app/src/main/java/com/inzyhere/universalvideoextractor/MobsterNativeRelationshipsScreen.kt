@@ -175,7 +175,11 @@ internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: (
                             }) { Text(if (following) "Unfollow" else if(requested) "Requested" else "Follow") }
                         }
                     }
-                    if(owner!=target && MobsterSocial.messages) TextButton(onClick={MobsterSocial.chat(target)}) { Text("Message") }
+                    if(owner!=target) Row(verticalAlignment=Alignment.CenterVertically) {
+                        if(MobsterSocial.messages) TextButton(onClick={MobsterSocial.chat(target)}) { Text("Message") }
+                        if(headerVerified && MobsterSocial.stories && value.optBoolean("activeStory"))
+                            TextButton(onClick={MobsterSocial.viewerSegment=null;MobsterSocial.viewer=target}) { Text("View Story") }
+                    }
                     MobsterProfileTabs(media)
                 }
                 if (!contentBusy && !contentError && !denied && (content?.itemCount ?: 0)==0) Text("No published "+media.tab.label.lowercase()+".",
@@ -292,5 +296,9 @@ internal fun mobsterMergeFollowReceipt(profile:JSONObject,result:JSONObject):JSO
     JSONObject(profile.toString()).apply {
         put("following",result.getBoolean("following"))
         result.optLong("followerCount",-1).takeIf { it>=0 }?.let { put("followerCount",it) }
+        if(result.optString("relationshipState")=="requested") {
+            put("relationshipState","requested")
+            if(!result.has("followerCount")) remove("followerCount")
+        } else remove("relationshipState")
         remove("_etag")
     }

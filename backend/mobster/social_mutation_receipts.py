@@ -53,11 +53,30 @@ def change_once(connection, account_id, route, payload, mutation_id, handler):
     def apply():
         result = handler(connection, account_id, payload)
         allowed = {"targetId", "following", "postId", "liked", "disliked", "likeCount",
-                   "notInterested", "commentId", "state", "accepted"}
+                   "notInterested", "commentId", "state", "accepted",
+                   "followerCount", "relationshipState"}
         if not isinstance(result, dict) or set(result) - allowed or len(json.dumps(result)) > 2048:
             raise ValueError("unsupported social receipt response")
         if any(isinstance(v, (dict, list)) for v in result.values()):
             raise ValueError("unsupported social receipt response")
         return result
 
-    return mutation_receipt_once(connection, account_id, "social:" + route, payload, mutation_id, apply)
+    result, replayed = mutation_receipt_once(connection, account_id, "social:" + route, payload, mutation_id, apply)
+    if replayed and route == "/me/follow":
+        from .ephemeral_api import enabled as feature_enabled
+        if feature_enabled("ACCOUNT_PRIVACY"):
+            with connection.cursor() as cur:
+                target=payload["targetId"]
+                cur.execute("""SELECT mobster_audience(%s,%s,'signed_in'),
+                    EXISTS(SELECT FROM mobster_follow_request WHERE requester_id=%s AND recipient_id=%s)""",
+                            (account_id,target,account_id,target))
+                allowed,pending=cur.fetchone()
+                if not allowed:
+                    result=dict(result)
+                    result.pop("followerCount",None)
+                    result["following"]=False
+                    if pending:
+                        result["relationshipState"]="requested"
+                    else:
+                        result.pop("relationshipState",None)
+    return result,replayed

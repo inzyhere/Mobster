@@ -50,6 +50,9 @@ internal fun MobsterLiveStudio(owner: String, modifier: Modifier = Modifier) {
     var cameraRoom by remember(owner) { mutableStateOf<MobsterLiveStudioApi.Room?>(null) }
     var publishRoom by remember(owner) { mutableStateOf<MobsterLiveStudioApi.Room?>(null) }
     var liveTitle by remember(owner) { mutableStateOf("") }
+    var followersOnly by remember(owner) { mutableStateOf(false) }
+    var audienceReady by remember(owner) { mutableStateOf(!MobsterSocial.privateAccounts) }
+    var privateAudience by remember(owner) { mutableStateOf(false) }
     var rightsConfirmed by remember(owner) { mutableStateOf(false) }
     var now by remember { mutableStateOf(Instant.now()) }
     val zone = remember { ZoneId.systemDefault() }
@@ -86,7 +89,16 @@ internal fun MobsterLiveStudio(owner: String, modifier: Modifier = Modifier) {
             finally { busy = false }
         }
     }
-    suspend fun reload() { dashboard = MobsterLiveStudioApi.dashboard(owner) }
+    suspend fun reload() {
+        dashboard = MobsterLiveStudioApi.dashboard(owner)
+        if(MobsterSocial.privateAccounts) {
+            audienceReady=false
+            privateAudience=MobsterSession.authenticated("GET","/me/privacy",expectedId=owner)
+                .getString("accountMode")=="private"
+            if(privateAudience) followersOnly=true
+            audienceReady=true
+        } else { privateAudience=false; audienceReady=true }
+    }
     LaunchedEffect(resumed) {
         if (resumed) {
             if (!busy) run { reload() }
@@ -130,9 +142,14 @@ internal fun MobsterLiveStudio(owner: String, modifier: Modifier = Modifier) {
                         Checkbox(checked=rightsConfirmed,onCheckedChange={rightsConfirmed=it},enabled=canAct)
                         Text("I am authorized to broadcast the video and audio.")
                     }
-                    Button(enabled=canAct && liveTitle.isNotBlank() && rightsConfirmed,
+                    Row(verticalAlignment=Alignment.CenterVertically) {
+                        Checkbox(checked=followersOnly,onCheckedChange={followersOnly=it},
+                            enabled=canAct && audienceReady && !privateAudience)
+                        Text(if(followersOnly) "Followers only" else "All signed-in users")
+                    }
+                    Button(enabled=canAct && audienceReady && liveTitle.isNotBlank() && rightsConfirmed,
                         onClick={run {
-                            publishRoom=MobsterLiveStudioApi.createCameraRoom(owner,liveTitle)
+                            publishRoom=MobsterLiveStudioApi.createCameraRoom(owner,liveTitle,if(followersOnly) "followers" else "signed_in")
                         }},modifier=Modifier.fillMaxWidth()) { Text("Continue to camera") }
                 } else if (current != null) {
                     Text("Camera broadcasting is not available for this account or installation.",

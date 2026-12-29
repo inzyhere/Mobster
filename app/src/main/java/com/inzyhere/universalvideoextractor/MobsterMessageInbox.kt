@@ -30,6 +30,11 @@ internal fun MobsterMessageInbox(owner:String, close:()->Unit) {
     var thread by remember {mutableStateOf<JSONObject?>(null)}
     var history by remember {mutableStateOf(emptyList<JSONObject>())}
     var verify by remember {mutableStateOf<List<Int>?>(null)}
+    var historyTransferEnabled by remember {mutableStateOf(false)}
+    var deviceLinkingEnabled by remember {mutableStateOf(false)}
+    var transferTarget by remember {mutableStateOf<String?>(null)}
+    var transferStatus by remember {mutableStateOf("")}
+    var encryptedUnavailable by remember {mutableIntStateOf(0)}
     var mode by remember {mutableStateOf("conversations")}
     var error by remember {mutableStateOf("")}
     var busy by remember {mutableStateOf(false)}
@@ -62,11 +67,14 @@ internal fun MobsterMessageInbox(owner:String, close:()->Unit) {
         if(!lifecycle.isAtLeast(Lifecycle.State.RESUMED)) return@LaunchedEffect
         while(isActive) {
             try {
-                devices=get("devices").getJSONArray("items").objects()
+                val deviceResponse=get("devices")
+                devices=deviceResponse.getJSONArray("items").objects()
+                historyTransferEnabled=deviceResponse.optBoolean("historyTransferEnabled")
+                deviceLinkingEnabled=deviceResponse.optBoolean("deviceLinkingEnabled")
                 deviceState=devices.firstOrNull { it.getBoolean("current") && it.getString("deviceId")==engine.id }
                     ?.getString("state")?:"new"
                 if(deviceState!="new" && (mode=="devices" || deviceState=="pending")) {
-                    verify=withContext(Dispatchers.IO){engine.verifyStep()}
+                    if(deviceLinkingEnabled) verify=withContext(Dispatchers.IO){engine.verifyStep()}
                 } else if(deviceState=="verified") {
                     val target=selectedPeer
                     if(target!=null && thread==null) {
@@ -74,7 +82,7 @@ internal fun MobsterMessageInbox(owner:String, close:()->Unit) {
                             .put("peerId",target)
                         selectedPeer=null
                     }
-                    withContext(Dispatchers.IO){engine.sync()}
+                    encryptedUnavailable=withContext(Dispatchers.IO){engine.sync()}
                     val id=thread?.optString("conversationId")
                     if(id!=null) history=withContext(Dispatchers.IO){engine.history(id)}
                     else list=get(mode).getJSONArray("items").objects()
@@ -88,13 +96,31 @@ internal fun MobsterMessageInbox(owner:String, close:()->Unit) {
     val active=thread
     fun back() {
         if(active!=null && MobsterSocial.peer==null){thread=null;history=emptyList()}
-        else if(mode!="conversations") mode="conversations" else close()
+        else if(mode!="conversations") mode="conversations" else {
+            MobsterSocial.reference=null
+            MobsterSocial.mention=false
+            MobsterSocial.peer=null
+            close()
+        }
     }
     BackHandler {back()}
+    transferTarget?.let { target ->
+        AlertDialog(onDismissRequest={transferTarget=null},title={Text("Transfer encrypted message history?")},
+            text={Text("Only the selected verified device can read this transfer. No password or private identity is sent.")},
+            confirmButton={TextButton(onClick={
+                transferTarget=null
+                run {
+                    confirmSocialChange(requireNotNull(activity),owner)
+                    withContext(Dispatchers.IO){requireNotNull(crypto).sendHistory(target)}
+                    transferStatus="Encrypted history is ready on the selected device."
+                }
+            }){Text("Transfer")}},dismissButton={TextButton(onClick={transferTarget=null}){Text("Cancel")}})
+    }
     Column(Modifier.fillMaxSize().imePadding()) {
         CreationHeader(if(active!=null) active.optString("username","Conversation") else "Messages",::back)
         if(busy || deviceState=="loading") LinearProgressIndicator(Modifier.fillMaxWidth())
         if(error.isNotBlank()) TextButton(onClick={version++}) { Text("$error Retry") }
+        if(encryptedUnavailable>0) TextButton(onClick={version++}) { Text("$encryptedUnavailable encrypted messages not readable yet. Retry") }
         when {
             deviceState=="new" -> {
                 Text("Verify this device to use private messages. Existing history needs a trusted device.",Modifier.padding(16.dp))
@@ -113,19 +139,28 @@ internal fun MobsterMessageInbox(owner:String, close:()->Unit) {
                         verify=withContext(Dispatchers.IO){crypto?.verifyStep(true)}
                     }}){Text("Numbers match")}
                 }
+                if(transferStatus.isNotBlank()) Text(transferStatus,Modifier.padding(horizontal=16.dp))
+                if(historyTransferEnabled && deviceState=="verified") TextButton(onClick={run {
+                    withContext(Dispatchers.IO){requireNotNull(crypto).receiveHistory()}
+                    transferStatus="Available encrypted history imported."
+                }},enabled=!busy){Text("Receive history")}
                 for(row in devices) {
                     val key=row.getString("deviceId")
                     ListItem(headlineContent={Text(if(row.getBoolean("current")) "This device" else key.take(8))},
                         supportingContent={Text(row.getString("state"))},
                         trailingContent={
                             if(!row.getBoolean("current") && deviceState=="verified") {
-                                if(row.getString("state")=="pending") TextButton(onClick={run {
-                                    withContext(Dispatchers.IO){crypto?.startVerification(key)}
-                                }}){Text("Verify")}
-                                else TextButton(onClick={run {
-                                    confirmSocialChange(requireNotNull(activity),owner)
-                                    MobsterSession.authenticated("DELETE","/dm/devices/$key",expectedId=owner)
-                                }}){Text("Revoke")}
+                                if(row.getString("state")=="pending") {
+                                    if(deviceLinkingEnabled) TextButton(onClick={run {
+                                        withContext(Dispatchers.IO){crypto?.startVerification(key)}
+                                    }}){Text("Verify")}
+                                } else Column {
+                                    if(historyTransferEnabled) TextButton(onClick={transferTarget=key},enabled=!busy){Text("Send history")}
+                                    TextButton(onClick={run {
+                                        confirmSocialChange(requireNotNull(activity),owner)
+                                        MobsterSession.authenticated("DELETE","/dm/devices/$key",expectedId=owner)
+                                    }}){Text("Revoke")}
+                                }
                             }
                         })
                 }
@@ -145,17 +180,20 @@ internal fun MobsterMessageInbox(owner:String, close:()->Unit) {
                                 Column(Modifier.widthIn(max=300.dp).padding(12.dp)) {
                                     if(msg.has("storySegmentId")) {
                                         var label by remember {mutableStateOf("Story unavailable")}
+                                        var creator by remember { mutableStateOf<String?>(null) }
                                         LaunchedEffect(revision) {
                                             val id=UUID.fromString(msg.getString("storySegmentId"))
                                             try {
                                                 val segment=MobsterSession.authenticated("GET","/stories/segments/$id",expectedId=owner)
-                                                label=if(segment.has("segmentId")) "Story" else "Story unavailable"
+                                                creator=segment.optString("creatorId").takeIf { it.isNotBlank() }
+                                                label=if(creator!=null && segment.has("segmentId")) "View Story" else "Story unavailable"
                                                 delay((java.time.Instant.parse(segment.getString("expiresAt")).toEpochMilli()-
                                                     System.currentTimeMillis()).coerceAtLeast(0))
-                                                label="Story unavailable"
-                                            } catch(e:CancellationException){throw e} catch(_:Exception){label="Story unavailable"}
+                                                label="Story unavailable";creator=null
+                                            } catch(e:CancellationException){throw e} catch(_:Exception){label="Story unavailable";creator=null}
                                         }
-                                        Text(label,style=MaterialTheme.typography.bodySmall)
+                                        if(creator==null) Text(label,style=MaterialTheme.typography.bodySmall)
+                                        else TextButton(onClick={creator?.let { MobsterSocial.openStory(it,msg.getString("storySegmentId")) }}) { Text(label) }
                                     }
                                     Text(msg.getString("text"))
                                 }
@@ -170,12 +208,13 @@ internal fun MobsterMessageInbox(owner:String, close:()->Unit) {
                     }}) {Text(action.replaceFirstChar { it.uppercaseChar() })}
                 } else Row(Modifier.fillMaxWidth().padding(8.dp)) {
                     OutlinedTextField(draft,{if(it.length<=2000)draft=it},modifier=Modifier.weight(1f),
-                        placeholder={Text(if(MobsterSocial.reference!=null)"Reply privately" else "Message")},maxLines=4)
+                        placeholder={Text(if(MobsterSocial.mention)"Mention in your Story" else if(MobsterSocial.reference!=null)"Reply privately" else "Message")},maxLines=4)
                     TextButton(enabled=draft.isNotBlank() && !busy,onClick={run {
                         val text=draft
-                        withContext(Dispatchers.IO){requireNotNull(crypto).send(conversation,peer,text,MobsterSocial.reference)}
+                        withContext(Dispatchers.IO){requireNotNull(crypto).send(conversation,peer,text,MobsterSocial.reference,mention=MobsterSocial.mention)}
                         draft=""
                         MobsterSocial.reference=null
+                        MobsterSocial.mention=false
                     }}) {Text("Send")}
                 }
                 TextButton(onClick={run {

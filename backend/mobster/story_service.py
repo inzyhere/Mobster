@@ -19,10 +19,16 @@ ACTIVE=""" FROM mobster_story_batch b JOIN mobster_story_segment s USING(batch_i
  AND mobster_audience(%s,b.owner_id,b.audience)"""
 
 
+def storage_ceiling():
+    """Explicit physical-space budget; malformed/absent configuration is off."""
+    amount=os.getenv("MOBSTER_STORY_STORAGE_BYTES","0")
+    return int(amount) if amount.isascii() and amount.isdecimal() and len(amount)<19 else 0
+
+
 def available():
     if not (enabled("STORIES") and enabled("STORY_VIEWING") and enabled("EPHEMERAL_BUDGET_ENFORCEMENT")
             and enabled("TEMPORARY_MEDIA_GATEWAY") and enabled("EPHEMERAL_CLEANUP")
-            and limit("story_ingress") and limit("story_egress")):
+            and limit("story_ingress") and limit("story_egress") and storage_ceiling()):
         return False
     try:
         FileStore()
@@ -82,7 +88,10 @@ def reserve(c,r):
         JOIN mobster_story_segment USING(segment_id) JOIN mobster_story_batch USING(batch_id)
         WHERE purged_at IS NULL""",(owner,owner))
     held,mine,count=c.fetchone()
-    check(held+total<=int(os.environ.get("MOBSTER_STORY_STORAGE_BYTES","0")) and
+    # Keep room for both the uploaded parts and the assembled verified file.
+    # Completion and a crash between filesystem and DB commits cannot exceed
+    # the physical configured reservation, even with concurrent uploads.
+    check(2*(held+total)<=storage_ceiling() and
           mine+total<=128*MIB and count+len(items)<=20,429,"story_capacity")
     batch=uuid.uuid4()
     c.execute("""INSERT INTO mobster_story_batch(batch_id,owner_id,client_operation_id,request_digest,audience,expected_segments)
@@ -98,6 +107,7 @@ def reserve(c,r):
 
 
 def upload(c,r,key,action):
+    check(action in ("chunk","complete"),404)
     c.execute("""SELECT s.segment_id,u.size_bytes,u.digest,s.mime,u.verified_at,b.state
         FROM mobster_story_upload u JOIN mobster_story_segment s USING(segment_id)
         JOIN mobster_story_batch b USING(batch_id) WHERE b.owner_id=%s AND u.upload_id=%s
@@ -127,7 +137,6 @@ def upload(c,r,key,action):
             store.stage(key,number,data)
             c.execute("INSERT INTO mobster_story_upload_part VALUES(%s,%s,%s,%s)",(key,number,length,checksum))
         return {"partNumber":number,"bytes":length}
-    check(action=="complete",404)
     c.execute("SELECT count(*) FROM mobster_story_upload_part WHERE upload_id=%s",(key,))
     check(c.fetchone()[0]==parts,409,"missing_parts")
     duration=store.verify(key,parts,digest,mime)
@@ -199,7 +208,7 @@ def media(c,r,key):
             yield chunk
             offset+=len(chunk)
     def respond(start):
-        headers=[("Cache-Control","private, no-store"),("Accept-Ranges","bytes"),("Content-Type",mime),
+        headers=[("Cache-Control","private, no-store"),("Vary","Authorization"),("Accept-Ranges","bytes"),("Content-Type",mime),
                  ("Content-Length",str(length)),("X-Content-Type-Options","nosniff")]
         if header:
             headers.append(("Content-Range",f"bytes {first}-{last}/{size}"))
@@ -214,22 +223,43 @@ def item(segment,batch,creator,name,pos,mime,duration,caption,alt,published,expi
         audience=audience,seen=seen)
 
 
+def delete_segment(c,owner,key):
+    c.execute("""UPDATE mobster_story_segment s SET deleted_at=coalesce(s.deleted_at,now())
+        FROM mobster_story_batch b WHERE b.batch_id=s.batch_id AND b.owner_id=%s AND s.segment_id=%s
+        AND b.state='published' RETURNING b.batch_id""",(owner,key))
+    check(c.fetchone(),404)
+    c.execute("SELECT mobster_realtime_emit(%s,'content')",(owner,))
+    return {"removed":True}
+
+
 def handle(c,r):
-    check(available(),503,"stories_disabled")
     owner,method,path=r.owner,r.method,r.route
+    # Disable admissions/playback immediately when infrastructure is unsafe.
+    # Owners can still revoke existing data and cancel interrupted uploads;
+    # no external storage must be reachable to remove access in PostgreSQL.
+    if len(path)==3 and path[1]=="batches" and method=="GET":
+        return status(c,owner,uid(path[2]))
+    if len(path) in (3,4) and path[1]=="batches" and method=="DELETE":
+        return mutate(c,r,uid(path[2]),path[3] if len(path)==4 else "")
+    if len(path)==3 and path[1]=="segments" and method=="DELETE":
+        return delete_segment(c,owner,uid(path[2]))
+    check(available(),503,"stories_disabled")
     if r.path=="stories/policy" and method=="GET":
         return POLICY
     if r.path=="stories/batches" and method=="POST":
         check(enabled("STORY_UPLOAD"),503)
         return reserve(c,r)
     if r.path=="stories/tray" and method=="GET":
+        from .creator_assets import AVATAR_GATE
         return r.page(c,"""SELECT owner_id,a.username,count(*),bool_or(NOT EXISTS(
             SELECT FROM mobster_story_view v WHERE v.segment_id=s.segment_id AND v.viewer_id=%s)) AS unread,
-            min(b.expires_at)"""+ACTIVE+""" AND (owner_id=%s OR EXISTS(SELECT FROM account_follow
+            min(b.expires_at), (SELECT c.content_id FROM mobster_profile_avatar av
+              JOIN content_item c ON c.content_id=av.asset_id AND c.creator_account_id=av.account_id
+              WHERE av.account_id=b.owner_id AND """+AVATAR_GATE+""")"""+ACTIVE+""" AND (owner_id=%s OR EXISTS(SELECT FROM account_follow
               WHERE follower_account_id=%s AND followed_account_id=owner_id))
             GROUP BY owner_id,a.username ORDER BY (owner_id=%s) DESC,unread DESC,max(b.published_at) DESC,owner_id""",
-            [owner]*5,lambda i,n,total,unread,expiry:dict(creatorId=i,username=n,count=total,unread=unread,
-            expiresAt=expiry.isoformat()))
+            [owner]*5,lambda i,n,total,unread,expiry,avatar:dict(creatorId=i,username=n,count=total,unread=unread,
+            expiresAt=expiry.isoformat(),avatarAssetId=str(avatar) if avatar else None))
     check(len(path) in (3,4),404)
     key=uid(path[2])
     action=path[3] if len(path)==4 else ""
@@ -255,13 +285,6 @@ def handle(c,r):
     check(path[1]=="segments",404)
     if action=="media" and method in ("GET","HEAD"):
         return media(c,r,key)
-    if method=="DELETE" and not action:
-        c.execute("""UPDATE mobster_story_segment s SET deleted_at=coalesce(s.deleted_at,now())
-            FROM mobster_story_batch b WHERE b.batch_id=s.batch_id AND b.owner_id=%s AND s.segment_id=%s
-            AND b.state='published' RETURNING b.batch_id""",(owner,key))
-        check(c.fetchone(),404)
-        c.execute("SELECT mobster_realtime_emit(%s,'content')",(owner,))
-        return {"removed":True}
     c.execute("SELECT owner_id"+ACTIVE+" AND segment_id=%s",(owner,key))
     row=c.fetchone()
     check(row,404)

@@ -115,9 +115,19 @@ internal object MobsterBackgroundUploads {
     @Synchronized fun start(context: Context) {
         if(started) return; started=true
         val application=context.applicationContext
+        appScope.launch {
+            while(isActive) {
+                transferLock.withLock {
+                    MobsterStoryPublication.discardExpired(application)
+                    MobsterSession.accountId.value?.let { expireStoryDrafts(application,it) }
+                }
+                delay(60L*60*1000)
+            }
+        }
         appScope.launch { MobsterSession.accountId.collect { owner ->
             MobsterUploadNotice.cancel(application)
             if(owner!=null) {
+                transferLock.withLock { expireStoryDrafts(application,owner) }
                 // Migrate explicitly consented, old screen-local auto-publications to durable jobs.
                 val legacy=application.getSharedPreferences("mobster_auto_publish_"+owner,Context.MODE_PRIVATE)
                 val old=legacy.getStringSet("asset_ids",emptySet()).orEmpty().toSet()
@@ -134,7 +144,26 @@ internal object MobsterBackgroundUploads {
             }
         } }
     }
+    private fun expireStoryDrafts(context:Context,owner:String) {
+        val p=prefs(context,owner)
+        items(context,owner).filter { it.item.kind=="story" && (active(it.state) || it.state=="failed") &&
+            MobsterBackgroundJobPolicy.storyDraftExpired(p.getLong("created:${it.item.id}",0),System.currentTimeMillis())
+        }.forEach { expireStoryDraft(context,it.item) }
+    }
+    private fun expireStoryDraft(context:Context,item:Item) = synchronized(gate) {
+        val p=prefs(context,item.owner)
+        if(p.getString("state:${item.id}",null)=="published") return@synchronized
+        MobsterStoryPublication.discard(context,item)
+        check(p.edit().putString("state:${item.id}","cancelled")
+            .putString("message:${item.id}","Story draft expired. Create a new Story.")
+            .putString("item:${item.id}",encode(item.copy(payload=JSONObject())))
+            .remove("attempt:${item.id}").commit());changed()
+    }
     internal fun begin(context:Context,item:Item,attempt:String):Boolean = synchronized(gate) {
+        if(item.kind=="story" && MobsterBackgroundJobPolicy.storyDraftExpired(
+                prefs(context,item.owner).getLong("created:${item.id}",0),System.currentTimeMillis())) {
+            expireStoryDraft(context,item);return@synchronized false
+        }
         if (!isActive(context,item) || MobsterSession.accountId.value != item.owner) return@synchronized false
         val p=prefs(context,item.owner)
         val ok=p.edit().putString("attempt:${item.id}",attempt).putString("state:${item.id}","running")
@@ -176,19 +205,42 @@ internal object MobsterBackgroundUploads {
         check(MobsterSession.accountId.value==owner); val item=read(context,owner,canonical(id))?:return@withContext
         synchronized(gate) {
             val p=prefs(context,owner)
-            if(isActive(context,item)) {
+            if(isActive(context,item) || (item.kind=="story" && p.getString("state:$id",null)=="failed")) {
                 check(p.edit().putString("state:$id","cancelled")
                     .putString("message:$id","Cancelled. Check My uploads if publication had already started.").commit());changed()
             }
         }
         WorkManager.getInstance(context.applicationContext).cancelUniqueWork(workName(owner,id)).result.get()
-        if(item.kind=="story") runCatching { MobsterStoryPublication.cancel(context,item) }
+        if(item.kind=="story") transferLock.withLock {
+            // A cancelled Story is terminal. A new draft needs a fresh operation ID;
+            // reusing a server-cancelled batch cannot publish it and retains private media.
+            val p=prefs(context,owner)
+            if(p.getString("state:$id",null)=="cancelled") {
+                try { MobsterStoryPublication.cancel(context,item) }
+                catch(e:CancellationException) { throw e }
+                catch(_:Exception) { /* server reconciliation expires an abandoned batch */ }
+                finally {
+                    MobsterStoryPublication.discard(context,item)
+                    synchronized(gate) {
+                        if(p.getString("state:$id",null)=="cancelled") {
+                            check(p.edit().putString("item:$id",encode(item.copy(payload=JSONObject())))
+                                .putString("message:$id","Story cancelled. Create a new Story to publish again.")
+                                .remove("attempt:$id").commit());changed()
+                        }
+                    }
+                }
+            }
+        }
         // No URI grant revocation: another queued job or legacy recovery may share it.
     }
     suspend fun retry(context: Context,owner:String,id:String):Unit = withContext(Dispatchers.IO) {
         check(MobsterSession.accountId.value==owner); val item=read(context,owner,canonical(id))?:return@withContext
         synchronized(gate) {
-            val p=prefs(context,owner); require(p.getString("state:$id",null) in setOf("failed","cancelled"))
+            val p=prefs(context,owner)
+            if(item.kind=="story" && MobsterBackgroundJobPolicy.storyDraftExpired(p.getLong("created:$id",0),System.currentTimeMillis())) {
+                expireStoryDraft(context,item);return@withContext
+            }
+            require(MobsterBackgroundJobPolicy.retryable(item.kind,p.getString("state:$id",null)))
             check(p.edit().putString("state:$id","queued").putString("message:$id","")
                 .putInt("percent:$id",0).remove("attempt:$id").commit());changed()
         }

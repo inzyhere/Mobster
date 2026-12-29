@@ -52,6 +52,7 @@ internal fun JSONArray.objects()=List(length()) { getJSONObject(it) }
 
 internal object MobsterSocial {
     var owner by mutableStateOf<String?>(null)
+    var generation by mutableLongStateOf(-1L)
     var stories by mutableStateOf(false)
     var upload by mutableStateOf(false)
     var privateAccounts by mutableStateOf(false)
@@ -61,20 +62,37 @@ internal object MobsterSocial {
     var inbox by mutableStateOf(false)
     var peer by mutableStateOf<String?>(null)
     var reference by mutableStateOf<String?>(null)
+    var mention by mutableStateOf(false)
+    var mentionSegment by mutableStateOf<String?>(null)
+    var viewerSegment by mutableStateOf<String?>(null)
     var creators by mutableStateOf(emptyList<String>())
     var revision by mutableLongStateOf(0L)
-    fun chat(account:String?=null,story:String?=null) {
+    fun chat(account:String?=null,story:String?=null,asMention:Boolean=false) {
         peer=account
         reference=story
+        mention=asMention && story!=null
+        mentionSegment=null
         inbox=true
     }
-    fun reset(account:String?) {
+    fun openStory(creator:String,segment:String) {
+        viewer=creator
+        viewerSegment=segment
+        inbox=false
+        peer=null
+        reference=null
+        mention=false
+    }
+    fun reset(account:String?,session:Long) {
         owner=account
+        generation=session
         stories=false
         upload=false
         messages=false
         privateAccounts=false
         viewer=null
+        viewerSegment=null
+        mentionSegment=null
+        mention=false
         editor=false
         inbox=false
         creators=emptyList()
@@ -86,26 +104,42 @@ internal object MobsterSocial {
 @Composable
 internal fun MobsterSocialHost(owner:String?) {
     val generation by MobsterSession.sessionGeneration.collectAsState()
+    val context=LocalContext.current
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     LaunchedEffect(owner,generation) {
-        MobsterSocial.reset(owner)
-        if(owner==null) return@LaunchedEffect
+        if(MobsterSocial.owner!=owner || MobsterSocial.generation!=generation) MobsterSocial.reset(owner,generation)
         try {
-            val result=MobsterSession.authenticated("GET","/me/social-capabilities",expectedId=owner)
-            ensureActive()
-            MobsterSocial.stories=result.optBoolean("stories")
-            MobsterSocial.upload=result.optBoolean("storyUpload")
-            MobsterSocial.privateAccounts=result.optBoolean("privateAccounts")
-            MobsterSocial.messages=result.optBoolean("messages")
-        } catch(e:CancellationException) { throw e } catch(_:Exception) { /* unavailable capabilities stay hidden */ }
+            val store=MobsterMetadataDatabase.get(context).stories()
+            if(owner==null) store.clear() else store.prune(owner,System.currentTimeMillis()-30_000)
+        } catch(e:CancellationException) { throw e } catch(_:Exception) { /* derived cache only */ }
     }
-    if(owner==null || owner!=MobsterSocial.owner) return
+    LaunchedEffect(owner,generation,lifecycle) {
+        if(owner==null || !lifecycle.isAtLeast(Lifecycle.State.RESUMED)) return@LaunchedEffect
+        while(isActive) {
+            try {
+                val result=MobsterSession.authenticated("GET","/me/social-capabilities",expectedId=owner)
+                ensureActive()
+                if(MobsterSocial.owner!=owner || MobsterSession.sessionGeneration.value!=generation) return@LaunchedEffect
+                MobsterSocial.stories=result.optBoolean("stories")
+                MobsterSocial.upload=result.optBoolean("storyUpload")
+                MobsterSocial.privateAccounts=result.optBoolean("privateAccounts")
+                MobsterSocial.messages=result.optBoolean("messages")
+                if(!MobsterSocial.stories) MobsterSocial.viewer=null
+                if(!MobsterSocial.upload) MobsterSocial.editor=false
+                if(!MobsterSocial.messages) { MobsterSocial.inbox=false; MobsterSocial.mentionSegment=null }
+            } catch(e:CancellationException) { throw e } catch(_:Exception) { /* transient errors do not destroy drafts */ }
+            delay(60_000)
+        }
+    }
+    if(owner==null || owner!=MobsterSocial.owner || !lifecycle.isAtLeast(Lifecycle.State.RESUMED)) return
     key(owner,generation) {
-        if(MobsterSocial.editor || MobsterSocial.viewer!=null || MobsterSocial.inbox) {
+        if(MobsterSocial.editor || MobsterSocial.viewer!=null || MobsterSocial.inbox || MobsterSocial.mentionSegment!=null) {
             val close:()->Unit={
                 when {
-                    MobsterSocial.inbox -> MobsterSocial.inbox=false
+                    MobsterSocial.inbox -> { MobsterSocial.inbox=false; MobsterSocial.peer=null; MobsterSocial.reference=null; MobsterSocial.mention=false }
+                    MobsterSocial.mentionSegment!=null -> MobsterSocial.mentionSegment=null
                     MobsterSocial.editor -> MobsterSocial.editor=false
-                    else -> { MobsterSocial.viewer=null; MobsterSocial.revision++ }
+                    else -> { MobsterSocial.viewer=null; MobsterSocial.viewerSegment=null; MobsterSocial.revision++ }
                 }
             }
             Dialog(onDismissRequest=close,properties=DialogProperties(usePlatformDefaultWidth=false,
@@ -114,6 +148,9 @@ internal fun MobsterSocialHost(owner:String?) {
                     Box(Modifier.fillMaxSize().safeDrawingPadding()) {
                         when {
                             MobsterSocial.inbox -> MobsterMessageInbox(owner,close)
+                            MobsterSocial.mentionSegment!=null -> MobsterNativeAccountSearch(owner,close,onSelectAccount={ target ->
+                                MobsterSocial.mentionSegment?.let { MobsterSocial.chat(target,it,asMention=true) }
+                            })
                             MobsterSocial.editor -> MobsterStoryEditor(owner,close)
                             else -> MobsterSocial.viewer?.let { creator ->
                                 key(creator) { StoryViewer(owner,creator,close) }
@@ -141,17 +178,20 @@ internal fun StoryTray(owner:String) {
     LaunchedEffect(owner,state,publication,revision,MobsterSocial.revision) {
         if(!state.isAtLeast(Lifecycle.State.RESUMED)) return@LaunchedEffect
         val dao=MobsterMetadataDatabase.get(context).stories()
-        dao.prune(owner,System.currentTimeMillis()-30_000)
-        if(rows.isEmpty()) dao.read(owner)?.let {
-            rows=JSONArray(it.entries).objects().filter { entry -> Instant.parse(entry.getString("expiresAt"))>Instant.now() }
-        }
+        try {
+            dao.prune(owner,System.currentTimeMillis()-30_000)
+            if(rows.isEmpty()) dao.read(owner)?.let {
+                rows=JSONArray(it.entries).objects().filter { entry -> Instant.parse(entry.getString("expiresAt"))>Instant.now() }
+            }
+        } catch(e:CancellationException) { throw e } catch(_:Exception) { /* stale metadata is never required */ }
         while(isActive) {
             try {
                 val result=MobsterSession.authenticated("GET","/stories/tray?limit=50",expectedId=owner)
                 val data=result.getJSONArray("items")
                 rows=data.objects()
                 MobsterSocial.creators=rows.map { it.getString("creatorId") }
-                dao.save(StoryTraySnapshot(owner,data.toString(),System.currentTimeMillis()))
+                try { dao.save(StoryTraySnapshot(owner,data.toString(),System.currentTimeMillis())) }
+                catch(e:CancellationException) { throw e } catch(_:Exception) { /* successful network results remain visible */ }
                 failed=false
             } catch(e:CancellationException){ throw e }
             catch(_:Exception) { failed=true; rows=emptyList() }
@@ -171,7 +211,7 @@ internal fun StoryTray(owner:String) {
             val name=if(self) "Your Story" else row.optString("username")
             val unread=row.optBoolean("unread")
             Column(Modifier.width(76.dp).clickable {
-                if(self && mine==null) MobsterSocial.editor=true else MobsterSocial.viewer=creator
+                if(self && mine==null) MobsterSocial.editor=true else { MobsterSocial.viewerSegment=null; MobsterSocial.viewer=creator }
             }.semantics(mergeDescendants=true){ stateDescription=if(unread) "Unseen Story" else if(row.has("count")) "Seen" else "Add Story" },
                 horizontalAlignment=Alignment.CenterHorizontally) {
                 Box(Modifier.size(70.dp).border(2.dp,if(unread) Color(0xFFE5092A)
@@ -300,8 +340,11 @@ private fun StoryViewer(owner:String,creator:String,close:()->Unit) {
             val page=MobsterSession.authenticated("GET","/stories/creators/$creator",expectedId=owner)
             val rows=page.getJSONArray("items").objects()
             if(rows.isEmpty()) {close();return@LaunchedEffect}
-            val current=sequence.getOrNull(position)?.optString("segmentId")
+            val requested=MobsterSocial.viewerSegment
+            val current=requested ?: sequence.getOrNull(position)?.optString("segmentId")
+            MobsterSocial.viewerSegment=null
             val found=rows.indexOfFirst { it.getString("segmentId")==current }
+            if(requested!=null && found<0) { close();return@LaunchedEffect }
             position=if(found>=0) found else if(position<0) rows.indexOfFirst{!it.optBoolean("seen")}.coerceAtLeast(0)
                 else position.coerceIn(rows.indices)
             sequence=rows
@@ -310,7 +353,7 @@ private fun StoryViewer(owner:String,creator:String,close:()->Unit) {
     fun nextCreator(by:Int) {
         val entries=MobsterSocial.creators
         val i=entries.indexOf(creator)
-        if(i<0 || i+by !in entries.indices) close() else MobsterSocial.viewer=entries[i+by]
+        if(i<0 || i+by !in entries.indices) close() else { MobsterSocial.viewerSegment=null; MobsterSocial.viewer=entries[i+by] }
     }
     fun advance(by:Int) {
         if(position+by in sequence.indices) position+=by else nextCreator(by)
@@ -340,6 +383,7 @@ private fun StoryViewer(owner:String,creator:String,close:()->Unit) {
         val path="/stories/segments/$id"
         val url=BuildConfig.MOBSTER_ACCOUNT_API_URL.trimEnd('/')+"/v1$path/media"
         var token by remember {mutableStateOf<String?>(null)}
+        val accountGeneration=MobsterSession.sessionGeneration.value
         var image by remember {mutableStateOf<android.graphics.Bitmap?>(null)}
         LaunchedEffect(id) {
             try {
@@ -386,9 +430,23 @@ private fun StoryViewer(owner:String,creator:String,close:()->Unit) {
             if(video && access!=null) ForegroundMedia("story:$owner:$id",onLost=close) { player ->
                 DisposableEffect(player) {
                     val client=storyHttp.newBuilder().addInterceptor { chain ->
-                        if(chain.request().url.toString()!=url || MobsterSession.accountId.value!=owner)
+                        if(chain.request().url.toString()!=url || MobsterSession.accountId.value!=owner ||
+                            MobsterSession.sessionGeneration.value!=accountGeneration)
                             throw java.io.IOException("Story access ended")
-                        chain.proceed(chain.request().newBuilder().header("Authorization","Bearer $access").build())
+                        // Preserve playback across an ordinary refresh, not across logout/account changes.
+                        val current=try { runBlocking { MobsterSession.realtimeToken(owner) } }
+                        catch(e:Exception) { throw java.io.IOException("Story authentication unavailable",e) }
+                        if(MobsterSession.sessionGeneration.value!=accountGeneration)
+                            throw java.io.IOException("Story session changed")
+                        val first=chain.proceed(chain.request().newBuilder().header("Authorization","Bearer $current").build())
+                        if(first.code!=401) first else {
+                            first.close()
+                            val renewed=try { runBlocking { MobsterSession.realtimeToken(owner,current) } }
+                            catch(e:Exception) { throw java.io.IOException("Story authentication unavailable",e) }
+                            if(MobsterSession.sessionGeneration.value!=accountGeneration)
+                                throw java.io.IOException("Story session changed")
+                            chain.proceed(chain.request().newBuilder().header("Authorization","Bearer $renewed").build())
+                        }
                     }.build()
                     val listener=object:Player.Listener {
                         override fun onPlayerError(errorEvent:PlaybackException){error=true}
@@ -458,6 +516,7 @@ private fun StoryViewer(owner:String,creator:String,close:()->Unit) {
                             catch(_:Exception){panel="failed"}
                         }}) {Text("Views",color=Color.White)}
                         if(MobsterSocial.upload) TextButton(onClick={MobsterSocial.editor=true}){Text("Add",color=Color.White)}
+                        if(MobsterSocial.messages) TextButton(onClick={MobsterSocial.mentionSegment=id}){Text("Mention",color=Color.White)}
                         TextButton(onClick={panel="delete"}){Text("Delete",color=Color.White)}
                     } else {
                         if(MobsterSocial.messages) TextButton(onClick={MobsterSocial.chat(creator,id)}){Text("Reply privately",color=Color.White)}
