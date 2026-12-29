@@ -3,7 +3,6 @@ import json
 import unittest
 from unittest.mock import Mock
 
-from mobster.db_pool import DatabasePoolUnavailable
 from mobster.rate_limit import DatabaseRateLimitMiddleware
 
 
@@ -35,6 +34,10 @@ class PrivilegedRateLimitTests(unittest.TestCase):
         ("/me/factors", "GET"),
         ("/me/factors/enroll", "POST"),
         ("/auth/factors/verify", "POST"),
+        ("/auth/totp/verify", "POST"),
+        ("/me/security/totp", "GET"),
+        ("/me/security/totp/confirm", "POST"),
+        ("/me/security/sessions/123", "DELETE"),
         ("/auth/username-sessions", "POST"),
         ("/auth/passkeys/authentication/verify", "POST"),
         ("/auth/refresh", "POST"),

@@ -41,7 +41,8 @@ class DatabaseRateLimitMiddleware:
     def _identity_path(path):
         return (path == "/auth" or path.startswith("/auth/")
                 or path == "/me/credentials" or path.startswith("/me/passkeys/")
-                or path == "/me/factors" or path.startswith("/me/factors/"))
+                or path == "/me/factors" or path.startswith("/me/factors/")
+                or path == "/me/security" or path.startswith("/me/security/"))
 
     @staticmethod
     def _policy(path, method):
@@ -119,7 +120,7 @@ class DatabaseRateLimitMiddleware:
                 return ("moderation-evidence", 30, 60)
             return ("privileged-read" if method in {"GET", "HEAD"} else "privileged-write", 30, 60)
         if method != "OPTIONS" and DatabaseRateLimitMiddleware._identity_path(path):
-            if path.startswith(("/auth/factors/", "/me/factors/")) or path == "/me/factors":
+            if path.startswith(("/auth/factors/", "/auth/totp/", "/me/factors/", "/me/security/totp")) or path == "/me/factors":
                 return ("auth-factor", 10, 60)
             if path.startswith("/me/passkeys/") or path == "/me/credentials":
                 return ("account-security", 20, 60)
