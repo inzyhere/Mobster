@@ -333,6 +333,7 @@ class FeedHttpApi:
         live_schedule_route = path == "/live/rooms"
         live_owner_match = re.fullmatch(r"/live/rooms/([0-9a-f-]{36})/(cancel|end|finish)", path)
         live_ingest_match = re.fullmatch(r"/live/control/rooms/([0-9a-f-]{36})/events", path)
+        live_slot_route = path == "/live/control/slot"
         live_cleanup_match = re.fullmatch(r"/live/control/rooms/([0-9a-f-]{36})/cleanup", path)
         live_grant_match = re.fullmatch(r"/live/rooms/([0-9a-f-]{36})/grants/(publish|view)/(issue|revoke|renew)", path)
         live_edge_match = re.fullmatch(r"/live/control/rooms/([0-9a-f-]{36})/authorize(?:/(publish|view))?", path)
@@ -347,7 +348,7 @@ class FeedHttpApi:
             return self._response(start_response,"405 Method Not Allowed",
                 self._problem(request_id,405,"method_not_allowed","Method Not Allowed"))
         live_chat_dashboard = path in {"/moderation/live-chat", "/moderation/live-chat-reports"}
-        live_control_route = bool(live_schedule_route or live_owner_match or live_ingest_match or live_cleanup_match or live_grant_route or live_chat_match or live_chat_dashboard)
+        live_control_route = bool(live_schedule_route or live_owner_match or live_ingest_match or live_cleanup_match or live_slot_route or live_grant_route or live_chat_match or live_chat_dashboard)
         live_dashboard_route = live_schedule_route and method == "GET"
         live_chat_read = live_chat_match and method == "GET" and live_chat_match.group(2) not in {"remove","report"}
         if live_control_route and method != "POST" and not live_dashboard_route and not live_chat_read and not (live_chat_dashboard and method == "GET"):
@@ -496,7 +497,7 @@ class FeedHttpApi:
         connection = None
         try:
             migration = path in {"/auth/passkeys/migration/options", "/auth/passkeys/migration/verify"}
-            account_id = None if migration or live_ingest_match or live_edge_match or live_cleanup_match else self._account_id(environ)
+            account_id = None if migration or live_ingest_match or live_edge_match or live_cleanup_match or live_slot_route else self._account_id(environ)
             if comment_gif_route:
                 if not account_id:
                     raise PermissionError("sign-in is required")
@@ -672,6 +673,17 @@ class FeedHttpApi:
                         result = chat.send(account_id, room, payload)
                 connection.commit()
                 return self._response(start_response, "200 OK", result)
+            if live_slot_route:
+                if self._header(environ,"Authorization") or not authorized_edge(self._header(environ,"X-Mobster-Live-Edge-Token")):
+                    raise PermissionError("trusted edge authentication required")
+                if environ.get("QUERY_STRING",""):
+                    raise ValueError("live slot does not accept query parameters")
+                from .live_rotation import edge_slot
+                connection=self.connection_factory()
+                with connection.cursor() as cur:
+                    result=edge_slot(cur,self._read_json(environ))
+                connection.commit()
+                return self._response(start_response,"200 OK",result)
             if live_cleanup_match:
                 if self._header(environ, "Authorization") or not authorized_edge(self._header(environ, "X-Mobster-Live-Edge-Token")):
                     raise PermissionError("trusted edge authentication required")
@@ -683,7 +695,8 @@ class FeedHttpApi:
                 connection.commit()
                 return self._response(start_response, "200 OK", result)
             if live_grant_route:
-                if not live_control_enabled() or not live_grants_enabled():
+                revoke_only=live_grant_match and live_grant_match.group(3)=="revoke"
+                if not revoke_only and (not live_control_enabled() or not live_grants_enabled()):
                     return self._response(start_response, "503 Service Unavailable",
                         self._problem(request_id, 503, "native_live_unavailable", "Native Live grants unavailable"))
                 if live_edge_match:
@@ -723,7 +736,7 @@ class FeedHttpApi:
                 connection.commit()
                 return self._response(start_response, "200 OK", result)
             if live_control_route:
-                if not live_control_enabled():
+                if not live_control_enabled() and not live_owner_match:
                     return self._response(start_response, "503 Service Unavailable",
                         self._problem(request_id, 503, "native_live_unavailable", "Native Live control unavailable"))
                 if live_ingest_match:

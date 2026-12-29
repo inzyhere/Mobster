@@ -1564,8 +1564,9 @@ class PostgresFeedRepository:
         # A stable creation key, not a mutable heartbeat or rank, controls paging.
         # Recheck eligibility on every page. No exposure registration or playback
         # grants: this surface currently advertises rooms, not media assets.
-        from .native_live_control import room_eligibility
+        from .native_live_control import room_eligibility,camera_admissions
         with self.connection.cursor() as cur:
+            activated=camera_admissions(cur)
             cur.execute(f"""SELECT r.room_id, c.content_id, c.creator_account_id, a.username,
                             c.title, r.scheduled_start, r.scheduled_end,
                             CASE WHEN r.room_state = 'broadcasting' THEN 'live' ELSE 'upcoming' END,
@@ -1576,7 +1577,7 @@ class PostgresFeedRepository:
                        FROM native_live_room r
                        JOIN content_item c ON c.content_id = r.content_id
                        JOIN fluxhub_account a ON a.account_id = c.creator_account_id
-                       WHERE {room_eligibility(viewer=owner, viewer_scoped=True)}
+                       WHERE {room_eligibility(viewer=owner, viewer_scoped=True,activation=activated)}
                          AND r.scheduled_end > now()
                          AND (
                            (r.room_state = 'scheduled' AND r.scheduled_start > now()
@@ -1611,7 +1612,7 @@ class PostgresFeedRepository:
             "scheduledStart": _iso(row[5]), "scheduledEnd": _iso(row[6]), "liveState": row[7],
             "statusSource": "trusted_room_state", "playbackPolicy": "unavailable",
             # Capability hint only: no URL or grant, no claim of media-host health.
-            "viewerAccess": row[7] == "live" and viewer_access_enabled(str(row[0])),
+            "viewerAccess": row[7] == "live" and viewer_access_enabled(str(row[0]),activation=activated,slot_verified=True),
             "mediaUrl": None, "thumbnailUrl": None,
         } for row in rows]
         # Freeze the continuation boundary BEFORE ranking. A changing interest

@@ -202,6 +202,7 @@ class PrefixAndHealthMiddleware:
         if path == "/ready":
             schema_ready = False
             database_ready = False
+            role_ready = False
             try:
                 with connect_database() as connection:
                     with connection.cursor() as cursor:
@@ -209,6 +210,10 @@ class PrefixAndHealthMiddleware:
                         cursor.execute("SELECT 1")
                         database_ready = cursor.fetchone() == (1,)
                     schema_ready = migration_status(connection)["ready"]
+                    if schema_ready:
+                        from mobster.runtime_preflight import inspect_runtime
+                        with connection.cursor() as cursor:
+                            role_ready = inspect_runtime(cursor)["ready"]
             except Exception:
                 database_ready = False
             storage_ready = False
@@ -227,6 +232,7 @@ class PrefixAndHealthMiddleware:
                     "schema": schema_ready,
                     "passkeyConfiguration": passkeys_ready,
                     "objectStorage": storage_ready,
+                    "restrictedRuntime": role_ready,
                 },
             }, separators=(",", ":")).encode("utf-8")
             start_response("200 OK" if ready else "503 Service Unavailable", [

@@ -64,7 +64,7 @@ class PrivateGatewayPostgres(unittest.TestCase):
         cls.role="private_runtime_"+uuid.uuid4().hex
         with psycopg.connect(DSN) as db:
             db.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(cls.schema)))
-            db.execute(sql.SQL("CREATE ROLE {} NOLOGIN NOBYPASSRLS").format(sql.Identifier(cls.role)))
+            db.execute(sql.SQL("CREATE ROLE {} LOGIN NOBYPASSRLS NOSUPERUSER NOCREATEROLE").format(sql.Identifier(cls.role)))
         cls.addClassCleanup(cls.clean)
         with cls.admin() as db:
             apply_migrations(db)
@@ -72,6 +72,7 @@ class PrivateGatewayPostgres(unittest.TestCase):
             db.execute(sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(schema,role))
             db.execute(sql.SQL("GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA {} TO {}").format(schema,role))
             db.execute(sql.SQL("GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA {} TO {}").format(schema,role))
+            db.execute(sql.SQL("REVOKE INSERT,UPDATE,DELETE ON mobster_feature_activation,fluxhub_schema_migration FROM {}").format(role))
 
     @classmethod
     def admin(cls):
@@ -80,10 +81,8 @@ class PrivateGatewayPostgres(unittest.TestCase):
 
     @classmethod
     def runtime(cls):
-        from psycopg import sql
-        db=cls.admin()
-        db.execute(sql.SQL("SET ROLE {}").format(sql.Identifier(cls.role)))
-        db.commit()
+        import psycopg
+        db=psycopg.connect(DSN,user=cls.role,options="-c search_path="+cls.schema+",public")
         assert db.execute("SELECT row_security_active('content_item')").fetchone()[0]
         return db
 
@@ -181,10 +180,38 @@ class PrivateGatewayPostgres(unittest.TestCase):
             next(stream)
         self.assertTrue(self.origin.last_body.closed)
 
+    def test_runtime_role_preflight_detects_migration_write_privilege(self):
+        from backend.mobster.runtime_preflight import inspect_runtime
+        from psycopg import sql
+        with self.admin() as db, db.cursor() as c:
+            self.assertFalse(inspect_runtime(c)["ready"])
+        with self.runtime() as db, db.cursor() as c:
+            self.assertTrue(inspect_runtime(c)["ready"],inspect_runtime(c))
+        with self.admin() as db:
+            db.execute(sql.SQL("GRANT UPDATE(checksum) ON fluxhub_schema_migration TO {}").format(sql.Identifier(self.role)))
+        try:
+            with self.runtime() as db, db.cursor() as c:
+                receipt=inspect_runtime(c)
+                self.assertFalse(receipt["ready"])
+                self.assertFalse(receipt["checks"]["migrationLedgerReadOnly"])
+        finally:
+            with self.admin() as db:
+                db.execute(sql.SQL("REVOKE UPDATE(checksum) ON fluxhub_schema_migration FROM {}").format(sql.Identifier(self.role)))
+
     def test_two_stage_public_to_private_transition(self):
         with self.admin() as db:
             db.execute("DELETE FROM mobster_account_privacy WHERE account_id=%s",(self.author,))
         body={"accountMode":"private","allowMessageRequests":True,"expectedRevision":0}
+        from backend.mobster.signup_privacy import private_signup_available
+        with self.runtime() as db, db.cursor() as c:
+            self.assertFalse(private_signup_available(c))
+        status,_,stream=self.call(self.author,"PATCH","/me/privacy",body)
+        self.assertEqual(status,503)
+        self.assertIn("private_enrollment_disabled",b"".join(stream).decode())
+        with self.admin() as db:
+            db.execute("UPDATE mobster_feature_activation SET enabled=true,change_ref='isolated fixture' WHERE feature='private_enrollment'")
+        with self.runtime() as db, db.cursor() as c:
+            self.assertTrue(private_signup_available(c))
         status,_,stream=self.call(self.author,"PATCH","/me/privacy",body)
         result=json.loads(b"".join(stream))
         self.assertEqual(status,200)
@@ -199,3 +226,10 @@ class PrivateGatewayPostgres(unittest.TestCase):
         result=json.loads(b"".join(stream))
         self.assertEqual((status,result["accountMode"]),(200,"private"))
         self.assertNotIn("privatePendingUntil",result)
+        with self.admin() as db:
+            db.execute("UPDATE mobster_feature_activation SET enabled=false,change_ref='isolated rollback' WHERE feature='private_enrollment'")
+        status,_,stream=self.call(self.author,"GET","/me/privacy")
+        result=json.loads(b"".join(stream))
+        self.assertEqual((status,result["accountMode"],result["privateEnrollment"]),(200,"private",False))
+        status,_,stream=self.call(self.other)
+        self.assertEqual((status,b"".join(stream)),(404,b""))

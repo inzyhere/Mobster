@@ -159,3 +159,68 @@ Official references: [Permanent version deletion](https://www.backblaze.com/apid
 [caps](https://www.backblaze.com/docs/cloud-storage-data-caps-and-alerts),
 [cap propagation](https://www.backblaze.com/docs/en/cloud-storage-create-and-manage-caps-and-alerts),
 [transaction pricing](https://www.backblaze.com/cloud-storage/transaction-pricing).
+
+## Storage.to original proposal: prepared, not deployable
+
+Official [REST API](https://storage.to/docs/api) documents file reservation,
+a single presigned PUT upload flow for this product's bounded Story media
+size, confirmation against a reserved file ID, status, and DELETE. It does
+**not** document a private raw-byte or Range download API, immutable read
+pin, irreversible purge verification, replay/idempotency contract or a
+recovery lookup for ambiguous reserve/init/PUT responses. Single-PUT abort
+is not documented (multipart abort is). A public share landing page is not
+a raw retrieval contract. Do not scrape it, guess an endpoint or follow an
+untrusted redirect.
+
+[Terms of service](https://storage.to/terms), updated December 9, 2026,
+explicitly require a custom plan for media-backend, origin or CDN use.
+The free file-sharing API does not confer that permission. [Paid-plan
+documentation](https://storage.to/help/paid-plans) describes recovery of
+recently expired files; DELETE/status 404 cannot prove permanent erasure.
+No actual provider upload or request has been made for this adapter.
+
+The isolated `story_storage_to_preview.py` implements synthetic contract
+tests and independently useful cryptographic/lifecycle logic:
+
+- Segmented AES-256-GCM with a random key per stored object, random nonce
+  per frame, and authenticated resource ID, part, offset, total and frame
+  length. An application-owned, non-restorable and erasable key vault is
+  REQUIRED. Provider stores ciphertext and opaque filenames only. Neither
+  the key nor provider share URL is sent to Android. A restorable Neon
+  record containing plaintext DEKs would not meet the erasure requirement.
+- Generated images and MP4s are decoded through bounded unnamed scratch
+  inodes; Range retrieval checks AES-GCM authentication before each
+  returned segment. Existing Stories API still supplies user-session,
+  expiry, audience, DB-activation and block checks. The synthetic transport
+  is not wired into it.
+- Explicit receipt journal must durably commit before each remote mutation;
+  reserved file ID and owner token are recorded before PUT. Unknown
+  response states never automatically reissue a resource creation and
+  retain quota/cleanup ownership. Single-PUT ambiguity still requires
+  actual provider recovery/abort support. No app-visible URL or token.
+- On deletion, destroy every app-held key BEFORE removing provider bytes.
+  DELETE or 404 alone does not release quota. Only a positive irreversible
+  purge proof permits clearing owner capability metadata. This proof is
+  provided by fixture transport only; the real provider must confirm it.
+- Upload/download/operation reservations are mandatory before calls. A
+  durable external quota ledger, private key vault, bounded encrypted
+  staging and an immutable receipt journal are not yet provisioned.
+  Must verify provider quotas and affordable cleanup independently, never
+  count only successful calls, and retain unresolved reservations.
+
+**Required before production implementation**: written permission for
+Mobster's Stories media backend at ₹0 with actual traffic limits; documented
+authenticated private byte retrieval with Range and stable object identity;
+documented idempotency or recover-by-operation lookup, including pending
+single PUT accident/abort; documented true purge or immutable retention
+bound, covering backup/paid recovery and CDN/cache; private allowlisted
+upload/download destinations and an explicit scoped credential policy.
+Confirm encryption/opaque file support and policy, and design independent
+application key erasure and physically bounded cleanup. Then test actual
+approved sandbox with generated media before turning on DB activation.
+
+`MOBSTER_STORY_STORAGE_PROVIDER=story_storage_to` deliberately returns
+`storage_to_contract_unverified` even if every environment flag and DB
+activation permission is set. No production wire transport is supplied;
+existing private filesystem, unversioned S3 and B2 options are unchanged.
+A future provider reply must be reviewed before making any network call.

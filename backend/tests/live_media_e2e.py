@@ -34,9 +34,10 @@ from backend.mobster.live_media_pilot import json_request
 from backend.mobster.live_publisher_guard import PublisherGuard, GuardedObserver, QuietHandler, guarded_config
 from backend.mobster.live_hls_edge import LiveHlsEdge, upstream
 from backend.mobster.live_websocket_edge import LiveWebsocketEdge, cleanup_tick, stop_media, MAX_MESSAGE
+from backend.mobster.live_rotating_edge import RoomRuntime, RotatingEdge
 
 ORIGIN = "https://synthetic.invalid"
-LIMIT_SECONDS = 65
+LIMIT_SECONDS = 100
 def now():
     return datetime.now(timezone.utc)
 
@@ -92,6 +93,45 @@ class SyntheticControl:
                 return 403,{}
             return 200,{"allowed":True,"roomId":self.room,"purpose":purpose,"expiresAt":self.expiry.isoformat()}
 
+class SyntheticRotationControl:
+    """Local media-only fixture, never used by mandatory real database CI."""
+    def __init__(self,edge,ingest):
+        self.edge,self.ingest=edge,ingest
+        self.room=self.edge_id=None
+        self.ready=False
+        self.count=0
+        self.child=None
+    def new_room(self,room):
+        assert self.room==room and self.ready and self.child is None
+        self.child=SyntheticControl(room,self.edge,token(),token(),self.ingest)
+        self.count+=1
+    def __getattr__(self,name):
+        return getattr(self.child,name)
+    def request(self,url,headers,payload=None):
+        # Local MediaMTX API is the only allowed transport besides fixture routes.
+        if url.startswith("http://127.0.0.1:9997/"):
+            return json_request(url,headers,payload)
+        if url==ORIGIN+"/v1/live/control/slot":
+            if headers!={"X-Mobster-Live-Edge-Token":self.edge}:return 401,{}
+            if self.edge_id and payload["edgeId"]!=self.edge_id:return 409,{}
+            self.edge_id=payload["edgeId"]
+            if self.room is None or (self.child is not None and self.child.acknowledged):
+                self.child=None
+                self.room=str(uuid.uuid4()) if self.count<2 else None
+                self.ready=False
+            if "readyRoomId" in payload:
+                assert payload["readyRoomId"]==self.room
+                self.ready=True
+            return 200,{"roomId":self.room,"state":"prepared" if self.room and not self.child else
+                        "broadcasting" if self.child and self.child.started else "scheduled" if self.child else "idle",
+                        "ready":self.ready}
+        if self.child is None:
+            return 404,{}
+        if url.endswith("/cleanup"):
+            if payload.get("edgeId")!=self.edge_id:return 403,{}
+            payload={k:v for k,v in payload.items() if k!="edgeId"}
+        return self.child.request(url,headers,payload)
+
 class DatabaseControl:
     """Real WSGI routes/SQL on explicitly disposable local Unix-socket DB."""
     def __init__(self, app, db, room, owner, viewer_account, tokens, edge, ingest):
@@ -100,8 +140,12 @@ class DatabaseControl:
         self.started=self.ended=self.acknowledged=False
         self.process=None
         self.create={"mode":"ephemeral_camera","title":"Synthetic transport trial","rightsConfirmed":True}
-        assert self.call("/live/rooms",self.create,actor=owner)[0]==200
-        status,result=self.call("/live/rooms/"+room+"/grants/publish/issue",{"mode":"native_camera"},actor=owner)
+        if room is not None:self.new_room(room)
+    def new_room(self,room):
+        self.room=room
+        self.started=self.ended=self.acknowledged=False
+        assert self.call("/live/rooms",self.create,actor=self.owner)[0]==200
+        status,result=self.call("/live/rooms/"+room+"/grants/publish/issue",{"mode":"native_camera"},actor=self.owner)
         assert status==200,status
         self.pub=result["grant"]
     def call(self,path,payload,*,actor=None,headers=None):
@@ -117,7 +161,9 @@ class DatabaseControl:
     def request(self,url,headers,payload=None):
         if url.startswith("http://127.0.0.1:9997/"):
             return json_request(url,headers,payload)
-        prefix=ORIGIN+"/v1/live/control/rooms/"+self.room
+        if url==ORIGIN+"/v1/live/control/slot":
+            return self.call("/live/control/slot",payload,headers=headers)
+        prefix=ORIGIN+"/v1/live/control/rooms/"+str(self.room)
         if not url.startswith(prefix):raise AssertionError("nonlocal origin forbidden")
         status,result=self.call(url[len(ORIGIN+"/v1"):],payload,headers=headers)
         if url.endswith("/events") and status==200:
@@ -145,12 +191,12 @@ class DatabaseControl:
         assert self.acknowledged
 
 @contextmanager
-def control_fixture(room,edge,pub,viewer,ingest):
+def control_fixture(room,edge,pub,viewer,ingest,*,rotating=False):
     dsn=os.environ.get("MOBSTER_EPHEMERAL_TEST_DATABASE_URL")
     if not dsn:
         if os.environ.get("MOBSTER_SYNTHETIC_REAL_DB_REQUIRED")=="true":
             raise AssertionError("disposable PostgreSQL required")
-        yield SyntheticControl(room,edge,pub,viewer,ingest)
+        yield SyntheticRotationControl(edge,ingest) if rotating else SyntheticControl(room,edge,pub,viewer,ingest)
         return
     import psycopg
     from psycopg.conninfo import conninfo_to_dict
@@ -162,15 +208,19 @@ def control_fixture(room,edge,pub,viewer,ingest):
             or not Path(config["host"]).is_dir() or config.get("hostaddr") or config.get("service")
             or dsn in {os.environ.get("DATABASE_URL"),os.environ.get("MOBSTER_DATABASE_URL")}):
         raise AssertionError("only explicit disposable local PostgreSQL Unix socket is allowed")
+    from backend.tests.live_activation_fixture import runtime_login
     schema="synthetic_live_"+uuid.uuid4().hex
     with psycopg.connect(dsn) as con:con.execute("CREATE SCHEMA "+schema)
-    def db():
+    def admin():
         return psycopg.connect(dsn,options="-c search_path="+schema+",public")
+    drop_role=None
     try:
         owner,viewer_account=(str(uuid.uuid4()) for _ in range(2))
         tokens={owner:token(),viewer_account:token()}
-        with db() as con:
+        with admin() as con:
             apply_migrations(con)
+            con.execute("UPDATE mobster_feature_activation SET enabled=true,change_ref='disposable-media-ci' WHERE feature='live'")
+        db,drop_role=runtime_login(dsn,schema,admin)
         with db() as con:
             for account,key in tokens.items():
                 con.execute("INSERT INTO fluxhub_account(account_id,username) VALUES (%s,%s)",(account,"trial_"+account[:8]))
@@ -183,13 +233,26 @@ def control_fixture(room,edge,pub,viewer,ingest):
             "MOBSTER_LIVE_PUBLISHER_GUARD_ENABLED","MOBSTER_LIVE_PUBLISHER_TLS_ENABLED","MOBSTER_LIVE_HLS_EDGE_ENABLED",
             "MOBSTER_NATIVE_LIVE_OWNER_PILOT_ONLY","MOBSTER_NATIVE_LIVE_PILOT_PUBLIC_VIEWERS","MOBSTER_NATIVE_EPHEMERAL_CAPACITY_VERIFIED")}
         flags.update(MOBSTER_NATIVE_EPHEMERAL_MAX_VIEWERS="1",MOBSTER_NATIVE_EPHEMERAL_OWNER_ID=owner,
-            MOBSTER_NATIVE_CAMERA_ROOM_ID=room,MOBSTER_LIVE_ROOM_ID=room,MOBSTER_NATIVE_LIVE_HLS_ROOM_ID=room,
+            MOBSTER_NATIVE_CAMERA_ROOM_ID=room or "",MOBSTER_LIVE_ROOM_ID=room or "",MOBSTER_NATIVE_LIVE_HLS_ROOM_ID=room or "",
             MOBSTER_NATIVE_LIVE_EDGE_TOKEN=edge,MOBSTER_NATIVE_LIVE_INGEST_TOKEN=ingest)
+        if rotating:
+            flags.update(MOBSTER_NATIVE_CAMERA_WSS_ENABLED="true",MOBSTER_NATIVE_LIVE_ROTATION_ENABLED="true",MOBSTER_NATIVE_LIVE_ROTATION_MAX_SESSIONS_PER_MONTH="2",
+                         MOBSTER_NATIVE_LIVE_ROTATION_MONTHLY_BUDGET_BYTES=str(2*416*1024*1024))
         app=FeedHttpApi(db,b"x"*32,lambda key:next((a for a,t in tokens.items() if key==t),None))
         with patch.dict(os.environ,flags):
             yield DatabaseControl(app,db,room,owner,viewer_account,tokens,edge,ingest)
     finally:
         with psycopg.connect(dsn) as con:con.execute("DROP SCHEMA "+schema+" CASCADE")
+        if drop_role:drop_role()
+
+async def bounded_communicate(process,data):
+    try:
+        return await asyncio.wait_for(process.communicate(data),timeout=20)
+    except (asyncio.TimeoutError,asyncio.CancelledError):
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+        raise
 
 async def wait_until(fn, seconds=20):
     deadline=time.monotonic()+seconds
@@ -211,32 +274,41 @@ async def trial(mediamtx, root, room):
     with control_fixture(room,edge,pub,viewer,ingest) as control:
         await run_trial(mediamtx,root,room,preview,observer,callback,cdn,edge,control.pub,viewer,ingest,control)
 
-async def run_trial(mediamtx,root,room,preview,observer,callback,cdn,edge,pub,viewer,ingest,control):
-    guard=PublisherGuard(room,ORIGIN,edge,preview,observer,callback,request=control.request)
-    hls=LiveHlsEdge(room,ORIGIN,edge,preview,authorize=control.request,
-                    fetch=lambda r,n,_:upstream(r,n,cdn,trusted_cdn=True))
-    cfg=guarded_config(room,preview,observer,callback,tls=False)
-    cfg["hlsCDNSecret"]=cdn
-    assert cfg["paths"][room]["record"] is False and cfg["playback"] is False and cfg["hlsDirectory"]==""
-    config=root/"mediamtx.yml"
-    config.write_text(json.dumps(cfg)); config.chmod(0o600)
-    auth=make_server("127.0.0.1",8896,guard,handler_class=QuietHandler)
-    thread=threading.Thread(target=auth.serve_forever,daemon=True);thread.start()
-    process=subprocess.Popen([mediamtx,str(config)],cwd=root,stdin=subprocess.DEVNULL,
-                             stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-    control.process=process
-    auth_headers={"Authorization":"Basic "+base64.b64encode(("observer:"+observer).encode()).decode()}
-    def health():
-        try: return process.poll() is None and json_request("http://127.0.0.1:9997/v3/paths/list",auth_headers)[0]==200
-        except (OSError,ValueError): return False
-    app=LiveWebsocketEdge(room,guard,hls,health)
+async def run_trial(mediamtx,root,room,preview,observer,callback,cdn,edge,pub,viewer,ingest,control,supervisor=None):
+    if supervisor is not None:
+        runtime=supervisor.runtime
+        assert runtime and runtime.room==room
+        guard,process,app,health=runtime.guard,runtime.process,runtime.app,runtime.health
+        control.process=process
+        if isinstance(control,SyntheticRotationControl):control.child.process=process
+        asgi=supervisor
+    else:
+        guard=PublisherGuard(room,ORIGIN,edge,preview,observer,callback,request=control.request)
+        hls=LiveHlsEdge(room,ORIGIN,edge,preview,authorize=control.request,
+                        fetch=lambda r,n,_:upstream(r,n,cdn,trusted_cdn=True))
+        cfg=guarded_config(room,preview,observer,callback,tls=False)
+        cfg["hlsCDNSecret"]=cdn
+        assert cfg["paths"][room]["record"] is False and cfg["playback"] is False and cfg["hlsDirectory"]==""
+        config=root/"mediamtx.yml"
+        config.write_text(json.dumps(cfg)); config.chmod(0o600)
+        auth=make_server("127.0.0.1",8896,guard,handler_class=QuietHandler)
+        thread=threading.Thread(target=auth.serve_forever,daemon=True);thread.start()
+        process=subprocess.Popen([mediamtx,str(config)],cwd=root,stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        control.process=process
+        auth_headers={"Authorization":"Basic "+base64.b64encode(("observer:"+observer).encode()).decode()}
+        def health():
+            try: return process.poll() is None and json_request("http://127.0.0.1:9997/v3/paths/list",auth_headers)[0]==200
+            except (OSError,ValueError): return False
+        app=LiveWebsocketEdge(room,guard,hls,health)
+        asgi=app
     tls_cert,tls_key=root/"cert.pem",root/"key.pem"
     subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=localhost",
                     "-addext","subjectAltName=DNS:localhost,IP:127.0.0.1","-keyout",str(tls_key),"-out",str(tls_cert)],
                    check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=10)
     tls=ssl.create_default_context(cafile=str(tls_cert))
     opener=build_opener(ProxyHandler({}),HTTPSHandler(context=tls))
-    server=uvicorn.Server(uvicorn.Config(app,host="127.0.0.1",port=18080,access_log=False,log_level="warning",
+    server=uvicorn.Server(uvicorn.Config(asgi,host="127.0.0.1",port=18080,access_log=False,log_level="warning",
               ssl_certfile=str(tls_cert),ssl_keyfile=str(tls_key),ws_max_size=MAX_MESSAGE,ws_max_queue=4,limit_concurrency=20))
     server_task=asyncio.create_task(server.serve())
     async def ws(grant):
@@ -284,14 +356,15 @@ async def run_trial(mediamtx,root,room,preview,observer,callback,cdn,edge,pub,vi
         # Generated moving pattern and silence only; real-time and bounded.
         ff=await asyncio.create_subprocess_exec("ffmpeg","-nostdin","-v","error","-re","-f","lavfi","-i",
             "testsrc2=size=320x180:rate=15","-f","lavfi","-i","anullsrc=channel_layout=mono:sample_rate=44100",
-            "-t","45","-c:v","libx264","-threads","1","-preset","ultrafast","-g","30","-b:v","350k",
+            "-t","60","-c:v","libx264","-threads","1","-preset","ultrafast","-g","30","-b:v","350k",
             "-maxrate","450k","-bufsize","600k","-c:a","aac","-b:a","32k","-f","flv",
             f"rtmp://127.0.0.1:{port}/{room}?user=publisher&pass={pub}",
             stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.DEVNULL)
         worker=GuardedObserver(guard,ingest)
+        observe=supervisor.tick if supervisor is not None else worker.tick
         await asyncio.sleep(2)
         for _ in range(8):
-            await asyncio.to_thread(worker.tick)
+            await asyncio.to_thread(observe)
             if control.started: break
             await asyncio.sleep(1.5)
         assert control.started,"actual progressing RTMP publisher never observed"
@@ -303,7 +376,7 @@ async def run_trial(mediamtx,root,room,preview,observer,callback,cdn,edge,pub,vi
         for _ in range(6):
             status,playlist=await asyncio.to_thread(get,"index.m3u8",viewer)
             if status==200:break
-            await asyncio.to_thread(worker.tick)
+            await asyncio.to_thread(observe)
             await asyncio.sleep(1)
         assert status==200,(status,"master playlist")
         lines=playlist.decode().splitlines()
@@ -317,7 +390,7 @@ async def run_trial(mediamtx,root,room,preview,observer,callback,cdn,edge,pub,vi
             for _ in range(4):
                 status,media=await asyncio.to_thread(get,name,viewer)
                 if status==200:break
-                await asyncio.to_thread(worker.tick)
+                await asyncio.to_thread(observe)
                 await asyncio.sleep(1)
             assert status==200,(status,"media playlist")
             lines=media.decode().splitlines()
@@ -329,28 +402,34 @@ async def run_trial(mediamtx,root,room,preview,observer,callback,cdn,edge,pub,vi
             media_bytes+=len(data)
             probe=await asyncio.create_subprocess_exec("ffprobe","-v","error","-show_streams","-of","json","-i","pipe:0",
                         stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.PIPE)
-            raw,errors=await asyncio.wait_for(probe.communicate(data),timeout=10)
+            raw,errors=await bounded_communicate(probe,data)
             assert probe.returncode==0,"ffprobe could not inspect protected HLS fragment"
             stream_types.update(item["codec_type"] for item in json.loads(raw)["streams"])
-            decode=await asyncio.create_subprocess_exec("ffmpeg","-v","error","-xerror","-i","pipe:0","-map","0",
+            decode=await asyncio.create_subprocess_exec("ffmpeg","-v","error","-xerror","-threads","1","-filter_threads","1","-i","pipe:0","-map","0",
                         "-f","null","-",stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
-            _,errors=await asyncio.wait_for(decode.communicate(data),timeout=10)
+            _,errors=await bounded_communicate(decode,data)
             assert decode.returncode==0,"protected HLS fragment failed decode: "+errors.decode()[:300]
         assert {"audio","video"}<=stream_types,stream_types
         stats=measure(process.pid)
         stats.update(ingressBytes=96*1024*1024-app.ingress.remaining,egressBytes=256*1024*1024-app.egress.remaining)
         assert 1000<stats["ingressBytes"]<=96*1024*1024 and media_bytes<=stats["egressBytes"]<=256*1024*1024
         control.finish()
-        assert await asyncio.to_thread(cleanup_tick,app,process,ORIGIN,edge,control.request)
+        if supervisor is not None:
+            assert {p.name for p in Path(runtime.temp.name).iterdir()}=={"mediamtx.yml"},"unexpected persistent media"
+            assert await asyncio.to_thread(supervisor.tick)=="cleaned"
+            assert supervisor.runtime is None and not Path(runtime.temp.name).exists()
+        else:
+            assert await asyncio.to_thread(cleanup_tick,app,process,ORIGIN,edge,control.request)
         assert control.acknowledged and process.poll() is not None
         control.verify_terminal()
-        assert (await asyncio.to_thread(get,segment,viewer))[0]==403
+        assert (await asyncio.to_thread(get,segment,viewer))[0] in (403,404)
         try:
             async with await ws(pub): pass
             raise AssertionError("terminal room admitted publisher replay")
         except InvalidStatus as exc:
             assert exc.response.status_code==403
-        assert {p.name for p in root.iterdir()}=={"mediamtx.yml","key.pem","cert.pem"},"unexpected persistent files"
+        expected_files={"key.pem","cert.pem"} if supervisor is not None else {"mediamtx.yml","key.pem","cert.pem"}
+        assert {p.name for p in root.iterdir()}==expected_files,"unexpected persistent files"
         print(json.dumps({"decodedVideoAudio":True,"unauthorizedDenied":True,"terminalCleanup":True,
                           "replayDenied":True,"noMediaFiles":True,"resourceSample":stats,"controlFixture":"disposable-postgres-wsgi" if isinstance(control,DatabaseControl) else "synthetic"}),flush=True)
     finally:
@@ -365,8 +444,33 @@ async def run_trial(mediamtx,root,room,preview,observer,callback,cdn,edge,pub,vi
         try:
             await asyncio.wait_for(server_task,timeout=10)
         finally:
-            stop_media(process)
-            auth.shutdown();auth.server_close();thread.join(timeout=2)
+            if supervisor is not None:
+                if supervisor.runtime is runtime:supervisor.discard(runtime)
+            else:
+                stop_media(process)
+                auth.shutdown();auth.server_close();thread.join(timeout=2)
+
+async def rotating_trials(mediamtx):
+    preview,observer,callback,cdn,edge,pub,viewer,ingest=(token() for _ in range(8))
+    with control_fixture(None,edge,pub,viewer,ingest,rotating=True) as control:
+        supervisor=RotatingEdge(ORIGIN,edge,
+            lambda room:RoomRuntime(room,ORIGIN,edge,ingest,preview,observer,callback,cdn,request=control.request,mediamtx=mediamtx),
+            request=control.request)
+        rooms=[]
+        try:
+            for _ in range(2):
+                assert await asyncio.to_thread(supervisor.tick)=="ready"
+                room=supervisor.runtime.room
+                assert room not in rooms
+                rooms.append(room)
+                control.new_room(room)
+                with tempfile.TemporaryDirectory(prefix="mobster-rotating-live-") as tmp:
+                    await asyncio.wait_for(run_trial(mediamtx,Path(tmp),room,preview,observer,callback,cdn,edge,
+                        control.pub,viewer,ingest,control,supervisor),timeout=LIMIT_SECONDS)
+            assert await asyncio.to_thread(supervisor.tick)=="idle"
+            print("Automatic two-room rotation and monthly count ceiling passed.",flush=True)
+        finally:
+            if supervisor.runtime is not None:supervisor.discard(supervisor.runtime)
 
 def main():
     mediamtx=os.environ.get("MOBSTER_SYNTHETIC_MEDIAMTX_BIN")
@@ -379,7 +483,8 @@ def main():
         asyncio.run(asyncio.wait_for(trial(mediamtx,Path(tmp),str(uuid.uuid4())),timeout=LIMIT_SECONDS))
     with tempfile.TemporaryDirectory(prefix="mobster-synthetic-live-") as tmp:
         asyncio.run(asyncio.wait_for(trial(mediamtx,Path(tmp),str(uuid.uuid4())),timeout=LIMIT_SECONDS))
-    print("Two isolated room-ID rotations passed; automatic multi-room provisioning not tested.",flush=True)
+    print("Two isolated fixed-room rotations passed.",flush=True)
+    asyncio.run(asyncio.wait_for(rotating_trials(mediamtx),timeout=2*LIMIT_SECONDS+30))
 
 if __name__=="__main__":
     main()

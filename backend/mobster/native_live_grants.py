@@ -8,9 +8,11 @@ import hmac
 import os
 import re
 import secrets
+from datetime import timedelta
 
+from . import live_rotation as rotation
 from .native_live_control import (room_eligibility, ephemeral_camera_room, ephemeral_viewers,
-    ephemeral_viewer_allowed, ephemeral_capacity, owner_pilot_only, public_pilot_viewers, identifier, LiveNotFound, LiveConflict)
+    ephemeral_viewer_allowed, ephemeral_capacity, camera_admissions, owner_pilot_only, public_pilot_viewers, identifier, LiveNotFound, LiveConflict)
 
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 _TTL = {"publish": 600, "view": 120}
@@ -34,10 +36,22 @@ def enabled():
     return os.environ.get("MOBSTER_NATIVE_LIVE_GRANTS_ENABLED", "").lower() == "true"
 
 
-def viewer_access_enabled(room_id):
-    """One-room rollout gate shared by discovery, issuance, renewal and delivery."""
+def viewer_access_enabled(room_id, *, activation=False, cursor=None, slot_verified=False):
+    """Capability hint; issuing and checking grants additionally rechecks SQL."""
+    if rotation.enabled():
+        pinned=ephemeral_camera_room(room_id=room_id)
+        if not activation or pinned is None:
+            return False
+        if slot_verified:
+            return True
+        if cursor is None:
+            return False
+        row=rotation.slot(cursor)
+        return bool(row and str(row[0])==room_id and row[2] is not None and
+                    row[3]>row[6]-timedelta(seconds=rotation.FRESH_SECONDS) and row[4]=="broadcasting")
     if (os.getenv("MOBSTER_NATIVE_EPHEMERAL_LIVE_ENABLED") == "true" and
-            os.getenv("MOBSTER_NATIVE_CAMERA_ROOM_ID") == room_id and ephemeral_camera_room() is None):
+            os.getenv("MOBSTER_NATIVE_CAMERA_ROOM_ID") == room_id and
+            (ephemeral_camera_room() is None or not activation)):
         return False
     return (enabled() and os.environ.get("MOBSTER_NATIVE_LIVE_CONTROL_ENABLED", "").lower() == "true"
             and os.environ.get("MOBSTER_NATIVE_LIVE_PLAYBACK_ENABLED") == "true"
@@ -64,7 +78,7 @@ def digest(token):
 
 
 def _ephemeral(room_id):
-    slot = ephemeral_camera_room()
+    slot = ephemeral_camera_room(room_id=room_id)
     return bool(slot and slot[0] == room_id)
 
 
@@ -110,7 +124,7 @@ class LiveGrantService:
     def issue(self, owner, room_id, role, *, native_camera=False, session_token=None):
         owner, room_id, role = identifier(owner), identifier(room_id), purpose(role)
         if owner_pilot_only():
-            slot = ephemeral_camera_room()
+            slot = ephemeral_camera_room(room_id=room_id)
             if (slot is None or room_id != slot[0] or
                 (role == "publish" and (owner != slot[1] or not native_camera)) or
                 (role == "view" and not ephemeral_viewer_allowed(owner))):
@@ -122,21 +136,23 @@ class LiveGrantService:
         if native_camera and os.getenv("MOBSTER_NATIVE_EPHEMERAL_LIVE_ENABLED")=="true" and not ephemeral:
             raise LiveNotFound("camera capacity or authorization unavailable")
         if native_camera and (role != "publish" or os.environ.get("MOBSTER_NATIVE_CAMERA_PUBLISHER_ENABLED") != "true"
-                or os.environ.get("MOBSTER_NATIVE_CAMERA_ROOM_ID") != room_id):
+                or (not rotation.enabled() and os.environ.get("MOBSTER_NATIVE_CAMERA_ROOM_ID") != room_id)):
             raise LiveNotFound("native camera publisher unavailable")
-        if role == "view" and not viewer_access_enabled(room_id):
-            raise LiveNotFound("live playback unavailable")
+
         token = secrets.token_urlsafe(32)
         startup_check = """AND ((r.room_state='broadcasting' AND r.heartbeat_at>now()-interval '30 seconds') OR
             (r.room_state='scheduled' AND r.startup_deadline>now()))""" if ephemeral and role=="publish" else ""
         # Locks serialize rotation against cancellation/end. Expiry is bounded
         # by the room end and uses database time rather than a client clock.
         with self.connection.cursor() as cur:
+            activated=camera_admissions(cur)
+            if (ephemeral and not activated) or (role=="view" and not viewer_access_enabled(room_id,activation=activated,slot_verified=True)):
+                raise LiveNotFound("live playback unavailable")
             cur.execute(f"""SELECT r.room_id FROM native_live_room r
               JOIN content_item c ON c.content_id=r.content_id
               JOIN fluxhub_account a ON a.account_id=c.creator_account_id
               JOIN fluxhub_account viewer ON viewer.account_id=%s AND viewer.account_status='active'
-              WHERE r.room_id=%s AND {room_eligibility(viewer=owner, viewer_scoped=(role=="view"))} AND {_ACCESS} {startup_check}
+              WHERE r.room_id=%s AND {room_eligibility(viewer=owner, viewer_scoped=(role=="view"),activation=activated)} AND {_ACCESS} {startup_check}
               FOR UPDATE OF r""", (owner, room_id, role, owner, role, owner, owner))
             if not cur.fetchone():
                 raise LiveNotFound("eligible room not found")
@@ -172,19 +188,20 @@ class LiveGrantService:
         hashed = digest(token)
         ephemeral = _ephemeral(room_id)
         if owner_pilot_only():
-            slot = ephemeral_camera_room()
+            slot = ephemeral_camera_room(room_id=room_id)
             if slot is None or room_id != slot[0] or not ephemeral_viewer_allowed(owner):
                 raise LiveNotFound("camera pilot viewer unavailable")
-        if not viewer_access_enabled(room_id):
-            raise LiveNotFound("live playback unavailable")
         with self.connection.cursor() as cur:
+            activated=camera_admissions(cur)
+            if (ephemeral and not activated) or not viewer_access_enabled(room_id,activation=activated,slot_verified=True):
+                raise LiveNotFound("live playback unavailable")
             # Same room-first lock order as issuance. Never revive a revoked,
             # expired or replaced grant, and recheck current viewer eligibility.
             cur.execute(f"""SELECT r.room_id FROM native_live_room r
                 JOIN content_item c ON c.content_id=r.content_id
                 JOIN fluxhub_account a ON a.account_id=c.creator_account_id
                 JOIN fluxhub_account viewer ON viewer.account_id=%s AND viewer.account_status='active'
-                WHERE r.room_id=%s AND {room_eligibility(viewer=owner, viewer_scoped=True)} AND {_ACCESS}
+                WHERE r.room_id=%s AND {room_eligibility(viewer=owner, viewer_scoped=True,activation=activated)} AND {_ACCESS}
                 FOR UPDATE OF r""", (owner, room_id, "view", owner, "view", owner, owner))
             if not cur.fetchone():
                 raise LiveNotFound("eligible room not found")
@@ -240,11 +257,9 @@ class LiveGrantService:
     def check(self, room_id, role, token):
         room_id, role = identifier(room_id), purpose(role)
         hashed = digest(token)
-        if role == "view" and not viewer_access_enabled(room_id):
-            raise PermissionError("live playback unavailable")
         # Never authorize using a cached result or only a cryptographic token:
         # recheck account, room lifecycle, rights, moderation and blocks.
-        slot = ephemeral_camera_room()
+        slot = ephemeral_camera_room(room_id=room_id)
         if owner_pilot_only() and (slot is None or room_id != slot[0]):
             raise PermissionError("camera pilot room unavailable")
         ephemeral_view_sql = "TRUE"
@@ -263,6 +278,9 @@ class LiveGrantService:
             ephemeral_view_sql = ("(c.source_type<>'live_session' OR g.account_id IN (" +
                 ",".join(f"'{v}'::uuid" for v in viewers)+"))" if viewers else "c.source_type<>'live_session'")
         with self.connection.cursor() as cur:
+            activated=camera_admissions(cur)
+            if (slot and room_id==slot[0] and not activated) or (role=="view" and not viewer_access_enabled(room_id,activation=activated,slot_verified=True)):
+                raise PermissionError("live playback unavailable")
             cur.execute(f"""SELECT g.account_id,g.expires_at FROM native_live_grant g
                 JOIN native_live_room r ON r.room_id=g.room_id
                 JOIN content_item c ON c.content_id=r.content_id
@@ -270,7 +288,7 @@ class LiveGrantService:
                 JOIN fluxhub_account viewer ON viewer.account_id=g.account_id AND viewer.account_status='active'
                 WHERE g.room_id=%s AND g.purpose=%s AND g.token_sha256=%s
                 AND g.revoked_at IS NULL AND g.expires_at>now()
-                AND {room_eligibility()} AND ({ephemeral_view_sql}) AND ({ephemeral_session_sql})
+                AND {room_eligibility(activation=activated)} AND ({ephemeral_view_sql}) AND ({ephemeral_session_sql})
                 AND (
                     (g.purpose='publish' AND c.creator_account_id=g.account_id
                      AND r.room_state IN ('scheduled','broadcasting')

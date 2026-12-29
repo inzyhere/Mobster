@@ -117,11 +117,15 @@ def dm_messaging_enabled(owner=None):
     return (enabled("DM") and enabled("DM_REVIEWED")) or owner in dm_pilot_accounts()
 
 
-def capabilities(owner=None):
+def capabilities(cursor, owner=None):
     from .story_service import available
-    return {"stories": available(), "storyUpload": available() and enabled("STORY_UPLOAD"),
-            "privateAccounts": enabled("ACCOUNT_PRIVACY") and enabled("FOLLOW_APPROVAL"),
-            "messages": dm_messaging_enabled(owner)}
+    from .feature_activation import active
+    from .signup_privacy import private_signup_available
+    stories = available(cursor)
+    privacy = enabled("ACCOUNT_PRIVACY") and enabled("FOLLOW_APPROVAL")
+    return {"stories": stories, "storyUpload": stories and enabled("STORY_UPLOAD"),
+            "privateAccounts": privacy, "privateEnrollment": privacy and private_signup_available(cursor),
+            "messages": dm_messaging_enabled(owner) and active(cursor,"dm")}
 
 
 def dispatch(api, environ, start, request_id):
@@ -135,18 +139,19 @@ def dispatch(api, environ, start, request_id):
         with api.connection_factory() as db, db.cursor() as c:
             req.session = current_session(c, owner, req.token)
             if req.path == "me/social-capabilities" and req.method == "GET":
-                result = capabilities(owner)
+                result = capabilities(c,owner)
             elif req.route[0] == "stories":
                 from .story_service import handle
                 result = handle(c, req)
             elif req.route[0] == "dm":
                 from .dm_relay import handle
-                check(dm_messaging_enabled(owner), 503, "messaging_disabled")
+                from .feature_activation import active
+                check(dm_messaging_enabled(owner) and active(c,"dm"), 503, "messaging_disabled")
                 req.pilot_accounts = dm_pilot_accounts()
                 result = handle(c, req)
             else:
                 from .account_privacy import handle
-                check(capabilities()["privateAccounts"], 503, "privacy_disabled")
+                check(enabled("ACCOUNT_PRIVACY") and enabled("FOLLOW_APPROVAL"), 503, "privacy_disabled")
                 result = handle(c, req)
         if callable(result):
             return result(start)

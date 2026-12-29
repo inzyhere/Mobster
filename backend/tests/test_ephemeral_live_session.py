@@ -99,9 +99,9 @@ class EphemeralLiveTests(unittest.TestCase):
         with patch.dict(os.environ,FLAGS,clear=True):
             self.assertEqual(ephemeral_camera_room(OWNER),(ROOM,OWNER))
             self.assertEqual(ephemeral_viewers(),{OWNER,VIEWER})
-            self.assertIn("live_session",room_eligibility(viewer=VIEWER,viewer_scoped=True))
-            self.assertNotIn("live_session",room_eligibility(viewer=None,viewer_scoped=True))
-            self.assertNotIn("live_session",room_eligibility(viewer=CONTENT,viewer_scoped=True))
+            self.assertIn("live_session",room_eligibility(viewer=VIEWER,viewer_scoped=True,activation=True))
+            self.assertNotIn("live_session",room_eligibility(viewer=None,viewer_scoped=True,activation=True))
+            self.assertNotIn("live_session",room_eligibility(viewer=CONTENT,viewer_scoped=True,activation=True))
 
     def test_public_viewers_one_owner_no_legacy_catalogue(self):
         flags=dict(FLAGS, MOBSTER_NATIVE_LIVE_OWNER_PILOT_ONLY="true",
@@ -110,8 +110,8 @@ class EphemeralLiveTests(unittest.TestCase):
         with patch.dict(os.environ,flags,clear=True):
             self.assertFalse(ephemeral_viewer_allowed(None))
             self.assertTrue(ephemeral_viewer_allowed(CONTENT))
-            self.assertEqual(room_eligibility(viewer=None, viewer_scoped=True),"FALSE")
-            condition=room_eligibility(viewer=CONTENT,viewer_scoped=True)
+            self.assertEqual(room_eligibility(viewer=None, viewer_scoped=True,activation=True),"FALSE")
+            condition=room_eligibility(viewer=CONTENT,viewer_scoped=True,activation=True)
             self.assertIn("live_session",condition)
             self.assertNotIn("catalogue_asset",condition)
             db=Connection()
@@ -179,15 +179,15 @@ class EphemeralLiveTests(unittest.TestCase):
     def test_owner_pilot_closed_audience_and_disabled_slot_fail_closed(self):
         flags=dict(FLAGS,MOBSTER_NATIVE_LIVE_OWNER_PILOT_ONLY="true")
         with patch.dict(os.environ,flags,clear=True):
-            self.assertEqual(room_eligibility(viewer=CONTENT,viewer_scoped=True),"FALSE")
-            self.assertNotIn("catalogue_asset",room_eligibility())
+            self.assertEqual(room_eligibility(viewer=CONTENT,viewer_scoped=True,activation=True),"FALSE")
+            self.assertNotIn("catalogue_asset",room_eligibility(activation=True))
             db=Connection()
             with self.assertRaises(LiveNotFound):
                 LiveGrantService(db).issue(CONTENT,ROOM,"view")
             self.assertFalse(db.calls)
         flags["MOBSTER_NATIVE_CAMERA_ROOM_ID"]=CONTENT
         with patch.dict(os.environ,flags,clear=True):
-            self.assertEqual(room_eligibility(),"FALSE")
+            self.assertEqual(room_eligibility(activation=True),"FALSE")
 
     def test_stalled_camera_heartbeat_cannot_revive_before_worker(self):
         with patch.dict(os.environ,FLAGS,clear=True):

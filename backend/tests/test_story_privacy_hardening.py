@@ -24,6 +24,7 @@ class StoryHardening(unittest.TestCase):
         self.root = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.dict(os.environ, {"MOBSTER_STORY_ROOT": self.root}))
         self.store = FileStore()
+        self.enterContext(patch("backend.mobster.story_service.active",return_value=True))
         self.key = str(uuid.uuid4())
 
     def photo(self):
@@ -80,6 +81,24 @@ class StoryHardening(unittest.TestCase):
         charge.assert_called_once_with(cur,"story_egress",len(data))
         self.assertEqual(gate.execute.call_count,2)
 
+    def test_database_disable_stops_inflight_stream(self):
+        data=b"x"*(512*1024)+b"y"*100
+        folder=self.store.folder(self.key)
+        folder.mkdir(mode=0o700)
+        (folder/"verified").write_bytes(data)
+        cur=MagicMock()
+        cur.fetchone.return_value=(self.key,len(data),"image/jpeg","private_fs")
+        api=MagicMock()
+        gate=api.connection_factory.return_value.__enter__.return_value.cursor.return_value.__enter__.return_value
+        gate.fetchone.return_value=(1,)
+        req=SimpleNamespace(owner=str(uuid.uuid4()),session=str(uuid.uuid4()),method="GET",api=api,env={})
+        with patch("backend.mobster.story_service.active",side_effect=[True,True,False]), \
+                patch("backend.mobster.story_service.charge"):
+            response=media(cur,req,str(uuid.uuid4()))
+            body=b"".join(response(MagicMock()))
+        self.assertEqual(body,data[:512*1024])
+        self.assertEqual(gate.execute.call_count,1)
+
     def test_head_does_not_charge_or_stream(self):
         cur=MagicMock()
         cur.fetchone.return_value=(self.key,10,"image/jpeg","private_fs")
@@ -121,9 +140,12 @@ class StoryHardening(unittest.TestCase):
             for invalid in ("0", "-1", "not numeric", "9" * 30):
                 with patch.dict(os.environ, {"MOBSTER_STORY_STORAGE_BYTES": invalid}):
                     self.assertEqual(storage_ceiling(), 0)
-                    self.assertFalse(available())
+                    self.assertFalse(available(MagicMock()))
             with patch.dict(os.environ, {"MOBSTER_STORY_STORAGE_BYTES": "100"}):
-                self.assertTrue(available())
+                self.assertTrue(available(MagicMock()))
+                self.assertFalse(available())
+                with patch("backend.mobster.story_service.active",return_value=False):
+                    self.assertFalse(available(MagicMock()))
 
     def test_owner_can_delete_batch_during_storage_outage(self):
         actor = str(uuid.uuid4())

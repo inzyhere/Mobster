@@ -23,10 +23,8 @@ def uid():
 class LivePilotPostgresTests(unittest.TestCase):
     def test_control_grants_capacity_private_audience_and_purge(self):
         import psycopg
-        from psycopg.conninfo import conninfo_to_dict
-        config = conninfo_to_dict(DSN)
-        self.assertTrue(config.get("dbname", "").startswith("ephemeral_"))
-        self.assertTrue(config.get("host", "").startswith("/"))
+        from backend.tests.live_activation_fixture import validate_dsn,runtime_login
+        validate_dsn(DSN)
         schema = "live_trial_" + uuid.uuid4().hex
         with psycopg.connect(DSN) as db:
             db.execute("CREATE SCHEMA " + schema)
@@ -34,12 +32,14 @@ class LivePilotPostgresTests(unittest.TestCase):
         def cleanup():
             with psycopg.connect(DSN) as db:
                 db.execute("DROP SCHEMA " + schema + " CASCADE")
-        self.addCleanup(cleanup)
-        def db():
+        def admin():
             return psycopg.connect(DSN, options="-c search_path=" + schema + ",public")
 
-        with db() as con:
+        with admin() as con:
             apply_migrations(con)
+        db,drop_role=runtime_login(DSN,schema,admin)
+        self.addCleanup(drop_role)
+        self.addCleanup(cleanup)
         owner, viewer, outsider, room = (uid() for _ in range(4))
         tokens = {}
         with db() as con:
@@ -81,6 +81,9 @@ class LivePilotPostgresTests(unittest.TestCase):
             return json.loads(body)
 
         with patch.dict(os.environ,flags):
+            call("/live/rooms",{"mode":"ephemeral_camera","title":"Pilot","rightsConfirmed":True},actor=owner,expected=404)
+            with admin() as con:
+                con.execute("UPDATE mobster_feature_activation SET enabled=true,change_ref='disposable-live-ci' WHERE feature='live'")
             result=call("/live/rooms",{"mode":"ephemeral_camera","title":"Pilot","rightsConfirmed":True},actor=owner)
             content=result["contentId"]
             base="/live/rooms/"+room
@@ -135,3 +138,49 @@ class LivePilotPostgresTests(unittest.TestCase):
                 self.assertEqual(con.execute("SELECT count(*) FROM mobster_pulse_scope WHERE native_room_id=%s",(room,)).fetchone()[0],0)
                 self.assertEqual(con.execute("""SELECT source_type,publication_state,availability_state
                     FROM content_item WHERE content_id=%s""",(content,)).fetchone(),("live_session","removed","deleted"))
+
+            # Rotate using single prepared slot, separate UUIDs, and real WSGI auth.
+            # The static room is already terminal and acknowledged above.
+            flags2={"MOBSTER_NATIVE_CAMERA_WSS_ENABLED":"true","MOBSTER_NATIVE_LIVE_ROTATION_ENABLED":"true","MOBSTER_NATIVE_LIVE_ROTATION_MAX_SESSIONS_PER_MONTH":"2",
+                    "MOBSTER_NATIVE_LIVE_ROTATION_MONTHLY_BUDGET_BYTES":str(2*416*1024*1024)}
+            with patch.dict(os.environ,flags2):
+                eid,other=uid(),uid()
+                slot_path="/live/control/slot"
+                call(slot_path,{"edgeId":eid},actor=owner,expected=401)
+                current=call(slot_path,{"edgeId":eid},**edge)["roomId"]
+                call(slot_path,{"edgeId":other},expected=409,**edge)
+                payload={"mode":"ephemeral_camera","title":"Rotating","rightsConfirmed":True}
+                call("/live/rooms",payload,actor=owner,expected=409)
+                call(slot_path,{"edgeId":eid,"readyRoomId":current},**edge)
+                call("/live/rooms",payload,actor=viewer,expected=404)
+                self.assertEqual(call("/live/rooms",payload,actor=owner)["roomId"],current)
+                base="/live/rooms/"+current
+                control="/live/control/rooms/"+current
+                pub=call(base+"/grants/publish/issue",{"mode":"native_camera"},actor=owner)["grant"]
+                with admin() as con:
+                    con.execute("UPDATE mobster_feature_activation SET enabled=false WHERE feature='live'")
+                call(control+"/authorize/publish",{"purpose":"publish","grant":pub},expected=401,**edge)
+                call(base+"/finish",{},actor=owner)
+                call(control+"/cleanup",{"edgeId":other,"acknowledge":True},expected=404,**edge)
+                self.assertEqual(call(slot_path,{"edgeId":eid},**edge)["roomId"],current)
+                self.assertTrue(call(control+"/cleanup",{"edgeId":eid,"acknowledge":True},**edge)["acknowledged"])
+                self.assertIsNone(call(slot_path,{"edgeId":eid},**edge)["roomId"])
+                # An acknowledged edge can sleep through terminal metadata retention.
+                # The durable slot receipt, not the deleted room, permits rotation.
+                with admin() as con:
+                    con.execute("DELETE FROM native_live_room WHERE room_id=%s",(current,))
+                    self.assertIsNotNone(con.execute("SELECT cleaned_at FROM mobster_live_rotation_slot WHERE singleton").fetchone()[0])
+                self.assertTrue(call(control+"/cleanup",{"edgeId":eid,"acknowledge":True},**edge)["acknowledged"])
+                with admin() as con:
+                    con.execute("UPDATE mobster_feature_activation SET enabled=true,change_ref='disposable-live-ci' WHERE feature='live'")
+                new=call(slot_path,{"edgeId":eid},**edge)["roomId"]
+                self.assertNotEqual(current,new)
+                call(slot_path,{"edgeId":eid,"readyRoomId":new},**edge)
+                self.assertEqual(call("/live/rooms",payload,actor=owner)["roomId"],new)
+                base="/live/rooms/"+new
+                control="/live/control/rooms/"+new
+                call(base+"/finish",{},actor=owner)
+                self.assertTrue(call(control+"/cleanup",{"edgeId":eid,"acknowledge":True},**edge)["acknowledged"])
+                self.assertIsNone(call(slot_path,{"edgeId":eid},**edge)["roomId"])
+                with db() as con:
+                    self.assertEqual(con.execute("SELECT count(*) FROM mobster_live_rotation_reservation").fetchone()[0],2)
