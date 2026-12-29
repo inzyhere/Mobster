@@ -59,3 +59,18 @@ class SearchEvaluationTests(unittest.TestCase):
                 "https://www.youtube.com/watch?v=abcdefghijk": 0}}]))
             with self.assertRaises(ValueError):
                 load_cases(p)
+
+    def test_global_holdout_fixture_is_predeclared_and_ungraded(self):
+        path = Path(__file__).resolve().parents[2] / 'search-engine/fixtures/video-search-global-holdout-20261230.json'
+        cases = load_cases(path)
+        self.assertEqual(len(cases), 100)
+        self.assertEqual(len({category for _, category, _ in cases}), 10)
+        self.assertTrue(all(not grades for _, _, grades in cases))
+
+    def test_host_breadth_uses_normalized_hostname_and_top_five(self):
+        rows = [item('https://'+host+'/watch/'+str(i)) for i,host in enumerate(
+            ['a.example.org','www.a.example.org','a.example.org','b.example.org','c.example.org','d.example.org'])]
+        result = score('topic', rows, {}, k=20)
+        self.assertEqual(result['distinct_domains'],4)
+        self.assertEqual(result['distinct_domains_at_5'],3)
+        self.assertIsNone(result['condensed_ndcg'])

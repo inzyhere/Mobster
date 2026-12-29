@@ -266,18 +266,24 @@ class SearchGateway:
                                     live = verified_discoveries(db, keys)
                         except Exception as error:
                             logging.warning('Discovery recall unavailable=%s', type(error).__name__)
+                            if pending:
+                                # A failed read is not withdrawal or expiry. Preserve
+                                # the signed continuation until evidence can be read.
+                                raise
                         try:
                             with db.transaction():
                                 catalogue = self.discovery.recent_catalogue(db, query)
                                 live = list(catalogue) + live
                         except Exception as error:
                             logging.warning('Public catalogue recall unavailable=%s', type(error).__name__)
+                            if pending:
+                                raise
                     try:
                         with db.transaction() if live else nullcontext():
                             cached, more = search_index(db,query,position,count,**self.index_policy,
                                 **({'suggestions':True} if params.get('kind')=='suggest' else {}))
                     except Exception:
-                        if not live:
+                        if not live or pending:
                             raise
                         logging.warning('Lexical cache unavailable during live recall')
                         cached, more = [], True
@@ -455,6 +461,7 @@ class SearchGateway:
             following=state
             known=set(seen)
             next_pending=None
+            observed_hosts = set()
             for attempt in range(3):
                 lanes=[(name,lambda fn=fn,count=each+(i<extra),pos=following[name][0]:fn(count,pos))
                        for i,(name,fn) in enumerate(retrieval) if not following[name][2]]
@@ -486,6 +493,8 @@ class SearchGateway:
                 partial=partial or bool(failed)
                 semantic_keys={identity(item["url"]) for item in completed.get("semantic",([],False))[0]}
                 ranked=rank(query,rows,semantic_keys=semantic_keys) if semantic_keys else rank(query,rows)
+                if self.index_policy.get('public_index'):
+                    observed_hosts.update(item['domain'].removeprefix('www.') for item in ranked)
                 removed=0
                 if self.cursor_codec:
                     unique=[]
@@ -537,6 +546,14 @@ class SearchGateway:
                 emitted=[self.cursor_codec.fingerprint(scope,item["video_id"]) for item in ranked]
                 next_cursor=self.cursor_codec.issue(scope,page+1,following,seen=[*seen,*emitted],
                                                     pending=next_pending)
+            if self.index_policy.get('public_index'):
+                # Count only; do not log query, URL, user ID, or domain names.
+                displayed = [item['domain'].removeprefix('www.') for item in ranked]
+                logging.getLogger('gunicorn.error').info(
+                    'Video search coverage page=%d refresh=%s ranked_hosts=%d '
+                    'served_hosts=%d top5_hosts=%d rows=%d continuation=%s partial=%s',
+                    page, refresh, len(observed_hosts), len(set(displayed)),
+                    len(set(displayed[:5])), len(displayed), more, partial)
             return self.reply(start_response,"200 OK",{"query":query,"page":page,
                 "personalized":personalized,"duplicates_suppressed":duplicates_suppressed,
                 "skipped_duplicate_windows":skipped_windows,
