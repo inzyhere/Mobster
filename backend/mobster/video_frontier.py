@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from hashlib import sha256
 import uuid
 import logging
+import os
 from urllib.parse import urlsplit
 
 from .crawled_video_snapshot import import_snapshot
@@ -230,39 +231,41 @@ def promote_discovery_hints(db, terms, fingerprint, *, public_metadata=False):
                    discovery_landing=public_metadata)
 
 
-def enqueue_indexed(db):
+def enqueue_indexed(db, *, public_metadata=False):
     """Backfill fresh crawler records fairly through the existing watch queue.
 
     Each approved origin contributes a bounded shortlist; prefer origins
     with less queued work. No metadata-only safety admission or new grants.
     """
     with db.cursor() as cur:
-        cur.execute("""SELECT candidate.watch_url,s.origin,candidate.admission_kind
-            FROM mobster_video_crawl_source s
-            CROSS JOIN LATERAL (
-                SELECT count(*) AS jobs FROM mobster_video_watch_job j
-                WHERE j.origin=s.origin
-            ) backlog
-            CROSS JOIN LATERAL (
-                SELECT d.watch_url,d.observed_at,d.canonical_key,d.admission_kind
+        # Aggregate queued work once instead of scanning the same table
+        # per origin. Join the document corpus once as well; a LATERAL
+        # scan per 1,000 origins grows prohibitively as the corpus grows.
+        cur.execute("""WITH backlog AS (
+                SELECT origin,count(*) AS jobs FROM mobster_video_watch_job GROUP BY origin
+            ), candidates AS (
+                SELECT d.watch_url,s.origin,d.admission_kind,coalesce(b.jobs,0) AS jobs,
+                    row_number() OVER (PARTITION BY s.origin ORDER BY
+                        (d.admission_kind='legacy') DESC,d.observed_at DESC,d.canonical_key) AS pos
                 FROM mobster_video_search_document d
-                WHERE d.domain=substring(s.origin from 9)
+                JOIN mobster_video_crawl_source s ON s.origin='https://'||d.domain
+                LEFT JOIN backlog b ON b.origin=s.origin
+                WHERE s.enabled AND s.watch_allowed AND coalesce(b.jobs,0)<2000
                   AND d.admission_kind IN ('primary_watch','legacy')
-                  AND d.observed_at>=now()-interval '30 days'
+                  AND (d.observed_at>=now()-interval '30 days'
+                       OR (%s AND d.admission_kind='legacy'))
                   AND NOT EXISTS (SELECT 1 FROM mobster_video_watch_job j
                                   WHERE j.watch_url=d.watch_url)
-                ORDER BY d.observed_at DESC,d.canonical_key LIMIT 64
-            ) candidate
-            WHERE s.enabled AND s.watch_allowed AND backlog.jobs<2000
-            ORDER BY backlog.jobs,
-                row_number() OVER (PARTITION BY s.origin ORDER BY
-                    candidate.observed_at DESC,candidate.canonical_key),
-                s.editorial_ratings DESC,s.origin
-            LIMIT 512""")
+                  AND NOT EXISTS (SELECT 1 FROM mobster_video_search_safety_review r
+                                  WHERE r.canonical_key=d.canonical_key
+                                    AND r.classification IN ('blocked','restricted'))
+            )
+            SELECT watch_url,origin,admission_kind FROM candidates
+            WHERE pos<=64 ORDER BY pos,jobs,origin,watch_url LIMIT 512""", (public_metadata,))
         rows = cur.fetchall()
     buckets = {}
     for url, origin, kind in rows:
-        if target(url, metadata_evidence=kind=='primary_watch'):
+        if target(url, metadata_evidence=kind=='primary_watch' or public_metadata):
             buckets.setdefault(origin, []).append(url)
     # Round-robin the filtered shortlists. Invalid hints must not consume
     # the queue's 24 URL budget, and small origins get a turn.
@@ -325,6 +328,12 @@ def claim(db, *, public_metadata=False):
     token = uuid.uuid4()
     with db.cursor() as cur:
         html_gate = watch_origin_gate(public_metadata)
+        # A cross-instance origin rotation using the persisted next-allowed
+        # timestamp. Preserve demand priority and retry order; at equal
+        # priority a recently serviced host cannot monopolize the queue merely
+        # because its backlog is older. No extra query, quota or schema.
+        fair_order = "s.watch_after ASC," if (public_metadata and
+            os.getenv("MOBSTER_FAIR_WATCH_SCHEDULER", "true").lower() == "true") else ""
         cur.execute(f"""SELECT j.watch_url,j.origin,j.failures FROM mobster_video_watch_job j
             JOIN mobster_video_crawl_source s USING(origin)
             LEFT JOIN (
@@ -350,6 +359,7 @@ def claim(db, *, public_metadata=False):
               -- failed sites. Try new leads before those retries at the
               -- same live priority. Never bypass the source or job waits.
               CASE WHEN live.polling AND j.outcome='retry' THEN 1 ELSE 0 END,
+              {fair_order}
               j.due - j.priority*interval '30 minutes',
               j.watch_url
             LIMIT 1 FOR UPDATE OF s,j SKIP LOCKED""")

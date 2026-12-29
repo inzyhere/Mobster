@@ -458,6 +458,10 @@ def providers(*, video_paths=False, public_index=False):
     ):
         if name in grants and all(os.getenv(k) for k in required):
             yield Provider(name, partial(method, public_metadata=public), 3600, web_hints=True)
+    if public and ('wikimedia' in grants or
+                   os.getenv('MOBSTER_WIKIMEDIA_DISCOVERY_ENABLED','false').lower()=='true'):
+        from .video_wikimedia import search as commons_search
+        yield Provider('wikimedia', commons_search, 15, lookup_seconds=8)
     if 'firecrawl' in grants:
         yield Provider('firecrawl', lambda word: firecrawl(word, video_paths=video_paths), 60, web_hints=True)
     if 'freeserp' in grants:
