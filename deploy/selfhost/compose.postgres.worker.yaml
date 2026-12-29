@@ -1,0 +1,11 @@
+# Add only with compose.yaml, compose.postgres.yaml and compose.worker.yaml.
+# The worker uses the same runtime role, never migration/admin secrets.
+services:
+  upload-worker:
+    networks:
+      - default
+      - postgres_private
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ["sh","-ec","python -m mobster.portable_db check-api && exec python worker.py"]
