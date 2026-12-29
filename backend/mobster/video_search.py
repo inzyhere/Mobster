@@ -202,6 +202,63 @@ def peertube_page(opener,query,page,count,*,evidence=False,public_metadata=False
     return out,(page+1)*count<data["total"] and bool(data["data"])
 
 
+def bounded_catalogue_description(value):
+    """Normalize a publisher's metadata description, not page/media content."""
+    from html.parser import HTMLParser
+    class _Text(HTMLParser):
+        def __init__(self):
+            super().__init__(convert_charrefs=True)
+            self.parts=[]
+            self.hidden=0
+        def handle_starttag(self,tag,attrs):
+            if tag in {'script','style'}:
+                self.hidden+=1
+        def handle_endtag(self,tag):
+            if tag in {'script','style'} and self.hidden:
+                self.hidden-=1
+        def handle_data(self,data):
+            if not self.hidden:
+                self.parts.append(data)
+    if not isinstance(value,str) or '\x00' in value:
+        return None
+    parser=_Text()
+    try:
+        parser.feed(value[:4096])
+        parser.close()
+        words=' '.join(parser.parts).split()
+        if any(len(w)>256 for w in words):
+            return None
+        text=' '.join(words)
+        clipped=text.encode('utf-8')[:1024].decode('utf-8','ignore')
+        return clipped.rsplit(' ',1)[0] if len(clipped)<len(text) else clipped
+    except (ValueError,UnicodeError):
+        return None
+
+
+def archive_context_query(words):
+    """One bounded title/description query for longer descriptive searches."""
+    if (not 5<=len(words)<=18 or any(not w.isascii() or not w.isalpha() for w in words)
+            or set(words)&{'no','not','without','never','nahi','nahin','except','vs','versus'}):
+        return None
+    useful=[w for w in words if w not in _LONG_RELATED_FILLERS]
+    if len(useful)<4:
+        return None
+    try:
+        from wordfreq import zipf_frequency
+        pool=sorted(useful,key=lambda w:(zipf_frequency(w,'en'),words.index(w)))[:5]
+    except Exception:
+        return None
+    # At least one of the two rarest terms plus two other independent
+    # concepts. Factor the Boolean expression to bound request size.
+    def group(w):
+        return '(title:"'+w+'" OR description:"'+w+'")'
+    first,second,*rest=map(group,pool)
+    both='('+first+' AND '+second+' AND ('+' OR '.join(rest)+'))'
+    pairs=' OR '.join('('+a+' AND '+b+')' for a,b in combinations(rest,2))
+    either='(('+first+' OR '+second+') AND ('+pairs+'))'
+    return '('+both+' OR '+either+')'
+
+
 def archive_page(opener,query,page,count,*,discovery_recall=False):
     # Only tokens() output is interpolated in the quoted title clauses.
     # A preliminary \w filter would split words at Indic vowel signs and
@@ -223,7 +280,10 @@ def archive_page(opener,query,page,count,*,discovery_recall=False):
     projected=topic_query(literal) if discovery_recall else literal
     unique=list(dict.fromkeys(tokens(projected) if projected!=literal else terms))
     broad=discovery_recall and len(unique)>=3 and not any(ch.isdigit() for ch in literal)
-    if broad:
+    contextual=archive_context_query(unique) if broad and len(unique)>=5 else None
+    if contextual:
+        title_query=contextual
+    elif broad:
         recall_terms=unique[:6]
         minimum=max(2,(len(recall_terms)*3+4)//5)
         title_query=" OR ".join("("+ " AND ".join('title:"'+t+'"' for t in subset)+")"
@@ -231,6 +291,8 @@ def archive_page(opener,query,page,count,*,discovery_recall=False):
     params=[("q",'mediatype:movies AND ('+title_query+') AND NOT access-restricted-item:true'),
         ("fl[]","identifier"),("fl[]","title"),("fl[]","creator"),("fl[]","date"),
         ("fl[]","mediatype"),("fl[]","runtime"),("rows",count),("page",page+1),("output","json")]
+    if contextual:
+        params.append(("fl[]","description"))
     # Preserve old interactive archive sorting; recall uses its default
     # search order instead of popularity-dominated broad matches.
     if not broad:
@@ -248,7 +310,10 @@ def archive_page(opener,query,page,count,*,discovery_recall=False):
         candidate=row(doc.get("title"),"https://archive.org/details/"+identity,
             thumbnail="https://archive.org/services/img/"+identity,duration=doc.get("runtime"),
             published=doc.get("date"),creator=creator,provider="Internet Archive")
-        if candidate: out.append(candidate)
+        if candidate:
+            if contextual and (context:=bounded_catalogue_description(doc.get("description"))):
+                candidate["_publisher_description"]=context
+            out.append(candidate)
     return out,(page+1)*count<total and bool(docs)
 
 
@@ -688,7 +753,11 @@ _LONG_RELATED_FILLERS = _CATALOGUE_FRAME | _EN_QUESTION_FILLERS | {
     'best','using','use','repair','fix','problem','issue','thing','get','got',
     'closeup','closeups','shot','shots','show','showing','footages','please'}
 _VISUAL_INTENT = frozenset({'pov','shot','shots','footage','closeup','closeups','macro','slomo'})
-_PROMOTIONAL = frozenset({'unboxing','discount','sale','coupon','aliexpress','shopping','deal','deals'})
+_PROMOTIONAL = frozenset({'unboxing','discount','sale','coupon','aliexpress','shopping','deal','deals',
+                              'affiliate','buying','bestseller','bestsellers'})
+_PROMOTIONAL_TITLE = re.compile(r'\b(?:must[- ]have|top\s*\d+|best sellers?|buy now|amazing value|top rated|limited offer)\b',re.I)
+_DIAGNOSTIC_TITLE = frozenset({'why','how','fix','repair','adjust','adjustment','diagnose','diagnosis',
+                                'troubleshoot','troubleshooting','alignment','replacement','replace','replacing','problem','issue','error','causes'})
 
 
 def _related_inflections(word):
@@ -742,6 +811,14 @@ def long_related_relevance(query,item,prepared=None):
     title=set(tokens(item['title']))
     if (title & _PROMOTIONAL) - original or ('review' in title and
             not original & {'review','compare','unboxing'}):
+        return None
+    if _PROMOTIONAL_TITLE.search(item['title']) and not (original & _PROMOTIONAL or _PROMOTIONAL_TITLE.search(query)):
+        return None
+    # For troubleshooting, a product name alone is not useful advice.
+    # Require a diagnostic/action title or direct evidence of the rare
+    # symptom anchor, while still marking incomplete context as related.
+    if original & {'why','problem','issue','error','repair','fix','troubleshoot'} and not (
+            title & _DIAGNOSTIC_TITLE or title.intersection(anchors[0])):
         return None
     words=title|set(tokens(context))
     title_count=sum(bool(title.intersection(group)) for group in groups)

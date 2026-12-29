@@ -8,11 +8,10 @@ private key, playback grant or download URL.
 import json
 import re
 import time
-from html.parser import HTMLParser
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request
 
-from .video_search import row, duration_seconds, specific_video_metadata
+from .video_search import row, duration_seconds, specific_video_metadata, bounded_catalogue_description
 
 HOST = "www.dailymotion.com"
 ORIGIN = "https://" + HOST
@@ -27,26 +26,6 @@ class CatalogueBatch(list):
     def __init__(self, values=(), expires_at=0):
         super().__init__(values)
         self.expires_at = expires_at
-
-
-class _Text(HTMLParser):
-    def __init__(self):
-        super().__init__(convert_charrefs=True)
-        self.parts = []
-    def handle_data(self, data):
-        self.parts.append(data)
-
-
-def description(value):
-    if not isinstance(value, str):
-        return None
-    parser = _Text()
-    try:
-        parser.feed(value[:4096])
-        parser.close()
-        return " ".join(" ".join(parser.parts).split()).encode("utf-8")[:1024].decode("utf-8", "ignore")
-    except (ValueError, UnicodeError):
-        return None
 
 
 def ttl(headers):
@@ -97,7 +76,7 @@ def parse_videos(data):
         if (not (thumb.hostname or "").endswith(".dmcdn.net") or thumb.query or
                 not specific_video_metadata(hit["title"],watch,hit["thumbnail_url"])):
             continue
-        if context := description(item.get("description")):
+        if context := bounded_catalogue_description(item.get("description")):
             hit["_publisher_description"] = context
         results[watch] = hit
     return list(results.values())

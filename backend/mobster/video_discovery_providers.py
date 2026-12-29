@@ -3,6 +3,7 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import Callable, Iterable
 import json
+import logging
 import os
 import re
 import unicodedata
@@ -196,7 +197,7 @@ def _hints(items, field, *, structured_video=False, public_web_pages=False, subm
         words = set(tokens(hit['title']))
         if not terms.intersection(words):
             return hit
-        for field_name in ('description','snippet'):
+        for field_name in ('description','snippet','content'):
             value = item.get(field_name)
             if isinstance(value, str) and value:
                 covered = terms.intersection(words.union(tokens(value[:512])))
@@ -425,33 +426,35 @@ def tavily_key():
     return existing or alternate or None
 
 
-def tavily_free_credit_available(usage):
-    """Require a known free plan, positive remaining credits, and no paid allowance.
-
-    Missing/nullable billing fields are ambiguous; stop rather than infer zero.
-    This supplements, not replaces, the provider-side hard spending stop.
-    """
+def tavily_credit_state(usage):
+    """A non-sensitive reason code; never log usage bodies or keys."""
     if not isinstance(usage, dict):
-        return False
+        return 'response_shape'
     account, key = usage.get('account'), usage.get('key')
     if not isinstance(account, dict) or not isinstance(key, dict):
-        return False
+        return 'account_key_shape'
     plan = account.get('current_plan')
     if not isinstance(plan, str) or plan.strip().casefold() not in ('researcher', 'free', 'researcher (free)'):
-        return False
+        return 'free_plan_unverified'
     used, limit = account.get('plan_usage'), account.get('plan_limit')
     paid, paid_limit = account.get('paygo_usage'), account.get('paygo_limit')
-    if not all(type(v) is int for v in (used, limit, paid, paid_limit)):
-        return False
-    # Leave one spare credit to reduce races with other users of the account.
-    if not (0 <= used < limit - 1 and 0 < limit <= 1000 and paid == paid_limit == 0):
-        return False
+    if not all(type(v) is int for v in (used, limit)):
+        return 'plan_allowance_unverified'
+    if not all(type(v) is int for v in (paid, paid_limit)) or paid != 0 or paid_limit != 0:
+        return 'paygo_zero_unverified'
+    if not (0 <= used < limit - 1 and 0 < limit <= 1000):
+        return 'free_allowance_unavailable'
     key_used, key_limit = key.get('usage'), key.get('limit')
-    if type(key_used) is not int or key_used < 0:
-        return False
-    if 'limit' not in key:
-        return False
-    return key_limit is None or (type(key_limit) is int and key_used < key_limit)
+    if type(key_used) is not int or key_used < 0 or 'limit' not in key:
+        return 'key_allowance_unverified'
+    if not (key_limit is None or (type(key_limit) is int and key_used < key_limit)):
+        return 'key_allowance_unavailable'
+    return 'verified_free'
+
+
+def tavily_free_credit_available(usage):
+    """Require a known free plan, positive remaining credits, and no paid allowance."""
+    return tavily_credit_state(usage) == 'verified_free'
 
 
 def tavily(word):
@@ -459,7 +462,9 @@ def tavily(word):
     if not key:
         raise ValueError('Tavily credential unavailable or ambiguous')
     headers = {'Authorization': 'Bearer '+key}
-    if not tavily_free_credit_available(_request('https://api.tavily.com/usage', headers)):
+    state=tavily_credit_state(_request('https://api.tavily.com/usage', headers))
+    if state != 'verified_free':
+        logging.getLogger('gunicorn.error').info('Tavily free-credit guard=%s',state)
         raise ValueError('Tavily free-credit or spending status unverified')
     body = json.dumps({'query': word+' video', 'max_results': 10, 'search_depth': 'basic',
                        'auto_parameters': False, 'include_answer': False,
