@@ -51,6 +51,37 @@ class GlobalImprovementTests(unittest.TestCase):
         self.assertNotIn("CROSS JOIN LATERAL",sql)
         self.assertNotIn("UPDATE mobster_video_search_document",sql)
 
+    def test_public_dispatch_buffers_four_without_increasing_worker_threads(self):
+        from concurrent.futures import Future
+        from contextlib import nullcontext
+        service=Discovery(lambda:nullcontext(MagicMock()),b"x"*32,[],public_index=True)
+        self.addCleanup(service.close)
+        self.assertEqual(service.workers._max_workers,2)
+        futures=[Future() for _ in range(6)]
+        with patch.object(service.workers,"submit",side_effect=futures) as submit, \
+             patch.object(service,"done") as done:
+            for i in range(6):
+                self.assertIs(service.dispatch((i,"g","public phrase")),futures[i])
+            self.assertIsNone(service.dispatch((6,"g","public phrase")))
+            self.assertEqual(submit.call_count,6)
+            done.assert_called_once_with(6,"g","unavailable")
+            futures[0].set_result(None)
+            submit.side_effect=[Future()]
+            self.assertIsNotNone(service.dispatch((7,"g","public phrase")))
+
+    def test_queued_expired_demand_does_not_reserve_or_call_provider(self):
+        from contextlib import nullcontext
+        from backend.mobster.video_discovery_providers import Provider
+        db=MagicMock()
+        db.execute.return_value.fetchone.return_value=None
+        service=Discovery(lambda:nullcontext(db),b"x"*32,
+                          [Provider("web",lambda _:[],60,web_hints=True)],public_index=True)
+        self.addCleanup(service.close)
+        with patch("backend.mobster.video_demand.reserve") as reserve:
+            self.assertEqual(service.reserve_inputs(b"expired","old",tickets=True),[])
+            reserve.assert_not_called()
+        self.assertIn("expires_at>clock_timestamp()",db.execute.call_args.args[0])
+
     def test_public_related_recall_preserves_whole_subject_and_full_match_priority(self):
         from backend.mobster.video_search import related_subject_groups, rank_discoveries
         from backend.mobster.video_index import search_index

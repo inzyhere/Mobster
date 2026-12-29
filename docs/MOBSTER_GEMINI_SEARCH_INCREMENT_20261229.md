@@ -122,3 +122,16 @@ logger, with counts only and no submitted query, URL, credential or raw
 provider response. Remaining issue: genuinely missing catalogue coverage
 cannot be repaired by rankings alone. Evaluate source yield, latency and
 diversity, not only count.
+
+### Preserve overlapping submitted searches
+
+The public dispatcher previously had two admission permits for two active
+workers: a third submitted query was marked unavailable immediately, even
+though the HTTP response could return cached results and the background
+work could run later. Retain two active workers and allow four additional
+queued demands in memory. Keep the original database fingerprint, bounded
+90-second demand expiry, and provider/publisher pacing. Before reserving
+provider work, confirm that the generation is still active; stale queued
+queries never reach upstream services. An overflow beyond six outstanding
+demands is still bounded. This changes no storage, query disclosure, APK
+contract or actual parallel upstream request count.
