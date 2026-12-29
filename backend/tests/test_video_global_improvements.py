@@ -51,6 +51,32 @@ class GlobalImprovementTests(unittest.TestCase):
         self.assertNotIn("CROSS JOIN LATERAL",sql)
         self.assertNotIn("UPDATE mobster_video_search_document",sql)
 
+    def test_untried_live_html_priority_matches_active_public_window(self):
+        from backend.mobster.video_frontier import pending_public_fallback,validation_delay
+        fragment=pending_public_fallback()
+        self.assertIn("d.expires_at",fragment)
+        self.assertIn("j.outcome IS NULL",fragment)
+        self.assertIn("j.lease_id IS NULL",fragment)
+        self.assertNotIn("youtube",fragment)
+        db=MagicMock()
+        cur=db.cursor.return_value.__enter__.return_value
+        cur.fetchone.return_value=None
+        claim(db,public_metadata=True)
+        sql=cur.execute.call_args.args[0]
+        self.assertIn("live.polling IS FALSE AND j.priority>0 AND j.outcome IS NULL",sql)
+        block=sql.split("WHEN live.polling IS FALSE",1)[1].split("THEN 2*j.priority-1",1)[0]
+        self.assertNotIn("youtube",block)
+        self.assertIn("s.watch_after<=now()",sql)
+        self.assertIn("d.expires_at>now()",sql)
+        cur.fetchone.return_value=(None,)
+        self.assertEqual(validation_delay(db,60,public_metadata=True),60)
+        self.assertIn(fragment,cur.execute.call_args.args[0])
+        cur.fetchone.return_value=None
+        claim(db,public_metadata=False)
+        strict=cur.execute.call_args.args[0]
+        block=strict.split("WHEN live.polling IS FALSE",1)[1].split("THEN 2*j.priority-1",1)[0]
+        self.assertIn("youtube",block)
+
     def test_long_public_queries_and_safe_ambiguous_particles(self):
         from backend.mobster.video_discovery_providers import lookup_phrase
         public = (

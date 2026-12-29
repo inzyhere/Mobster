@@ -337,10 +337,20 @@ def pending_metadata_fallback():
         AND greatest(j.due,s.watch_after,s.lease_until)<d.expires_at)"""
 
 
+def pending_public_fallback():
+    """Untried query-linked publisher work within the live demand window.
+
+    Includes HTML and metadata-only jobs with real publisher waits intact.
+    Never promotes failures, background rows, leased work or expired demand.
+    """
+    return """(j.priority>0 AND j.outcome IS NULL AND j.lease_id IS NULL
+        AND greatest(j.due,s.watch_after,s.lease_until)<d.expires_at)"""
+
+
 def validation_delay(db, maximum, *, public_metadata=False):
     """Wake at the first eligible demand job, never move a lease or cooldown."""
     gate = watch_origin_gate(public_metadata)
-    fallback = ' OR '+pending_metadata_fallback() if public_metadata else ''
+    fallback = ' OR '+pending_public_fallback() if public_metadata else ''
     # The job survives the short demand TTL. If the dispatcher goes idle
     # after that TTL, still wake for a leading metadata job when its real
     # host reservation ends. No release of a lease or extension of demand.
@@ -379,6 +389,11 @@ def claim(db, *, public_metadata=False):
         # because its backlog is older. No extra query, quota or schema.
         fair_order = "s.watch_after ASC," if (public_metadata and
             os.getenv("MOBSTER_FAIR_WATCH_SCHEDULER", "true").lower() == "true") else ""
+        # After the short client polling deadline, keep all untried public
+        # candidates eligible until their real demand expires. The former
+        # metadata-only exception buried HTML verification in old backfill.
+        deferred_public_gate = (' ' if public_metadata else
+                                f"AND NOT ({html_origin_predicate('s.origin')})")
         cur.execute(f"""SELECT j.watch_url,j.origin,j.failures FROM mobster_video_watch_job j
             JOIN mobster_video_crawl_source s USING(origin)
             LEFT JOIN (
@@ -394,11 +409,11 @@ def claim(db, *, public_metadata=False):
               AND j.due<=statement_timestamp() AND (j.lease_until IS NULL OR j.lease_until<=now())
             -- A fixed time bonus loses to hours of backfill. Within live
             -- demand, direct jobs outrank children and polling wins ties.
-            -- Only untried metadata may keep a turn beyond the poll window.
+            -- Only untried active public jobs keep a turn past the poll window.
             ORDER BY CASE
                 WHEN live.polling THEN 2*j.priority
                 WHEN live.polling IS FALSE AND j.priority>0 AND j.outcome IS NULL
-                    AND NOT ({html_origin_predicate('s.origin')}) THEN 2*j.priority-1
+                    {deferred_public_gate} THEN 2*j.priority-1
                 ELSE 0 END DESC,
               -- Repeated submissions often bring back a whole batch of
               -- failed sites. Try new leads before those retries at the
