@@ -162,13 +162,29 @@ def ready_lookups(tasks, timeout=None):
         yield from sorted(done, key=lambda f: (not tasks[f].web_hints, tasks[f].name))
 
 
-def reserve(db, provider):
+def reserve(db, provider, *, ticket=False):
     with db.cursor() as cur:
         cur.execute("""INSERT INTO mobster_video_provider_budget AS b(provider,next_at)
             VALUES (%s,now()+%s*interval '1 second')
             ON CONFLICT(provider) DO UPDATE SET next_at=excluded.next_at
-            WHERE b.next_at<=now() RETURNING provider""", (provider.name, provider.interval))
-        return bool(cur.fetchone())
+            WHERE b.next_at<=now() RETURNING next_at""", (provider.name, provider.interval))
+        result = cur.fetchone()
+        return (result[0] if result else None) if ticket else bool(result)
+
+
+def refund_unstarted(db, reservations):
+    """Release only a reservation whose outbound lookup never started.
+
+    Compare the actual persisted scheduling timestamp, not just the provider
+    name. Never alter a later reservation, retry-after backoff or failure count.
+    """
+    if not reservations:
+        return
+    with db.cursor() as cur:
+        for provider, stamp in reservations:
+            cur.execute("""UPDATE mobster_video_provider_budget SET next_at=clock_timestamp()
+                          WHERE provider=%s AND next_at=%s AND failures=0""",
+                        (provider.name, stamp))
 
 
 class Discovery:
@@ -584,10 +600,15 @@ class Discovery:
                 yield task, None
         yield from checks
 
-    def reserve_inputs(self, key, generation):
+    def reserve_inputs(self, key, generation, *, tickets=False):
         """Allow a second submission to survive a short shared lookup cooldown."""
+        def collect(db):
+            if not tickets:
+                return [p for p in self.sources if reserve(db, p)]
+            return [(p, stamp) for p in self.sources
+                    if (stamp := reserve(db, p, ticket=True)) is not None]
         with self.connect() as db:
-            allowed = [p for p in self.sources if reserve(db, p)]
+            allowed = collect(db)
             if allowed or not self.sources:
                 return allowed
             # A user can submit a new phrase immediately after a prior
@@ -605,7 +626,30 @@ class Discovery:
                     WHERE fingerprint=%s AND generation=%s AND state='discovering'
                       AND expires_at>clock_timestamp() FOR UPDATE""", (key, generation)).fetchone():
                 return []
-            return [p for p in self.sources if reserve(db, p)]
+            return collect(db)
+
+    def _dispatch_inputs(self, key, generation, word):
+        # Reservation is cross-instance; local executor saturation is not an
+        # upstream request. Never burn a provider cooldown for unstarted work.
+        allowed = sorted(self.reserve_inputs(key, generation, tickets=True),
+                         key=lambda pair: not pair[0].web_hints)
+        tasks, unused = {}, []
+        for provider, stamp in allowed:
+            try:
+                task = self._submit_network(lambda p=provider: p.fetch(word))
+            except RuntimeError:
+                task = None
+            if task is None:
+                unused.append((provider, stamp))
+            else:
+                tasks[task] = provider
+        if unused:
+            try:
+                with self.connect() as db:
+                    refund_unstarted(db, unused)
+            except Exception as error:
+                logging.warning('Unstarted provider reservation release deferred=%s', type(error).__name__)
+        return tasks
 
     def discover(self, key, generation, query):
         state = 'unavailable'
@@ -616,12 +660,10 @@ class Discovery:
                 state = 'limited'
                 return state
             try:
-                allowed = sorted(self.reserve_inputs(key, generation), key=lambda p: not p.web_hints)
+                tasks = self._dispatch_inputs(key, generation, word)
             except Exception as error:
                 logging.warning('Discovery reservation unavailable=%s', type(error).__name__)
-                allowed = []
-            tasks = {task: p for p in allowed
-                     if (task := self._submit_network(lambda p=p: p.fetch(word))) is not None}
+                tasks = {}
             # Start network I/O before slower local promotion and refresh work.
             try:
                 queued_total = self.prioritize(key, generation, query)
