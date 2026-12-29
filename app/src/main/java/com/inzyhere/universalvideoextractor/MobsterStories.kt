@@ -383,7 +383,9 @@ private fun StoryViewer(owner:String,creator:String,close:()->Unit) {
         val path="/stories/segments/$id"
         val url=BuildConfig.MOBSTER_ACCOUNT_API_URL.trimEnd('/')+"/v1$path/media"
         var token by remember {mutableStateOf<String?>(null)}
-        val accountGeneration=MobsterSession.sessionGeneration.value
+        val currentGeneration by MobsterSession.sessionGeneration.collectAsState()
+        val accountGeneration=remember(owner,id) { currentGeneration }
+        LaunchedEffect(currentGeneration) { if(currentGeneration!=accountGeneration) close() }
         var image by remember {mutableStateOf<android.graphics.Bitmap?>(null)}
         LaunchedEffect(id) {
             try {
