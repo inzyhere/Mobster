@@ -1,13 +1,16 @@
 """Provider contract tests; no account credentials or external writes."""
 import hashlib
 import io
+import os
+import tempfile
 import shutil
 import subprocess
 import unittest
 import uuid
+from unittest.mock import patch
 
 from PIL import Image
-from backend.mobster.temporary_media_store import S3StoryStore
+from backend.mobster.temporary_media_store import FileStore, S3StoryStore, selected_provider, open_store
 from backend.mobster.ephemeral_api import Problem
 
 
@@ -42,6 +45,31 @@ class FakeS3:
             self.objects.pop(obj["Key"],None)
         return {}
 
+
+class StoryStorageSelectionTest(unittest.TestCase):
+    def test_unsupported_storage_provider_fails_closed(self):
+        with patch.dict(os.environ, {"MOBSTER_STORY_STORAGE_PROVIDER": "unsupported_legacy_provider"}):
+            with self.assertRaises(Problem) as rejected:
+                selected_provider()
+            self.assertEqual(rejected.exception.code, "unsafe_storage")
+            with self.assertRaises(Problem) as rejected:
+                open_store()
+            self.assertEqual(rejected.exception.code, "unsafe_storage")
+            with self.assertRaises(Problem) as rejected:
+                open_store("unsupported_legacy_provider")
+            self.assertEqual(rejected.exception.code, "unsupported_story_storage")
+
+    def test_supported_story_storage_providers_preserved(self):
+        for provider in ("private_fs", "story_s3", "story_b2"):
+            with patch.dict(os.environ, {"MOBSTER_STORY_STORAGE_PROVIDER": provider}):
+                self.assertEqual(selected_provider(), provider)
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {"MOBSTER_STORY_ROOT": root}):
+            self.assertIsInstance(open_store("private_fs"), FileStore)
+        with patch("backend.mobster.temporary_media_store.S3StoryStore") as s3:
+            s3.provider = "story_s3"
+            self.assertIs(open_store("story_s3"), s3.return_value)
+        with patch("backend.mobster.story_b2_storage.B2StoryStore") as b2:
+            self.assertIs(open_store("story_b2"), b2.return_value)
 
 class S3StoryStoreTest(unittest.TestCase):
     def setUp(self):
