@@ -67,3 +67,27 @@ a session. No plaintext seed or recovery material may enter logs.
    until safe, verified quota and runtime readiness.
 
 The two private research PDFs are not added to the public repository.
+
+## P0.2a: transactional persistence candidate (separate increment)
+
+Migration 122 introduces encrypted per-purpose factor records, a single
+active and pending factor per account/purpose, bounded expiring challenge
+digests with primary-proof binding, an account/purpose attempt budget and
+salted, one-use recovery records. No row is inserted automatically.
+FactorStore locks the active account and factor/challenge; the monotonic
+counter and challenge consumption share the caller's transaction. Invalid
+proofs return a typed denial instead of throwing, so future integrating
+HTTP handlers must commit failure counts. A newly issued challenge cannot
+reset the shared attempt budget. Enrollment revokes prior consumer sessions
+and returns recovery codes only once. Recovery consumes a code and revokes
+consumer sessions; the future auth service must issue only restricted reset
+proof, never a normal login. There is deliberately no operator session,
+owner enrollment, factor replacement/disable HTTP endpoint or consumer
+session policy change yet. Do not expose these storage primitives until
+all credential issuance and recovery paths enforce them.
+
+Five disposable PostgreSQL regressions exercise migration rerun, cross-account/
+purpose/binding denial, atomic concurrency/replay, attempt persistence,
+session revocation, autocommit refusal and one-use recovery. Real PostgreSQL must run in CI;
+the current workspace lacks a local server and the offline test runner
+skips those five checks. No production migration or factor activation.
