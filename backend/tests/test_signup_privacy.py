@@ -7,7 +7,10 @@ from backend.mobster.signup_privacy import private_signup_available, validate_si
 FLAGS = {"MOBSTER_ACCOUNT_PRIVACY_ENABLED": "true", "MOBSTER_FOLLOW_APPROVAL_ENABLED": "true",
          "MOBSTER_PRIVATE_DELIVERY_VERIFIED_ENABLED": "true",
          "MOBSTER_PRIVATE_ORIGINAL_GATEWAY_ENABLED": "true",
-         "MOBSTER_PRIVATE_MEDIA_ORIGIN": "https://media.example"}
+         "MOBSTER_PRIVATE_MEDIA_ORIGIN": "https://media.example",
+         "MOBSTER_PRIVATE_PROVIDER_READ_MONTHLY_BYTES": "10000000",
+         "MOBSTER_PRIVATE_EGRESS_MONTHLY_BYTES": "10000000",
+         "MOBSTER_PRIVATE_ORIGIN_OPERATIONS_MONTHLY_BYTES": "100"}
 
 
 class SignupPrivacyTests(unittest.TestCase):

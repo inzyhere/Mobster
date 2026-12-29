@@ -20,19 +20,25 @@ class MusicDownloadTests(unittest.TestCase):
         self.connection = MagicMock()
         self.cursor = self.connection.cursor.return_value.__enter__.return_value
         self.cursor.fetchone.return_value = (KEY, VERSION, HASH, "audio/mpeg", "audio")
+        self.cursor.fetchall.side_effect=lambda: [(OWNER,)] if "FOR SHARE OF a" in self.cursor.execute.call_args.args[0] else [(ASSET,)]
         self.adapter = NeonMediaDeliveryAdapter(self.storage)
 
     def test_owner_attachment_not_playback(self):
         result = self.adapter.resolve_music_download(self.connection, ASSET, OWNER)
         self.assertEqual(result["contentId"], ASSET)
         self.assertEqual(result["sha256"], HASH)
-        sql, params = self.cursor.execute.call_args.args
+        sql, params = self.cursor.execute.call_args_list[0].args
         self.assertIn("AND c.creator_account_id = %s::uuid", sql)
         self.assertEqual(params[-1], OWNER)
         self.assertEqual(sql.count("%s"), len(params))
         self.storage.create_download_url.assert_called_once_with(
             KEY, ASSET + ".mp3", "audio/mpeg", expires_in=300)
         self.storage.create_media_url.assert_not_called()
+
+    def test_private_download_denied(self):
+        self.cursor.fetchall.side_effect=[[(OWNER,)],[]]
+        self.assertIsNone(self.adapter.resolve_music_download(self.connection, ASSET, OWNER))
+        self.storage.create_download_url.assert_not_called()
 
     def test_guest_denied_before_lookup(self):
         self.assertIsNone(self.adapter.resolve_music_download(self.connection, ASSET, None))

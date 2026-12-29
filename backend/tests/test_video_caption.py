@@ -47,6 +47,7 @@ class CaptionGrantTests(unittest.TestCase):
         asset,viewer=str(uuid.uuid4()),str(uuid.uuid4())
         vtt="WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nسلام\n"
         cur.fetchone.return_value=("ur",vtt)
+        cur.fetchall.side_effect=lambda: [(viewer,)] if "FOR SHARE OF a" in cur.execute.call_args.args[0] else [(asset,)]
         self.assertEqual(optional_caption(db,asset,viewer),
             {"language":"ur","format":"vtt","automatic":True,"text":vtt})
         query,args=cur.execute.call_args.args
@@ -54,16 +55,21 @@ class CaptionGrantTests(unittest.TestCase):
         for gate in ("t.source_sha256=s.source_sha256","t.source_version=s.source_version",
                      "account_block","viewer.account_status='active'","mobster_caption_source"):
             self.assertIn(gate,query)
+        cur.fetchall.side_effect=[[(viewer,)],[]]
+        self.assertIsNone(optional_caption(db,asset,viewer))
 
     def test_missing_invalid_or_failed_track_does_not_block_playback(self):
         from unittest.mock import MagicMock
         from backend.mobster.video_caption import optional_caption
         db=MagicMock()
         cur=db.cursor.return_value.__enter__.return_value
+        import uuid
+        asset,viewer=str(uuid.uuid4()),str(uuid.uuid4())
+        cur.fetchall.side_effect=lambda: [(viewer,)] if "FOR SHARE OF a" in cur.execute.call_args.args[0] else [(asset,)]
         for row in (None,("invalid","WEBVTT\n\n"),("hi","not vtt"),
                     ("en","WEBVTT\n\n"+"a"*262144)):
             cur.fetchone.return_value=row
-            self.assertIsNone(optional_caption(db,"asset","viewer"))
+            self.assertIsNone(optional_caption(db,asset,viewer))
         cur.execute.side_effect=RuntimeError("unavailable")
         self.assertIsNone(optional_caption(db,"asset","viewer"))
 

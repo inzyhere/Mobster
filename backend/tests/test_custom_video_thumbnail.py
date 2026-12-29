@@ -73,6 +73,7 @@ class CustomThumbnailTests(unittest.TestCase):
         env = {"PATH_INFO":poster.PREFIX+ASSET, "REQUEST_METHOD":"GET"}
         start = Mock()
         cur.fetchone.return_value = (b"sample",)
+        cur.fetchall.side_effect=lambda: [(OWNER,)] if "FOR SHARE OF a" in cur.execute.call_args.args[0] else [(ASSET,)]
         self.assertEqual(poster.serve(api,env,start),[b"sample"])
         self.assertEqual(start.call_args.args[0],"200 OK")
         query = cur.execute.call_args.args[0]
@@ -81,6 +82,10 @@ class CustomThumbnailTests(unittest.TestCase):
                      "l.state='healthy'"):
             self.assertIn(gate,query)
         cur.fetchone.return_value = None
+        self.assertEqual(poster.serve(api,env,start),[b""])
+        self.assertEqual(start.call_args.args[0],"404 Not Found")
+        cur.fetchone.return_value = (b"sample",)
+        cur.fetchall.side_effect=[[(OWNER,)],[]]
         self.assertEqual(poster.serve(api,env,start),[b""])
         self.assertEqual(start.call_args.args[0],"404 Not Found")
         env["REQUEST_METHOD"] = "POST"

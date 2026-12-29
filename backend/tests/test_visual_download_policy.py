@@ -11,6 +11,7 @@ class DownloadGrantTests(unittest.TestCase):
         self.viewer, self.asset = str(uuid4()), str(uuid4())
         self.conn = MagicMock()
         self.cur = self.conn.cursor.return_value.__enter__.return_value
+        self.cur.fetchall.side_effect=lambda: [(self.viewer,)] if "FOR SHARE OF a" in self.cur.execute.call_args.args[0] else [(self.asset,)]
 
     def test_unavailable_does_not_issue_delivery(self):
         self.cur.fetchone.return_value = None
@@ -43,6 +44,14 @@ class DownloadGrantTests(unittest.TestCase):
         grant.assert_called_once_with(self.conn, self.viewer, self.asset, None)
         self.assertEqual(result["sizeBytes"], 20)
         self.assertEqual(result["sha256"], "a"*64)
+
+    def test_private_or_draining_asset_cannot_issue_download(self):
+        self.cur.fetchone.return_value = ("video.mp4", "video/mp4", "a"*64, 20)
+        self.cur.fetchall.side_effect=[[(self.viewer,)],[]]
+        with patch("backend.mobster.creator_assets.resolve_asset") as grant:
+            with self.assertRaises(PermissionError):
+                create_published_owner_download(self.conn, None, self.viewer, self.asset)
+            grant.assert_not_called()
 
     def test_opt_in_requires_attestation(self):
         for payload in ({"enabled":True}, {"enabled":True,"attested":False}, {"enabled":1,"attested":True}):

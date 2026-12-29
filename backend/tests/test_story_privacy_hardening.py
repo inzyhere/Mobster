@@ -164,7 +164,7 @@ class FollowPrivacyHardening(unittest.TestCase):
                                   "relationshipState": "requested"})
 
     def test_follow_request_requires_approval_capability(self):
-        self.cur.fetchone.side_effect = [(False, False), ("private", True, 1)]
+        self.cur.fetchone.side_effect = [(False, False), ("private", True, 1), None]
         with patch.dict(os.environ, {"MOBSTER_FOLLOW_APPROVAL_ENABLED": "false"}):
             with self.assertRaises(ValueError):
                 requested(self.cur, self.owner, self.target, True)
