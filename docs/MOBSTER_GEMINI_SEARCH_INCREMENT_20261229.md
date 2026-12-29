@@ -71,3 +71,54 @@ skipped locally because Unix socket initialization is blocked.
 This is an incremental coverage repair, not a web-scale index. Independently
 measure broad providers' live yield, rank candidate fusion against a frozen
 judgment set, and evaluate cursor alternatives before changing the API.
+
+### Immediate follow-up: historical queue saturation and related-video recall
+
+Production read-only measurements at 01:03 UTC exposed ten publisher origins
+whose queue had precisely 2,000 historical rows despite each having fewer than
+2,000 actual unfinished jobs. Across six saturated origins, all 26,059 legacy
+documents without a watch job were blocked by the lifetime count. The queue
+contained 34,959 rows (9,530 unfinished, 14,525 withdrawn, 10,904 review).
+
+For a live public search only, allow new nominations when the actual unfinished
+queue for the saturated origin has room. Preserve the existing 2,000 background
+job limit, all existing permissions, withdrawal/review records, publisher
+cooldowns and normal per-demand batch cap. A non-blocking transaction advisory
+lock and 80,000-row shared headroom check guard this overflow; existing ordinary
+background admission is unchanged. This is resource management, not result
+filtering. Roll back via MOBSTER_PUBLIC_LIVE_QUEUE_OVERFLOW=false. No data was
+deleted, no historical withdrawn records were revived automatically, and no
+migration or quota increase at a publisher was needed. The read-only aggregate
+selection plan took under 1 ms on an example pair of origins.
+
+A second concrete issue: the PostgreSQL serving lane required a full title or
+description match even though the ranker already supports related low-tier
+videos. Add a bounded related-subject recall clause for ordinary queries with
+at least two distinct subject tokens and exactly one generic modifier such as
+documentary/travel/tourism. Keep every remaining subject concept; no related
+fallback for numbered/episode/full or suggestion routes. Full title and
+description matches rank before related results at the SQL page cut; the
+related rank tier stays below 20 and cannot qualify as strong live evidence.
+Production read-only execution returned two already-verified telescope talks
+for "James Webb telescope documentary", previously empty. These are related
+science videos, not asserted exact documentaries. The execution plan took
+about 34 ms on one warm observation; not a service latency benchmark.
+
+Provider feasibility: Tavily's documented keyless endpoint returned HTTP 429
+with Retry-After 600 on the independent smoke; no retry or bypass. The existing
+keyed adapter is separately guarded by current free-plan/credit/spending
+validation and can be enabled explicitly via
+MOBSTER_TAVILY_FREE_DISCOVERY_ENABLED after public disclosure (default false).
+It never falls back to a paid or keyless request and retains one-hour pacing.
+The Dailymotion public catalogue smoke returned HTTP 403, so no new transport
+was activated. Marginalia's public key is for testing and noncommercial keys
+require provider contact; not used for production without authorization.
+See https://docs.tavily.com/documentation/keyless,
+https://developers.dailymotion.com/v0/reference/perform-an-api-call, and
+https://about.marginalia-search.com/article/api/.
+
+Aggregate provider funnel logging now writes to Gunicorn's existing app
+logger, with counts only and no submitted query, URL, credential or raw
+provider response. Remaining issue: genuinely missing catalogue coverage
+cannot be repaired by rankings alone. Evaluate source yield, latency and
+diversity, not only count.

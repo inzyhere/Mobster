@@ -527,6 +527,28 @@ def contextual_query(query):
     return True
 
 
+_RELATED_MODIFIERS = frozenset({'documentary','travel','tourism'})
+
+
+def related_subject_groups(query):
+    """A related-video recall lane, not an exact match or a new provider query.
+
+    Drop at most one generic format/activity modifier, only when at least
+    two original subject concepts remain. Preserve all entity tokens,
+    structured numbers, episode/full intent, and stronger ranking tiers.
+    """
+    terms=tokens(topic_query(query))
+    if not contextual_query(query) or not 3<=len(terms)<=8:
+        return ()
+    optional=[i for i,word in enumerate(terms) if topic_concept(word) in _RELATED_MODIFIERS]
+    if len(optional)!=1:
+        return ()
+    core=terms[:optional[0]]+terms[optional[0]+1:]
+    if len(set(core))<2:
+        return ()
+    return concept_groups(core)
+
+
 def contextual_relevance(query_words,item,tutorial):
     description=item.get("_publisher_description")
     has_description=isinstance(description,str) and bool(description)
@@ -587,6 +609,7 @@ def rank(query,rows,*,semantic_keys=(),suggestions=False):
     contextual_enabled=not suggestions and contextual_query(query)
     normalized_query=unicodedata.normalize("NFKC",query).casefold().strip() if contextual_enabled else None
     tutorial=tutorial_subjects(concept_groups(terms)) if contextual_enabled else ()
+    related=related_subject_groups(query) if contextual_enabled else ()
     anchors={c for w in terms if (c:=topic_concept(w))}
     unknown=[w for w in terms if not topic_concept(w) and
              w not in {'how','what','why','for','with','from','about','latest','exclusive'}]
@@ -603,6 +626,13 @@ def rank(query,rows,*,semantic_keys=(),suggestions=False):
                 continue
         score=(suggestion_relevance if suggestions else relevance)(query,item)
         if contextual_enabled:
+            # This is deliberately below complete concept/context matches.
+            # It can retrieve a closely related public video when the exact
+            # format word is absent, but never replace a stronger result.
+            if related and (score is None or score<20):
+                evidence=set(tokens(item['title']))
+                if all(evidence.intersection(group) for group in related):
+                    score=max(score or 0,18)
             contextual=contextual_relevance(terms,item,tutorial)
             if contextual is not None and (score is None or contextual>score):
                 score=contextual

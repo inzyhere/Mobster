@@ -51,6 +51,89 @@ class GlobalImprovementTests(unittest.TestCase):
         self.assertNotIn("CROSS JOIN LATERAL",sql)
         self.assertNotIn("UPDATE mobster_video_search_document",sql)
 
+    def test_public_related_recall_preserves_whole_subject_and_full_match_priority(self):
+        from backend.mobster.video_search import related_subject_groups, rank_discoveries
+        from backend.mobster.video_index import search_index
+        q="James Webb telescope documentary"
+        self.assertEqual(related_subject_groups(q),(("james",),("webb",),("telescope",)))
+        for strict in ("James Webb telescope documentary 2026","Suits season 1 episode 6 documentary",
+                       "full James Webb documentary","documentary","James documentary",
+                       "James Webb documentary travel","James Webb interview"):
+            self.assertEqual(related_subject_groups(strict),())
+        db=MagicMock()
+        cur=db.cursor.return_value.__enter__.return_value
+        cur.fetchall.return_value=[
+            ("James Webb Telescope Documentary","https://a.example.org/watch/one","https://a.example.org/poster.jpg",1800,None),
+            ("James Webb Space Telescope lecture","https://b.example.org/watch/two","https://b.example.org/poster.jpg",2600,None)]
+        results,more=search_index(db,q,0,10,public_index=True)
+        sql,args=cur.execute.call_args.args
+        self.assertEqual(sql.count("%s"),len(args))
+        self.assertIn("OR title_tokens @@ (",sql)
+        self.assertIn("admission_kind='primary_watch'",sql)
+        self.assertIn("observed_at >= now()-interval '30 days'",sql)
+        self.assertEqual(args[-2:],(11,0))
+        ranked=rank(q,results)
+        self.assertEqual(len(ranked),2)
+        self.assertGreater(ranked[0]["relevance_tier"],ranked[1]["relevance_tier"])
+        self.assertEqual(ranked[1]["relevance_tier"],18)
+        self.assertEqual(len(rank_discoveries(q,results)),1)
+        search_index(db,q,0,10,public_index=True,suggestions=True)
+        self.assertNotIn("video_description",cur.execute.call_args.args[0])
+
+    def test_public_live_headroom_counts_unfinished_not_historical_rows(self):
+        from backend.mobster.video_frontier import public_live_headroom
+        cur=MagicMock()
+        cur.fetchall.return_value=[("https://a.example.org",1290)]
+        cur.fetchone.side_effect=[(True,),(9,)]
+        limits,remaining=public_live_headroom(cur,{"https://a.example.org"})
+        self.assertEqual(limits,{"https://a.example.org":710})
+        self.assertEqual(remaining,9)
+        query=cur.execute.call_args_list[0].args[0]
+        self.assertIn("HAVING count(*)>=2000",query)
+        self.assertIn("outcome IS NULL OR outcome='retry'",query)
+        self.assertIn("pg_try_advisory_xact_lock",cur.execute.call_args_list[1].args[0])
+        cur.reset_mock()
+        cur.fetchall.return_value=[]
+        self.assertEqual(public_live_headroom(cur,{"https://a.example.org"}),({},0))
+        self.assertEqual(cur.execute.call_count,1)
+        cur.reset_mock()
+        cur.fetchall.return_value=[("https://a.example.org",3)]
+        cur.fetchone.side_effect=[(False,)]
+        self.assertEqual(public_live_headroom(cur,{"https://a.example.org"}),({},0))
+        self.assertEqual(cur.execute.call_count,2)
+
+    def test_overflow_only_for_live_public_demand_and_attempt_budget(self):
+        from backend.mobster.video_frontier import enqueue
+        origin="https://a.example.org"
+        urls=[origin+"/watch/"+str(i) for i in range(3)]
+        db=MagicMock()
+        cur=db.cursor.return_value.__enter__.return_value
+        cur.fetchall.side_effect=[[(origin,)],[]]
+        cur.fetchone.side_effect=[(urls[0],),(urls[1],),None]
+        with patch.dict("os.environ",{"MOBSTER_PUBLIC_LIVE_QUEUE_OVERFLOW":"true"}), \
+                patch("backend.mobster.video_frontier.public_live_headroom",return_value=({origin:10},2)) as headroom:
+            self.assertEqual(enqueue(db,urls,2,b"fp",live_expansion=True),2)
+            headroom.assert_called_once_with(cur,{origin})
+        inserts=[x.args for x in cur.execute.call_args_list
+                 if 'INSERT INTO mobster_video_watch_job(watch_url' in x.args[0]]
+        self.assertEqual([x[1][5] for x in inserts],[True,True,False])
+        self.assertTrue(all("OR %s OR EXISTS" in i[0] for i in inserts))
+        # Existing checks and normal cap remain; no bulk admission or deletion.
+        self.assertTrue(all("due<=statement_timestamp()" in i[0] for i in inserts))
+        cur.reset_mock()
+        cur.fetchall.side_effect=[[(origin,)],[]]
+        cur.fetchone.side_effect=[None,None,None]
+        with patch("backend.mobster.video_frontier.public_live_headroom") as headroom:
+            enqueue(db,urls,1,live_expansion=True)
+            headroom.assert_not_called()
+        cur.reset_mock()
+        cur.fetchall.side_effect=[[(origin,)],[]]
+        cur.fetchone.side_effect=[None,None,None]
+        with patch.dict("os.environ",{"MOBSTER_PUBLIC_LIVE_QUEUE_OVERFLOW":"false"}), \
+                patch("backend.mobster.video_frontier.public_live_headroom") as headroom:
+            enqueue(db,urls,2,b"fp",live_expansion=True)
+            headroom.assert_not_called()
+
     def test_unused_provider_reservation_only_refunds_exact_unstarted_ticket(self):
         from backend.mobster.video_demand import reserve, refund_unstarted
         from backend.mobster.video_discovery_providers import Provider
@@ -131,6 +214,23 @@ class GlobalImprovementTests(unittest.TestCase):
             self.assertNotIn("wikimedia",[p.name for p in providers(public_index=False)])
         with patch.dict("os.environ", {"MOBSTER_FREE_URL_DISCOVERY":"wikimedia","MOBSTER_WEB_STRICT_ADMISSION":"true"}):
             self.assertNotIn("wikimedia",[p.name for p in providers(public_index=True)])
+
+    def test_optional_tavily_lane_requires_explicit_public_grant_and_existing_key(self):
+        environment={"MOBSTER_TAVILY_FREE_DISCOVERY_ENABLED":"true",
+                     "MOBSTER_TAVILY_API_KEY":"fixture",
+                     "MOBSTER_WEB_STRICT_ADMISSION":"false",
+                     "MOBSTER_FREE_URL_DISCOVERY":"freeserp"}
+        with patch.dict("os.environ",environment,clear=True):
+            configured=list(providers(public_index=True))
+            names=[p.name for p in configured]
+            self.assertIn("tavily",names)
+            self.assertLess(names.index("tavily"),names.index("freeserp"))
+            self.assertEqual(next(p.interval for p in configured if p.name=="tavily"),3600)
+            self.assertNotIn("tavily",[p.name for p in providers(public_index=False)])
+        with patch.dict("os.environ",{**environment,"MOBSTER_TAVILY_API_KEY":""},clear=True):
+            self.assertNotIn("tavily",[p.name for p in providers(public_index=True)])
+        with patch.dict("os.environ",{**environment,"MOBSTER_WEB_STRICT_ADMISSION":"true"},clear=True):
+            self.assertNotIn("tavily",[p.name for p in providers(public_index=True)])
 
     def test_local_multilingual_aliases_keep_other_subjects(self):
         self.assertTrue(expanded_match(["travel","historical","marathi"],["प्रवास","ऐतिहासिक","मराठी"]))
