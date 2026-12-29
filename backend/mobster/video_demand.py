@@ -198,7 +198,10 @@ class Discovery:
         self.refresh_needed = threading.Event()
         self.refresh_job = None
         self.sources = tuple(providers(public_index=public_index) if sources is None else sources)
-        self.capacity = threading.BoundedSemaphore(2)
+        # Keep two active demands; public submissions may wait in a small
+        # in-memory FIFO rather than being discarded immediately. No extra
+        # provider threads, persistence of query text, or publisher calls.
+        self.capacity = threading.BoundedSemaphore(6 if public_index else 2)
         self.workers = ThreadPoolExecutor(2, thread_name_prefix='demand')
         self.slots = threading.BoundedSemaphore(5)
         self.network = ThreadPoolExecutor(5, thread_name_prefix='catalogue')
@@ -610,6 +613,12 @@ class Discovery:
             return [(p, stamp) for p in self.sources
                     if (stamp := reserve(db, p, ticket=True)) is not None]
         with self.connect() as db:
+            # A queued demand can expire before a worker is available.
+            # Never dispatch provider I/O for a stale or replaced generation.
+            if tickets and not db.execute("""SELECT 1 FROM mobster_video_demand
+                    WHERE fingerprint=%s AND generation=%s AND state='discovering'
+                      AND expires_at>clock_timestamp() FOR UPDATE""", (key,generation)).fetchone():
+                return []
             allowed = collect(db)
             if allowed or not self.sources:
                 return allowed
