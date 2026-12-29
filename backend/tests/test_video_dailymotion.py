@@ -121,3 +121,18 @@ class DirectCatalogueTests(unittest.TestCase):
         self.assertEqual([r['url'] for r in body['results']],[URL])
         self.assertEqual(body['results'][0]['match_quality'],'related')
         self.assertNotIn('_publisher_description',body['results'][0])
+    def test_related_diagnostic_does_not_rank_product_ads(self):
+        q='car windshield wipers judder after replacing rubber blades why'
+        offers=[
+            'The Mailman - Wiper Blades, Windshield wipers, Car Wiper',
+            'Top 5 Wiper Blade Refills (Must Have!) Car Windshield Wiper Rubber Blades',
+            'Why Everyone Is Buying Rear Wiper Blades For Clear Visibility',
+        ]
+        for title in offers:
+            hit=row(title,'https://example.org/watch/2',provider='verified')
+            hit['_publisher_description']='Car windshield wipers rubber blades replacement rear wiper.'
+            self.assertFalse(rank_discoveries(q,[hit]),title)
+        advice=row('How to fix windshield wiper judder after blade replacement',
+                   'https://example.org/watch/3',provider='verified')
+        advice['_publisher_description']='Car rubber blades judder and replacing the windshield wipers.'
+        self.assertTrue(rank_discoveries(q,[advice]))

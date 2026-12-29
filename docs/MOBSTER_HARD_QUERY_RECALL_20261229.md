@@ -64,3 +64,23 @@ Score strict and related results separately; a result count alone is not a pass.
 - R04: guitar fret buzz only open second string repair hindi (open second string fret buzz repair, preferably Hindi)
 - R05: पुराने प्रेशर कुकर की सीटी में भाप क्यों नहीं निकलती (Hindi pressure cooker steam troubleshooting)
 - R06: closeup clay pot spinning traditional pottery wheel water hands (actual traditional pottery wheel hands and clay footage)
+
+## Production checkpoint after PR #323
+
+- before: initial nonempty 0/6; median 7.21s, refresh nonempty 0/6; median 2.98s.
+- after: initial nonempty 3/6; median 5.52s, refresh nonempty 4/6; median 2.40s.
+
+| ID | Before initial/refresh | After initial/refresh | Qualitative evaluation |
+|---|---|---|---|
+| R01 | 0 (503) / 0 (200) | 1 (200) / 9 (200) | Product advertising and generic replacement results; FAIL quality |
+| R02 | 0 (200) / 0 (200) | 1 (200) / 1 (200) | Useful related GroupBy and aggregation lesson; missing-values issue unverified |
+| R03 | 0 (200) / 0 (200) | 0 (200) / 0 (200) | No results |
+| R04 | 0 (200) / 0 (200) | 0 (200) / 1 (200) | Useful related Hindi guitar string buzzing troubleshooting; exact second-string case unverified |
+| R05 | 0 (200) / 0 (200) | 0 (200) / 0 (200) | No results |
+| R06 | 0 (200) / 0 (200) | 1 (200) / 1 (200) | Useful related clay wheel shaping footage; requested water/hands detail unverified |
+
+At this checkpoint zero exact matches were independently established. Three of six queries had useful related results, not full intent matches. R01 surfaced product ads despite the initial weak-match rejection. Do not count it as a success.
+
+## Follow-up quality repair
+
+Reject generic product ads, affiliate/purchase titles and diagnostic results with neither a troubleshooting title nor the rare symptom anchor. Keep explicit shopping intent separate. Archive’s title-only candidate query returned zero frequently; one real public test for clay/pottery/wheel across title and description returned 29 candidate items, including an educational film about clay pottery production. A first broader formulation returned HTTP 400, so keep the final expression factored and bounded. All Archive candidates still require original item metadata and media-type verification; no media files are fetched. Publisher prose is normalized to at most 1024 UTF-8 bytes, excluding HTML/script and pathological words. Tavily usage refusal now records only a fixed non-sensitive reason code; it does not relax free-credit verification.

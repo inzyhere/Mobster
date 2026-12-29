@@ -137,3 +137,32 @@ class ArchiveAdmissionTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+class ArchiveContextRecallTests(unittest.TestCase):
+    def test_one_bounded_context_query_and_description_hint(self):
+        from urllib.parse import parse_qs,urlsplit
+        from unittest.mock import patch
+        from backend.mobster.video_search import archive_page
+        phrase='clay pot spinning pottery wheel hands'
+        payload={'response':{'numFound':1,'docs':[{
+            'identifier':'sample-movie','mediatype':'movies','title':'Potter and clay wheel',
+            'description':'Traditional pottery spinning by hand'}]}}
+        with patch('backend.mobster.video_search.read_json',return_value=payload) as fetch:
+            candidates,_=archive_page(None,phrase,0,20,discovery_recall=True)
+            args=parse_qs(urlsplit(fetch.call_args.args[1]).query)
+            self.assertEqual(fetch.call_count,1)
+            self.assertIn('mediatype:movies',args['q'][0])
+            self.assertIn('NOT access-restricted-item:true',args['q'][0])
+            self.assertIn('description:',args['q'][0])
+            self.assertLess(len(args['q'][0]),1000)
+            self.assertIn('description',args['fl[]'])
+            self.assertEqual(candidates[0]['_publisher_description'],'Traditional pottery spinning by hand')
+    def test_bounded_natural_prose_and_no_html_execution(self):
+        from backend.mobster.video_search import bounded_catalogue_description
+        raw='<p>'+('clay pottery wheel and hands. '*100)+'</p><script>bad</script>'
+        value=bounded_catalogue_description(raw)
+        self.assertLessEqual(len(value.encode()),1024)
+        self.assertIn('clay pottery wheel',value)
+        self.assertNotIn('<',value)
+        self.assertNotIn('bad',value)
+        self.assertIsNone(bounded_catalogue_description('x'*1025))
