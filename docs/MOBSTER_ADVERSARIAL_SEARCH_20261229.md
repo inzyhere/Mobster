@@ -99,3 +99,28 @@ publisher wait or database data was overwritten.
 
 This is an operational correction, not a claim that coverage or any specific
 query has improved. The full observed challenge still failed after PR 320.
+
+## After verification-priority PR 321
+
+Deployment `dep-dcph1gtckfvc73bp3qh0` was live. Four targeted repeats
+(A02, A06, A09, H04) still returned zero videos initially and after a longer
+65-second wait following the last submission. Two initial requests returned
+503 and 502 respectively; all four refreshes returned HTTP 200, zero videos.
+A read-only Render event confirmed the instance restarted at 01:48:20 UTC
+because its HTTP health check exceeded the platform's five-second timeout.
+Logs showed a single Gunicorn synchronous worker serving the API. A slow
+search can block the otherwise lightweight health request.
+
+Mitigate the independently reproduced serving bottleneck by keeping one
+worker process and using four bounded gthread request threads on the same
+free instance. No increase in search provider parallelism or paid resources.
+The loopback-only synthetic seven-second request fixture demonstrated that
+the single sync worker timed out on a concurrent health request after two
+seconds while four gthread threads served it with HTTP 200 in ~2 ms. This
+isolates one cause of health-check blocking, not a production load benchmark
+or a guarantee against CPU, database, networking or memory contention.
+
+The hard-search challenge remains failed. A durable improvement requires
+more independent public-video coverage and semantic intent evidence, not
+merely additional stop words, typo aliases, superficial result counts or
+repeatedly resubmitting the same query.
