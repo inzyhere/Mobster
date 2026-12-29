@@ -27,7 +27,7 @@ def set_follow(connection, account_id, payload):
             cur.execute("""DELETE FROM account_follow
                            WHERE follower_account_id = %s AND followed_account_id = %s""",
                         (owner, target))
-            return {"targetId": target, "following": False}
+            return _follow_result(cur, owner, target, False)
         cur.execute("""SELECT 1 FROM fluxhub_account a
                        WHERE a.account_id = %s AND a.account_status = 'active'
                          AND NOT EXISTS (SELECT 1 FROM account_block b
@@ -43,7 +43,8 @@ def set_follow(connection, account_id, payload):
     if created:
         # A failure in notification creation rolls back the follow too.
         emit_new_follower(connection, target, owner)
-    return {"targetId": target, "following": True}
+    with connection.cursor() as cur:
+        return _follow_result(cur, owner, target, True)
 
 
 def _id(value):
@@ -101,6 +102,24 @@ _PUBLIC_RELATION_FILTER = """ AND NOT EXISTS (SELECT 1 FROM account_block b
                         AND NOT EXISTS (SELECT 1 FROM account_block b
                         WHERE (b.blocker_account_id = %s AND b.blocked_account_id = a.account_id)
                            OR (b.blocked_account_id = %s AND b.blocker_account_id = a.account_id))"""
+
+
+def _follow_result(cur, owner, target, following):
+    # Match public-profile/list visibility; the owner is the viewing account.
+    cur.execute("SELECT (SELECT count(*) FROM account_follow r "
+                "JOIN fluxhub_account a ON a.account_id = r.follower_account_id "
+                "WHERE r.followed_account_id = %s AND a.account_status = 'active'" +
+                _PUBLIC_RELATION_FILTER + ") "
+                "FROM fluxhub_account target WHERE target.account_id=%s AND target.account_status='active' "
+                "AND NOT EXISTS (SELECT 1 FROM account_block b "
+                "WHERE (b.blocker_account_id=%s AND b.blocked_account_id=target.account_id) "
+                "OR (b.blocked_account_id=%s AND b.blocker_account_id=target.account_id))",
+                (target, owner, owner, target, target, target, owner, owner))
+    count = cur.fetchone()
+    result = {"targetId": target, "following": following}
+    if count is not None:
+        result["followerCount"] = int(count[0])
+    return result
 
 
 def public_profile(connection, account_id, target_id):

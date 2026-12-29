@@ -195,9 +195,12 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
     val reactionScope = remember(post.id) { MobsterRealtimeScope("reactions",post.id) }
     MobsterRealtimeLease(owner,reactionScope,enabled=post.public)
     val realtime by MobsterRealtime.view.collectAsState()
-    val reactionSnapshot = realtime.snapshots.entries.firstOrNull {
+    val liveSnapshot = realtime.snapshots.entries.firstOrNull {
         it.key.kind=="reactions" && post.id in it.key.ids
     }?.value.takeIf { realtime.owner==owner && realtime.online }
+    val reactionSnapshot = liveSnapshot ?: realtime.fallbackSnapshots.entries.firstOrNull {
+        it.key.kind=="reactions" && post.id in it.key.ids
+    }?.value.takeIf { realtime.owner==owner }
     LaunchedEffect(owner,post.id,reactionSnapshot) {
         if (busy || reactionSnapshot.isNullOrEmpty() || MobsterSession.accountId.value!=owner) return@LaunchedEffect
         val items=runCatching {
@@ -210,7 +213,10 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
             return@LaunchedEffect
         }
         applyReaction(result)
-        if (result.has("commentCount")) commentCount=result.getLong("commentCount").coerceAtLeast(0L)
+        if (result.has("commentCount")) {
+            commentCount=result.getLong("commentCount").coerceAtLeast(0L)
+            post.row.put("commentCount",commentCount)
+        }
     }
     val playable = !post.carousel && post.kind in setOf("video","audio")
     val canSave = playable || post.carousel
@@ -311,7 +317,7 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
         containerColor = MaterialTheme.colorScheme.background,
         contentColor = MaterialTheme.colorScheme.onSurface,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)) {
-        MobsterNativeCommentScreen(owner, post.id, onCount = { commentCount = it }) { comments = false }
+        MobsterNativeCommentScreen(owner, post.id, onCount = { commentCount = it; post.row.put("commentCount",it) }) { comments = false }
     }
     if (report) MobsterReportDialog(owner, post.id, null) { report = false }
     fun shareOutside() {

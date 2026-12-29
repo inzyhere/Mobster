@@ -49,7 +49,8 @@ internal object MobsterRealtime {
     val topics=setOf("notifications","library","relationships","profile","content","uploads","comments")
     data class View(val owner: String? = null, val online: Boolean = false,
         val revisions: Map<String,Long> = emptyMap(),
-        val snapshots: Map<MobsterRealtimeScope,String> = emptyMap())
+        val snapshots: Map<MobsterRealtimeScope,String> = emptyMap(),
+        val fallbackSnapshots:Map<MobsterRealtimeScope,String> = emptyMap())
     private val state=MutableStateFlow(View())
     val view=state.asStateFlow()
     private val main=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
@@ -67,7 +68,34 @@ internal object MobsterRealtime {
     private var job:Job?=null
     private var revision=0L
 
-    init { main.launch { MobsterSession.accountId.collect { reconcile() } } }
+    init {
+        main.launch { MobsterSession.accountId.collect { reconcile() } }
+        main.launch {
+            // A single bounded repair request per foreground session, never
+            // one HTTP request per visible card or one per scroll event.
+            while(true) {
+                delay(45_000L)
+                val owner=activeOwner ?: continue
+                val scope=activeScopes.singleOrNull()?.takeIf { it.kind=="reactions" } ?: continue
+                if(state.value.online && state.value.snapshots.containsKey(scope)) continue
+                val epoch=generation
+                val stamp=MobsterSession.sessionGeneration.value
+                try {
+                    val result=MobsterSession.authenticated("POST","/community/discussions/count",
+                        JSONObject().put("postIds",JSONArray(scope.ids)),expectedId=owner,
+                        requestGuard={current(owner,epoch) && MobsterSession.sessionGeneration.value==stamp})
+                    if(current(owner,epoch) && MobsterSession.sessionGeneration.value==stamp &&
+                        !(state.value.online && state.value.snapshots.containsKey(scope))) {
+                        val rows=result.getJSONArray("items")
+                        require(rows.length()<=12)
+                        state.value=state.value.copy(fallbackSnapshots=mapOf(scope to result.toString()))
+                    }
+                } catch(cancelled:CancellationException) {
+                    if(!isActive) throw cancelled
+                } catch(_:Exception) { /* retain last confirmed card state */ }
+            }
+        }
+    }
 
     // Compose lease registration is main-thread-only. Multiple surfaces share
     // one connection; the most recently mounted active view wins.
@@ -110,7 +138,7 @@ internal object MobsterRealtime {
         generation++
         job?.cancel()
         job=null
-        state.value=state.value.copy(online=false,snapshots=emptyMap())
+        state.value=state.value.copy(online=false,snapshots=emptyMap(),fallbackSnapshots=emptyMap())
         activeOwner=owner
         activeScopes=desired
         if (owner!=null) {

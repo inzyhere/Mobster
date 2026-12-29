@@ -54,3 +54,25 @@ internal fun mobsterUnreadCount(owner:String?, enabled:Boolean):Int? {
     }
     return count
 }
+
+/** A bounded visible-only fallback for missed stream events or reconnects.
+ * Keep current content visible and do not poll when the app is backgrounded. */
+@Composable
+internal fun MobsterVisibleSocialRefresh(owner:String?, visible:Boolean=true, busy:Boolean=false):Long {
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val resumed=lifecycle.isAtLeast(Lifecycle.State.RESUMED)
+    val latestBusy by rememberUpdatedState(busy)
+    var tick by remember(owner) { mutableLongStateOf(0L) }
+    var entered by remember(owner) { mutableStateOf(false) }
+    LaunchedEffect(owner,visible,resumed) {
+        if(owner==null || !visible || !resumed) return@LaunchedEffect
+        if(entered && !latestBusy) tick++
+        entered=true
+        while(true) {
+            delay(45_000)
+            if(MobsterSession.accountId.value!=owner) break
+            if(!latestBusy) tick++
+        }
+    }
+    return tick
+}

@@ -84,7 +84,7 @@ internal fun MobsterNativeMeScreen(
     var loading by remember(profileStamp) { mutableStateOf(profile == null) }
     var failed by remember(profileStamp) { mutableStateOf(false) }
     var revision by remember(profileStamp) { mutableIntStateOf(0) }
-    val remoteRevision=MobsterRealtimeRevision(accountId,"profile")
+    val remoteRevision=MobsterRealtimeRevision(accountId,"profile","relationships","content")
     val contentRevision=MobsterRealtimeRevision(accountId,"content","profile")
     val publicationRevision by MobsterHomePublication.revision.collectAsState()
     val latestContent = rememberUpdatedState(contentRevision)
@@ -112,7 +112,18 @@ internal fun MobsterNativeMeScreen(
         ActivityResultContracts.StartActivityForResult()
     ) { invalidateProfile(); revision++ }
 
-    LaunchedEffect(profileStamp, revision, remoteRevision) {
+    LaunchedEffect(profileStamp) {
+        MobsterSocialOutbox.acknowledgements.collect { ack ->
+            if(currentProfileScope() && ack.owner==accountId && ack.generation==generation &&
+                ack.route=="/me/follow") {
+                invalidateProfile()
+                revision++
+            }
+        }
+    }
+    val refreshTick = MobsterVisibleSocialRefresh(accountId, collection == null && selectedPost == null && !editing && profileMode, loading || saveBusy)
+    LaunchedEffect(profileStamp, revision, remoteRevision, refreshTick, collection) {
+        if (collection != null) return@LaunchedEffect
         if (!currentProfileScope()) return@LaunchedEffect
         failed = false
         if (profile == null && revision == 0) {
@@ -120,11 +131,9 @@ internal fun MobsterNativeMeScreen(
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { /* Continue to network on database failure. */ }
         }
-        val cached = warmProfile.read(profileStamp, MobsterProfileSnapshot.OWN_ROUTE, remoteRevision)
-        if (revision == 0 && cached?.fresh == true) {
-            MobsterProfileSnapshot.decode(cached.payload)?.let { profile = it; loading = false; return@LaunchedEffect }
-        }
-        loading = true
+        // Warm storage is a display snapshot, never proof that social counts are current.
+        // Revalidate with ETag without hiding a previously loaded profile.
+        loading = profile == null
         val ticket = warmProfile.ticket(profileStamp)
         try {
             val previous=profile

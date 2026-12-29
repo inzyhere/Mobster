@@ -45,6 +45,7 @@ internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: (
     val latestRevision=rememberUpdatedState(remoteRevision)
     var remoteReload by remember(owner,target,generation) { mutableIntStateOf(0) }
     var explicitRefresh by remember(owner,target,generation) { mutableIntStateOf(0) }
+    val refreshTick=MobsterVisibleSocialRefresh(owner,list==null && openPost==null, busy)
     // One header repository; media tabs have independent persistent pagers.
     val repository=remember(owner,target,generation) {
         MobsterPublicProfileRepository(context,owner,target,"posts",generation,
@@ -54,9 +55,11 @@ internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: (
         refreshKey=explicitRefresh,active=current() && !denied)
     val content=media.rows
     MobsterRealtimeRefresh(owner,remoteRevision,busy,initialApplied=remoteRevision) { remoteReload++ }
-    LaunchedEffect(owner,target,generation,remoteReload) {
+    LaunchedEffect(owner,target,generation,remoteReload,refreshTick,list) {
+        if(list!=null) return@LaunchedEffect
+        val requestReload=remoteReload
         if(!current()) return@LaunchedEffect
-        busy=true; headerVerified=false
+        busy=true
         try {
             if(profile==null && !denied && remoteReload==0) {
                 try { repository.readHeader()?.takeIf { current() }?.let { profile=it } }
@@ -64,31 +67,30 @@ internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: (
             }
             val result=MobsterSession.authenticated("GET","/community/profiles/"+Uri.encode(target),
                 expectedId=owner,requestGuard={current()})
-            if(current()) {
+            if(current() && requestReload==remoteReload) {
                 check(result.optString("accountId")==target)
                 denied=false; profile=result; headerVerified=true; error=""
                 try { repository.saveHeader(result) } catch(c:CancellationException) { throw c } catch(_:Exception) {}
             }
         } catch(c:CancellationException) { throw c }
         catch(e:AccountError) {
-            if(current() && e.status in setOf(400,401,403,404)) {
+            if(current() && requestReload==remoteReload && e.status in setOf(400,401,403,404)) {
                 try { repository.clearTarget() } catch(c:CancellationException) { throw c } catch(_:Exception) {}
                 denied=true; profile=null
             }
-            error="Profile unavailable."
-        } catch(_:Exception) { error="Profile unavailable." }
-        finally { if(current())busy=false }
+            if(current() && requestReload==remoteReload) error="Profile unavailable."
+        } catch(_:Exception) { if(current() && requestReload==remoteReload) error="Profile unavailable." }
+        finally { if(current() && requestReload==remoteReload)busy=false }
     }
     // Collect follow acknowledgements even while a profile child is visible.
     LaunchedEffect(owner,target,generation) {
         MobsterSocialOutbox.acknowledgements.collect { ack ->
             if(current() && ack.owner==owner && ack.generation==MobsterSession.sessionGeneration.value &&
                 ack.route=="/me/follow" && ack.target==target) {
-                profile?.let { value ->
-                    profile=JSONObject(value.toString()).put("following",ack.result.getBoolean("following"))
-                    try { profile?.let { repository.saveHeader(it) } }
-                    catch(c:CancellationException) { throw c } catch(_:Exception) {}
-                }
+                // An idempotency replay can carry a historically correct count
+                // after a newer write. Do not replace the current header with it.
+                // The direct foreground receipt is rendered immediately below.
+                remoteReload++
             }
         }
     }
@@ -164,7 +166,8 @@ internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: (
                                     }
                                     val result=(submission as MobsterSocialOutbox.Submission.Committed).response
                                     if (current()) {
-                                        profile = JSONObject(value.toString()).put("following",result.getBoolean("following"))
+                                        profile = profile?.let { mobsterMergeFollowReceipt(it,result) }
+                                        remoteReload++
                                         profile?.let { repository.saveHeader(it) }
                                     }
                                 }
@@ -200,18 +203,21 @@ internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: (
 internal fun MobsterNativeRelationshipsScreen(owner: String, target: String, kind: String, onBack: () -> Unit) {
     val context = LocalContext.current
     // Blocked accounts retain explicit unblock controls; other rows open the shared profile.
+    val generation by MobsterSession.sessionGeneration.collectAsState()
+    val listStamp=generation
+    fun currentList()=MobsterSession.accountId.value==owner && MobsterSession.sessionGeneration.value==listStamp
     val scope = rememberCoroutineScope()
-    var rows by remember(owner,target,kind) { mutableStateOf<List<JSONObject>>(emptyList()) }
-    var cursor by remember(owner,target,kind) { mutableStateOf<String?>(null) }
-    var busy by remember(owner,target,kind) { mutableStateOf(true) }
-    var loaded by remember(owner,target,kind) { mutableStateOf(false) }
-    var error by remember(owner,target,kind) { mutableStateOf("") }
-    var selected by remember(owner,target,kind) { mutableStateOf<JSONObject?>(null) }
+    var rows by remember(owner,target,kind,generation) { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var cursor by remember(owner,target,kind,generation) { mutableStateOf<String?>(null) }
+    var busy by remember(owner,target,kind,generation) { mutableStateOf(true) }
+    var loaded by remember(owner,target,kind,generation) { mutableStateOf(false) }
+    var error by remember(owner,target,kind,generation) { mutableStateOf("") }
+    var selected by remember(owner,target,kind,generation) { mutableStateOf<JSONObject?>(null) }
     suspend fun load(next: String? = null) {
         val route = if (kind == "blocked") "/me/blocked" else "/community/profiles/" + Uri.encode(target) + "/" + kind
         val result = MobsterSession.authenticated("GET", route + "?limit=30" +
-            (next?.let { "&cursor=" + Uri.encode(it) } ?: ""), expectedId = owner)
-        if (MobsterSession.accountId.value != owner) return
+            (next?.let { "&cursor=" + Uri.encode(it) } ?: ""), expectedId = owner,requestGuard={currentList()})
+        if (!currentList()) return
         val array = result.getJSONArray("items")
         val page = List(array.length()) { array.getJSONObject(it) }
         rows = if (next == null) page else (rows + page).distinctBy { it.getString("accountId") }
@@ -221,7 +227,8 @@ internal fun MobsterNativeRelationshipsScreen(owner: String, target: String, kin
     val remoteRevision=MobsterRealtimeRevision(owner,"relationships")
     var remoteReload by remember(owner,target) { mutableIntStateOf(0) }
     MobsterRealtimeRefresh(owner,remoteRevision,busy,initialApplied=remoteRevision) { remoteReload++ }
-    LaunchedEffect(owner,target,kind,remoteReload) {
+    val refreshTick = MobsterVisibleSocialRefresh(owner,selected==null,busy)
+    LaunchedEffect(owner,target,kind,generation,remoteReload,refreshTick) {
         busy=true
         try { load() }
         catch (cancelled: CancellationException) { throw cancelled }
@@ -276,3 +283,12 @@ internal fun MobsterNativeRelationshipsScreen(owner: String, target: String, kin
             dismissButton = { TextButton(onClick = { selected = null }) { Text("Cancel") } })
     }
 }
+
+/** A receipt can arrive both directly and through the outbox. Counts are absolute
+ * snapshots, not deltas; never double-increment on duplicate delivery. */
+internal fun mobsterMergeFollowReceipt(profile:JSONObject,result:JSONObject):JSONObject =
+    JSONObject(profile.toString()).apply {
+        put("following",result.getBoolean("following"))
+        result.optLong("followerCount",-1).takeIf { it>=0 }?.let { put("followerCount",it) }
+        remove("_etag")
+    }
