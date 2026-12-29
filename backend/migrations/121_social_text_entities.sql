@@ -8,8 +8,11 @@ $$;
 
 -- NFKC + language-neutral Unicode lowercase. Include combining marks used by
 -- Indic and other scripts, not just ASCII. No partial match of an oversized tag.
+-- PostgreSQL 17+ builds expression indexes under a restricted maintenance
+-- search_path. Bind the trusted migration schema so the helper resolves there
+-- during index builds, writes, pg_restore and reindex; do not rely on caller GUCs.
 CREATE FUNCTION mobster_social_hashtags(p_text text) RETURNS text[]
-LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+LANGUAGE sql IMMUTABLE PARALLEL SAFE SET search_path FROM CURRENT AS $$
  SELECT coalesce(array_agg(tag ORDER BY tag COLLATE "C"),ARRAY[]::text[]) FROM (
    SELECT DISTINCT lower(normalize((m.part)[1],NFKC) COLLATE "und-x-icu") AS tag
    FROM regexp_matches(mobster_social_without_urls(p_text) COLLATE "und-x-icu",

@@ -122,5 +122,9 @@ pg_dump/pg_restore rehearsal. It is not production backup or performance proof.
    backup until explicit owner-approved decommission. Do not fake workload to
    avoid OCI idle reclamation.
 
+The first PostgreSQL 18 rehearsal exposed the previously undeployed migration 121
+expression-index helper lookup under the restricted maintenance search path.
+The migration binds its creation schema; older deployed migrations remain immutable.
+
 No cloud account, instance, object bucket, migration of user data, production
 deployment or APK is created by this packaging.
