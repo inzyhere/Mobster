@@ -30,6 +30,20 @@ class DatabaseRateLimitMiddleware:
         self._warned_unavailable = False
 
     @staticmethod
+    def _privileged_path(path):
+        # PATH_INFO is normalized by the outer /v1 prefix middleware.
+        # Match complete namespaces, not user-controlled object IDs.
+        return path in {"/moderation", "/admin", "/staff"} or path.startswith(
+            ("/moderation/", "/admin/", "/staff/")
+        )
+
+    @staticmethod
+    def _identity_path(path):
+        return (path == "/auth" or path.startswith("/auth/")
+                or path == "/me/credentials" or path.startswith("/me/passkeys/")
+                or path == "/me/factors" or path.startswith("/me/factors/"))
+
+    @staticmethod
     def _policy(path, method):
         if path == "/me/events" and method == "GET":
             return ("realtime-replay",60,60)
@@ -96,8 +110,21 @@ class DatabaseRateLimitMiddleware:
             return ("music-download-policy", 15, 60)
         if path == "/music/playlists" and method == "POST":
             return ("music-write", 30, 60)
-        if method == "PATCH" and path.startswith("/moderation/"):
-            return ("moderation-review", 30, 60)
+        if method != "OPTIONS" and DatabaseRateLimitMiddleware._privileged_path(path):
+            if path.startswith(("/admin/auth/", "/staff/auth/")):
+                return ("operator-auth", 10, 60)
+            if path.startswith("/moderation/preview/"):
+                return ("moderation-preview", 30, 60)
+            if path.startswith("/moderation/comment-media/"):
+                return ("moderation-evidence", 30, 60)
+            return ("privileged-read" if method in {"GET", "HEAD"} else "privileged-write", 30, 60)
+        if method != "OPTIONS" and DatabaseRateLimitMiddleware._identity_path(path):
+            if path.startswith(("/auth/factors/", "/me/factors/")) or path == "/me/factors":
+                return ("auth-factor", 10, 60)
+            if path.startswith("/me/passkeys/") or path == "/me/credentials":
+                return ("account-security", 20, 60)
+            if method != "POST":
+                return ("auth", 20, 60)
         if method != "POST":
             return None
         if path == "/auth/signup/email/send":
@@ -114,11 +141,11 @@ class DatabaseRateLimitMiddleware:
             return ("auth", 20, 60)
         if path.startswith("/auth/passkeys/"):
             return ("passkey", 20, 60)
-        if path.startswith("/moderation/preview/"):
-            return ("moderation-preview",30,60)
+        if DatabaseRateLimitMiddleware._identity_path(path):
+            return ("auth", 20, 60)
         if path == "/community/reports":
             return ("content-report", 10, 60)
-        if path in {"/moderation/reports", "/me/posts/withdraw", "/me/posts/edit", "/me/content/delete"}:
+        if path in {"/me/posts/withdraw", "/me/posts/edit", "/me/content/delete"}:
             return ("content-management", 30, 60)
         if path in {"/me/avatar", "/me/avatar/draft"}:
             return ("profile-avatar", 10, 60)
@@ -128,9 +155,9 @@ class DatabaseRateLimitMiddleware:
             return ("discussion-resolve", 30, 60)
         if path == "/community/comment-media":
             return ("comment-media-upload", 10, 60)
-        if path.startswith(("/community/comment-media/", "/moderation/comment-media/")):
+        if path.startswith("/community/comment-media/"):
             return ("community-media", 60, 60)
-        if path in {"/community/comments", "/moderation/comments"}:
+        if path == "/community/comments":
             return ("comment-write", 30, 60)
         if path == "/community/shares":
             return ("community-share", 10, 60)
@@ -269,6 +296,8 @@ class DatabaseRateLimitMiddleware:
             policy = ("native-live-read", 30, 60)
         live_control = (path in {"/moderation/live-chat","/moderation/live-chat-reports"} or
             (path.startswith("/live/") and (method == "POST" or (method == "GET" and (path == "/live/rooms" or "/chat" in path or "/pulse" in path)))))
+        privileged = self._privileged_path(path)
+        identity_control = self._identity_path(path)
         if policy is not None:
             scope, limit, window_seconds = policy
             identity = self._client_address(environ)
@@ -320,11 +349,13 @@ class DatabaseRateLimitMiddleware:
                 return [body]
             except Exception:
                 if not self._warned_unavailable:
-                    logging.getLogger(__name__).exception(
-                        "API rate limiting unavailable; apply migration 013 and verify database connectivity"
+                    # Fixed diagnostic only. Driver exception text can contain
+                    # connection details; never put it in request logs.
+                    logging.getLogger(__name__).warning(
+                        "API rate limiting unavailable; verify migration 013 and database connectivity"
                     )
                     self._warned_unavailable = True
-                if path.startswith("/auth/") or path in {"/search","/search/history","/me/events"} or protected_music or live_feed or live_control or creator_storage or comment_storage or hls_playback or path in {"/feed/providers/peertube", BATCH_PATH}:
+                if privileged or identity_control or path in {"/search","/search/history","/me/events"} or protected_music or live_feed or live_control or creator_storage or comment_storage or hls_playback or path in {"/feed/providers/peertube", BATCH_PATH}:
                     body = (b'{"code":"search_unavailable","status":503}' if path == "/search"
                             else b'{"code":"provider_batch_unavailable","status":503}' if path == BATCH_PATH
                             else b'{"code":"video_provider_unavailable","status":503}' if path == "/feed/providers/peertube"
@@ -333,9 +364,11 @@ class DatabaseRateLimitMiddleware:
                             else b'{"code":"hls_unavailable","status":503}' if hls_playback
                             else b'{"code":"comment_storage_unavailable","status":503}' if comment_storage
                             else b'{"code":"creator_storage_unavailable","status":503}' if creator_storage
+                            else b'{"code":"privileged_unavailable","status":503}' if privileged
                             else b'{"code":"identity_unavailable","status":503}')
                     start_response("503 Service Unavailable", [("Content-Type", "application/problem+json"),
-                                   ("Cache-Control", "no-store"), ("Content-Length", str(len(body)))])
+                                   ("Cache-Control", "no-store"), ("Content-Length", str(len(body))),
+                                   ("Retry-After", "2")])
                     return [body]
         return self.application(environ, start_response)
 
