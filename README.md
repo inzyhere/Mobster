@@ -51,6 +51,14 @@ A native Android space for the things you love. One feed for discovery, dedicate
 
 Light and dark themes, native Android navigation and a floating glass bottom bar.
 
+## See reactions in action
+
+Explore the 47-second Mobster expressive media demo: search, select and share a reaction.
+
+https://github.com/user-attachments/assets/e42a5306-bee9-4585-9cba-7ba72364dc67
+
+[Download the demo (MP4)](https://github.com/inzyhere/Mobster/releases/download/v0.6.0-beta.20261229.52378902765/Mobster-KLIPY.mp4) · This silent development verification clip does not indicate KLIPY production approval.
+
 ## Get the beta
 
 ### [Download Mobster 0.6.0 Beta for Android ↓](https://github.com/inzyhere/Mobster/releases/download/v0.6.0-beta.20261229.52378902765/Mobster-owner-signed.apk)
