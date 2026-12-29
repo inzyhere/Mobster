@@ -1,0 +1,82 @@
+name: Portable PostgreSQL 18 rehearsal
+on:
+  pull_request:
+    branches: [feature/mobster-discovery-feed]
+    paths:
+      - 'backend/mobster/portable_db.py'
+      - 'deploy/selfhost/compose.postgres*.yaml'
+      - 'deploy/selfhost/Dockerfile.db-admin'
+      - 'deploy/selfhost/tests/portable_db_rehearsal.py'
+      - '.github/workflows/portable-postgres-verification.yml'
+  push:
+    branches: [feature/mobster-discovery-feed]
+    paths:
+      - 'backend/mobster/portable_db.py'
+      - 'deploy/selfhost/compose.postgres*.yaml'
+      - 'deploy/selfhost/Dockerfile.db-admin'
+      - 'deploy/selfhost/tests/portable_db_rehearsal.py'
+      - '.github/workflows/portable-postgres-verification.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare disposable PostgreSQL 18 and separate fixture credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          root=$(mktemp -d "$RUNNER_TEMP/mobster-portable.XXXXXX")
+          chmod 700 "$root"
+          umask 077
+          for name in admin migrator runtime; do
+            openssl rand -hex 32 > "$root/$name"
+          done
+          touch "$root/api.env"
+          mkdir "$root/search"
+          {
+            echo "MOBSTER_PG_ADMIN_PASSWORD_FILE=$root/admin"
+            echo "MOBSTER_PG_MIGRATOR_PASSWORD_FILE=$root/migrator"
+            echo "MOBSTER_PG_RUNTIME_PASSWORD_FILE=$root/runtime"
+            echo "MOBSTER_API_ENV_FILE=$root/api.env"
+            echo "MOBSTER_SEARCH_DATA_DIR=$root/search"
+            echo "MOBSTER_LOCAL_UID=$(id -u)"
+            echo "MOBSTER_LOCAL_GID=$(id -g)"
+            echo "PORTABLE_FIXTURE_ROOT=$root"
+          } >> "$GITHUB_ENV"
+      - name: Validate private-network packaging and migrate an empty fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          compose=(docker compose -p mobster-pg18-ci -f deploy/selfhost/compose.yaml -f deploy/selfhost/compose.postgres.yaml)
+          "${compose[@]}" config --quiet
+          "${compose[@]}" up -d --wait postgres
+          "${compose[@]}" build db-admin
+          "${compose[@]}" run --rm -T db-admin bootstrap
+          "${compose[@]}" run --rm -T -e MOBSTER_PORTABLE_REHEARSAL=synthetic-ci-only db-admin migrate
+          "${compose[@]}" run --rm -T -e MOBSTER_PORTABLE_REHEARSAL=synthetic-ci-only db-admin verify
+          "${compose[@]}" run --rm -T -e MOBSTER_PORTABLE_REHEARSAL=synthetic-ci-only --entrypoint python db-admin - seed < deploy/selfhost/tests/portable_db_rehearsal.py
+      - name: Dump and restore synthetic data using PostgreSQL 18 tooling
+        shell: bash
+        run: |
+          set -euo pipefail
+          compose=(docker compose -p mobster-pg18-ci -f deploy/selfhost/compose.yaml -f deploy/selfhost/compose.postgres.yaml)
+          "${compose[@]}" exec -T postgres pg_dump -U postgres -d mobster -Fc --no-owner --no-privileges > "$PORTABLE_FIXTURE_ROOT/synthetic.pgdump"
+          test -s "$PORTABLE_FIXTURE_ROOT/synthetic.pgdump"
+          "${compose[@]}" exec -T postgres createdb -U postgres -O mobster_migrator mobster_rehearsal_restore
+          "${compose[@]}" exec -T postgres pg_restore -U postgres --role=mobster_migrator --no-owner --no-privileges --exit-on-error --single-transaction -d mobster_rehearsal_restore < "$PORTABLE_FIXTURE_ROOT/synthetic.pgdump"
+          "${compose[@]}" run --rm -T -e MOBSTER_PORTABLE_REHEARSAL=synthetic-ci-only db-admin migrate --database mobster_rehearsal_restore
+          "${compose[@]}" run --rm -T -e MOBSTER_PORTABLE_REHEARSAL=synthetic-ci-only db-admin verify --database mobster_rehearsal_restore
+          "${compose[@]}" run --rm -T -e MOBSTER_PORTABLE_REHEARSAL=synthetic-ci-only --entrypoint python db-admin - restore < deploy/selfhost/tests/portable_db_rehearsal.py
+      - name: Remove disposable CI containers and generated fixture only
+        if: always()
+        run: |
+          if [ -n "${PORTABLE_FIXTURE_ROOT:-}" ]; then
+            docker compose -p mobster-pg18-ci -f deploy/selfhost/compose.yaml -f deploy/selfhost/compose.postgres.yaml down -v
+            rm -rf -- "$PORTABLE_FIXTURE_ROOT"
+          fi
