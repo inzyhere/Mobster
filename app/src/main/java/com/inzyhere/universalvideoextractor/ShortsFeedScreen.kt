@@ -1308,7 +1308,7 @@ private fun ShortVideoPage(
                 if (isActive) MobsterCreatorFollowAction(video.platform, video.channelId, video.channelUrl,
                     video.uploader, allowNative = MobsterCommunityMedia.isReference(video.url), tint = Color.White)
             }
-            Text(video.title.removeSuffix(" - YouTube"), color = Color.White, style = MaterialTheme.typography.titleMedium,
+            MobsterEntityText(video.title.removeSuffix(" - YouTube"), owner=nativeLibraryOwner, color = Color.White, style = MaterialTheme.typography.titleMedium, allowMentions=MobsterCommunityMedia.isReference(video.url), allowUrls=MobsterCommunityMedia.isReference(video.url),
                 fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             // Keep required license attribution, but never expose the provider/source
             // name in the user-facing Shorts overlay.

@@ -303,8 +303,8 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit,
                     if (file != null) {
                         CreationCreatorIdentity(owner)
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = .35f))
-                        OutlinedTextField(
-                            value = uploadTitle,
+                        MobsterEntityOutlinedField(
+                            value = uploadTitle, owner=owner, maxLength=255,
                             onValueChange = { if (it.length <= 255 && it.none { c -> c.code < 32 }) updateDraft(file.key) { draft -> draft.copy(title = it) } },
                             label = { Text("Title") }, singleLine = true, enabled = !busy,
                             isError = !validTitle(uploadTitle), modifier = Modifier.fillMaxWidth()

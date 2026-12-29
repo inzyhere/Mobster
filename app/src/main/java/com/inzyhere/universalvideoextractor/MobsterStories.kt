@@ -281,7 +281,7 @@ internal fun MobsterStoryEditor(owner:String,close:()->Unit) {
                 val selected=attachments[page.coerceIn(attachments.indices)]
                 val edit=JSONObject(edits).optJSONObject(selected.key)?:JSONObject()
                 fun update(k:String,v:Any) { edits=JSONObject(edits).put(selected.key,edit.put(k,v)).toString() }
-                OutlinedTextField(edit.optString("caption"),{ if(it.length<=500) update("caption",it) },
+                MobsterEntityOutlinedField(edit.optString("caption"),{ update("caption",it) },owner=owner,maxLength=500,
                     label={Text("Caption")},modifier=Modifier.fillMaxWidth())
                 OutlinedTextField(edit.optString("altText"),{ if(it.length<=500) update("altText",it) },
                     label={Text("Description for screen readers")},modifier=Modifier.fillMaxWidth())
@@ -510,7 +510,7 @@ private fun StoryViewer(owner:String,creator:String,close:()->Unit) {
                 }
             }
             Column(Modifier.align(Alignment.BottomCenter).background(Color.Black.copy(.62f)).padding(12.dp)) {
-                if(row.optString("caption").isNotBlank()) Text(row.getString("caption"),color=Color.White)
+                if(row.optString("caption").isNotBlank()) MobsterEntityText(row.getString("caption"),owner=owner,color=Color.White)
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                     if(owner==creator) {
                         TextButton(onClick={panel="views";scope.launch {

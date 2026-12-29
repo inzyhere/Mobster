@@ -34,19 +34,34 @@ class SharedPostActivity : ComponentActivity() {
                 }
                 var item by remember(user) { mutableStateOf<NativePost?>(null) }
                 var failed by remember(user) { mutableStateOf(false) }
+                var discussionOnly by remember(user) { mutableStateOf(false) }
                 var revision by remember { mutableIntStateOf(0) }
                 LaunchedEffect(user, revision) {
                     failed = false
+                    discussionOnly=false
                     if (user != null) try {
                         item = NativePost(MobsterSession.authenticated("GET", "/community/posts/$id", expectedId = user))
                     } catch (e: CancellationException) { throw e }
-                    catch (_: Exception) { failed = true }
+                    catch (_: Exception) {
+                        if (comments && noticeOwner==user) try {
+                            MobsterSession.authenticated("GET","/community/comments?postId=$id&limit=1",expectedId=user)
+                            discussionOnly=true
+                        } catch(e:CancellationException){throw e}
+                          catch(_:Exception){failed=true}
+                        else failed=true
+                    }
                 }
-                if (comments && user != null && item != null && !failed) {
+                if (comments && user != null && item != null && !failed && !discussionOnly) {
                     ModalBottomSheet(onDismissRequest = { comments=false },
                         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
                         MobsterNativeCommentScreen(user,id,focusCommentId=mobsterProfileId(intent.getStringExtra("notice_comment_id"))) { comments=false }
                     }
+                }
+                if(discussionOnly && user!=null) {
+                    Surface(Modifier.fillMaxSize().systemBarsPadding()) {
+                        MobsterNativeCommentScreen(user,id,focusCommentId=mobsterProfileId(intent.getStringExtra("notice_comment_id"))) { finish() }
+                    }
+                    return@MobsterAppTheme
                 }
                 Surface(Modifier.fillMaxSize()) {
                     Column(Modifier.systemBarsPadding().verticalScroll(rememberScrollState())) {

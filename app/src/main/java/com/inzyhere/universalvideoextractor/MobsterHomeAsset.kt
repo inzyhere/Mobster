@@ -233,7 +233,7 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
     if (editing) {
         var text by androidx.compose.runtime.saveable.rememberSaveable(owner, post.id) { mutableStateOf(caption) }
         AlertDialog(onDismissRequest = { if (!busy) editing = false }, title = { Text("Edit caption") },
-            text = { OutlinedTextField(text, { text = it.take(10000) }, enabled = !busy,
+            text = { MobsterEntityOutlinedField(text, { text = it }, owner=owner, maxLength=10000, enabled = !busy,
                 label = { Text("Caption") }, maxLines = 6) },
             dismissButton = { TextButton(enabled = !busy, onClick = { editing = false }) { Text("Cancel") } },
             confirmButton = { TextButton(enabled = !busy, onClick = {
@@ -448,7 +448,7 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
             }
             Column(Modifier.weight(1f)) {
                 if (mediaTitle && post.caption.isNotBlank()) {
-                    Text(post.title, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    MobsterEntityText(post.title, owner=owner, maxLines = 2, overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp),
                         fontWeight = androidx.compose.ui.text.font.FontWeight.Medium)
                 }
@@ -469,7 +469,7 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
         Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             identity(Modifier.fillMaxWidth(), mediaTitle)
-            if (!mediaTitle && caption.isNotBlank()) Text(caption,
+            if (!mediaTitle && caption.isNotBlank()) MobsterEntityText(caption, owner=owner,
                 modifier = Modifier.padding(end = 8.dp),
                 style = MaterialTheme.typography.bodyLarge,
                 maxLines = if (immersiveImage) 4 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)

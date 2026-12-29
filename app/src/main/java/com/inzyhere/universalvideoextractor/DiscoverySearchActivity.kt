@@ -847,6 +847,19 @@ private fun DiscoverySearchScreen(
     fun runSearch(term: String, tab: String = selectedTab, append: Boolean = false, attempt: Int = 0) {
         val clean = term.trim()
         if (clean.isBlank() || (append && loading)) return
+        if(!append && attempt==0 && (clean.startsWith("#") || clean.startsWith("＃"))) {
+            MobsterSocialText.tag(clean)?.let { tag ->
+                val owner=videoSearchOwner
+                focusManager.clearFocus()
+                if(owner!=null)openMobsterHashtag(context,owner,tag)
+                else context.startActivity(Intent(context,MobsterAuthenticationActivity::class.java))
+                return
+            }
+        }
+        if(!append && attempt==0 && clean.startsWith("@") && MobsterSocialText.handle(clean)!=null && tab!="People") {
+            runSearch(clean,"People")
+            return
+        }
         if (!append && attempt == 0) {
             if (activePreviewUrl != null && !VideoPresentation.active) clearVideoPreview()
             else activePreviewUrl = null
@@ -1246,7 +1259,29 @@ private fun DiscoverySearchScreen(
         val requestOwner = videoSearchOwner
         val requestGeneration = searchGeneration
         suggestions = emptyList()
-        if (hasSearched || requestTab == "People" || prefix.isEmpty()) return@LaunchedEffect
+        if (hasSearched || prefix.isEmpty()) return@LaunchedEffect
+        if (prefix.startsWith("#") || prefix.startsWith("＃") || prefix.startsWith("@")) {
+            if(requestOwner == null || prefix.length < 3) return@LaunchedEffect
+            delay(450)
+            val native = try {
+                if(prefix.startsWith("#") || prefix.startsWith("＃")) {
+                    val tag = MobsterSocialText.tag(prefix) ?: return@LaunchedEffect
+                    val rows = MobsterSession.authenticated("GET","/community/posts?tagPrefix="+Uri.encode(tag),expectedId=requestOwner)
+                        .optJSONArray("items")
+                    (listOf("#"+tag)+List(rows?.length() ?: 0) { "#"+rows!!.getJSONObject(it).getString("tag") }).distinct().take(6)
+                } else {
+                    val handle = MobsterSocialText.handle(prefix) ?: return@LaunchedEffect
+                    val rows = MobsterSession.authenticated("POST","/community/accounts/search",
+                        JSONObject().put("query",handle),expectedId=requestOwner).optJSONArray("items")
+                    List((rows?.length() ?: 0).coerceAtMost(6)) { "@"+rows!!.getJSONObject(it).getString("username") }
+                }
+            } catch(e:kotlinx.coroutines.CancellationException){throw e} catch(_:Exception){emptyList()}
+            coroutineContext.ensureActive()
+            if(query.trim()==prefix && searchGeneration==requestGeneration && MobsterSession.accountId.value==requestOwner && !hasSearched)
+                suggestions=native
+            return@LaunchedEffect
+        }
+        if(requestTab=="People")return@LaunchedEffect
         if (IndexedVideoResults.serverVideo(requestTab)) {
             if (!webSearchConfigured() || !IndexedVideoResults.suggestablePrefix(prefix)) return@LaunchedEffect
             delay(450)
@@ -1376,7 +1411,7 @@ private fun DiscoverySearchScreen(
         }
         }
 
-        if (selectedTab != "People" && suggestions.isNotEmpty() && !hasSearched) {
+        if (suggestions.isNotEmpty() && !hasSearched) {
             Surface(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md),
                 shape = RoundedCornerShape(0.dp),

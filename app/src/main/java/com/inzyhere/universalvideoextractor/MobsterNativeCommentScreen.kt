@@ -376,7 +376,7 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 val commentBody = row.optString("body")
-                if (commentBody.isNotBlank()) Text(commentBody, Modifier.padding(top = 4.dp),
+                if (commentBody.isNotBlank()) MobsterEntityText(commentBody, Modifier.padding(top = 4.dp), owner=owner,
                     style = MaterialTheme.typography.bodyMedium)
                 else if (row.optJSONObject("attachment") == null && row.optJSONObject("gif") == null)
                     Text("Attachment unavailable",
@@ -557,7 +557,7 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
                 Icon(Icons.Outlined.EmojiEmotions, "Emojis",
                     tint = if (showEmoji) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
             }
-            BasicTextField(value = draft, onValueChange = {
+            MobsterEntityBasicField(value = draft, owner=owner, maxLength=2000, onValueChange = {
                     // Avoid cutting a Unicode surrogate pair at the input limit.
                     if (it.length <= 2000) draft = it
                 }, enabled = !busy, maxLines = 4,
