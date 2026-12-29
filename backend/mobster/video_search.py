@@ -578,6 +578,7 @@ def rank(query,rows,*,semantic_keys=(),suggestions=False):
     tools = () if suggestions else counted_tool(terms)
     highlights=not suggestions and _sports_highlights(terms)
     contextual_enabled=not suggestions and contextual_query(query)
+    normalized_query=unicodedata.normalize("NFKC",query).casefold().strip() if contextual_enabled else None
     tutorial=tutorial_subjects(concept_groups(terms)) if contextual_enabled else ()
     anchors={c for w in terms if (c:=topic_concept(w))}
     unknown=[w for w in terms if not topic_concept(w) and
@@ -598,6 +599,13 @@ def rank(query,rows,*,semantic_keys=(),suggestions=False):
             contextual=contextual_relevance(terms,item,tutorial)
             if contextual is not None and (score is None or contextual>score):
                 score=contextual
+            # An exact publisher API label shares the title-prefix tier.
+            # Equal-tier diversity can surface a second publisher promptly.
+            # Keep exact video titles ahead and never boost a partial name.
+            label=item.get("_publisher_label")
+            if (isinstance(label,str) and score is not None
+                    and unicodedata.normalize("NFKC",label).casefold().strip()==normalized_query):
+                score=max(score,85)
             # Fresh engine matches can bypass the full-text candidate filter.
             # A shared format must not substitute for a missing subject. Keep
             # complete direct, alias, hashtag and spelling matches unchanged.
@@ -644,6 +652,7 @@ def rank(query,rows,*,semantic_keys=(),suggestions=False):
         if previous is None or score>previous["relevance_tier"]:
             best[key]=dict(item,relevance_tier=score,video_id=hashlib.sha256(key.encode()).hexdigest())
             best[key].pop("_publisher_description",None)
+            best[key].pop("_publisher_label",None)
     # Reports may accompany a match. A page of bulletins alone would
     # suppress the client's one deferred read for the requested footage.
     if highlights and best and all(_news_highlights(hit['title']) for hit in best.values()):
