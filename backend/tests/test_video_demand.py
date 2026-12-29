@@ -3690,13 +3690,33 @@ class DurableTests(unittest.TestCase):
             enqueue_metadata_only(db,[child],1,key)
             db.execute("UPDATE mobster_video_validation SET deadline=now()-interval '3 seconds'")
             db.execute("UPDATE mobster_video_crawl_source SET watch_after=now()+interval '18 seconds'")
-            db.execute("UPDATE mobster_video_watch_job SET outcome='retry' WHERE watch_url=%s",(child,))
+            db.execute("UPDATE mobster_video_watch_job SET outcome='retry' WHERE watch_url=ANY(%s)",([child,URL],))
             self.assertIsNone(self.service.progress(db,'ocean currents')[1])
             self.assertEqual(validation_delay(db,60,public_metadata=True),60)
             db.execute("UPDATE mobster_video_watch_job SET outcome=NULL")
             db.execute("UPDATE mobster_video_demand SET expires_at=now()+interval '5 seconds'")
             self.assertIsNone(self.service.progress(db,'ocean currents')[1])
             self.assertEqual(validation_delay(db,60,public_metadata=True),60)
+
+    def test_untried_html_child_retains_turn_until_public_demand_expires(self):
+        from backend.mobster.video_frontier import validation_delay
+        self.service.public_index=True
+        child=ORIGIN+'/watch/html-child'
+        other='https://unrelated.example.org/watch/older'
+        with self.connect() as db:
+            register(db,'https://unrelated.example.org',watch=True)
+            enqueue(db,[other],0)
+            db.execute("UPDATE mobster_video_watch_job SET due=now()-interval '3 minutes'")
+            key=self.service.consider(db,'ocean currents')[1][0]
+            enqueue(db,[child],1,key)
+            db.execute("UPDATE mobster_video_validation SET deadline=now()-interval '3 seconds'")
+            db.execute("UPDATE mobster_video_crawl_source SET watch_after=now()+interval '18 seconds' WHERE origin=%s",(ORIGIN,))
+            self.assertEqual(validation_delay(db,60,public_metadata=True),18)
+            self.assertEqual(self.service.progress(db,'ocean currents')[1],25)
+            # No bypass of the publisher cooldown. Once due, the active
+            # query-linked HTML child wins over unrelated old backfill.
+            db.execute("UPDATE mobster_video_crawl_source SET watch_after=now() WHERE origin=%s",(ORIGIN,))
+            self.assertEqual(claim(db,public_metadata=True)[0],child)
 
     def test_deferred_leader_keeps_its_turn_when_a_landing_page_finishes_later(self):
         from backend.mobster.video_frontier import enqueue_metadata_only

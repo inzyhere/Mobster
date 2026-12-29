@@ -18,7 +18,7 @@ import uuid
 from .video_discovery_providers import (Provider, WebShortlist, crawlable_hint, lookup_phrase,
                                         media_priority, providers, public_words)
 from .video_frontier import (available_web_hints, enqueue, enqueue_indexed, nominate_metadata_only,
-                             pending_metadata_fallback, promote_discovery_hints,
+                             pending_public_fallback, promote_discovery_hints,
                              run_one, validation_delay, watch_origin_gate)
 from . import video_metasearch
 from .video_search import episode, identity, rank, rank_discoveries, row, tokens, _EPISODE, topic_query, compact_provider_phrase, catalogue_probe_phrase
@@ -297,7 +297,7 @@ class Discovery:
                 JOIN mobster_video_crawl_source s USING(origin)
                 WHERE v.fingerprint=%s AND d.expires_at>now()
                   AND s.enabled AND s.watch_allowed
-                  AND (j.priority=2 OR {pending_metadata_fallback()})
+                  AND (j.priority=2 OR {pending_public_fallback()})
                   AND j.outcome IS NULL AND j.lease_id IS NULL
                   AND greatest(j.due,s.watch_after,s.lease_until)<=now()+interval '90 seconds'
                   AND greatest(j.due,s.watch_after,s.lease_until)<d.expires_at

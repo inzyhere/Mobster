@@ -66,3 +66,36 @@ Representative exact query text and intended subject:
 The live test is repeatable with the fixture but results will be time-varying
 and prior observations make retests non-independent. Zero results on any case
 are counted as failures, not hidden behind provider counts.
+
+## After PR 320 (01:39–01:44 UTC)
+
+Deployment `dep-dcpgtnjtqb8s73aqkjgg` was live and API health/readiness
+returned 200. Repeated the 12 cases and separately preregistered [four
+unseen holdout queries](../search-engine/fixtures/video-search-adversarial-holdout-20261229.json)
+before the live retest.
+
+- First pages: 16 submitted cases, 15 HTTP 200 empty results, one HTTP 503
+  (A01). Zero nonempty.
+- Delayed read-only refresh: 16 HTTP 200, all empty. Zero nonempty.
+- None of the refreshed cases reported the old `limited` gate state; all
+  were partial. The substantive twelve queries and four unseen holdouts
+  were still unsuccessful. Do not count recovered eligibility as returned
+  relevant videos.
+- Independent public web metadata search shows videos on the JavaScript
+  async mapping and Hindi sewing-machine subjects exist. The issue is
+  retrieval and verified coverage, not impossible human requests. Those
+  independent results were not seeded into Mobster's benchmark.
+
+During the investigation a read-only production snapshot counted 81 active
+query-linked watch candidates, with 69 untried and 41 untried HTML-publisher
+links already beyond the 20-second polling deadline. The scheduler formerly
+retained deferred priority only for metadata-only publishers. Extend the
+existing priority and pending-wake calculation to all untried permitted
+public watch candidates while their demand is actually active. Keep the
+source/job due time, lease, retries, access policy, query expiry, background
+work and strict view unchanged. Do not prioritize failed or expired jobs.
+The new SQL plan parsed against production with read-only EXPLAIN; no
+publisher wait or database data was overwritten.
+
+This is an operational correction, not a claim that coverage or any specific
+query has improved. The full observed challenge still failed after PR 320.
