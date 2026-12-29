@@ -681,6 +681,81 @@ def related_subject_groups(query):
     return concept_groups(core)
 
 
+# Search natural-language descriptions without treating every incidental
+# word as a mandatory title keyword. Related videos are never exact matches.
+_LONG_RELATED_FILLERS = _CATALOGUE_FRAME | _EN_QUESTION_FILLERS | {
+    'only','when','while','very','just','really','where','can','could','should',
+    'best','using','use','repair','fix','problem','issue','thing','get','got',
+    'closeup','closeups','shot','shots','show','showing','footages','please'}
+_VISUAL_INTENT = frozenset({'pov','shot','shots','footage','closeup','closeups','macro','slomo'})
+_PROMOTIONAL = frozenset({'unboxing','discount','sale','coupon','aliexpress','shopping','deal','deals'})
+
+
+def _related_inflections(word):
+    # Bounded singular/plural expansions, not stemming arbitrary names or
+    # silently rewriting numbered, negated or exact title requests.
+    values = [word]
+    if len(word)>=5 and word.endswith('ies'):
+        values.append(word[:-3]+'y')
+    elif len(word)>=5 and word.endswith('s') and not word.endswith(('ss','us','is')):
+        values.append(word[:-1])
+    elif len(word)>=4 and not word.endswith('s'):
+        values.append(word+'s')
+    return tuple(values)
+
+
+def long_related_groups(query):
+    if (not contextual_query(query) or not query.isascii() or
+            re.search(r'["\x27]',query)):
+        return (),()
+    original = set(tokens(query))
+    if original & {'no','not','without','never','nahi','nahin','except','versus','vs','compare'}:
+        return (),()
+    groups = compact_intent_groups(query) or concept_groups(tokens(topic_query(query)))
+    distinct = {}
+    for group in groups:
+        if group[0] in _LONG_RELATED_FILLERS or len(group[0])<3:
+            continue
+        expanded=tuple(dict.fromkeys(w for word in group for w in _related_inflections(word)))
+        distinct.setdefault(group[0],expanded)
+    if not 6<=len(distinct)<=18:
+        return (),()
+    try:
+        from wordfreq import zipf_frequency
+        anchor_words = sorted(distinct,key=lambda w:(zipf_frequency(w,'en'),list(distinct).index(w)))[:4]
+    except Exception:
+        return (),()
+    anchors=tuple(distinct[w] for w in anchor_words)
+    return tuple(distinct.values()),anchors
+
+
+def long_related_relevance(query,item,prepared=None):
+    groups,anchors=prepared if prepared is not None else long_related_groups(query)
+    if not groups:
+        return None
+    # Unverified search snippets don't get this lane. Only actual publisher
+    # context or a directly observed publisher API can support a related hit.
+    context=item.get('_publisher_description')
+    if not isinstance(context,str) or not context:
+        return None
+    original=set(tokens(query))
+    title=set(tokens(item['title']))
+    if (title & _PROMOTIONAL) - original or ('review' in title and
+            not original & {'review','compare','unboxing'}):
+        return None
+    words=title|set(tokens(context))
+    title_count=sum(bool(title.intersection(group)) for group in groups)
+    total=sum(bool(words.intersection(group)) for group in groups)
+    anchor_count=sum(bool(words.intersection(group)) for group in anchors)
+    # Scene-specific queries must preserve all four anchor concepts. Never
+    # return a news report using only a location and broad subject.
+    needed=4 if original & _VISUAL_INTENT else 3
+    if (title_count<3 or sum(bool(title.intersection(group)) for group in anchors)<2
+            or total*2<len(groups) or anchor_count<needed):
+        return None
+    return 21
+
+
 def contextual_relevance(query_words,item,tutorial):
     description=item.get("_publisher_description")
     has_description=isinstance(description,str) and bool(description)
@@ -743,6 +818,7 @@ def rank(query,rows,*,semantic_keys=(),suggestions=False):
     tutorial=tutorial_subjects(concept_groups(terms)) if contextual_enabled else ()
     related=related_subject_groups(query) if contextual_enabled else ()
     compact=compact_intent_groups(query) if contextual_enabled else ()
+    relaxed=long_related_groups(query) if contextual_enabled else ((),())
     anchors={c for w in terms if (c:=topic_concept(w))}
     unknown=[w for w in terms if not topic_concept(w) and
              w not in {'how','what','why','for','with','from','about','latest','exclusive'}]
@@ -774,6 +850,9 @@ def rank(query,rows,*,semantic_keys=(),suggestions=False):
                     score=max(score or 0,32 if literal else 29)
                 elif all(all_words.intersection(group) for group in compact):
                     score=max(score or 0,28)
+            if score is None or score<20:
+                if fallback:=long_related_relevance(query,item,relaxed):
+                    score=max(score or 0,fallback)
             contextual=contextual_relevance(terms,item,tutorial)
             if contextual is not None and (score is None or contextual>score):
                 score=contextual
@@ -832,6 +911,8 @@ def rank(query,rows,*,semantic_keys=(),suggestions=False):
             best[key].pop("_publisher_description",None)
             best[key].pop("_publisher_label",None)
             best[key].pop("_commons_record",None)
+            if score==21:
+                best[key]["match_quality"]="related"
     # Reports may accompany a match. A page of bulletins alone would
     # suppress the client's one deferred read for the requested footage.
     if highlights and best and all(_news_highlights(hit['title']) for hit in best.values()):

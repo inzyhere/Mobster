@@ -248,24 +248,6 @@ class SearchGateway:
                 from .video_index import search_index, verified_discoveries
                 ticket = future = change = first_watch = None
                 first = self.discovery is not None and not page and not position and submitted
-                if first:
-                    # Auth, page and cursor validation have completed. Commit the
-                    # reservation before dispatch. Never wait for cache quality.
-                    try:
-                        with self.index_connection_factory() as db:
-                            discovery_state, ticket = self.discovery.consider(db, query)
-                        if ticket:
-                            self.discovery.start()
-                            if self.live_wait:
-                                first_watch = self.discovery.watch_checkpoint()
-                                if self.semantic and "semantic" in names:
-                                    change = self.discovery.embedding_checkpoint()
-                            future = self.discovery.dispatch(ticket)
-                            if future is None:
-                                discovery_state = "unavailable"
-                    except Exception as error:
-                        logging.warning('Discovery start unavailable=%s', type(error).__name__)
-                        discovery_state = "unavailable"
 
                 def retrieve(db):
                     # Fresh web identities can surface even when the local full-text
@@ -280,6 +262,12 @@ class SearchGateway:
                                     live = verified_discoveries(db, keys)
                         except Exception as error:
                             logging.warning('Discovery recall unavailable=%s', type(error).__name__)
+                        try:
+                            with db.transaction():
+                                catalogue = self.discovery.recent_catalogue(db, query)
+                                live = list(catalogue) + live
+                        except Exception as error:
+                            logging.warning('Public catalogue recall unavailable=%s', type(error).__name__)
                     try:
                         with db.transaction() if live else nullcontext():
                             cached, more = search_index(db,query,position,count,**self.index_policy,
@@ -296,12 +284,32 @@ class SearchGateway:
                     # Lookup identities bypass the index's all-term predicate.
                     # Partial titles must not end an empty search prematurely.
                     eligible = rank_discoveries(query, live)[:count]
-                    by_url = {r['url']:r for r in live}
+                    by_url = {r['url']:r for r in reversed(live)}
                     fresh = [by_url[r['url']] for r in eligible]
                     if not self.cursor_codec:
                         fresh = fresh[:max(0,count-len(cached))]
                     return fresh + cached, more
                 with self.index_connection_factory() as db:
+                    if first:
+                        # One checkout for reservation and the first cache read.
+                        # The outermost transaction commits the ticket before
+                        # launching asynchronous network work; no demand lock
+                        # persists into the retrieval or a live wait.
+                        try:
+                            with db.transaction():
+                                discovery_state, ticket = self.discovery.consider(db, query)
+                            if ticket:
+                                self.discovery.start()
+                                if self.live_wait:
+                                    first_watch = self.discovery.watch_checkpoint()
+                                    if self.semantic and "semantic" in names:
+                                        change = self.discovery.embedding_checkpoint()
+                                future = self.discovery.dispatch(ticket)
+                                if future is None:
+                                    discovery_state = "unavailable"
+                        except Exception as error:
+                            logging.warning('Discovery start unavailable=%s',type(error).__name__)
+                            discovery_state = "unavailable"
                     with db.cursor() as cur:
                         if refresh:
                             cur.execute("SET TRANSACTION READ ONLY")
@@ -326,7 +334,7 @@ class SearchGateway:
                         # verified hits within a bounded latency budget. Never
                         # delay a cache hit, and never serve unverified hints.
                         if self.live_wait and not rank(query, result[0]):
-                            until = min(deadline - 1.1, time.monotonic() + LIVE_WAIT_SECONDS)
+                            until = min(deadline - 1.8, time.monotonic() + LIVE_WAIT_SECONDS)
                             # A fast publisher may commit while a slower lookup
                             # is still running. Spend at most one of the three
                             # reads on that signal. No connection during waits.
@@ -348,6 +356,8 @@ class SearchGateway:
                                         embedding_wait = (change, until)
                                 checkpoint = (self.discovery.watch_checkpoint()
                                               if ticket and outcome == 'partial' else None)
+                                if deadline-time.monotonic() < 1.5:
+                                    break
                                 with self.index_connection_factory() as db:
                                     with db.cursor() as cur:
                                         cur.execute("SET TRANSACTION READ ONLY")

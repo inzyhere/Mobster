@@ -211,6 +211,9 @@ class Discovery:
         # Short-lived recall by identity only. Never cache result rows, snippets,
         # profiles or query text. Each read rechecks the current public view.
         self._recent = OrderedDict()
+        # Publisher-owned API results are shared only for their declared
+        # HTTP public-cache lifetime (at most 120s), not indexed as 30-day rows.
+        self._recent_catalogue = OrderedDict()
         # A wakeup contains no query, publisher or result data. Workers on
         # other instances are covered by a final read at the same deadline.
         self._watch_change = Future()
@@ -334,6 +337,57 @@ class Discovery:
         with self.lock:
             expires, keys = self._recent.get(key, (0, ()))
             return keys if expires > time.monotonic() else ()
+
+    def remember_catalogue(self, key, batch):
+        from .video_dailymotion import CatalogueBatch
+        if not self.public_index or not isinstance(batch, CatalogueBatch) or not batch:
+            return
+        with self.lock:
+            now = time.monotonic()
+            if batch.expires_at <= now:
+                return
+            for old_key, (expires, _) in list(self._recent_catalogue.items()):
+                if expires <= now:
+                    self._recent_catalogue.pop(old_key, None)
+            self._recent_catalogue.pop(key, None)
+            self._recent_catalogue[key] = (min(batch.expires_at, now+120),
+                tuple(dict(row) for row in batch[:20]))
+            while len(self._recent_catalogue) > 128:
+                self._recent_catalogue.popitem(last=False)
+            if not self._watch_change.done():
+                self._watch_change.set_result(None)
+            self._watch_change = Future()
+
+    def recent_catalogue(self, db, query):
+        """Return only fresh publisher-proven rows after checking live exclusions."""
+        if not self.public_index or not public_words(query):
+            return []
+        key = self._fingerprint(normalize_demand(query))
+        with self.lock:
+            expires, rows = self._recent_catalogue.get(key, (0, ()))
+            if expires <= time.monotonic():
+                self._recent_catalogue.pop(key, None)
+                return []
+            rows = [dict(r) for r in rows]
+        if not rows:
+            return []
+        # No client-supplied URLs or domains; these identities came from the
+        # fixed Dailymotion publisher catalogue. Fail closed on DB failure.
+        with db.cursor() as cur:
+            cur.execute("""SELECT EXISTS(SELECT 1 FROM mobster_video_crawl_source
+                         WHERE origin='https://www.dailymotion.com' AND NOT enabled)
+                      OR EXISTS(SELECT 1 FROM mobster_video_crawl_source
+                         WHERE origin='https://dailymotion.com' AND NOT enabled)""")
+            if cur.fetchone()[0]:
+                return []
+            cur.execute("""SELECT canonical_key FROM mobster_video_search_safety_review
+                         WHERE canonical_key=ANY(%s::text[])
+                           AND classification IN ('blocked','restricted')""",
+                        ([identity(r['url']) for r in rows],))
+            denied = {r[0] for r in cur.fetchall()}
+        if expires <= time.monotonic():
+            return []
+        return [r for r in rows if identity(r['url']) not in denied]
 
     def consider(self, db, query, results=None):
         """Reserve a public submission independently of any cached results."""
@@ -646,7 +700,7 @@ class Discovery:
                          key=lambda pair: not pair[0].web_hints)
         tasks, unused = {}, []
         # Compute the optional lexical catalogue probe once per demand.
-        catalogues = {'archive','sepia','searxng','wikimedia'}
+        catalogues = {'archive','sepia','searxng','wikimedia','dailymotion'}
         catalogue_word = word
         if self.public_index and any(p.name in catalogues for p,_ in allowed):
             catalogue_word = lookup_phrase(catalogue_probe_phrase(word)) or word
@@ -709,6 +763,7 @@ class Discovery:
             withheld = False
             web_attempts = 0
             web_indexed = 0
+            direct_count = 0
             peer_check = None
             for task, check in self._lookups(tasks, key, generation, query):
                 provider = tasks[task]
@@ -716,6 +771,19 @@ class Discovery:
                     hints = task.result()
                     strict = os.getenv('MOBSTER_WEB_STRICT_ADMISSION', 'false').lower() == 'true'
                     verified_count = 0
+                    if provider.name == 'dailymotion':
+                        # The official endpoint provides primary evidence in
+                        # one response, unlike generic metasearch URLs.
+                        if self.public_index and not strict and self.renew(key, generation):
+                            self.remember_catalogue(key, hints)
+                            direct_count += len(hints)
+                            with self.connect() as db, db.cursor() as cur:
+                                cur.execute("UPDATE mobster_video_provider_budget SET failures=0 WHERE provider=%s",
+                                            (provider.name,))
+                            successes += 1
+                            state = 'partial'
+                            _PROVIDER_LOG.info('video discovery provider=dailymotion direct_public_metadata=%d',len(hints))
+                        continue
                     if provider.name == 'searxng':
                         # Preserve the independent PeerTube API verification lane.
                         # Queue watch pages now, even if a peer API is slow.
@@ -858,7 +926,7 @@ class Discovery:
                 queued_total += peer_count
             if successes == len(self.sources) and successes:
                 # Provider completion is not verification or a searchable result.
-                state = 'partial' if queued_total or web_indexed else 'limited'
+                state = 'partial' if queued_total or web_indexed or direct_count else 'limited'
             _PROVIDER_LOG.info('Video discovery outcome=%s providers=%d/%d queued=%d unreviewed_indexed=%d withheld=%s',
                          state, successes, len(self.sources), queued_total, web_indexed, withheld)
         except Exception as error:
