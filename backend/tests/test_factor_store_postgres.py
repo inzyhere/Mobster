@@ -4,6 +4,7 @@ import concurrent.futures
 import hashlib
 import os
 import secrets
+import tempfile
 import unittest
 import uuid
 from urllib.parse import parse_qs, urlsplit
@@ -11,21 +12,30 @@ from urllib.parse import parse_qs, urlsplit
 from mobster.factor_crypto import FactorKeyring, _hotp
 from mobster.factor_store import FactorStore
 from mobster.migrations import apply_migrations
+from backend.tests.native_postgres import NativePostgres, native_available
 
 DSN = os.environ.get("MOBSTER_AUTH_TEST_DATABASE_URL")
 
 
-@unittest.skipUnless(DSN, "requires disposable PostgreSQL")
+@unittest.skipUnless(DSN or native_available(), "requires disposable PostgreSQL")
 class FactorStorePostgresTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         import psycopg
         from psycopg.conninfo import conninfo_to_dict
-        opts = conninfo_to_dict(DSN)
-        if not opts.get("host", "").startswith("/") or not opts.get("dbname", "").startswith("auth_"):
-            raise RuntimeError("factor tests require a local isolated auth database")
+        if DSN:
+            opts = conninfo_to_dict(DSN)
+            if not opts.get("host", "").startswith("/") or not opts.get("dbname", "").startswith("auth_"):
+                raise RuntimeError("factor tests require a local isolated auth database")
+            cls.dsn = DSN
+        else:
+            root = tempfile.TemporaryDirectory()
+            cls.addClassCleanup(root.cleanup)
+            server = NativePostgres(root.name)
+            cls.addClassCleanup(server.cleanup)
+            cls.dsn = server.get_uri()
         cls.schema = "factor_trial_" + uuid.uuid4().hex
-        with psycopg.connect(DSN) as db:
+        with psycopg.connect(cls.dsn) as db:
             db.execute("CREATE SCHEMA " + cls.schema)
         cls.addClassCleanup(cls.cleanup_schema)
         with cls.db() as db:
@@ -37,12 +47,12 @@ class FactorStorePostgresTests(unittest.TestCase):
     @classmethod
     def db(cls):
         import psycopg
-        return psycopg.connect(DSN, options="-c search_path=" + cls.schema + ",public")
+        return psycopg.connect(cls.dsn, options="-c search_path=" + cls.schema + ",public")
 
     @classmethod
     def cleanup_schema(cls):
         import psycopg
-        with psycopg.connect(DSN) as db:
+        with psycopg.connect(cls.dsn) as db:
             db.execute("DROP SCHEMA " + cls.schema + " CASCADE")
 
     def setUp(self):
