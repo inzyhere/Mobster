@@ -51,6 +51,113 @@ class GlobalImprovementTests(unittest.TestCase):
         self.assertNotIn("CROSS JOIN LATERAL",sql)
         self.assertNotIn("UPDATE mobster_video_search_document",sql)
 
+    def test_long_public_queries_and_safe_ambiguous_particles(self):
+        from backend.mobster.video_discovery_providers import lookup_phrase
+        public = (
+            "nanded hazur sahib godavari ghat subah dhund me walking video",
+            "js array map async await dala but promise ka array milra hai",
+            "why moon looks bigger near horizn camra zoom vs real eyes",
+            "पुरानी सिलाई मशीन में धागा नीचे उलझ जाता कैसे ठीक करें",
+            "old 16mm footage typewriter keys striking paper macro",
+            "வீட்டில் பழைய மர நாற்காலியை புதுப்பிக்கும் முறை",
+            "how do migrating birds find direction during cloudy weather without visible stars?",
+            "35mm film projector clattering gears inside cinema",
+        )
+        for phrase in public:
+            with self.subTest(phrase=phrase):
+                self.assertIsNotNone(lookup_phrase(phrase))
+        self.assertEqual(lookup_phrase(public[0]),
+            "nanded hazur sahib godavari ghat subah dhund walking video")
+        for phrase in ("near me", "near my home", "near home video", "near-home video",
+                       "mera ghar", "my password is 1234", "me phone number 16mm",
+                       "https://example.org/video?", "alice@example.org!",
+                       "id 16mm film", "room 16mm film", "person 123456 tutorial",
+                       "give me private videos", "my 35mm family film",
+                       "video near user 1234 review"):
+            with self.subTest(phrase=phrase):
+                self.assertIsNone(lookup_phrase(phrase))
+        self.assertIsNone(lookup_phrase("abcdefghij "*10))
+
+    def test_colloquial_projection_preserves_topic_negation_and_original_rank(self):
+        from backend.mobster.video_search import compact_provider_phrase,compact_intent_groups,rank
+        from backend.mobster.video_index import search_index
+        from backend.mobster.video_discovery_providers import lookup_phrase
+        q="js array map async await dala but promise ka array milra hai"
+        self.assertEqual(compact_provider_phrase(q),"javascript array map async await promise")
+        self.assertEqual(compact_provider_phrase("kotlin callbackflow listener not unregister on activity rotation why"),
+                         "kotlin callbackflow listener not unregister activity rotation")
+        for strict in ("Suits season 1 episode 6", "full movie documentary about history of japan",
+                       "old 16mm footage typewriter keys striking paper macro",
+                       "Shah Rukh Khan"):
+            self.assertEqual(compact_provider_phrase(strict),strict)
+        self.assertIn("without",compact_provider_phrase("how do migrating birds find direction without stars"))
+        candidate=row("JavaScript async await array map promise","https://media.example.org/watch/lesson",provider="fixture")
+        wrong=row("JavaScript map array tutorial","https://media.example.org/watch/wrong",provider="fixture")
+        ranked=rank(q,[wrong,candidate])
+        self.assertEqual(ranked[0]["url"],candidate["url"])
+        self.assertEqual(ranked[0]["relevance_tier"],32)
+        self.assertNotIn(wrong["url"],[x["url"] for x in ranked if x["relevance_tier"]>=20])
+        db=MagicMock()
+        cur=db.cursor.return_value.__enter__.return_value
+        cur.fetchall.return_value=[]
+        search_index(db,q,0,10,public_index=True)
+        sql,args=cur.execute.call_args.args
+        self.assertEqual(sql.count("%s"),len(args))
+        self.assertIn("javascript",args)
+        self.assertIn("title_tokens || to_tsvector",sql)
+        self.assertIn("admission_kind='primary_watch'",sql)
+        search_index(db,q,0,10,public_index=True,suggestions=True)
+        self.assertNotIn("video_description",cur.execute.call_args.args[0])
+
+    def test_long_typo_probe_keeps_literal_and_other_subjects(self):
+        from backend.mobster.video_search import compact_intent_groups
+        q="why moon looks bigger near horizn camra zoom vs real eyes"
+        groups=compact_intent_groups(q)
+        self.assertIn(("horizn","horizon"),groups)
+        self.assertIn(("camra","camera"),groups)
+        self.assertIn(("moon",),groups)
+        self.assertIn(("zoom",),groups)
+        holdout=compact_intent_groups("room acoustics micropone echo when empty concrete room")
+        self.assertIn(("micropone","microphone"),holdout)
+        self.assertIn(("acoustics",),holdout)
+        # Unknown first subject and mixed-language terms remain literal.
+        self.assertFalse(compact_intent_groups("Nanded historic footage"))
+        self.assertFalse(compact_intent_groups("movie 2026 camra footage"))
+
+    def test_catalogue_probe_retains_multiple_original_concepts_and_structured_intent(self):
+        from backend.mobster.video_search import catalogue_probe_phrase,tokens
+        q="saturn rings telescope backyard sky footage through amateur binoculars"
+        shortened=catalogue_probe_phrase(q)
+        self.assertGreaterEqual(len(tokens(shortened)),4)
+        self.assertLessEqual(len(tokens(shortened)),6)
+        self.assertTrue(set(tokens(shortened))<=set(tokens(q)))
+        self.assertIn("saturn",tokens(shortened))
+        for q in ("old 16mm camera footage typewriter keys macro",
+                  "museum conservator old copper coin removing dirt without polishing",
+                  "full tutorial on telescope eyepiece calibration for beginners",
+                  "Suits season 1 episode 6",
+                  "கிராமத்து பழைய கிணற்றில் தண்ணீர் எடுக்கும் முறை"):
+            self.assertEqual(catalogue_probe_phrase(q),q)
+
+    def test_long_catalogue_probe_not_sent_to_general_web_or_multiple_calls(self):
+        from concurrent.futures import Future
+        from contextlib import nullcontext
+        from backend.mobster.video_discovery_providers import Provider
+        from backend.mobster.video_search import catalogue_probe_phrase
+        q="saturn rings telescope backyard sky footage through amateur binoculars"
+        seen=[]
+        archive=Provider("archive",lambda phrase:seen.append(("archive",phrase)) or [],15)
+        web=Provider("firecrawl",lambda phrase:seen.append(("firecrawl",phrase)) or [],60,web_hints=True)
+        service=Discovery(lambda:nullcontext(MagicMock()),b"x"*32,[archive,web],public_index=True)
+        self.addCleanup(service.close)
+        def run(op):
+            task=Future();task.set_result(op());return task
+        with patch.object(service,"reserve_inputs",return_value=[(archive,"a"),(web,"b")]), \
+                patch.object(service,"_submit_network",side_effect=run) as submit:
+            self.assertEqual(len(service._dispatch_inputs(b"k","g",q)),2)
+            self.assertEqual(submit.call_count,2)
+        self.assertEqual(seen,[("firecrawl",q),("archive",catalogue_probe_phrase(q))])
+
     def test_public_dispatch_buffers_four_without_increasing_worker_threads(self):
         from concurrent.futures import Future
         from contextlib import nullcontext

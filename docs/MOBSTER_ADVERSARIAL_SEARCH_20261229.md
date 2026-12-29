@@ -1,0 +1,68 @@
+# Global video search: difficult natural-language challenge
+
+This is a predeclared live sample, not a curated exact-title benchmark.
+See [the fixed 12-query fixture](../search-engine/fixtures/video-search-adversarial-20261229.json).
+It intentionally includes long, misspelled, colloquial, multilingual and
+multi-attribute requests. Returned metadata is inspected for topical evidence;
+no videos or other media are fetched. No assertion is made about the exhaustive
+number of relevant videos on the public internet.
+
+## Before changes (01:26–01:30 UTC, December 29)
+
+All twelve first-page submitted searches and all twelve delayed, read-only
+refreshes returned HTTP 200 with zero visible result rows. Five were marked
+limited because the outbound phrase eligibility gate rejected them even before
+provider dispatch: A01 (Romanized Hindi "me"), A02 and A06 (10-token ceiling),
+A05 ("near" and token ceiling), A07 (16mm film notation). The seven others
+were marked discovering or partial; provider logs showed real search
+candidates being queued, but no responsive visible matches in this window.
+This invalidates the earlier four straightforward queries as a general
+coverage assessment.
+
+Representative exact query text and intended subject:
+
+| ID | Query style | Intended content |
+|---|---|---|
+| A01 | Romanized Hindi | Morning fog walk at Nanded Godavari/Hazur Sahib ghat |
+| A02 | Broken Hinglish | JS async map returns promises, implementation explanation |
+| A03 | Tamil | Drawing water from an old village well |
+| A04 | Fragmented | Rain from inside a Mumbai local train |
+| A05 | Misspellings | Moon horizon illusion, camera/eye comparison |
+| A06 | Hindi | Thread tangling under fabric in old sewing machine |
+| A07 | Numerical film format | Vintage typewriter mechanism footage |
+| A08 | Multiple constraints | TalkBack gesture-based contact creation |
+| A09 | Local cuisine | Bahia tapioca/beiju vendor close-up |
+| A10 | Technical troubleshooting | Kotlin callbackFlow listener cleanup on rotation |
+| A11 | Detailed scene | Slow motion frog jumping on wet leaves |
+| A12 | Negated condition | Coin conservator removing dirt without polishing |
+
+## Corrective implementation
+
+- Bounded up to 18 query tokens within the existing 100-character upstream
+  limit, distinguish explicit personal proximity from a public physical
+  relation, normalize a clearly Romanized Hindi locative particle, accept
+  documented film-format notation, and allow trailing question punctuation.
+  Keep private/contact markers, URLs, ambiguous numeric IDs, and personal
+  proximity local; never attach actual location or account context.
+- Compact colloquial grammar locally only for ordinary long phrases. Preserve
+  the subject nouns, verbs, negation, explicit numbers/episode/full intent,
+  and original query. Use the compact complete concept groups in the public
+  title/verified publisher description lane. Original exact matches remain
+  stronger; compact all-concept matches can be ranked below exact matches.
+- Add at most two locally computed, high-confidence one-edit alternatives in a
+  long English compact query. Preserve literal tokens and all other subjects;
+  do not infer corrections for the leading subject or romanized/mixed-script
+  phrases. No arbitrary dictionary expansion or external typo service.
+- For catalogue-only providers, one distinct multi-concept candidate probe
+  may retain four to six informative terms of longer ordinary Latin phrases.
+  The broad web provider query retains the complete compact intent.
+  No extra outbound variants, requests or provider quotas. Verify every
+  candidate independently, rank against the original intent, never claim
+  near matches are exact or weakened provider hints are videos.
+- Structured, negative-constraint catalogue queries and mixed scripts are
+  kept literal. These changes are not an unrestricted language model,
+  unrestricted typo correction system or Google-scale index.
+
+The live test is repeatable with the fixture but results will be time-varying
+and prior observations make retests non-independent. Zero results on any case
+are counted as failures, not hidden behind provider counts.
