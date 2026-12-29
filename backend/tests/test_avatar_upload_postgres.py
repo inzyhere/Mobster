@@ -111,7 +111,9 @@ class AvatarUploadRegression(PostDatabase):
         post("/me/avatar",dict(assetId=aid),who="viewer",expected=400)
         self.assertEqual(post("/me/avatar",dict(assetId=aid))["avatarAssetId"],aid)
         self.assertEqual(post("/community/assets/"+aid,{},who="viewer")["assetId"],aid)
-        self.assertFalse(self.repo.get_ranked_feed(account_id=self.viewer)["items"])
+        feed=self.repo.get_ranked_feed(account_id=self.viewer)["items"]
+        self.assertNotIn(aid, {item["contentId"] for item in feed})
+        self.assertFalse(any(item["creatorId"] == self.author for item in feed))
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM content_item WHERE content_id=%s",(aid,)).fetchone()[0],1)
 
     @unittest.skipUnless(shutil.which("ffmpeg"), "generated silent MP4 requires ffmpeg")

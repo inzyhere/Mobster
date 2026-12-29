@@ -438,7 +438,7 @@ def handle(c,r):
           WHERE %s IN (low_id,high_id) AND t.state=%s AND (t.state='accepted' OR
           (initiator<>%s AND t.created_at>now()-interval '7 days' AND EXISTS(
             SELECT FROM mobster_dm_message m WHERE m.conversation_id=t.conversation_id)))
-          AND mobster_audience(a.account_id,%s,'signed_in') ORDER BY updated_at DESC,conversation_id""",
+          AND mobster_audience(a.account_id,%s,'signed_in') ORDER BY t.updated_at DESC,t.conversation_id""",
           (owner,owner,"request" if path[1]=="requests" else "accepted",owner,owner),
           lambda i,p,n,s:dict(conversationId=i,peerId=p,username=n,state=s))
     if r.path=="dm/conversations" and method=="POST":

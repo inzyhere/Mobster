@@ -295,7 +295,10 @@ class NativePosts(PostDatabase):
                            post_type="image",attachment_content_id=image)["postId"]
         root,reply=uid(),uid()
         change_comment(self.db,self.viewer,dict(action="create",postId=parent,commentId=root,body="Root"))
+        self.db.execute("UPDATE mobster_post_comment SET state='approved' WHERE comment_id=%s",(root,))
         change_comment(self.db,self.author,dict(action="create",postId=parent,commentId=reply,body="Reply",parentId=root))
+        self.db.execute("UPDATE mobster_post_comment SET state='approved' WHERE comment_id=%s",(reply,))
+        self.assertEqual(list_comments(self.db,self.viewer,parent)["items"][0]["replyCount"],1)
         with self.assertRaisesRegex(ValueError,"comment unavailable"):
             change_comment(self.db,self.viewer,dict(action="remove",commentId=reply))
         for _ in range(2):
