@@ -85,7 +85,7 @@ def render(browser,url,html,width):
             return route.fulfill(status=429,body='{}')
         if data['q']=='warm':
             if 'refresh' not in data:
-                return route.fulfill(json={'discovery':'discovering','results':[row],
+                return route.fulfill(json={'discovery':'partial','results':[row],
                                            'recheck_after_seconds':None})
             return route.fulfill(json={'results':[row,dict(row,title='Live match',url=row['url']+'c')]})
         if data['page']=='1':

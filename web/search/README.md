@@ -12,8 +12,10 @@ updated the notice in `index.php` to name FreeSerp, Sepia Search and
 Internet Archive. The hosted file and public HTML matched `efb474e0`.
 The SearXNG integration adds Dailymotion to that disclosure. The December 28
 revision also discloses keyless Firecrawl web discovery. Deploy the notice
-before enabling the additional search input. While discovery is running the first page can refresh even with cached matches
-within its existing poll budget. New verified videos append without replacing
+before enabling the additional search input. While discovery is running or a nonempty first page is partial, the first page
+can refresh even with cached matches within its existing poll budget. The
+presence of `recheck_after_seconds`, including `null`, permits this bounded
+read-only polling; it does not dispatch another upstream query. New verified videos append without replacing
 existing result cards, losing focus, or resetting the issued next-page cursor.
 While typing a draft, previously submitted results remain visible and existing
 requests are cancelled. The suggestion overlay uses the existing local index
