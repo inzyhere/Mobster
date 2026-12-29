@@ -25,6 +25,7 @@ internal fun NativePlaybackUnavailable(
 ) {
     BoxWithConstraints(modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
         MobsterVideoPoster(url, thumbnail, title, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+        val showLargeArtwork = maxHeight >= 250.dp && maxWidth >= 260.dp
         if (showReason) {
             Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = .78f)))
             if (maxHeight < 112.dp || maxWidth < 190.dp) {
@@ -32,7 +33,7 @@ internal fun NativePlaybackUnavailable(
                     tint = Color.White, modifier = Modifier.size(24.dp))
             } else Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (maxHeight >= 250.dp && maxWidth >= 260.dp)
+                if (showLargeArtwork)
                     MbIllustration(MbScene.PLAYBACK_ERROR, modifier = Modifier.width(108.dp), dark = true)
                 else Icon(Icons.Outlined.Info, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
                 Text("Native playback unavailable", color = Color.White,
