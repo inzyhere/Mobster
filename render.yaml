@@ -34,6 +34,9 @@ services:
       # Optional public Commons catalogue metadata, independent provider budget.
       - key: MOBSTER_WIKIMEDIA_DISCOVERY_ENABLED
         value: "true"
+      # Activate only after disclosure and verified free-plan guard; no keyless fallback.
+      - key: MOBSTER_TAVILY_FREE_DISCOVERY_ENABLED
+        value: "false"
 
   - type: web
     name: mobster-directory

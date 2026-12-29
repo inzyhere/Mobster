@@ -464,9 +464,14 @@ def providers(*, video_paths=False, public_index=False):
         yield Provider('wikimedia', commons_search, 15, lookup_seconds=8)
     if 'firecrawl' in grants:
         yield Provider('firecrawl', lambda word: firecrawl(word, video_paths=video_paths), 60, web_hints=True)
+    # Explicitly configured existing free account, never keyless fallback
+    # or a paid request. tavily() checks free-plan/spending status before
+    # every search. Put the hourly lane before the frequently paced one so
+    # a saturated local executor does not repeatedly forfeit this turn.
+    if ('tavily' in grants or (public and
+            os.getenv('MOBSTER_TAVILY_FREE_DISCOVERY_ENABLED','false').lower()=='true')) and tavily_key():
+        yield Provider('tavily', tavily, 3600, web_hints=True,lookup_seconds=8)
     if 'freeserp' in grants:
         # Public docs request reasonable traffic (a few calls/second).
         # One global reservation per five seconds is deliberately conservative.
         yield Provider('freeserp', freeserp, 5, web_hints=True, lookup_seconds=12)
-    if 'tavily' in grants and tavily_key():
-        yield Provider('tavily', tavily, 3600, web_hints=True)

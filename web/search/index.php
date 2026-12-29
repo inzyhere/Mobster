@@ -84,7 +84,7 @@ header('Content-Type: text/html; charset=utf-8');
       <button id="go" aria-label="Search" type="submit"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg></button>
       <ul id="suggestions" role="listbox" aria-label="Search suggestions" hidden></ul>
     </form>
-    <p id="notice">Suggestions come from Mobster’s local index. Submitted search terms may go to public search sources: SearXNG (Dailymotion and Sepia Search), Firecrawl, FreeSerp, Internet Archive, and Wikimedia Commons when available. Leave out personal details.</p>
+    <p id="notice">Suggestions come from Mobster’s local index. Submitted search terms may go to public search sources: SearXNG (Dailymotion and Sepia Search), Firecrawl, FreeSerp, Internet Archive, Wikimedia Commons, and Tavily when available. Leave out personal details.</p>
     <noscript>Enable JavaScript to search for videos.</noscript>
   </section>
   <section id="matches" hidden aria-label="Search results">

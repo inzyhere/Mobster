@@ -57,8 +57,43 @@ def available_web_hints(db, hints):
     return selected[:24] if selected != hints else hints
 
 
+# Historical rows retain review/withdrawal decisions. The existing 2,000
+# per-origin cap remains for background jobs; a live public demand can
+# nominate new work when the actual unfinished queue has room. This
+# narrowly bounded overflow does not grow the publisher's request rate.
+_PUBLIC_LIVE_OVERFLOW_MAX_ROWS = 80000
+_PUBLIC_LIVE_OVERFLOW_LOCK = 690720029145
+_ORIGIN_JOB_CAP = 2000
+
+
+def public_live_headroom(cur, origins):
+    """Return per-origin additional pending capacity and shared row headroom.
+
+    Caller holds the corresponding origin locks. Only saturated origins
+    need the shared overflow lock; do not wait on it or modify old records.
+    Background growth still follows its existing per-origin bounds.
+    """
+    if not origins:
+        return {}, 0
+    cur.execute("""SELECT origin,count(*) FILTER (WHERE outcome IS NULL OR outcome='retry')
+        FROM mobster_video_watch_job WHERE origin=ANY(%s)
+        GROUP BY origin HAVING count(*)>=2000
+            AND count(*) FILTER (WHERE outcome IS NULL OR outcome='retry')<2000""",
+                (sorted(origins),))
+    limits = {origin: _ORIGIN_JOB_CAP - active for origin, active in cur.fetchall()}
+    if not limits:
+        return {}, 0
+    cur.execute("SELECT pg_try_advisory_xact_lock(%s)", (_PUBLIC_LIVE_OVERFLOW_LOCK,))
+    if not cur.fetchone()[0]:
+        return {}, 0
+    cur.execute("SELECT greatest(0,%s-count(*)) FROM mobster_video_watch_job",
+                (_PUBLIC_LIVE_OVERFLOW_MAX_ROWS,))
+    return limits, min(30, int(cur.fetchone()[0]))
+
+
 def enqueue(db, urls, priority, fingerprint=None, *, metadata_evidence=False, hint_titles=None,
-            discovery_landing=False, deferred_metadata=(), public_results=False):
+            discovery_landing=False, deferred_metadata=(), public_results=False,
+            live_expansion=False):
     pending = 0
     with db.cursor() as cur:
         # Retain relevance order when choosing the bounded candidate set.
@@ -104,6 +139,10 @@ def enqueue(db, urls, priority, fingerprint=None, *, metadata_evidence=False, hi
                 WHERE v.fingerprint=%s AND j.priority=2 AND j.origin=ANY(%s)""",
                 (fingerprint,origins))
             primary_origins.update(r[0] for r in cur.fetchall())
+        overflow, headroom = ({}, 0)
+        if (live_expansion and priority == 2 and fingerprint and
+                os.getenv('MOBSTER_PUBLIC_LIVE_QUEUE_OVERFLOW','true').lower()=='true'):
+            overflow, headroom = public_live_headroom(cur, permitted)
         for url in selected:
             origin = "https://" + urlsplit(url).hostname
             if origin not in permitted:
@@ -127,10 +166,16 @@ def enqueue(db, urls, priority, fingerprint=None, *, metadata_evidence=False, hi
             # Never move an existing due time, including a publisher backoff.
             retain_deferred = url in deferred_metadata
             weight = 1 if url in metadata_leads and origin in primary_origins else priority
+            use_overflow = (headroom > 0 and overflow.get(origin,0)>0 and url not in observed)
+            if use_overflow:
+                # Count attempts conservatively, including existing jobs. An
+                # ineligible candidate cannot consume more than this batch.
+                headroom -= 1
+                overflow[origin] -= 1
             cur.execute("""INSERT INTO mobster_video_watch_job(watch_url,origin,priority,hint_terms,due)
                 SELECT %s,%s,%s,%s,statement_timestamp() WHERE
                     (SELECT count(*) FROM mobster_video_watch_job WHERE origin=%s)<2000
-                    OR EXISTS(SELECT 1 FROM mobster_video_watch_job WHERE watch_url=%s)
+                    OR %s OR EXISTS(SELECT 1 FROM mobster_video_watch_job WHERE watch_url=%s)
                 ON CONFLICT(watch_url) DO UPDATE SET priority=greatest(
                     mobster_video_watch_job.priority,excluded.priority),
                     hint_terms=CASE
@@ -141,7 +186,7 @@ def enqueue(db, urls, priority, fingerprint=None, *, metadata_evidence=False, hi
                 WHERE mobster_video_watch_job.due<=statement_timestamp() OR
                     (%s AND (mobster_video_watch_job.outcome IS NULL
                              OR mobster_video_watch_job.outcome='retry'))
-                RETURNING watch_url""", (url, origin, weight, terms or None, origin, url,
+                RETURNING watch_url""", (url, origin, weight, terms or None, origin, use_overflow, url,
                                           retain_deferred))
             if cur.fetchone():
                 pending += 1

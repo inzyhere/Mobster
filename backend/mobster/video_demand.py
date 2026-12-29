@@ -26,6 +26,8 @@ from .video_watch import landing_target, target
 
 
 _EMBEDDING_RETRY_SECONDS = 1.0
+# Use the serving process log for query-free aggregate provider diagnostics.
+_PROVIDER_LOG = logging.getLogger('gunicorn.error')
 
 
 def normalize_demand(query):
@@ -471,7 +473,7 @@ class Discovery:
                         (key, generation))
             if not cur.fetchone():
                 return 0
-            count = enqueue(db, urls, 2, key)
+            count = enqueue(db, urls, 2, key, live_expansion=public_metadata)
         # Separate transaction: don't hold origin locks acquired while
         # promoting indexed rows when acquiring the independent hint shortlist.
         with self.connect() as db, db.cursor() as cur:
@@ -804,10 +806,10 @@ class Discovery:
                         ordered = [r['url'] for r in matches if r['url'] in eligible]
                         queued = enqueue(db,ordered,2,key,metadata_evidence=True,
                                          discovery_landing=allow_landing,deferred_metadata=metadata,
-                                         public_results=allow_landing,
+                                         public_results=allow_landing,live_expansion=allow_landing,
                                          hint_titles={r['url']:r['title'] for r in matches if r['url'] in eligible})
                     else:
-                        queued = enqueue(db, urls, 2, key)
+                        queued = enqueue(db, urls, 2, key, live_expansion=self.public_index and not strict_web)
                 self.remember(key, matches)
                 if self.semantic and check is None and (admitted or web_indexed > indexed_before):
                     self.refresh_needed.set()
@@ -819,7 +821,7 @@ class Discovery:
                 withheld |= bool(matches) and queued + admitted + newly_indexed < len(matches)
                 successes += 1
                 state = 'partial'
-                logging.info('video discovery provider=%s received=%d matched=%d eligible_hints=%d queued=%d admitted=%d public_indexed=%d',
+                _PROVIDER_LOG.info('video discovery provider=%s received=%d matched=%d eligible_hints=%d queued=%d admitted=%d public_indexed=%d',
                              provider.name, len(hints), len(matches), len(urls), queued, admitted, newly_indexed)
             if peer_check is not None:
                 _, peer_count = peer_check.result()
@@ -827,7 +829,7 @@ class Discovery:
             if successes == len(self.sources) and successes:
                 # Provider completion is not verification or a searchable result.
                 state = 'partial' if queued_total or web_indexed else 'limited'
-            logging.info('Video discovery outcome=%s providers=%d/%d queued=%d unreviewed_indexed=%d withheld=%s',
+            _PROVIDER_LOG.info('Video discovery outcome=%s providers=%d/%d queued=%d unreviewed_indexed=%d withheld=%s',
                          state, successes, len(self.sources), queued_total, web_indexed, withheld)
         except Exception as error:
             logging.warning('Video discovery interrupted=%s', type(error).__name__)

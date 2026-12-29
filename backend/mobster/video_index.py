@@ -14,7 +14,7 @@ import unicodedata
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from urllib.parse import urlsplit
-from .video_search import public_url,document_page,row,identity,episode,tokens,_EPISODE,watch_page,specific_video_metadata,cjk_query_parts,suggestion_terms,season_intent,entity_terms,contextual_query,topic_query
+from .video_search import public_url,document_page,row,identity,episode,tokens,_EPISODE,watch_page,specific_video_metadata,cjk_query_parts,suggestion_terms,season_intent,entity_terms,contextual_query,topic_query,related_subject_groups
 from .video_query_expansion import (concept_groups, spelling_tsquery, hashtag_groups,
                                     tutorial_subjects, LESSON_TITLES)
 
@@ -309,6 +309,17 @@ def search_index(connection,query,page,count,*,safe_only=False,public_index=Fals
                 course_params=(*lesson_params,*subject_params)
             # Keep this expression identical to the migration's GIN expression.
             context_vector = "(title_tokens || to_tsvector('simple'::regconfig,coalesce(video_description,'')))"
+            related_clause=''
+            related_params=()
+            context_order=''
+            context_order_params=()
+            if core:=related_subject_groups(query):
+                core_sql,related_params=concept_predicate(core)
+                related_clause=f" OR title_tokens @@ ({core_sql})"
+                # When the related lane is present, full description matches
+                # must rank ahead of related titles before the SQL page cut.
+                context_order=(f"({context_vector} @@ ({conditions})) DESC,")
+                context_order_params=alias_params
             cur.execute(f"""SELECT title,watch_url,thumbnail_url,duration_seconds,published_at,
                     video_description,{_API_LABEL}
                 FROM {source}
@@ -317,10 +328,12 @@ def search_index(connection,query,page,count,*,safe_only=False,public_index=Fals
                   AND ({title_match}{tag_clause}{course_clause}
                        OR (video_description IS NOT NULL AND
                            ({context_vector} @@ plainto_tsquery('simple',%s)
-                            OR {context_vector} @@ ({conditions}))))
+                            OR {context_vector} @@ ({conditions})))
+                        {related_clause})
                 ORDER BY (lower(normalize(title,NFKC))=%s) DESC,
                     coalesce(lower(normalize(({_API_LABEL}),NFKC))=%s,false) DESC,
                     {title_match} DESC,
+                    {context_order}
                     (title_tokens @@ plainto_tsquery('simple',%s)) DESC,
                     (title_tokens @@ ({conditions})) DESC,
                     (title_tokens @@ phraseto_tsquery('simple',%s)) DESC,
@@ -328,8 +341,8 @@ def search_index(connection,query,page,count,*,safe_only=False,public_index=Fals
                     ts_rank_cd({context_vector},plainto_tsquery('simple',%s)) DESC,
                     published_at DESC NULLS LAST,canonical_key
                 LIMIT %s OFFSET %s""",(*alias_params,*fuzzy_params,raw_query,*tag_params,*course_params,term,*alias_params,
-                    normalized,normalized,*alias_params,*fuzzy_params,raw_query,term,*alias_params,
-                    term,term,term,count+1,page*count))
+                    *related_params,normalized,normalized,*alias_params,*fuzzy_params,raw_query,*context_order_params,
+                    term,*alias_params,term,term,term,count+1,page*count))
         elif alternatives or spelling:
             # Complete concept matches precede one-edit recall, before paging.
             # All user-derived text is bound, including the ASCII tsquery.
