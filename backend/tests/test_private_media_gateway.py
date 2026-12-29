@@ -15,10 +15,15 @@ class OriginalGatewayTests(unittest.TestCase):
         self.api=MagicMock()
         self.api._account_id.return_value=self.viewer
         self.api._header.return_value="Bearer session"
-        self.api.connection_factory.side_effect=lambda:nullcontext(object())
+        self.db=MagicMock()
+        self.api.connection_factory.side_effect=lambda:nullcontext(self.db)
+        budget=patch.object(g,"charge"); self.charge=budget.start(); self.addCleanup(budget.stop)
         self.response=MagicMock()
         patcher=patch.dict(os.environ,{"MOBSTER_PRIVATE_ORIGINAL_GATEWAY_ENABLED":"true",
-                                      "MOBSTER_PRIVATE_MEDIA_ORIGIN":"https://media.example"})
+                                      "MOBSTER_PRIVATE_MEDIA_ORIGIN":"https://media.example",
+                                      "MOBSTER_PRIVATE_PROVIDER_READ_MONTHLY_BYTES":"10000000",
+                                      "MOBSTER_PRIVATE_EGRESS_MONTHLY_BYTES":"10000000",
+                                      "MOBSTER_PRIVATE_ORIGIN_OPERATIONS_MONTHLY_BYTES":"100"})
         patcher.start();self.addCleanup(patcher.stop)
     def request(self, **kwargs):
         return g.serve(self.api,dict(PATH_INFO=self.path, REQUEST_METHOD="GET",**kwargs),self.response)
@@ -39,13 +44,35 @@ class OriginalGatewayTests(unittest.TestCase):
         body=io.BytesIO(b"x"*size)
         store.client.get_object.return_value={"Body":body,"ContentLength":size}
         grant=(store,"private/key","sha256:"+("a"*64)+":etag:stamp","video/mp4",size)
+        store.get_object_version.return_value=grant[2]
         with patch.object(g,"_authorize",side_effect=[grant,grant,None]) as guard:
             chunks=list(self.request())
             self.assertEqual(sum(map(len,chunks)),1024*1024)
             self.assertEqual(guard.call_count,3)
             self.assertTrue(body.closed)
+        self.db.commit.assert_called_once()
+        self.assertEqual([call.args[1:] for call in self.charge.call_args_list],
+            [("private_provider_read",size),("private_egress",size),("private_origin_operations",2)])
         self.assertEqual(self.response.call_args.args[0],"200 OK")
         self.assertEqual(dict(self.response.call_args.args[1])["Cache-Control"],"private, no-store")
+    def test_budget_exhaustion_denies_before_any_provider_read(self):
+        from backend.mobster.ephemeral_api import Problem
+        store=MagicMock()
+        self.charge.side_effect=Problem(429,"budget_exhausted")
+        grant=(store,"private/key","sha256:"+("a"*64)+":etag:stamp","video/mp4",20)
+        with patch.object(g,"_authorize",return_value=grant):
+            self.assertEqual(list(self.request()),[b""])
+        self.assertEqual(self.response.call_args.args[0],"429 Too Many Requests")
+        store.client.get_object.assert_not_called()
+        store.get_object_version.assert_not_called()
+        self.db.commit.assert_not_called()
+
+    def test_missing_budget_disables_gateway(self):
+        with patch.dict(os.environ,{"MOBSTER_PRIVATE_PROVIDER_READ_MONTHLY_BYTES":"0"}):
+            self.assertFalse(g.available())
+            self.assertEqual(list(self.request()),[b""])
+        self.assertEqual(self.response.call_args.args[0],"404 Not Found")
+
     def test_bad_range(self):
         with patch.object(g,"_authorize",return_value=(None,None,None,"video/mp4",20)):
             self.assertEqual(list(self.request(HTTP_RANGE="bytes=3-4,8-9")),[b""])

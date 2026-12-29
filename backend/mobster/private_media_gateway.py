@@ -9,6 +9,7 @@ import re
 import uuid
 from threading import BoundedSemaphore
 from .ephemeral_api import enabled, current_session, viewer as viewer_context, Problem
+from .resource_budget import charge, limit
 
 PREFIX = "/media/private-original/"
 DRAIN_SECONDS = 900  # Maximum historical attachment-signing lifetime.
@@ -28,7 +29,8 @@ def origin():
 
 
 def available():
-    return enabled("PRIVATE_ORIGINAL_GATEWAY") and bool(origin())
+    return (enabled("PRIVATE_ORIGINAL_GATEWAY") and bool(origin()) and
+            all(limit(scope)>0 for scope in ("private_provider_read","private_egress","private_origin_operations")))
 
 
 def protected_author(cursor, account):
@@ -223,7 +225,7 @@ def serve(api,environ,start):
             return reject("401 Unauthorized")
         token=api._header(environ,"Authorization").split()[1]
         with api.connection_factory() as db:
-            grant=_authorize(db,api,viewer,token,asset,item)
+            grant=_authorize(db,api,viewer,token,asset,item,inspect_origin=False)
             if not grant:
                 return reject("404 Not Found")
             storage,key,version,mime,size=grant
@@ -248,6 +250,15 @@ def serve(api,environ,start):
             if not STREAM_SLOTS.acquire(blocking=False):
                 return reject("503 Service Unavailable",(("Retry-After","2"),))
             slot=True
+            # Reserve the entire requested span before provider I/O. Charge
+            # even failed/abandoned transfers to prevent retry or restart bypass.
+            with db.cursor() as c:
+                charge(c,"private_provider_read",length)
+                charge(c,"private_egress",length)
+                charge(c,"private_origin_operations",2)
+            db.commit()
+            if storage.get_object_version(key,parts[1])!=version:
+                return reject("503 Service Unavailable")
             result=storage.client.get_object(**params)
             body=result["Body"]
             if int(result.get("ContentLength",-1))!=length or (span and result.get("ContentRange")!=f"bytes {first}-{last}/{size}"):
@@ -259,8 +270,10 @@ def serve(api,environ,start):
         stream=_AuthorizedStream(body,length,api,viewer,token,asset,item,grant)
         slot=False  # Stream now owns the slot and provider body.
         return stream
-    except Problem:
+    except Problem as exc:
         if body: body.close()
+        if exc.status==429:
+            return reject("429 Too Many Requests")
         return reject("401 Unauthorized")
     except (ValueError,TypeError,KeyError,PermissionError):
         if body: body.close()

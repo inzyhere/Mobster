@@ -88,3 +88,5 @@ Do not enable the new gate until full CI, actual PostgreSQL app credentials,
 real storage-origin reads, multi-account device tests, cache/redirect checks and
 the aggregate free-tier byte/operation budget have all passed. Source tests do
 not prove the current production service can deliver those media safely.
+
+The original gateway is disabled unless explicit positive monthly private-provider-read bytes, private-egress bytes and private-origin operation allowances are configured. Each original GET reserves its entire requested range and two origin operations atomically before touching storage; failed/abandoned requests remain charged. Set `MOBSTER_PRIVATE_PROVIDER_READ_MONTHLY_BYTES`, `MOBSTER_PRIVATE_EGRESS_MONTHLY_BYTES`, and `MOBSTER_PRIVATE_ORIGIN_OPERATIONS_MONTHLY_BYTES` (the latter is an operation count using the existing ledger setting naming convention). These are conservative sub-budgets, not a substitute for a verified aggregate provider hard cap across other service traffic.
