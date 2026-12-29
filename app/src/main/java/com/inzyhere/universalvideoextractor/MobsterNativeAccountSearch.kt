@@ -78,7 +78,7 @@ internal fun MobsterNativeAccountSearch(owner: String, onBack: () -> Unit,
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (error.isNotBlank()) MobsterStateMessage("Could not find people", error)
         if (searched && !busy && error.isBlank() && rows.isEmpty())
-            MobsterStateMessage("No matching accounts", "Try another username.")
+            MobsterStateMessage("No matching accounts", "Try another username.", scene = MbScene.EMPTY_SEARCH)
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(rows, key = { it.getString("accountId") }) { row ->
                 val target=row.getString("accountId")

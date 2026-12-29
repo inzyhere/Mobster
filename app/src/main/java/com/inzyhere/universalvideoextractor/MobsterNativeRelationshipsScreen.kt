@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.*
+import com.inzyhere.universalvideoextractor.MobsterArtworkIcon as Icon
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
@@ -202,7 +203,7 @@ internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: (
                         Column(Modifier.fillMaxWidth().padding(vertical=32.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Outlined.Lock, null, Modifier.size(32.dp))
+                            MbIllustration(MbScene.PRIVATE_PROFILE, modifier = Modifier.width(180.dp))
                             Text("This account is private", style=MaterialTheme.typography.titleMedium)
                             Text("Follow this account to see its posts and media.",
                                 style=MaterialTheme.typography.bodyMedium, color=MaterialTheme.colorScheme.onSurfaceVariant)

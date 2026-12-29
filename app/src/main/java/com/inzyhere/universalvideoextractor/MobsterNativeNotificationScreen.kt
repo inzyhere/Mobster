@@ -9,6 +9,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
+import com.inzyhere.universalvideoextractor.MobsterArtworkIcon as Icon
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.runtime.*
@@ -156,7 +157,7 @@ internal fun MobsterNativeNotificationScreen(owner: String, launchId: String? = 
         if (busy && !loaded) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (error.isNotBlank()) MobsterStateMessage("Notifications unavailable", error,
             actionLabel = "Retry", onAction = { if (!busy) run { load() } })
-        if (loaded && !busy && error.isBlank() && items.isEmpty()) MobsterStateMessage("No new activity.")
+        if (loaded && !busy && error.isBlank() && items.isEmpty()) MobsterStateMessage("No new activity.", scene = MbScene.NOTIFICATIONS)
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(items, key = { it.getString("id") }) { entry ->
                 val read = entry.optBoolean("read")

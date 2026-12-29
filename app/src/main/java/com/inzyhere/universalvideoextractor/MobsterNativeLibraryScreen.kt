@@ -105,7 +105,7 @@ internal fun MobsterNativeLibraryScreen(
         if (rows.itemCount == 0 && refresh is LoadState.Loading)
             Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp)) }
         if (rows.itemCount == 0 && refresh is LoadState.NotLoading && message == null)
-            MobsterStateMessage("No videos yet.")
+            MobsterStateMessage("No videos yet.", scene = if (kind == "saved") MbScene.SAVED else null)
         LazyColumn(Modifier.weight(1f), state = state, contentPadding = PaddingValues(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
             items(count = rows.itemCount, key = rows.itemKey { it.entryKey }) { index ->

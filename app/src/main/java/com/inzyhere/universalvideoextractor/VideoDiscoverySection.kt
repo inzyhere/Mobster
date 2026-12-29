@@ -65,7 +65,7 @@ import androidx.compose.material.pullrefresh.pullRefresh
 import androidx.compose.material.pullrefresh.rememberPullRefreshState
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
+import com.inzyhere.universalvideoextractor.MobsterArtworkIcon as Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -1982,9 +1982,8 @@ fun VideoDiscoverySection(
                         scope.launch { load(feedQuery, page + 1, append = true) }
                     }) { Text("Retry") }
                 }
-                displayKeys.isNotEmpty() || (!liveSurface && playlists.isNotEmpty()) -> Text("You're all caught up.", Modifier.fillMaxWidth().padding(8.dp),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                displayKeys.isNotEmpty() || (!liveSurface && playlists.isNotEmpty()) -> MobsterStateMessage(
+                    "You're all caught up.", scene = MbScene.CAUGHT_UP)
                 !loading -> Surface(
                     onClick = {
                         page = 0
@@ -1996,6 +1995,7 @@ fun VideoDiscoverySection(
                     color = MaterialTheme.colorScheme.surfaceVariant
                 ) {
                     Column(Modifier.padding(MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
+                        MbIllustration(mobsterEmptyScene(context), modifier = Modifier.size(width = 160.dp, height = 112.dp).align(Alignment.CenterHorizontally))
                         Text("No videos loaded", style = MaterialTheme.typography.titleMedium)
                         Text(
                             message.ifBlank { "Discovery returned no videos. Check your connection and retry." },
