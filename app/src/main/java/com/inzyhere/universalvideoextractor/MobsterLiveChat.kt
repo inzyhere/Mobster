@@ -166,7 +166,7 @@ internal fun MobsterLiveChat(owner:String,room:String,modifier:Modifier=Modifier
                             Text(msg.name.ifBlank {"Mobster member"}+if(msg.pending) " · Only you can see this" else "",
                                 style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.SemiBold,
                                 maxLines=1,overflow=TextOverflow.Ellipsis)
-                            Text(msg.body,style=MaterialTheme.typography.bodySmall)
+                            MobsterEntityText(msg.body,owner=owner,style=MaterialTheme.typography.bodySmall,allowUrls=false)
                         }
                         Box {
                             IconButton(onClick={menu=true},enabled=!busy,modifier=Modifier.size(48.dp)) {
@@ -194,7 +194,7 @@ internal fun MobsterLiveChat(owner:String,room:String,modifier:Modifier=Modifier
                 } else Column(Modifier.fillMaxWidth().padding(vertical=4.dp)) {
                     Text(msg.name.ifBlank {"Mobster member"} + if(msg.pending) " · Only you can see this" else "",
                         style=MaterialTheme.typography.labelMedium)
-                    Text(msg.body)
+                    MobsterEntityText(msg.body,owner=owner,allowUrls=false)
                     if(msg.authorId==owner) TextButton(enabled=!busy,onClick={
                         busy=true
                         scope.launch {
@@ -213,7 +213,7 @@ internal fun MobsterLiveChat(owner:String,room:String,modifier:Modifier=Modifier
         }
         if(writeError.isNotBlank()) Text(writeError,style=MaterialTheme.typography.bodySmall)
         Row(Modifier.fillMaxWidth()) {
-            OutlinedTextField(text,{text=it.take(300)},enabled=!busy && draft==null,
+            MobsterEntityOutlinedField(text,{text=it},owner=owner,maxLength=300,enabled=!busy && draft==null,
                 modifier=Modifier.weight(1f),singleLine=true,placeholder={Text("Send a message")},
                 shape=androidx.compose.foundation.shape.RoundedCornerShape(24.dp))
             TextButton(enabled=!busy && polling && (draft!=null || text.isNotBlank()),onClick={

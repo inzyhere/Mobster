@@ -1195,8 +1195,8 @@ private fun PlayerScreen(
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(MobsterSpacing.lg),
             verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
             Text("Description", style = MaterialTheme.typography.titleLarge)
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(description, style = MaterialTheme.typography.bodyMedium)
+            MobsterEntityText(title, owner=nativeLibraryOwner, style = MaterialTheme.typography.titleMedium, allowMentions=MobsterCommunityMedia.isReference(url))
+            MobsterEntityText(description, owner=nativeLibraryOwner, style = MaterialTheme.typography.bodyMedium, allowMentions=MobsterCommunityMedia.isReference(url))
         }
     }
     if (showDownloadOptions) {

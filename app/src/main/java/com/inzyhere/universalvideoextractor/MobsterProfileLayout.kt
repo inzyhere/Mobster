@@ -47,7 +47,7 @@ internal fun MobsterProfileIdentity(
     Text(name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
     if (handle.isNotBlank()) Text("@$handle", style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant)
-    profile?.optString("bio")?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+    profile?.optString("bio")?.takeIf { it.isNotBlank() }?.let { MobsterEntityText(it, owner=viewer, style = MaterialTheme.typography.bodyMedium) }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), content = actions)
 }
 

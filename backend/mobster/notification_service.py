@@ -61,8 +61,7 @@ _VISIBLE_INBOX = """FROM mobster_notification n JOIN fluxhub_account a ON a.acco
                     OR (n.kind='shared_with_you' AND mobster_activity_content_visible(n.post_id,n.recipient_id,n.actor_id))
                     OR (n.kind='post_share' AND mobster_activity_content_visible(n.post_id,n.recipient_id,n.actor_id)
                       AND EXISTS (SELECT 1 FROM content_item ci WHERE ci.content_id=n.post_id AND ci.creator_account_id=n.recipient_id))
-                    OR (n.kind='post_mention' AND mobster_activity_content_visible(n.post_id,n.recipient_id,n.actor_id)
-                      AND EXISTS (SELECT 1 FROM content_item ci WHERE ci.content_id=n.post_id AND ci.creator_account_id=n.actor_id))
+                    OR (n.kind='post_mention' AND mobster_post_mention_visible(n.post_id,n.recipient_id,n.actor_id))
                     OR (n.kind='post_like' AND mobster_activity_content_visible(n.post_id,n.recipient_id,n.actor_id)
                       AND EXISTS (SELECT 1 FROM content_item ci JOIN feed_item_feedback f ON f.content_id=ci.content_id
                           WHERE ci.content_id=n.post_id AND ci.creator_account_id=n.recipient_id

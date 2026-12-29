@@ -38,15 +38,15 @@ import org.json.JSONObject
 import java.util.UUID
 
 @Composable
-internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit, creatorId: String? = null, startComposing: Boolean = false, startGallery: Boolean = false) {
+internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit, creatorId: String? = null, startComposing: Boolean = false, startGallery: Boolean = false, hashtag: String? = null) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var withdrawPost by remember(owner) { mutableStateOf<String?>(null) }
     var own by remember(owner, creatorId) { mutableStateOf(false) }
-    var posts by remember(owner, own) { mutableStateOf<List<JSONObject>>(emptyList()) }
-    var cursor by remember(owner, own) { mutableStateOf<String?>(null) }
-    var loading by remember(owner, own) { mutableStateOf(true) }
-    var error by remember(owner, own) { mutableStateOf("") }
+    var posts by remember(owner, own, hashtag) { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var cursor by remember(owner, own, hashtag) { mutableStateOf<String?>(null) }
+    var loading by remember(owner, own, hashtag) { mutableStateOf(true) }
+    var error by remember(owner, own, hashtag) { mutableStateOf("") }
     var revision by remember(owner) { mutableIntStateOf(0) }
     val selectionSaver = remember { listSaver<List<PostAttachment>, String>(
         save = { list -> list.map { it.encode().toString() } },
@@ -66,7 +66,7 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit, cre
     val mayAddMedia = mediaKinds.size < 10 && "audio" !in mediaKinds
     val publicationRevision by MobsterHomePublication.revision.collectAsState()
     var showAttachments by remember(owner) { mutableStateOf(false) }
-    var composing by rememberSaveable(owner, startComposing) { mutableStateOf(startComposing && creatorId == null) }
+    var composing by rememberSaveable(owner, startComposing) { mutableStateOf(startComposing && creatorId == null && hashtag == null) }
     var posting by remember(owner) { mutableStateOf(false) }
     var followingBusy by remember(owner) { mutableStateOf<String?>(null) }
     var message by remember(owner) { mutableStateOf("") }
@@ -76,7 +76,7 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit, cre
     suspend fun load(mine: Boolean, next: String? = null): Pair<List<JSONObject>, String?> {
         val route = if (creatorId != null) "/community/profiles/" + Uri.encode(creatorId) + "/posts"
             else if (mine) "/me/posts" else "/community/posts"
-        val path = route + "?limit=20" +
+        val path = route + "?limit=20" + (hashtag?.let { "&tag=" + Uri.encode(it) } ?: "") +
             (next?.let { "&cursor=" + Uri.encode(it) } ?: "")
         val result = MobsterSession.authenticated("GET", path, expectedId = owner)
         val items = result.getJSONArray("items")
@@ -89,7 +89,7 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit, cre
             (if (result.isNull("nextCursor")) null else result.getString("nextCursor"))
     }
 
-    LaunchedEffect(owner, own, revision, composing, publicationRevision) {
+    LaunchedEffect(owner, own, hashtag, revision, composing, publicationRevision) {
         if (composing) { loading = false; return@LaunchedEffect }
         loading = true
         error = ""
@@ -285,7 +285,7 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit, cre
                         who?.optString("avatarAssetId")?.takeIf { it.isNotBlank() && it != "null" })
                     if (who == null && !identityFailed) LinearProgressIndicator(Modifier.fillMaxWidth())
                     if (identityFailed) TextButton(onClick = { identityRetry++ }) { Text("Could not load profile · Retry") }
-                    BasicTextField(draft, { draft = it.take(10000) },
+                    MobsterEntityBasicField(draft, { draft = it }, owner=owner, maxLength=10000,
                         modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                         minLines = 2, enabled = !posting,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
@@ -352,8 +352,8 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit, cre
     }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(Modifier.padding(horizontal = 14.dp)) {
-            MobsterV3SocialHeader("Posts", onBack, trailing = {
-                if (creatorId == null) IconButton(enabled = !posting,
+            MobsterV3SocialHeader(hashtag?.let { "#$it" } ?: "Posts", onBack, trailing = {
+                if (creatorId == null && hashtag == null) IconButton(enabled = !posting,
                     onClick = { composing = true }) { Icon(Icons.Outlined.Edit, "Write a post") }
             })
             withdrawPost?.let { id ->
@@ -365,7 +365,7 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit, cre
             }
             if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                if (creatorId == null) {
+                if (creatorId == null && hashtag == null) {
                     MobsterUnderlineTab("Community", !own) { if (!loading && followingBusy == null) own = false }
                     MobsterUnderlineTab("My posts", own) { if (!loading && followingBusy == null) own = true }
                 }
@@ -373,7 +373,7 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit, cre
             }
             if (loading || posting || followingBusy != null) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
-            if (!loading && error.isBlank() && posts.isEmpty()) Text("No posts yet.")
+            if (!loading && error.isBlank() && posts.isEmpty()) MobsterStateMessage(if(hashtag==null) "No posts yet." else "No posts for #$hashtag",scene=MbScene.EMPTY_SEARCH)
         }
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(posts, key = { it.getString("postId") }) { post ->
@@ -383,7 +383,7 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit, cre
                     onFollow = if (item.creatorId == owner) null else ({
                         setFollowing(item.creatorId, !post.optBoolean("following"))
                     }),
-                    onWithdraw = if (item.creatorId == owner) ({ withdrawPost = item.id }) else null,
+                    onWithdraw = if (item.creatorId == owner && !item.asset) ({ withdrawPost = item.id }) else null,
                     socialLayout = true
                 ) { all ->
                     posts = posts.filterNot { it.optString("postId") == item.id ||

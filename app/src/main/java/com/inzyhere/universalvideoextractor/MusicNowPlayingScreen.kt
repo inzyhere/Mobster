@@ -377,7 +377,7 @@ internal fun MusicNowPlayingScreen(
                 Icon(Icons.Outlined.MusicNote, null, Modifier.size(24.dp))
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(title, style = MaterialTheme.typography.titleMedium)
+                    MobsterEntityText(title,style=MaterialTheme.typography.titleMedium,allowMentions=false)
                     if (artist.isNotBlank()) Text(artist, style = MaterialTheme.typography.bodyMedium, color = secondary)
                 }
             }

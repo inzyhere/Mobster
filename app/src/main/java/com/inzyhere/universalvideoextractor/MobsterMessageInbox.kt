@@ -195,7 +195,7 @@ internal fun MobsterMessageInbox(owner:String, close:()->Unit) {
                                         if(creator==null) Text(label,style=MaterialTheme.typography.bodySmall)
                                         else TextButton(onClick={creator?.let { MobsterSocial.openStory(it,msg.getString("storySegmentId")) }}) { Text(label) }
                                     }
-                                    Text(msg.getString("text"))
+                                    MobsterEntityText(msg.getString("text"),owner=owner)
                                 }
                             }
                         }

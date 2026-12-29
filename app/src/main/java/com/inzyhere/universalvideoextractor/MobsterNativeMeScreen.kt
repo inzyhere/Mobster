@@ -191,6 +191,7 @@ internal fun MobsterNativeMeScreen(
         key(kind) {
             when (kind) {
                 "privacy" -> MobsterPrivacySettings(accountId) { collection=null }
+                "mentions" -> Column { CreationHeader("Mentions",{collection=null});MobsterMentionPreferences(accountId) }
                 "community" -> MobsterNativeCommunityScreen(accountId, onBack = { collection = null })
                 "notifications" -> MobsterNativeNotificationScreen(accountId, onBack = { collection = null })
                 "uploads" -> MobsterNativeUploadsScreen(accountId, onBack = { collection = null })
@@ -375,7 +376,7 @@ internal fun MobsterNativeMeScreen(
                     singleLine = true, modifier = Modifier.fillMaxWidth(), label = { Text("Display name") },
                     colors = TextFieldDefaults.colors(focusedContainerColor = MaterialTheme.colorScheme.background,
                         unfocusedContainerColor = MaterialTheme.colorScheme.background))
-                TextField(bioDraft, { bioDraft = it.take(500) }, enabled = !saveBusy,
+                MobsterEntityFilledField(bioDraft, { bioDraft = it }, owner=accountId,maxLength=500, enabled = !saveBusy,
                     modifier = Modifier.fillMaxWidth(), label = { Text("Bio") }, minLines = 2, maxLines = 5,
                     colors = TextFieldDefaults.colors(focusedContainerColor = MaterialTheme.colorScheme.background,
                         unfocusedContainerColor = MaterialTheme.colorScheme.background))
@@ -468,6 +469,7 @@ internal fun MobsterNativeMeScreen(
                 NativeMeDestination(Icons.Outlined.ThumbUp, "Liked videos") { collection = "liked" }
                 NativeMeDestination(Icons.Outlined.ThumbDown, "Disliked videos") { collection = "disliked" }
                 if(MobsterSocial.privateAccounts) NativeMeDestination(Icons.Outlined.Lock,"Account privacy") { collection="privacy" }
+                NativeMeDestination(Icons.Outlined.AlternateEmail, "Mentions") { collection = "mentions" }
                 NativeMeDestination(Icons.Outlined.Block, "Blocked accounts") { collection = "blocked" }
                 NativeMeDestination(Icons.Outlined.VisibilityOff, "Hidden creators") { collection = "hidden-creators" }
                 NativeMeDestination(Icons.Outlined.Notifications, "Notifications") { collection = "notifications" }
