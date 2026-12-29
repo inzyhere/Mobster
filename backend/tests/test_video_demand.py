@@ -2054,6 +2054,49 @@ class DurableTests(unittest.TestCase):
             db.execute("UPDATE mobster_video_watch_job SET outcome='withdrawn'")
             self.assertEqual([h['url'] for h in available_web_hints(db,hints)],pages)
 
+    def test_web_refill_rotates_through_ordinary_publisher_pages(self):
+        from backend.mobster.video_discovery_providers import _web_shortlist
+        from backend.mobster.video_frontier import available_web_hints
+        from backend.mobster.video_crawl_runner import nominate_open_web
+        # Full initial set, followed by 18 relevant pages without /watch/.
+        # Existing jobs have no future due date, so retries alone cannot
+        # explain the additional reach on a repeated response.
+        query = 'ocean currents'
+        direct = [f'https://v{i}.example.org/watch/lesson' for i in range(12)]
+        pages = [f'https://p{i}.example.org/programs/lesson' for i in range(18)]
+        disabled = 'https://disabled.example.org/programs/lesson'
+        hints = _web_shortlist([dict(title=query, url=url)
+                                for url in [*direct,disabled,*pages]],query)
+        self.assertEqual([r['url'] for r in hints],direct)
+        with self.connect() as db:
+            register(db,'https://disabled.example.org',watch=False)
+            for url in direct:
+                register(db,url.split('/watch/')[0],watch=True)
+            for expected in (8,8,2):
+                candidates = available_web_hints(db,hints)
+                urls = [r['url'] for r in candidates]
+                self.assertEqual(urls[:12],direct)
+                self.assertEqual(len(urls),24)
+                self.assertNotIn(disabled,urls)
+                self.assertEqual(nominate_open_web(db,urls,metadata_evidence=True),expected)
+                enqueue(db,urls,2,metadata_evidence=True)
+            stored = db.execute("SELECT watch_url FROM mobster_video_watch_job")
+            self.assertCountEqual([url for url, in stored],direct+pages)
+            self.assertEqual(db.execute("SELECT count(*) FROM mobster_video_search_document").fetchone(),(0,))
+
+    def test_full_direct_batch_still_reaches_queued_tail_on_repeat(self):
+        from backend.mobster.video_discovery_providers import _web_shortlist
+        from backend.mobster.video_frontier import available_web_hints
+        pages=[ORIGIN+'/watch/'+str(i) for i in range(37)]
+        hints=_web_shortlist([dict(url=url,title='Ocean currents') for url in pages],'ocean currents')
+        with self.connect() as db:
+            for _ in range(3):
+                urls=[r['url'] for r in available_web_hints(db,hints)]
+                self.assertEqual(len(urls),24)
+                enqueue(db,urls,2)
+            self.assertCountEqual(pages,[url for url, in db.execute(
+                "SELECT watch_url FROM mobster_video_watch_job")])
+
     def test_web_refill_read_failure_keeps_original_batch_and_private_diagnostics(self):
         from backend.mobster.video_discovery_providers import _web_shortlist
         urls=[ORIGIN+'/watch/'+str(i) for i in range(13)]

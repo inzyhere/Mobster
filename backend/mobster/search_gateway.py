@@ -12,7 +12,7 @@ from concurrent.futures import FIRST_COMPLETED, TimeoutError as FutureTimeout, w
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, ProxyHandler, Request
-from .video_search import indexed_rows, rank, rank_discoveries, gather, identity
+from .video_search import indexed_rows, rank, rank_discoveries, gather, identity, surface_publishers
 from .video_search_cursor import VideoSearchCursor, InvalidVideoCursor, MAX_CURSOR, MAX_PAGE
 
 MAX_RESPONSE = 2 * 1024 * 1024
@@ -243,6 +243,8 @@ class SearchGateway:
             refresh = params.get("kind") == "refresh"
             submitted = not refresh and params.get("kind") != "suggest"
             embedding_wait = None
+            pending = None
+            live_ids = set()
             def durable(count,position):
                 nonlocal discovery_state, recheck_after, embedding_wait
                 from .video_index import search_index, verified_discoveries
@@ -250,11 +252,13 @@ class SearchGateway:
                 first = self.discovery is not None and not page and not position and submitted
 
                 def retrieve(db):
+                    nonlocal live_ids
+                    live_ids = set()
                     # Fresh web identities can surface even when the local full-text
                     # query misses them or fills its first window with other hits.
                     live = []
                     if (self.discovery is not None and self.index_policy.get('public_index')
-                            and not position and not page and (submitted or refresh)):
+                            and not position and (not page or pending) and (submitted or refresh)):
                         try:
                             keys = self.discovery.recent_keys(query)
                             if keys:
@@ -283,9 +287,15 @@ class SearchGateway:
                     # for the shared ranker. Never score search-engine snippets.
                     # Lookup identities bypass the index's all-term predicate.
                     # Partial titles must not end an empty search prematurely.
-                    eligible = rank_discoveries(query, live)[:count]
+                    eligible = rank_discoveries(query, live)
+                    if page:
+                        # Reauthorize only local, still-current evidence. A later
+                        # batch for the same query cannot enter this continuation.
+                        eligible = [r for r in eligible if
+                                    self.cursor_codec.fingerprint(scope,r['video_id']) in pending]
                     by_url = {r['url']:r for r in reversed(live)}
                     fresh = [by_url[r['url']] for r in eligible]
+                    live_ids = {r['video_id'] for r in eligible}
                     if not self.cursor_codec:
                         fresh = fresh[:max(0,count-len(cached))]
                     return fresh + cached, more
@@ -432,7 +442,7 @@ class SearchGateway:
             if "cursor" in params:
                 if not self.cursor_codec:
                     raise InvalidVideoCursor("cursor unavailable")
-                state,seen=self.cursor_codec.resolve_with_seen(params["cursor"],scope,page,names)
+                state,seen,pending=self.cursor_codec.resolve_window(params["cursor"],scope,page,names)
             each=limit//len(retrieval); extra=limit%len(retrieval)
             # Skip empty or duplicate-only retrieval windows without changing the
             # public page number. All attempts share the normal time budget.
@@ -444,6 +454,7 @@ class SearchGateway:
             ranked=[]
             following=state
             known=set(seen)
+            next_pending=None
             for attempt in range(3):
                 lanes=[(name,lambda fn=fn,count=each+(i<extra),pos=following[name][0]:fn(count,pos))
                        for i,(name,fn) in enumerate(retrieval) if not following[name][2]]
@@ -485,11 +496,16 @@ class SearchGateway:
                             continue
                         unique.append(item)
                         known.add(tag)
-                    ranked=unique
+                    ranked=surface_publishers(query,unique) if self.index_policy.get('public_index') else unique
+                    if pending and 'index' not in completed and not following['index'][2]:
+                        # A failed local retrieval has not consumed the live window.
+                        next_pending=[t for t in pending if t not in known]
                     if len(ranked) > limit:
-                        # Live results displaced cached hits. Revisit this window
-                        # with the signed seen set before advancing any lane. A
-                        # continuation never re-submits or adds another live batch.
+                        # Replay the unchanged offsets for displaced cached hits.
+                        # Carry only scoped fingerprints of remaining live rows,
+                        # never URLs, query text or expired catalogue evidence.
+                        next_pending=[self.cursor_codec.fingerprint(scope,item['video_id'])
+                                      for item in ranked[limit:] if item['video_id'] in live_ids]
                         ranked = ranked[:limit]
                         for name in completed:
                             following[name] = previous_window[name]
@@ -510,6 +526,8 @@ class SearchGateway:
                     from .video_search_personalization import rerank
                     profile,catalogue = self.profile_loader(owner)
                     ranked = rerank(ranked,query,profile,catalogue)
+                    if self.index_policy.get('public_index'):
+                        ranked = surface_publishers(query,ranked)
                     personalized = True
                 except Exception:
                     # A failed account profile must never break base video retrieval.
@@ -517,7 +535,8 @@ class SearchGateway:
             next_cursor=None
             if more and self.cursor_codec:
                 emitted=[self.cursor_codec.fingerprint(scope,item["video_id"]) for item in ranked]
-                next_cursor=self.cursor_codec.issue(scope,page+1,following,seen=[*seen,*emitted])
+                next_cursor=self.cursor_codec.issue(scope,page+1,following,seen=[*seen,*emitted],
+                                                    pending=next_pending)
             return self.reply(start_response,"200 OK",{"query":query,"page":page,
                 "personalized":personalized,"duplicates_suppressed":duplicates_suppressed,
                 "skipped_duplicate_windows":skipped_windows,

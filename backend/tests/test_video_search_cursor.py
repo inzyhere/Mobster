@@ -85,6 +85,27 @@ class VideoCursorTests(unittest.TestCase):
         legacy=base64.urlsafe_b64encode(raw+codec._mac(raw)).decode().rstrip("=")
         self.assertEqual(codec.resolve_with_seen(legacy,scope,1,names),(state,[]))
 
+    def test_live_overflow_cursor_fits_maximum_window_and_is_scoped(self):
+        from backend.mobster.video_search_cursor import MAX_CURSOR, MAX_WINDOW, MAX_LIVE
+        now=[1000000000]
+        codec=VideoSearchCursor(b'x'*32,clock=lambda:now[0])
+        names=['index','vector','semantic']
+        scope=codec.scope('camera',20,names,owner='owner')
+        state=codec.initial(names)
+        tags=[codec.fingerprint(scope,str(i)) for i in range(MAX_WINDOW)]
+        seen,remaining=tags[:-MAX_LIVE],tags[-MAX_LIVE:]
+        token=codec.issue(scope,1,state,seen=seen,pending=remaining)
+        self.assertLessEqual(len(token),MAX_CURSOR)
+        self.assertRegex(token,r'^[A-Za-z0-9_-]+$')
+        self.assertEqual(codec.resolve_window(token,scope,1,names),(state,seen,remaining))
+        for invalid in (codec.scope('camera',20,names,owner='another'),
+                        codec.scope('camera',10,names,owner='owner')):
+            with self.assertRaises(InvalidVideoCursor):
+                codec.resolve_window(token,invalid,1,names)
+        now[0]+=1801
+        with self.assertRaises(InvalidVideoCursor):
+            codec.resolve_window(token,scope,1,names)
+
     def test_gateway_suppresses_cross_page_canonical_duplicates(self):
         from backend.mobster.video_search import row
         gateway=SearchGateway(MagicMock(),enabled=True,cursor_secret=b"x"*32)

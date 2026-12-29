@@ -890,18 +890,21 @@ class Discovery:
                                     matches = discovery_candidates(query, available, expand=True)
                             except Exception as error:
                                 logging.warning('Web shortlist refill unavailable=%s', type(error).__name__)
-                        logging.info('Web discovery provider=%s raw=%d shortlisted=%d',
-                                     provider.name, len(hints), len(matches))
                         urls = [r['url'] for r in matches if open_web_target(
                             r['url'],metadata_evidence=crawlable_hint(r),
                             discovery_landing=allow_landing and r.get('_landing_page_hint') is True)]
-                        nominate_open_web(db,urls,metadata_evidence=True,discovery_landing=allow_landing)
+                        origins = nominate_open_web(db,urls,metadata_evidence=True,discovery_landing=allow_landing)
                         # Keep the original nomination order across transports.
                         # Two separate inserts put even the best metadata lead
                         # behind every weak landing page in the same response.
                         metadata = nominate_metadata_only(db,[r['url'] for r in matches]) if allow_landing else ()
                         eligible = set(urls).union(metadata)
                         ordered = [r['url'] for r in matches if r['url'] in eligible]
+                        hosts = {r['domain'].removeprefix('www.') for r in matches if r['url'] in eligible}
+                        _PROVIDER_LOG.info('Web discovery provider=%s initial=%d alternatives=%d '
+                                           'shortlisted=%d candidate_hosts=%d new_html_origins=%d',
+                                           provider.name, len(hints), len(getattr(hints,'alternatives',())),
+                                           len(matches),len(hosts),origins)
                         queued = enqueue(db,ordered,2,key,metadata_evidence=True,
                                          discovery_landing=allow_landing,deferred_metadata=metadata,
                                          public_results=allow_landing,live_expansion=allow_landing,
