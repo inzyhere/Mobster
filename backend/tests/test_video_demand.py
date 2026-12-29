@@ -2097,6 +2097,30 @@ class DurableTests(unittest.TestCase):
             self.assertCountEqual(pages,[url for url, in db.execute(
                 "SELECT watch_url FROM mobster_video_watch_job")])
 
+    def test_direct_flood_cannot_starve_new_programme_hosts(self):
+        from backend.mobster.video_discovery_providers import _web_shortlist
+        from backend.mobster.video_frontier import available_web_hints
+        from backend.mobster.video_crawl_runner import nominate_open_web
+        direct = [ORIGIN + '/watch/' + str(i) for i in range(36)]
+        pages = [f'https://new{i}.example.org/programmes/lesson' for i in range(18)]
+        hints = _web_shortlist([dict(title='Ocean currents', url=url)
+                                for url in direct + pages], 'ocean currents', page_limit=100)
+        with self.connect() as db:
+            reached = set()
+            for turn in range(10):
+                urls = [r['url'] for r in available_web_hints(db, hints)]
+                self.assertLessEqual(len(urls), 24)
+                self.assertTrue(set(r['url'] for r in hints).issubset(urls))
+                if turn == 0:
+                    self.assertGreaterEqual(len(set(urls).intersection(pages)), 8)
+                nominate_open_web(db, urls, metadata_evidence=True)
+                enqueue(db, urls, 2, metadata_evidence=True)
+                reached = {url for url, in db.execute('SELECT watch_url FROM mobster_video_watch_job')}
+                if reached == set(direct + pages):
+                    break
+            self.assertEqual(reached, set(direct + pages))
+            self.assertEqual(db.execute('SELECT count(*) FROM mobster_public_video_search_document').fetchone(), (0,))
+
     def test_web_refill_read_failure_keeps_original_batch_and_private_diagnostics(self):
         from backend.mobster.video_discovery_providers import _web_shortlist
         urls=[ORIGIN+'/watch/'+str(i) for i in range(13)]

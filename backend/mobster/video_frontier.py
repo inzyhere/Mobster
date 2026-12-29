@@ -51,34 +51,41 @@ def available_web_hints(db, hints):
         LEFT JOIN mobster_video_crawl_source s ON s.origin=c.origin
         LEFT JOIN mobster_video_watch_job j ON j.watch_url=c.url""", (urls, origins)))
     eligible = [hit for hit in choices if status.get(hit['url'])!='blocked']
-    # The first dozen also contains articles and directories. Use the rest
-    # of the existing 24-job batch for direct watch links already found in
-    # the provider response, even when they all share the same publisher.
+    # Preserve the initial shortlist. A direct-watch flood used to consume
+    # every remaining slot even when the response contained entirely new
+    # publishers. Give unqueued, distinct-host candidates a first turn;
+    # later submissions recover the direct backlog, without increasing
+    # the same 24-job limit or requesting another upstream page.
     selected = eligible[:len(hints)]
     remaining = eligible[len(hints):]
+    represented = {r['domain'].removeprefix('www.') for r in selected}
+    chosen = {r['url'] for r in selected}
+    def add(hit):
+        if len(selected) >= 24 or hit['url'] in chosen:
+            return
+        selected.append(hit)
+        chosen.add(hit['url'])
+        represented.add(hit['domain'].removeprefix('www.'))
     direct = [hit for hit in remaining if target(hit['url'])]
-    if len(selected)+len(direct)>24:
-        # Even an all-watch response can exceed this batch. Prefer unseen
-        # pages on each repeat, without evicting the original shortlist.
-        direct.sort(key=lambda hit: status.get(hit['url'])=='queued')
-    selected.extend(direct)
-    # Keep every existing direct slot. A programme or article with video
-    # evidence can use spare capacity even without a /watch/ path. Prefer
-    # previously unqueued pages, so repeated responses reach new origins.
-    # The parser already ordered these topic-bearing alternatives. They
-    # remain hints, never trusted video rows or HTML grants.
-    if len(selected)<24:
-        represented = {r['domain'].removeprefix('www.') for r in selected}
-        for hit in sorted(remaining, key=lambda r: status.get(r['url'])=='queued'):
-            host = hit['domain'].removeprefix('www.')
-            if (host in represented or metadata_only_origin(hit['url']) or
-                    not (hit.get('_web_page_hint') or hit.get('_landing_page_hint'))):
-                continue
-            selected.append(hit)
-            represented.add(host)
-            if len(selected)==24:
-                break
-    return selected[:24] if selected != hints else hints
+    ordinary = [hit for hit in remaining if not metadata_only_origin(hit['url'])
+                and (hit.get('_web_page_hint') or hit.get('_landing_page_hint'))]
+    # Within each evidence class, keep provider order. First give unqueued
+    # hosts a check, then fill with every available unqueued direct page.
+    for hit in direct + ordinary:
+        if (status.get(hit['url']) != 'queued' and
+                hit['domain'].removeprefix('www.') not in represented):
+            add(hit)
+    for hit in direct:
+        if status.get(hit['url']) != 'queued':
+            add(hit)
+    # An ordinary page is only a hint. It needs normal publisher-side
+    # evidence; rotate across new hosts before revisiting existing jobs.
+    for hit in sorted(ordinary, key=lambda r: status.get(r['url'])=='queued'):
+        if hit['domain'].removeprefix('www.') not in represented:
+            add(hit)
+    for hit in direct:
+        add(hit)
+    return selected if selected != hints else hints
 
 
 # Historical rows retain review/withdrawal decisions. The existing 2,000
