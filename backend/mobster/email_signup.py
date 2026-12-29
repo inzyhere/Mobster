@@ -6,6 +6,7 @@ persisted in Mobster, and app-owned sending is explicitly configured.
 from __future__ import annotations
 
 import hmac
+from html import escape
 import json
 import re
 import secrets
@@ -47,6 +48,45 @@ def _verified_sender(value):
     return sender
 
 
+SIGNUP_EMAIL_SUBJECT = "Your Mobster verification code"
+
+
+def _signup_email_html(message):
+    """Render the same plain-text email with an intact, selectable OTP.
+
+    Gmail controls its own Copy code shortcut; no script, hidden metadata,
+    external images, or code in a URL are needed. Escape all message text.
+    """
+    blocks = []
+    for block in message.split("\n\n"):
+        if re.fullmatch(r"[0-9]{6}", block):
+            # Keep the six digits in one real text node, including leading zeros.
+            blocks.append(
+                '<p style="font-size:32px;line-height:1.4;font-weight:700;'
+                'font-family:Arial,sans-serif;margin:16px 0;color:#0c0f14;'
+                'background:#f1f2f6;padding:20px;text-align:center;'
+                'border-radius:12px;">' + escape(block) + '</p>'
+            )
+        else:
+            blocks.append('<p style="margin:12px 0;line-height:1.6;">'
+                          + escape(block).replace("\n", "<br>") + '</p>')
+    return (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        '</head><body style="margin:0;background:#f1f2f6;color:#1e1e1e;'
+        'font:16px Arial,sans-serif;">'
+        '<table role="presentation" width="100%" cellspacing="0" cellpadding="0">'
+        '<tr><td align="center" style="padding:24px 12px;">'
+        '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" '
+        'style="max-width:520px;background:#ffffff;border-radius:16px;">'
+        '<tr><td style="padding:28px;">'
+        '<p style="font-size:22px;font-weight:700;margin:0 0 24px;">Mobster</p>'
+        '<h1 style="font-size:24px;line-height:1.3;margin:0 0 20px;">Verify your email</h1>'
+        + "".join(blocks) +
+        '</td></tr></table></td></tr></table></body></html>'
+    )
+
+
 def _send_transactional_email(url, payload, headers, receipt_field, accepted_statuses):
     import requests
     try:
@@ -83,7 +123,8 @@ class ResendEmailGateway:
         _send_transactional_email(
             "https://api.resend.com/emails",
             {"from": self.sender, "to": [email],
-             "subject": "Your Mobster signup code", "text": message},
+             "subject": SIGNUP_EMAIL_SUBJECT, "text": message,
+             "html": _signup_email_html(message)},
             {"Authorization": "Bearer " + self.key}, "id", range(200, 300),
         )
 
@@ -105,8 +146,8 @@ class BrevoEmailGateway:
         _send_transactional_email(
             "https://api.brevo.com/v3/smtp/email",
             {"sender": {"name": "Mobster", "email": self.sender},
-             "to": [{"email": email}], "subject": "Your Mobster signup code",
-             "textContent": message},
+             "to": [{"email": email}], "subject": SIGNUP_EMAIL_SUBJECT,
+             "textContent": message, "htmlContent": _signup_email_html(message)},
             {"api-key": self.key, "accept": "application/json"}, "messageId", (201,),
         )
 
@@ -159,7 +200,9 @@ class EmailSignupService:
             # Bound temporary PII-derived records; preserve the verified account binding.
             cursor.execute("""DELETE FROM mobster_email_signup_challenge
                 WHERE created_at < now() - interval '2 days'""")
-        message = f"Your Mobster signup code is {otp}. It expires in 5 minutes. If you did not request this code, ignore this email. Never share your code."
+        message = (f"Your Mobster verification code is:\n\n{otp}\n\n"
+                   "This code expires in 5 minutes.\n\n"
+                   "If you did not request this code, ignore this email. Never share your code.")
         # Returned ONLY to server route, never serialized to a client.
         return email, message, request_id
 

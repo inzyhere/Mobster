@@ -6,6 +6,7 @@ from mobster.email_signup import (
     EmailSignupService, EmailSignupConflict, SignupProofRequired,
     SignupRateLimited, EmailUnavailable, configured_email_signup, ticket_digest,
     canonical_email_identity, ResendEmailGateway, BrevoEmailGateway,
+    SIGNUP_EMAIL_SUBJECT, _signup_email_html,
 )
 
 
@@ -47,13 +48,52 @@ class EmailSignupTests(unittest.TestCase):
         conn = Connection([(0,), (0, False), (self.req,)])
         with patch("mobster.email_signup.secrets.randbelow", return_value=42):
             prepared = self.service.reserve(conn, self.email, self.req)
-        self.assertIn("000042", prepared[1])
+        self.assertIn("\n\n000042\n\n", prepared[1])
+        self.assertEqual(prepared[1].count("000042"), 1)
+        self.assertTrue(prepared[1].startswith("Your Mobster verification code is:"))
         self.assertIn("expires in 5 minutes", prepared[1])
         ops = repr(conn.cur.operations)
         self.assertNotIn(self.email, ops)
         self.assertNotIn("000042", ops)
         self.service.send_reserved(Connection([(self.req,)]), prepared)
         self.assertEqual(self.gateway.sent, [(self.email, prepared[1])])
+
+    def test_both_provider_payloads_render_same_selectable_code_and_fallback(self):
+        from unittest.mock import MagicMock
+        conn = Connection([(0,), (0, False), (self.req,)])
+        with patch("mobster.email_signup.secrets.randbelow", return_value=42):
+            _, message, _ = self.service.reserve(conn, self.email, self.req)
+        for gateway, text_field, html_field, status, receipt in (
+            (ResendEmailGateway("re_" + "A"*20, "verify@mobster.online"),
+             "text", "html", 200, b'{"id":"fixture"}'),
+            (BrevoEmailGateway("xkeysib-" + "B"*40, "verify@mobster.online"),
+             "textContent", "htmlContent", 201, b'{"messageId":"fixture"}'),
+        ):
+            response = MagicMock()
+            response.__enter__.return_value = response
+            response.status_code = status
+            response.iter_content.return_value = [receipt]
+            with patch("requests.post", return_value=response) as post:
+                gateway.send(self.email, message)
+                post.assert_called_once()
+                payload = post.call_args.kwargs["json"]
+                self.assertEqual(payload["subject"], SIGNUP_EMAIL_SUBJECT)
+                self.assertNotIn("000042", payload["subject"])
+                self.assertEqual(payload[text_field], message)
+                html = payload[html_field]
+                self.assertEqual(html.count("000042"), 1)
+                self.assertIn(">000042</p>", html)
+                self.assertIn("expires in 5 minutes", html)
+                self.assertNotIn("<script", html)
+                self.assertNotIn("<img", html)
+                self.assertNotIn("href=", html)
+                self.assertNotIn(self.email, html)
+
+    def test_html_escapes_content(self):
+        result = _signup_email_html("<script>alert(1)</script>\n\n000042")
+        self.assertNotIn("<script", result)
+        self.assertIn("&lt;script&gt;", result)
+        self.assertIn(">000042</p>", result)
 
     def test_rate_limited_before_send(self):
         for rows in [[(90,)], [(0,), (1,True)], [(0,), (3,False)]]:
