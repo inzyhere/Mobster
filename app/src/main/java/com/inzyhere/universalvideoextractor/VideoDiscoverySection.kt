@@ -51,6 +51,7 @@ import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Groups
@@ -1651,6 +1652,9 @@ fun VideoDiscoverySection(
                     if (!liveSurface) IconButton(onClick = onSearch) {
                         Icon(Icons.Outlined.Search, contentDescription = "Search")
                     }
+                    if (!liveSurface && MobsterSocial.messages) IconButton(onClick = { MobsterSocial.chat() }) {
+                        Icon(androidx.compose.material.icons.Icons.Outlined.Email, "Messages")
+                    }
                     IconButton(onClick = onOpenNotifications) {
                         androidx.compose.material3.BadgedBox(badge = {
                             unreadCount?.takeIf { it>0 }?.let { count ->
@@ -1719,6 +1723,9 @@ fun VideoDiscoverySection(
         ),
         verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
     ) {
+        if (!liveSurface && MobsterSocial.stories && isGenericHomeDiscoveryQuery(feedQuery)) {
+            item(key="temporary-stories") { interestOwner?.let { StoryTray(it) } }
+        }
         if (liveSurface) item(key = "community-native-live") {
             Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),
                 verticalAlignment=Alignment.CenterVertically) {

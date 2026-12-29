@@ -156,10 +156,11 @@ internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: (
                         } }) {
                         if (owner != target) {
                             val following = value.optBoolean("following")
+                            val requested=value.optString("relationshipState")=="requested"
                             FilledTonalButton(enabled = !busy && headerVerified, onClick = {
                                 run {
                                     val submission=MobsterSocialOutbox.submit(owner,"/me/follow",
-                                        JSONObject().put("targetId",target).put("following",!following),guard={ current() })
+                                        JSONObject().put("targetId",target).put("following",!following && !requested),guard={ current() })
                                     if(submission is MobsterSocialOutbox.Submission.Queued) {
                                         error="Follow change queued."
                                         return@run
@@ -171,9 +172,10 @@ internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: (
                                         profile?.let { repository.saveHeader(it) }
                                     }
                                 }
-                            }) { Text(if (following) "Unfollow" else "Follow") }
+                            }) { Text(if (following) "Unfollow" else if(requested) "Requested" else "Follow") }
                         }
                     }
+                    if(owner!=target && MobsterSocial.messages) TextButton(onClick={MobsterSocial.chat(target)}) { Text("Message") }
                     MobsterProfileTabs(media)
                 }
                 if (!contentBusy && !contentError && !denied && (content?.itemCount ?: 0)==0) Text("No published "+media.tab.label.lowercase()+".",

@@ -23,6 +23,10 @@ def set_follow(connection, account_id, payload):
         # native block/unblock writers must acquire this same lock.
         cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
                     ("mobster:relationship:" + ":".join(sorted((owner, target))),))
+        from .ephemeral_api import enabled
+        from .account_privacy import requested
+        if not following and enabled("ACCOUNT_PRIVACY"):
+            requested(cur,owner,target,False)
         if not following:
             cur.execute("""DELETE FROM account_follow
                            WHERE follower_account_id = %s AND followed_account_id = %s""",
@@ -36,6 +40,8 @@ def set_follow(connection, account_id, payload):
                     (target, owner, owner))
         if not cur.fetchone():
             raise ValueError("account unavailable")
+        if enabled("ACCOUNT_PRIVACY") and requested(cur,owner,target,True):
+            return dict(_follow_result(cur,owner,target,False),relationshipState="requested")
         cur.execute("""INSERT INTO account_follow (follower_account_id, followed_account_id)
                        VALUES (%s, %s) ON CONFLICT DO NOTHING
                        RETURNING follower_account_id""", (owner, target))
@@ -126,6 +132,16 @@ def public_profile(connection, account_id, target_id):
     owner, target = _id(account_id), _id(target_id)
     with connection.cursor() as cur:
         row = _visible(cur, owner, target)
+        from .ephemeral_api import enabled
+        if enabled("ACCOUNT_PRIVACY"):
+            cur.execute("""SELECT mobster_audience(%s,%s,'signed_in'),
+             EXISTS(SELECT FROM mobster_follow_request WHERE requester_id=%s AND recipient_id=%s)""",
+             (owner,target,owner,target))
+            accessible,pending=cur.fetchone()
+            if not accessible:
+                return {"accountId":target,"username":row[1],"displayName":row[2] or row[1],
+                    "private":True,"following":False,"relationshipState":"requested" if pending else "none",
+                    "followerCount":0,"followingCount":0,"publishedCount":0,"bio":""}
         counts = {}
         for label, anchor, member in (
             ("followerCount", "followed_account_id", "follower_account_id"),
@@ -172,6 +188,11 @@ def list_relationships(connection, account_id, target_id, kind, *, limit=30, cur
     with connection.cursor() as cur:
         if kind != "blocked":
             _visible(cur, owner, target)
+        from .ephemeral_api import enabled
+        if enabled("ACCOUNT_PRIVACY"):
+            cur.execute("SELECT mobster_audience(%s,%s,'signed_in')",(owner,target))
+            if not cur.fetchone()[0]:
+                raise ValueError("account unavailable")
         cur.execute("SELECT a.account_id, a.username, a.display_name FROM " + table +
                     " r JOIN fluxhub_account a ON a.account_id = r." + member +
                     " WHERE r." + anchor + " = %s" +

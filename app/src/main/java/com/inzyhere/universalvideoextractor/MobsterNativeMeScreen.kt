@@ -189,6 +189,7 @@ internal fun MobsterNativeMeScreen(
         BackHandler { collection = null }
         key(kind) {
             when (kind) {
+                "privacy" -> MobsterPrivacySettings(accountId) { collection=null }
                 "community" -> MobsterNativeCommunityScreen(accountId, onBack = { collection = null })
                 "notifications" -> MobsterNativeNotificationScreen(accountId, onBack = { collection = null })
                 "uploads" -> MobsterNativeUploadsScreen(accountId, onBack = { collection = null })
@@ -465,6 +466,7 @@ internal fun MobsterNativeMeScreen(
                 NativeMeDestination(Icons.Outlined.Person, "Following") { collection = "following" }
                 NativeMeDestination(Icons.Outlined.ThumbUp, "Liked videos") { collection = "liked" }
                 NativeMeDestination(Icons.Outlined.ThumbDown, "Disliked videos") { collection = "disliked" }
+                if(MobsterSocial.privateAccounts) NativeMeDestination(Icons.Outlined.Lock,"Account privacy") { collection="privacy" }
                 NativeMeDestination(Icons.Outlined.Block, "Blocked accounts") { collection = "blocked" }
                 NativeMeDestination(Icons.Outlined.VisibilityOff, "Hidden creators") { collection = "hidden-creators" }
                 NativeMeDestination(Icons.Outlined.Notifications, "Notifications") { collection = "notifications" }

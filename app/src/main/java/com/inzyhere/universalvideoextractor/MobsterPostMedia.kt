@@ -49,10 +49,11 @@ internal fun List<PostAttachment>.moveAttachment(from: Int, to: Int): List<PostA
 
 @Composable
 internal fun PostSelectionPreview(owner: String, items: List<PostAttachment>, arranging: Boolean,
-                                  enabled: Boolean, onEdit: () -> Unit, onChange: (List<PostAttachment>) -> Unit) {
+                                  enabled: Boolean, onEdit: () -> Unit, onChange: (List<PostAttachment>) -> Unit, onPage: (Int) -> Unit = {}) {
     val pager = rememberPagerState { items.size }
     val scope = rememberCoroutineScope()
     val current = pager.currentPage.coerceIn(items.indices)
+    LaunchedEffect(current) { onPage(current) }
     val selected = items[current]
     val editable = enabled && !pager.isScrollInProgress
     HorizontalPager(pager, modifier = Modifier.fillMaxWidth().heightIn(max = 380.dp).aspectRatio(1f),

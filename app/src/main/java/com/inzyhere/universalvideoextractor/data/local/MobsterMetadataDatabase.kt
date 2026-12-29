@@ -39,8 +39,8 @@ internal interface DiscussionMetadataStore:MetadataStore { fun discussion():Mobs
         CachedVisitorMedia::class,
         VisitorProfileCheckpoint::class,
         CachedDiscussionComment::class,
-        DiscussionCheckpoint::class
-    ], version=2, exportSchema=true)
+        StoryTraySnapshot::class, DiscussionCheckpoint::class
+    ], version=3, exportSchema=true)
 internal abstract class MobsterMetadataDatabase : RoomDatabase(),
     FeedMetadataStore, LibraryMetadataStore, OwnProfileMetadataStore, NoticeMetadataStore, NativeFeedMetadataStore, SearchMetadataStore, VisitorProfileMetadataStore, DiscussionMetadataStore {
     override val metadataRoom:RoomDatabase get()=this
@@ -51,6 +51,7 @@ internal abstract class MobsterMetadataDatabase : RoomDatabase(),
     abstract override fun nativeFeed():MobsterNativeFeedCacheDao
     abstract override fun search():MobsterSearchCacheDao
     abstract override fun visitorProfile():MobsterPublicProfileDao
+    abstract fun stories():MobsterStoryDao
     abstract override fun discussion():MobsterDiscussionCacheDao
     companion object {
         private const val NAME="mobster_metadata_v1.db"
@@ -60,7 +61,7 @@ internal abstract class MobsterMetadataDatabase : RoomDatabase(),
         fun get(context:Context):MobsterMetadataDatabase=singleton ?: synchronized(this) {
             singleton ?: Room.databaseBuilder(context.applicationContext,MobsterMetadataDatabase::class.java,
                 File(context.noBackupFilesDir,NAME).absolutePath)
-                .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING).addMigrations(MobsterOwnProfileDatabase.ADD_VALIDATOR).build().also { db ->
+                .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING).addMigrations(MobsterOwnProfileDatabase.ADD_VALIDATOR,ADD_STORY_TRAY).build().also { db ->
                     singleton=db
                     retireDerivedDevelopmentCaches(context.applicationContext,db)
                 }

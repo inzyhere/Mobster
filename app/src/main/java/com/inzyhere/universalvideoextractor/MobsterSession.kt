@@ -311,7 +311,7 @@ internal object MobsterSession {
         // Serialize refresh and ordinary mutations; existing cloud transfers
         // remain outside the lock, fenced against account replacement.
         var transferStamp: AccountReadFence.Stamp? = null
-        val transfer = path.startsWith("/me/storage/") || path == "/me/uploads/policy" || path == "/community/comment-media"
+        val transfer = path.startsWith("/stories/uploads/") || path.startsWith("/me/storage/") || path == "/me/uploads/policy" || path == "/community/comment-media"
         val token = lock.withLock {
             if (requestGuard != null && !requestGuard()) throw AccountError(409, "Stale request", "stale_push_request")
             val requestedOwner = expectedId ?: throw AccountError(401, "Sign in to your Mobster account.")

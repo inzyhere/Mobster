@@ -79,7 +79,7 @@ class MobsterMetadataDatabaseTest {
             raw.version=1
         }
         val db=Room.databaseBuilder(ctx,MobsterMetadataDatabase::class.java,file.absolutePath)
-            .addMigrations(MobsterOwnProfileDatabase.ADD_VALIDATOR).build()
+            .addMigrations(MobsterOwnProfileDatabase.ADD_VALIDATOR,com.inzyhere.universalvideoextractor.data.local.ADD_STORY_TRAY).build()
         try {
             val cached=requireNotNull(db.ownProfile().header("scope"))
             assertEquals("Owner",cached.displayName)

@@ -45,7 +45,7 @@ internal object MobsterBackgroundUploads {
     private fun decode(owner: String,id: String,value: String): Item {
         val j = JSONObject(value)
         require(j.getString("owner")==owner && j.getString("id")==id)
-        val kind = j.getString("kind"); require(kind in setOf("media","post","creatorRecovery","assetPublish"))
+        val kind = j.getString("kind"); require(kind in setOf("media","post","story","creatorRecovery","assetPublish"))
         return Item(owner,canonical(id),j.getString("title"),kind,j.getJSONObject("payload"))
     }
     internal fun read(context: Context, owner: String, id: String): Item? = synchronized(gate) {
@@ -75,10 +75,10 @@ internal object MobsterBackgroundUploads {
         require(items.map { it.id }.distinct().size == items.size)
         // Persist read access before committing intent. Never store authorization tokens or signed URLs.
         items.forEach { item ->
-            canonical(item.id); require(item.owner == owner && item.kind in setOf("media","post","creatorRecovery","assetPublish"))
+            canonical(item.id); require(item.owner == owner && item.kind in setOf("media","post","story","creatorRecovery","assetPublish"))
             require(item.title.isNotBlank() && item.title.length <= 255)
             if (item.kind == "media") holdUri(context,item.payload.getString("uri"))
-            if (item.kind == "post") PostAttachment.read(item.payload).forEach { attachment ->
+            if (item.kind in setOf("post","story")) PostAttachment.read(item.payload).forEach { attachment ->
                 attachment.file?.let { holdUri(context, it.uri.toString()) }
             }
         }
@@ -182,6 +182,7 @@ internal object MobsterBackgroundUploads {
             }
         }
         WorkManager.getInstance(context.applicationContext).cancelUniqueWork(workName(owner,id)).result.get()
+        if(item.kind=="story") runCatching { MobsterStoryPublication.cancel(context,item) }
         // No URI grant revocation: another queued job or legacy recovery may share it.
     }
     suspend fun retry(context: Context,owner:String,id:String):Unit = withContext(Dispatchers.IO) {
@@ -242,6 +243,7 @@ internal object MobsterBackgroundUploads {
     }
     internal suspend fun process(context:Context,item:Item,onProgress:(Float)->Unit,shouldContinue:()->Boolean):JSONObject {
         check(shouldContinue())
+        if(item.kind=="story") return MobsterStoryPublication.process(context,item,onProgress,shouldContinue)
         if(item.kind=="post") return MobsterBackgroundPost.process(context,item,onProgress,shouldContinue)
         if(item.kind=="assetPublish") {
             val asset=canonical(item.payload.getString("contentId"))
@@ -299,7 +301,7 @@ class MobsterBackgroundUploadWorker(context:Context,params:WorkerParameters):Cor
         var foreground=false; var last=-1
         try {
             // Long-running transfers require a real foreground execution context.
-            if(item.kind in setOf("media","creatorRecovery") ||
+            if(item.kind in setOf("media","story","creatorRecovery") ||
                 (item.kind=="post" && PostAttachment.read(item.payload).any { it.file != null })) {
                 try {
                     val n=notice(0)
@@ -332,6 +334,7 @@ class MobsterBackgroundUploadWorker(context:Context,params:WorkerParameters):Cor
             when {
                 MobsterBackgroundJobPolicy.confirmed(item.kind,result.optString("publicationState"),result.optString("moderationState")) -> {
                     MobsterBackgroundUploads.finish(applicationContext,item,"published","Published.",attempt)
+                    if(item.kind=="story") MobsterStoryPublication.discard(applicationContext,item)
                     if(MobsterSession.accountId.value==owner) {
                         if(item.kind=="creatorRecovery" || (item.kind=="media" &&
                             !item.payload.isNull("connection") && item.payload.optString("connection").isNotBlank()))

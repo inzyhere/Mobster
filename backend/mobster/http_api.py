@@ -99,7 +99,8 @@ class FeedHttpApi:
             raise ValueError("cursor_secret must contain at least 32 random bytes")
         if not callable(authenticate_bearer):
             raise ValueError("authenticate_bearer callback is required")
-        self.connection_factory = connection_factory
+        from .ephemeral_api import connection
+        self.connection_factory = lambda: connection(connection_factory)
         self.cursor_secret = bytes(cursor_secret)
         self.authenticate_bearer = authenticate_bearer
         self.repository_factory = repository_factory
@@ -264,7 +265,10 @@ class FeedHttpApi:
         if not account_id:
             raise PermissionError("invalid or expired bearer token")
         try:
-            return str(uuid.UUID(str(account_id)))
+            from .ephemeral_api import viewer
+            identity = str(uuid.UUID(str(account_id)))
+            viewer.set(identity)
+            return identity
         except (ValueError, TypeError, AttributeError):
             raise PermissionError("invalid authenticated account")
 
@@ -293,9 +297,21 @@ class FeedHttpApi:
         return value
 
     def __call__(self, environ, start_response):
+        from .ephemeral_api import viewer
+        marker = viewer.set("")
+        try:
+            return self._route(environ, start_response)
+        finally:
+            viewer.reset(marker)
+
+    def _route(self, environ, start_response):
         request_id = str(uuid.uuid4())
         method = environ.get("REQUEST_METHOD", "GET").upper()
         path = environ.get("PATH_INFO", "")
+        if path in ("/me/privacy","/me/follow-requests","/me/social-capabilities") or path.startswith(
+                ("/stories/","/dm/","/me/follow-requests/","/me/followers/")):
+            from .ephemeral_api import dispatch
+            return dispatch(self,environ,start_response,request_id)
         from .custom_video_thumbnail import PREFIX as custom_thumbnail_prefix, serve as serve_custom_thumbnail
         if path.startswith(custom_thumbnail_prefix):
             return serve_custom_thumbnail(self, environ, start_response)

@@ -228,6 +228,7 @@ def main() -> None:
 
     # Explicit operator opt-in: existing media is never swept by this job.
     cleanup_enabled = os.environ.get("MOBSTER_ENABLE_STAGING_CLEANUP", "false").lower() == "true"
+    next_social_cleanup = 0.0
     next_cleanup = 0.0
     comment_cleanup_enabled = os.environ.get("MOBSTER_ENABLE_COMMENT_MEDIA_CLEANUP", "false").lower() == "true"
     next_comment_cleanup = 0.0
@@ -251,6 +252,18 @@ def main() -> None:
                     cleanup_ephemeral(ephemeral_connection)
             except Exception:
                 logger.exception("Ephemeral live metadata cleanup failed")
+        if os.getenv("MOBSTER_EPHEMERAL_CLEANUP_ENABLED") == "true" and time.monotonic() >= next_social_cleanup:
+            next_social_cleanup = time.monotonic() + 60
+            try:
+                if __package__:
+                    from .mobster.ephemeral_reconciliation import reconcile
+                else:
+                    from mobster.ephemeral_reconciliation import reconcile
+                with psycopg.connect(database_url, connect_timeout=10) as social_db:
+                    social_db.execute("SET LOCAL statement_timeout='5s'")
+                    reconcile(social_db)
+            except Exception:
+                logger.exception("Temporary resource cleanup failed")
         if not args.drain and pulse_cleanup_enabled and time.monotonic() >= next_pulse_cleanup:
             next_pulse_cleanup = time.monotonic() + 60
             try:
