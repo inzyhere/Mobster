@@ -166,3 +166,25 @@ Failed, partial, useful, or multi-map passes retain current scheduling.
 Disable the scheduling adjustment with MOBSTER_SITEMAP_BREADTH_SCHEDULER=false.
 Never claim newly prioritized origins are verified videos; they still require
 publisher evidence. Provider errors are bucketed into fixed safe labels.
+
+### Final live sample and delayed web results
+
+Deployment `dep-dcpglat9fdbs73bosmm0` became live at 01:21:01 UTC,
+with healthy readiness dependencies. A fresh Brazilian street food
+documentary query was initially empty and returned a verified Dailymotion
+result on the bounded refresh. James Webb refreshed to four related talks,
+and Nanded retained its one result; the JavaScript Hindi sample had two.
+The four selected test phrases therefore all produced at least one result
+over the observed windows, spanning three publisher domains. These results
+are not a random or controlled benchmark, do not establish full global
+coverage, and were still partial. Initial Brazilian search took 8.56 s.
+
+Because some results arrive after the four early web polls, allow at most
+one additional read-only first-page refresh for a still-pending query,
+honoring a valid server delay or checking near 50 s, with a 120 s maximum
+automatic horizon. The existing DOM cards, cursor, focus, cancellation,
+and provider-dispatch-free refresh contract remain unchanged. The
+360px/1280px local Chromium fixture fast-forwarded the clock and verified
+that an empty partial result receives its one late match and sends no
+further automatic requests. Cache-busted JavaScript is deployed without
+an APK or backend rebuild.
