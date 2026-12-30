@@ -32,6 +32,7 @@ internal fun MobsterNativeNotificationScreen(owner: String, launchId: String? = 
     fun current() = MobsterSession.accountId.value == owner && MobsterSession.sessionGeneration.value == stamp.generation
     var selectedLive by remember(stamp) { mutableStateOf<MobsterNativeLiveApi.Room?>(null) }
     var followRequestsOpen by remember(stamp) { mutableStateOf(false) }
+    var accountStatusOpen by remember(stamp) { mutableStateOf(false) }
     val revision = MobsterRealtimeRevision(owner,"notifications","relationships","content","comments")
     val latestRevision=rememberUpdatedState(revision)
     val initial = remember(stamp) { if (current()) cache.read(stamp, MobsterNotificationSnapshot.ROUTE, revision) else null }
@@ -134,6 +135,11 @@ internal fun MobsterNativeNotificationScreen(owner: String, launchId: String? = 
         load()
     }
 
+    if(accountStatusOpen) {
+        androidx.activity.compose.BackHandler { accountStatusOpen=false }
+        MobsterModerationNoticeScreen(owner) { accountStatusOpen=false }
+        return
+    }
     if(followRequestsOpen) {
         androidx.activity.compose.BackHandler { followRequestsOpen=false }
         MobsterFollowRequestsScreen(owner) { followRequestsOpen=false }
@@ -149,6 +155,10 @@ internal fun MobsterNativeNotificationScreen(owner: String, launchId: String? = 
         MobsterV3SocialHeader("Notifications", onBack, trailing = {
             IconButton(enabled = !busy, onClick = { run { load() } }) { Icon(Icons.Outlined.Refresh, "Refresh") }
         })
+        ListItem(headlineContent={Text("Account status")},
+            leadingContent={Icon(Icons.Outlined.Security,null)},
+            trailingContent={Icon(Icons.Outlined.ChevronRight,null)},
+            modifier=Modifier.clickable { accountStatusOpen=true })
         if(MobsterSocial.privateAccounts) ListItem(
             headlineContent={Text("Follow requests")},
             leadingContent={Icon(Icons.Outlined.PersonAdd,null)},

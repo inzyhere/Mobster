@@ -452,10 +452,12 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
             from mobster.consumer_moderation import list_notices,submit_appeal,withdraw
             notices=list_notices(db,author,25,None)
             self.assertEqual(len(notices['items']),4)
+            self.assertEqual(sum(item['appealEligible'] for item in notices['items']),2)
             adverse=uuid.UUID(next(item['noticeId'] for item in notices['items'] if item['action']=='hold'))
             self.assertIsNone(submit_appeal(db,reporter,adverse,{'reason':'mistake','statement':'synthetic appeal'}))
             appeal=submit_appeal(db,author,adverse,{'reason':'mistake','statement':'synthetic appeal'})
             self.assertEqual(appeal['state'],'submitted')
+            self.assertFalse(next(item['appealEligible'] for item in list_notices(db,author,25,None)['items'] if item['noticeId']==str(adverse)))
             self.assertEqual(submit_appeal(db,author,adverse,{'reason':'mistake','statement':'duplicate'}),appeal)
             self.assertEqual(withdraw(db,author,adverse,{'expectedRevision':1})['state'],'withdrawn')
             self.assertEqual(db.execute('SELECT moderation_state,rights_state FROM content_item WHERE content_id=%s',(content,)).fetchone(),('limited','restricted'))

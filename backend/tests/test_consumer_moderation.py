@@ -1,6 +1,7 @@
+import datetime as dt
 import io,json,secrets,unittest,uuid
 from unittest.mock import Mock,MagicMock,patch
-from mobster.consumer_moderation import ConsumerModerationHttp,query,submit_appeal
+from mobster.consumer_moderation import ConsumerModerationHttp,query,submit_appeal,list_notices
 
 class ConsumerModerationTests(unittest.TestCase):
     def setUp(self):
@@ -35,3 +36,18 @@ class ConsumerModerationTests(unittest.TestCase):
     def test_invalid_query(self):
         for raw in ('limit=51','cursor=bad','limit=2&limit=3','recipient=other'):
             with self.assertRaises(ValueError):query(raw)
+
+    def test_notice_page_reports_server_eligibility_and_actual_resolution(self):
+        cur=self.db.cursor.return_value.__enter__.return_value
+        now=dt.datetime.now(dt.timezone.utc)
+        cur.fetchall.return_value=[
+            (uuid.uuid4(),'comment',uuid.uuid4(),'hold','spam','held',now,None,None,None,None,None,None,None,True),
+            (uuid.uuid4(),'content',uuid.uuid4(),'hold','rights','held',now,now,uuid.uuid4(),'overturned',4,
+             'overturn','rights_confirmed','released_not_restored',False),
+        ]
+        page=list_notices(self.db,self.owner,25,None)
+        self.assertTrue(page['items'][0]['appealEligible'])
+        self.assertFalse(page['items'][1]['appealEligible'])
+        self.assertEqual(page['items'][1]['appeal']['resolution']['effect'],'released_not_restored')
+        self.assertNotIn('statement',str(page))
+        self.assertIn('clock_timestamp()',cur.execute.call_args.args[0])

@@ -23,7 +23,8 @@ def query(raw):
 
 def list_notices(db,owner,limit,cursor):
     sql="""SELECT n.notice_id,n.subject_kind,n.subject_id,n.action,n.policy_code,n.effect,n.created_at,n.read_at,
-      a.appeal_id,a.state,a.revision,z.action,z.reason_code,z.effect FROM mobster_moderation_notice n LEFT JOIN mobster_moderation_appeal a
+      a.appeal_id,a.state,a.revision,z.action,z.reason_code,z.effect,
+      (a.appeal_id IS NULL AND n.action='hold' AND n.effect='held' AND n.created_at>clock_timestamp()-interval '30 days') FROM mobster_moderation_notice n LEFT JOIN mobster_moderation_appeal a
       ON a.notice_id=n.notice_id AND a.recipient_id=n.recipient_id LEFT JOIN mobster_moderation_appeal_resolution z ON z.appeal_id=a.appeal_id AND z.recipient_id=n.recipient_id WHERE n.recipient_id=%s"""
     args=[owner]
     if cursor is not None:sql+=" AND (n.created_at,n.notice_id)<(%s,%s)";args.extend(cursor)
@@ -31,7 +32,7 @@ def list_notices(db,owner,limit,cursor):
     with db.cursor() as c:
         c.execute(sql+" ORDER BY n.created_at DESC,n.notice_id DESC LIMIT %s",tuple(args));rows=c.fetchall()
     return {'items':[{'noticeId':str(r[0]),'subjectKind':r[1],'subjectId':str(r[2]),'action':r[3],
-      'policyCode':r[4],'effect':r[5],'createdAt':r[6].isoformat(),'read':r[7] is not None,
+      'policyCode':r[4],'effect':r[5],'createdAt':r[6].isoformat(),'read':r[7] is not None,'appealEligible':r[14],
       'appeal':{'appealId':str(r[8]),'state':r[9],'revision':r[10],'resolution':{'action':r[11],'reasonCode':r[12],'effect':r[13]} if r[11] else None} if r[8] else None} for r in rows[:limit]],
       'nextCursor':_cursor(rows[limit-1][6],rows[limit-1][0]) if len(rows)>limit else None}
 
