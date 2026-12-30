@@ -332,4 +332,27 @@ retention, volume, and redaction in actual hosting before enabling. Disabled by
 default (MOBSTER_ROUTE_LATENCY_ENABLED); no production activation. No request
 or exception behavior changes. Five local focused tests passed (histogram,
 privacy, lazy WSGI/close/callback semantics, fail-open and concurrency), syntax
-compiled. Full canonical CI and real measurement remain required.
+compiled. Canonical run 52808743032 passed Android release compile/JVM/lint
+(job 163464705790) and isolated PostgreSQL backend (job 163464706315).
+Real production measurement remains required.
+
+## P2b.2: optional dependency admission and circuit pilot
+
+Audit: search already allocates bounded provider slots, deadlines, lookup
+cooldowns and DB-local statement timeouts. DB factory has a connection timeout
+and staged pool checkout bounds. S3 transfer, transactional mail/SMS and
+provider HTTP adapters use socket/connect/read bounds, which are not total
+wall-clock deadlines; changing long media transfers or ambiguous sends
+globally would risk corrupting uploads or duplicating OTPs. No new global
+retry or service-wide circuit. Instead pilot a bounded process-local circuit
+for existing optional server-side GIFS.so read operations only, flag
+MOBSTER_GIFS_SO_CIRCUIT_ENABLED=1 (off by default). Three consecutive completed
+provider read failures open for 30s; maximum four real concurrent calls; one
+half-open probe and generation-fenced old completions. A successful read or
+normal missing item resets the streak. Saturated/open requests use the
+existing unavailable response; no additional retry, provider failover,
+thread, quota allowance, DB or paid dependency. Existing validation, timeout,
+authorization and KLIPY direct-client behavior remain intact. This is not
+a global quota or distributed circuit and does not resolve connection stalls
+beyond existing transport timeouts. Seven synthetic focused tests pass; no
+real provider call. Full canonical CI and operational verification required.

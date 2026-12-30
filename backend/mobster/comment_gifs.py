@@ -9,6 +9,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, quote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from .dependency_circuit import CircuitUnavailable, DependencyCircuit
+
 PROVIDERS = {"klipy": "KLIPY", "gifs_so": "gifs.so"}
 HOSTS = {
     "klipy": {"static.klipy.com", "static1.klipy.com", "static2.klipy.com"},
@@ -21,6 +23,19 @@ EXPRESSION_KINDS = ("gif", "sticker", "clip", "static-meme")
 
 class GifProviderUnavailable(RuntimeError):
     """Safe to show without leaking provider requests, keys, or response bodies."""
+
+
+# Only optional server-side GIFS.so calls. Never affects KLIPY direct clients.
+_gifs_so_circuit = DependencyCircuit()
+
+
+def _read_gifs_so(url, headers):
+    if os.getenv("MOBSTER_GIFS_SO_CIRCUIT_ENABLED", "").strip() != "1":
+        return _read(url, headers)
+    try:
+        return _gifs_so_circuit.call(lambda: _read(url, headers), failure=GifProviderUnavailable)
+    except CircuitUnavailable:
+        raise GifProviderUnavailable("GIF provider temporarily unavailable") from None
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -201,9 +216,9 @@ def _request(provider, *, query="", page=0, key=None):
         raise GifProviderUnavailable("GIF provider is not configured")
     endpoint = "https://gifs.so/api/rest/gifs"
     if key:
-        body = _read(endpoint + "/" + quote(key, safe=""), {"x-api-key": api_key})
+        body = _read_gifs_so(endpoint + "/" + quote(key, safe=""), {"x-api-key": api_key})
         return [body], False
-    body = _read(endpoint + "?" + urlencode({"query": query, "limit": PAGE,
+    body = _read_gifs_so(endpoint + "?" + urlencode({"query": query, "limit": PAGE,
                                              "offset": page * PAGE}), {"x-api-key": api_key})
     if body.get("sponsors"):
         raise GifProviderUnavailable("GIF provider is not configured for ad-free use")
