@@ -8,15 +8,34 @@ function web_origin_allowed(array $server): bool {
         && ($server['HTTP_ORIGIN']??'')==='https://'.$host
         && ($server['HTTP_X_MOBSTER_WEB']??'')==='1';
 }
+function web_session_configuration_valid(): bool {
+    $cookie=session_get_cookie_params();
+    return session_name()===WEB_SESSION_COOKIE
+        &&($cookie['domain']??null)===''&&($cookie['path']??null)==='/'
+        &&($cookie['lifetime']??null)===0&&($cookie['secure']??null)===true
+        &&($cookie['httponly']??null)===true&&($cookie['samesite']??null)==='Lax'
+        &&session_cache_limiter()==='nocache'
+        &&ini_get('session.use_strict_mode')==='1'&&ini_get('session.use_cookies')==='1'
+        &&ini_get('session.use_only_cookies')==='1'&&ini_get('session.use_trans_sid')==='0';
+}
 function web_open_session(bool $create=false): bool {
-    if(session_status()===PHP_SESSION_ACTIVE)return true;
+    if(session_status()===PHP_SESSION_ACTIVE){
+        if(!web_session_configuration_valid())throw new RuntimeException('session unavailable');
+        return true;
+    }
     if(!$create&&!isset($_COOKIE[WEB_SESSION_COOKIE]))return false;
-    ini_set('session.use_strict_mode','1');
-    ini_set('session.use_only_cookies','1');
-    ini_set('session.use_trans_sid','0');
-    session_name(WEB_SESSION_COOKIE);
-    session_set_cookie_params(['lifetime'=>0,'path'=>'/','secure'=>true,'httponly'=>true,'samesite'=>'Lax']);
-    session_cache_limiter('nocache');
+    // Shared hosting may inherit its own session cookie domain/settings.
+    // __Host- cookies must be Secure, Path=/ and have no Domain attribute.
+    foreach(['session.use_strict_mode'=>'1','session.use_cookies'=>'1',
+             'session.use_only_cookies'=>'1','session.use_trans_sid'=>'0'] as $key=>$value){
+        ini_set($key,$value);
+        if(ini_get($key)!==$value)throw new RuntimeException('session unavailable');
+    }
+    if(session_name(WEB_SESSION_COOKIE)===false
+        ||!session_set_cookie_params(['lifetime'=>0,'path'=>'/','domain'=>'',
+                                      'secure'=>true,'httponly'=>true,'samesite'=>'Lax'])
+        ||session_cache_limiter('nocache')===false)throw new RuntimeException('session unavailable');
+    if(!web_session_configuration_valid())throw new RuntimeException('session unavailable');
     if(!session_start())throw new RuntimeException('session unavailable');
     return true;
 }
@@ -25,7 +44,7 @@ function web_forget_session(): void {
         $_SESSION=[];
         session_destroy();
     }
-    setcookie(WEB_SESSION_COOKIE,'',['expires'=>time()-3600,'path'=>'/','secure'=>true,'httponly'=>true,'samesite'=>'Lax']);
+    setcookie(WEB_SESSION_COOKIE,'',['expires'=>time()-3600,'path'=>'/','domain'=>'','secure'=>true,'httponly'=>true,'samesite'=>'Lax']);
 }
 function web_session_valid(array $result, ?string $owner=null): bool {
     $id=$result['accountId']??null;
