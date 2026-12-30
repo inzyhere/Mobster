@@ -21,4 +21,16 @@ class MobsterImageCachePolicyTest {
         assertEquals(MobsterImageCachePolicy.Policy(false,false),
             MobsterImageCachePolicy.network("https://example.test/photo?token=secret",false,null))
     }
+    @Test fun speculativeArtworkNeverFetchesNonReusablePrivateOrCredentialUrls() {
+        assertTrue(MobsterArtworkBudget.allowedUrl("https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg"))
+        assertTrue(MobsterArtworkBudget.allowedUrl("https://public.example.test/thumbnail.jpg"))
+        for (url in listOf("http://public.example.test/thumb.jpg", "https://example.test/private/photo.jpg",
+            "https://example.test/v1/community/profile.jpg", "https://example.test/v1/media/private-original/social_post/abc/def/image",
+            "https://example.test/photo.jpg?token=secret", "https://example.test/photo.jpg?%74oken=secret",
+            "https://example.test/photo.jpg#anything", "https://name@example.test/photo.jpg")) {
+            // Private-original paths are not reusable even if they are malformed
+            // or use an origin other than the configured private gateway.
+            assertFalse(url, MobsterArtworkBudget.allowedUrl(url))
+        }
+    }
 }

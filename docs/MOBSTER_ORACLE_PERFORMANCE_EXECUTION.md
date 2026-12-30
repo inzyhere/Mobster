@@ -128,3 +128,24 @@ query, account, session generation, submission and search generation. Preserve
 the existing private-prefix guard and all search result/submit behavior.
 Tests cover local vs remote dependencies, equivalent draft edits, stale tab,
 generation and submission. Actual Android CI required; no latency claim.
+
+## P1e.1: bound speculative artwork transfer
+
+The shared Coil loader already has bounded memory/disk caches, a cache-policy
+interceptor, target sizes, lazy feeds, and sequential cancellable prefetch.
+The lookahead's URL gate previously admitted signed/private URLs whose cache
+policies disable reuse. Skip those speculative requests, including query or
+fragment-bearing URLs (no restriction on normal visible image loading), and
+skip speculative artwork under Android low-RAM/low-memory or power-save
+conditions. Preserve existing metered-network and playback-pressure gates.
+No new cache, no transformation of original uploads, no layout/player change.
+Add regression checks for public unsuffixed URLs, private paths, signed and
+encoded query parameters; validate Android CI before deployment.
+
+The Codex synthetic 640x360 fixture reports WebP 10,412 vs JPEG 19,831
+bytes (47.5% reduction) but 23.293 vs 0.973 ms median encode on x86.
+That is not an ARM or production measurement. Implement derivative trials
+separately from original uploads with source ACL/expiry and immutable IDs.
+Existing thumbnail and draft JPEG contracts remain intact. Likewise test
+negotiated static compression at one serving layer only, preserving actual
+validators, byte ranges, and auth no-store semantics; no blanket compression.
