@@ -68,6 +68,10 @@ try:
 except FactorUnavailable:
     logging.getLogger(__name__).error("Authenticator key custody unavailable")
     factor_login = None
+from mobster.factor_management import ConsumerFactorManagement
+factor_management = ConsumerFactorManagement(
+    factor_login.store if factor_login else None,
+    enrollment_ready=os.environ.get("MOBSTER_FACTOR_ENROLLMENT_READY","false").strip().lower()=="true")
 legacy_project = os.environ.get("FIREBASE_PROJECT_ID", "").strip()
 firebase_identity = FirebaseIdentityVerifier(legacy_project) if legacy_project else None
 # Independent compatibility switches. Preserve existing deployments by default;
@@ -150,6 +154,7 @@ api = create_feed_app(
     email_signup_required=email_signup_required,
     email_signup_service=email_signup_service,
     factor_login=factor_login,
+    factor_management=factor_management,
 )
 
 

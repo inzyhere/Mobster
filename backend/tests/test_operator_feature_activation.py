@@ -64,6 +64,12 @@ class ActivationPostgresTests(unittest.TestCase):
                                .format(sql.Identifier(self.schema), sql.Identifier(self.role)))
             self.owner.execute(Path(__file__).resolve().parents[1].joinpath(
                 "migrations/119_operator_feature_activation.sql").read_text())
+            # Isolate only the feature gate portion of 124; it appears before
+            # factor tables, which are tested separately against all migrations.
+            gate=Path(__file__).resolve().parents[1].joinpath(
+                "migrations/124_consumer_factor_enrollment.sql").read_text().split(
+                    "ALTER TABLE mobster_factor_challenge",1)[0]
+            self.owner.execute(gate)
             self.owner.execute(sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(
                 sql.Identifier(self.schema), sql.Identifier(self.role)))
             self.owner.execute(sql.SQL("GRANT SELECT ON mobster_feature_activation TO {}").format(sql.Identifier(self.role)))

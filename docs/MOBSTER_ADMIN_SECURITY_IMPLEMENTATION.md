@@ -142,3 +142,33 @@ contract tests are staged, but the local environment lacks PHP/Android SDK;
 existing test-only CI is extended to run PHP lint, PHP account/factor tests,
 and Node tests and already runs Android JVM/lint. Do not package APK or
 release either client until this source and server assurance pass actual CI.
+
+## P0.2d: default-off consumer enrollment and restricted reset backend
+
+Migration 124 extends the existing operator-owned activation registry with a
+disabled consumer authenticator enrollment switch and separate expiring
+reset-ticket storage. Initial enrollment requires BOTH an explicit reviewed
+runtime readiness flag and the DB-owned switch, an authenticated native
+session and recent primary confirmation. The one-time setup payload is
+bound to the immutable native session; successful confirmation revokes
+older sessions and returns a recovery set once. Status contains only
+enabled/readiness, date and remaining count. Disable and backup replacement
+require a recent full-factor reauthentication, revoke sessions/challenges,
+and remove superseded secrets/codes. Enrollment cannot enable itself and
+turning its gate off does not bypass an existing factor.
+
+Recovery exchanges a verified primary continuation for a distinct
+recovery-code challenge. Successful one-use backup proof issues a restricted,
+ten-minute reset ticket, never access/refresh tokens. Reset enrollment
+preserves the old factor until the replacement code verifies, atomically
+revokes prior sessions and replaces the encrypted seed and recovery set,
+then requires a new normal sign-in. Anonymous reset calls cannot select
+another account by UID; challenge and reset ticket resolve the subject
+server-side. Ordinary user admin rights are unchanged.
+
+Routes are proposed source only under /me/security/totp and /auth/totp.
+No runtime readiness flag/key custody configured, no real account enrollment.
+Three additional disposable PostgreSQL cases cover off-gate/recent primary,
+backup reset-only replacement and disable/purge. Focused local: 113 tests,
+98 passes, 15 skips for unavailable disposable DB. Management/recovery UI
+and actual full PHP/Android/PostgreSQL verification remain pending.
