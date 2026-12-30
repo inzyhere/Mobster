@@ -264,3 +264,37 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
             with self.assertRaises(PermissionError),db.transaction():
                 provision_disabled(db,verified,ring,seed,_hotp(seed,now),'stale generation')
             db.rollback()
+
+    def test_operator_case_projection_and_bounded_overview(self):
+        from unittest.mock import Mock
+        from mobster import operator_dashboard as dash
+        reviewer,reporter,author=uuid.uuid4(),uuid.uuid4(),uuid.uuid4()
+        public,private,own=(uuid.uuid4() for _ in range(3))
+        case_id,hidden,conflict=(uuid.uuid4() for _ in range(3))
+        with self.db() as db:
+            for a in (reviewer,reporter,author):
+                db.execute("INSERT INTO fluxhub_account(account_id,username) VALUES (%s,%s)",
+                           (a,'case_'+a.hex[:12]))
+            for target,creator,visibility in ((public,author,'public'),(private,author,'private'),(own,reviewer,'public')):
+                db.execute("""INSERT INTO content_item(content_id,creator_account_id,source_type,media_type,title,
+                     body_text,visibility,publication_state,published_at,rights_state,moderation_state,safety_state,availability_state)
+                  VALUES (%s,%s,'catalogue_asset','video','synthetic title','sensitive fixture',%s,
+                    'published',now(),'cleared','approved','clean','available')""",(target,creator,visibility))
+            for rid,target in ((case_id,public),(hidden,private),(conflict,own)):
+                db.execute("INSERT INTO mobster_content_report(report_id,reporter_id,post_id,reason) VALUES (%s,%s,%s,'rights')",
+                           (rid,reporter,target))
+            admission=Mock(account_id=reviewer)
+            listing=dash.list_cases(db,admission,state='pending',limit=25,cursor=None)
+            self.assertEqual([item['caseId'] for item in listing['items']],[str(case_id)])
+            self.assertNotIn('synthetic title',str(listing));self.assertNotIn('sensitive fixture',str(listing))
+            self.assertIsNone(dash.case_detail(db,admission,hidden))
+            self.assertIsNone(dash.case_detail(db,admission,conflict))
+            self.assertEqual(dash.case_detail(db,admission,case_id)['contentId'],str(public))
+            db.execute("INSERT INTO mobster_operator_case(case_id,priority,triage_state) VALUES (%s,'high','in_review')",(case_id,))
+            self.assertEqual(dash.case_detail(db,admission,case_id)['revision'],1)
+            self.assertEqual(dash.case_detail(db,admission,case_id)['priority'],'high')
+            summary=dash.overview(db)
+            self.assertEqual(summary['metrics']['contentReports']['value'],3)
+            self.assertEqual(summary['databaseTransferQuota']['status'],'unknown')
+            self.assertEqual(dash.health(db)['database'],'reachable')
+            db.rollback()

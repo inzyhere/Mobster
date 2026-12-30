@@ -25,3 +25,29 @@ All JSON is UTF-8, bounded 64 KiB, exact route without query for auth; failed or
 Signed challenge headers: `X-Mobster-Operator-Challenge: <opaque>`, `X-Mobster-Operator-Signature: <DER base64url>`. `operator_proof.py` is the definitive encoding. Domain `Mobster operator proof v1` + NUL, followed by uint32 big-endian length-prefixed fields: account UUID 16 network-order bytes, generation uint64 big-endian, device UUID, ASCII kind, SHA256 of ASCII challenge token, context hash, session UUID or empty for login. P-256 `SHA256withECDSA` using the enrolled device's private key. Request context is SHA256 of `Mobster operator request v1` + NUL + length-framed ASCII uppercase method, full raw ASCII `/v1/...` request target, SHA256(exact transmitted body bytes). Server returns refresh and login context; sign exactly the returned context after validating its purpose/account/device/session. Step-up binds exact sensitive action request body including target revision. Each challenge and receipt is single-use. Future scoped mutations must consume action receipt in the same transactional write/audit; no generic CRUD by arbitrary SQL.
 
 Five-minute access, 15-minute idle, eight-hour absolute. A fresh login revokes previous operator families. No recover-from-email-only, no provision from anonymous endpoint. Offline owner rotation and exact transport integration still require independent verification before activation. The device key belongs in Android Keystore and session tokens are memory-only. Do not persist seed, token, passkey assertion or challenge in app storage. No live admin account is configured in this source change.
+
+## Scoped operational reads (source-only)
+
+All of these use the signed operator request headers and exact raw v1 target,
+empty GET body, explicit Operator token and append-only audit. An ordinary
+consumer bearer or disabled authority cannot invoke them.
+
+* GET /admin/overview: observedAt, five bounded database queue/lease probes.
+  Each has value, atLeast (lower bound at 1000), and observed/unknown status.
+  Provider transfer quota and external service availability are unknown, not
+  inferred from a database check. No live provider or quota consumption.
+* GET /admin/health: timestamp, database reachable and authenticated operator
+  session, worker/storage/provider availability unknown if not verified.
+* GET /admin/cases?state=pending&limit=25&cursor=...: public content/comment
+  reports only, allowlisted pending/dismissed/removed states, 1–50 page limit,
+  bounded canonical cursor. No reporter/author identity, body, title, URLs,
+  private messages, arbitrary filters or raw evidence. Independent reviewer
+  conflict exclusions and existing RLS stay in force.
+* GET /admin/cases/{caseId}: same scope, exact reported subject IDs and
+  lifecycle states; no evidence preview yet. Missing/ineligible case 404.
+  The case ID is included in the immutable authorized-read audit. Revision 0
+  means a report has not yet been triaged; new case state is additive.
+
+Case decisions, evidence grants, live/ephemeral-specific cases and scoped
+privacy requests require separate implementation. Do not infer that a report
+is proof of a violation or automatically remove content from these reads.

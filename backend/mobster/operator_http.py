@@ -14,6 +14,7 @@ import uuid
 from .operator_login import OperatorLogin
 from .operator_sessions import OperatorSessions
 from .factor_login import configured_factor_login,FactorUnavailable
+from . import operator_dashboard
 
 _ROUTES={
     ('POST','/admin/auth/options'):'login_options',
@@ -23,6 +24,9 @@ _ROUTES={
     ('POST','/admin/auth/step-up'):'step_up',
     ('GET','/admin/auth/session'):'session_read',
     ('POST','/admin/auth/logout'):'logout',
+    ('GET','/admin/overview'):'overview_read',
+    ('GET','/admin/health'):'health_read',
+    ('GET','/admin/cases'):'case_list',
 }
 _AUDIT_READY="""
 WITH target AS (
@@ -91,7 +95,7 @@ def _raw_target(environ,path):
     if not isinstance(uri,str) or not isinstance(query,str) or len(uri)>8192:
         raise ValueError('raw request target unavailable')
     expected='/v1'+path+('?' + query if query else '')
-    if uri!=expected or query:
+    if uri!=expected or (query and path!='/admin/cases'):
         raise ValueError('invalid auth route target')
     return uri.encode('ascii')
 
@@ -150,9 +154,10 @@ def _event(connection,event,result,admission=None):
             cur.execute('SELECT account_id FROM mobster_operator_session WHERE session_id=%s',(sid,))
             row=cur.fetchone()
             actor=row[0] if row else None
+    case_id=uuid.UUID(result['caseId']) if event=='case_read' and result is not None else None
     with connection.cursor() as cur:
-        cur.execute('INSERT INTO mobster_operator_audit(event_id,event_type,outcome,actor_id,session_id) VALUES (%s,%s,%s,%s,%s)',
-                 (uuid.uuid4(),event,'success' if result is not None else 'denied',actor,sid))
+        cur.execute('INSERT INTO mobster_operator_audit(event_id,event_type,outcome,actor_id,session_id,case_id) VALUES (%s,%s,%s,%s,%s,%s)',
+                 (uuid.uuid4(),event,'success' if result is not None else 'denied',actor,sid,case_id))
 
 
 class OperatorHttp:
@@ -174,11 +179,15 @@ class OperatorHttp:
             return self.application(environ,start_response)
         method=environ.get('REQUEST_METHOD','')
         operation=_ROUTES.get((method,path))
+        case_match=re.fullmatch(r'/admin/cases/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})',path)
+        if method=='GET' and case_match:
+            operation='case_read'
         if operation is None or self.sessions is None:
             return self._response(start_response,'404 Not Found',{'error':'not_found'})
         try:
             target=_raw_target(environ,path)
             raw,data=_body(environ,method)
+            case_filter=operator_dashboard.case_query(environ.get('QUERY_STRING','')) if operation=='case_list' else None
             if operation=='login_options':
                 _fields(data,'deviceId')
                 args={'device_id':uuid.UUID(data['deviceId'])}
@@ -219,10 +228,16 @@ class OperatorHttp:
                     if admission is not None:
                         if operation=='session_read':
                             result={'audience':'mobster-operator','sessionId':str(admission.session_id)}
-                        elif self.sessions.logout(db,admission):
+                        elif operation=='overview_read': result=operator_dashboard.overview(db)
+                        elif operation=='health_read': result=operator_dashboard.health(db)
+                        elif operation=='case_list': result=operator_dashboard.list_cases(db,admission,**case_filter)
+                        elif operation=='case_read': result=operator_dashboard.case_detail(db,admission,uuid.UUID(case_match.group(1)))
+                        elif operation=='logout' and self.sessions.logout(db,admission):
                             result={'loggedOut':True}
                 # Record outcome before committing credentials/nonces or actions.
                 _event(db,operation,result,admission)
+            if result is None and operation=='case_read' and admission is not None:
+                return self._response(start_response,'404 Not Found',{'error':'not_found'})
             if result is None:
                 return self._response(start_response,'401 Unauthorized',{'error':'operator_proof_required'})
             return self._response(start_response,'200 OK',result)
