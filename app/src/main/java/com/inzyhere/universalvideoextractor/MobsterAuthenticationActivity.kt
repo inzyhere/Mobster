@@ -78,6 +78,7 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
     var showPasswordEditor by remember(owner) { mutableStateOf(false) }
     var profile by remember(owner) { mutableStateOf<JSONObject?>(null) }
     var methods by remember(owner) { mutableStateOf<JSONObject?>(null) }
+    var authenticatorStatus by remember(owner) { mutableStateOf<JSONObject?>(null) }
     var profileError by remember(owner) { mutableStateOf(false) }
     var methodsError by remember(owner) { mutableStateOf(false) }
     var editingProfile by remember(owner) { mutableStateOf(false) }
@@ -107,6 +108,12 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
             if (MobsterSession.accountId.value == id) methods = result
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { if (MobsterSession.accountId.value == id) methodsError = true }
+        if (MobsterSession.accountId.value != id) return@LaunchedEffect
+        try {
+            val status = MobsterSession.authenticated("GET","/me/security/totp",expectedId=id)
+            if (MobsterSession.accountId.value == id) authenticatorStatus=status
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_:Exception) { if (MobsterSession.accountId.value == id) authenticatorStatus=null }
     }
 
     fun runAction(requireBackend: Boolean = true, action: suspend () -> Unit) {
@@ -448,6 +455,36 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
                         requestCredentialChange { id -> MobsterSession.authenticated("POST", "/auth/password",
                             JSONObject().put("password", JSONObject.NULL), id) }
                     }) { Text("Remove password") }
+                }
+                authenticatorStatus?.let { factor ->
+                    HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
+                    MobsterListRow(Icons.Outlined.Security,"Authenticator",
+                        subtitle=if(factor.optBoolean("enabled")) "On · " + factor.optInt("recoveryCodesRemaining") + " recovery codes"
+                        else if(factor.optBoolean("enrollmentAvailable")) "Off" else "Enrollment unavailable")
+                    if(factor.optBoolean("enabled")) {
+                        TextButton(enabled=!busy,onClick={
+                            requestCredentialChange { id ->
+                                val result=MobsterSession.authenticated("POST","/me/security/totp/backup-codes",JSONObject(),id)
+                                showMobsterRecoveryCodes(activity,result)
+                            }
+                        }) { Text("Replace recovery codes") }
+                        TextButton(enabled=!busy,onClick={
+                            requestCredentialChange { id ->
+                                MobsterSession.authenticated("POST","/me/security/totp/disable",JSONObject(),id)
+                            }
+                        }) { Text("Turn off authenticator") }
+                    } else if(factor.optBoolean("enrollmentAvailable")) {
+                        TextButton(enabled=!busy,onClick={
+                            requestCredentialChange { id ->
+                                val setup=MobsterSession.authenticated("POST","/me/security/totp/enroll",JSONObject(),id)
+                                val result=finishMobsterAuthenticatorSetup(activity,setup){enrollment,code ->
+                                    MobsterSession.authenticated("POST","/me/security/totp/confirm",
+                                        JSONObject().put("enrollmentId",enrollment).put("code",code),id)
+                                }
+                                showMobsterRecoveryCodes(activity,result)
+                            }
+                        }) { Text("Set up authenticator") }
+                    }
                 }
                 TextButton(enabled = !busy, onClick = { runAction(requireBackend = false) { MobsterSession.signOut() } }) { Text("Sign out") }
             }

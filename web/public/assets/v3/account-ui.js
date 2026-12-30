@@ -62,13 +62,17 @@ export function createAccountUI({state,el,make,svg,message,storage,submitSearch,
     factorCode.required=true;factorCode.inputMode='numeric';factorCode.pattern='[0-9]{6}';factorCode.autocomplete='one-time-code';
     const factorSubmit=make('button','primary','Verify');factorSubmit.type='submit';
     const cancelFactor=make('button','quiet','Cancel');cancelFactor.type='button';
-    factorForm.append(make('p','form-note','Enter the six-digit code from your authenticator app.'),factorLabel,factorSubmit,cancelFactor);
+    const recoveryButton=make('button','quiet','Use recovery code');recoveryButton.type='button';
+    const factorInstructions=make('p','form-note','Enter the six-digit code from your authenticator app.');
+    factorForm.append(factorInstructions,factorLabel,factorSubmit,recoveryButton,cancelFactor);
     const factorStatus=formMsg(factorForm);
-    let pendingFactor=false,passkeyButton=null;
+    let pendingFactor=false,passkeyButton=null,factorStage='login';
     factorForm.hidden=true;
     function showPrimary(){
-      pendingFactor=false;factorForm.hidden=true;f.hidden=false;
-      factorCode.value='';factorStatus.textContent='';if(passkeyButton)passkeyButton.hidden=false;
+      pendingFactor=false;factorForm.hidden=true;f.hidden=false;factorStage='login';
+      factorCode.value='';factorStatus.textContent='';factorInstructions.textContent='Enter the six-digit code from your authenticator app.';
+      factorCode.type='text';factorCode.maxLength=6;factorCode.inputMode='numeric';factorCode.pattern='[0-9]{6}';recoveryButton.hidden=false;
+      if(passkeyButton)passkeyButton.hidden=false;
     }
     function finishPrimary(r){
       if(r.mfaRequired===true){pendingFactor=true;f.hidden=true;factorForm.hidden=false;if(passkeyButton)passkeyButton.hidden=true;
@@ -77,12 +81,43 @@ export function createAccountUI({state,el,make,svg,message,storage,submitSearch,
       setIdentity(r.accountId);closePlayer();switchView('account');
     }
     factorForm.addEventListener('submit',async e=>{
-      e.preventDefault();if(!pendingFactor||factorSubmit.disabled||!/^\d{6}$/.test(factorCode.value))return;
-      const code=factorCode.value;factorCode.value='';factorSubmit.disabled=true;cancelFactor.disabled=true;
-      try{finishPrimary(await request('totp-verify',{method:'POST',body:{code},accountRequired:false}));}
-      catch(err){if(err.message==='invalid_factor'){factorStatus.textContent=errorText(err);factorCode.focus();}
+      e.preventDefault();if(!pendingFactor||factorSubmit.disabled)return;
+      const code=factorCode.value.toLowerCase(),pattern=factorStage==='recovery'?/^[0-9a-f]{32}$/:/^\d{6}$/;
+      if(!pattern.test(code))return;
+      factorCode.value='';factorSubmit.disabled=true;cancelFactor.disabled=true;recoveryButton.disabled=true;
+      try{
+        const op=factorStage==='recovery'?'totp-recovery-verify':factorStage==='reset'?'totp-reset-confirm':'totp-verify';
+        const r=await request(op,{method:'POST',body:{code},accountRequired:false});
+        if(factorStage==='recovery'){
+          if(r.resetRequired!==true)throw Error('factor_restart_required');
+          const setup=await request('totp-reset-options',{method:'POST',body:{},accountRequired:false});
+          const uri=new URL(setup.setupUri),key=uri.searchParams.get('secret');
+          if(uri.protocol!=='otpauth:'||uri.hostname!=='totp'||uri.searchParams.get('issuer')!=='Mobster'||
+             uri.searchParams.get('digits')!=='6'||uri.searchParams.get('period')!=='30'||uri.searchParams.get('algorithm')!=='SHA1'||!key||!/[A-Z2-7]{32}/.test(key)||key.length!==32)throw Error('factor_restart_required');
+          factorStage='reset';factorCode.type='text';factorCode.maxLength=6;factorCode.inputMode='numeric';factorCode.pattern='[0-9]{6}';
+          factorInstructions.textContent='Enter this time-based setup key in Google Authenticator, then enter its new six-digit code: '+key;
+          factorStatus.textContent='';factorCode.focus();
+        }else if(factorStage==='reset'){
+          if(r.signInRequired!==true||!Array.isArray(r.recoveryCodes)||r.recoveryCodes.length!==10||
+            !r.recoveryCodes.every(c=>typeof c==='string'&&/^[0-9a-f]{32}$/.test(c)))throw Error('factor_restart_required');
+          showPrimary();
+          const codes=make('pre','form-note',r.recoveryCodes.join('\n'));
+          const panel=make('section','form-stack');panel.append(make('h2','section-title','Save your new recovery codes'),
+            make('p','form-note','Keep these somewhere safe. Each code works once.'),codes);
+          const done=button('Done',async()=>{codes.textContent='';panel.remove();status.textContent='Authenticator reset. Sign in again.';});
+          panel.append(done);parent.append(panel);
+        }else finishPrimary(r);
+      }catch(err){if(err.message==='invalid_factor'){factorStatus.textContent=errorText(err);factorCode.focus();}
         else{showPrimary();status.textContent='Authenticator verification ended. Sign in again.';}}
-      finally{factorSubmit.disabled=false;cancelFactor.disabled=false;}
+      finally{factorSubmit.disabled=false;cancelFactor.disabled=false;recoveryButton.disabled=false;}
+    });
+    recoveryButton.addEventListener('click',async()=>{if(!pendingFactor||factorSubmit.disabled||factorStage!=='login')return;
+      recoveryButton.disabled=true;factorSubmit.disabled=true;cancelFactor.disabled=true;
+      try{const r=await request('totp-recovery-options',{method:'POST',body:{},accountRequired:false});if(r.recoveryRequired!==true)throw Error('factor_restart_required');
+        factorStage='recovery';recoveryButton.hidden=true;factorCode.type='password';factorCode.maxLength=32;factorCode.inputMode='text';factorCode.pattern='[0-9A-Fa-f]{32}';
+        factorInstructions.textContent='Enter an unused recovery code. A new authenticator setup is required.';factorCode.value='';factorCode.focus();
+      }catch{showPrimary();status.textContent='Recovery could not start. Sign in again.';}
+      finally{recoveryButton.disabled=false;factorSubmit.disabled=false;cancelFactor.disabled=false;}
     });
     cancelFactor.addEventListener('click',async()=>{if(factorSubmit.disabled)return;
       try{await request('totp-cancel',{method:'POST',body:{},accountRequired:false});}catch{}
