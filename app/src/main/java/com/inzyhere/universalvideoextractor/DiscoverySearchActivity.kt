@@ -1253,11 +1253,17 @@ private fun DiscoverySearchScreen(
             }
         }
     }
-    LaunchedEffect(query, hasSearched, history, selectedTab, suggestionTitles, videoSearchOwner, searchGeneration) {
-        val prefix = query.trim()
+    val suggestionPrefix = query.trim()
+    val suggestionSessionGeneration by MobsterSession.sessionGeneration.collectAsState()
+    val localSuggestionInputs = IndexedVideoResults.localSuggestionInputs(suggestionPrefix, selectedTab,
+        history, suggestionTitles[selectedTab].orEmpty())
+    LaunchedEffect(suggestionPrefix, hasSearched, selectedTab, localSuggestionInputs, videoSearchOwner,
+        searchGeneration, suggestionSessionGeneration) {
+        val prefix = suggestionPrefix
         val requestTab = selectedTab
         val requestOwner = videoSearchOwner
         val requestGeneration = searchGeneration
+        val requestSession = suggestionSessionGeneration
         suggestions = emptyList()
         if (hasSearched || prefix.isEmpty()) return@LaunchedEffect
         if (prefix.startsWith("#") || prefix.startsWith("＃") || prefix.startsWith("@")) {
@@ -1277,7 +1283,9 @@ private fun DiscoverySearchScreen(
                 }
             } catch(e:kotlinx.coroutines.CancellationException){throw e} catch(_:Exception){emptyList()}
             coroutineContext.ensureActive()
-            if(query.trim()==prefix && searchGeneration==requestGeneration && MobsterSession.accountId.value==requestOwner && !hasSearched)
+            if(IndexedVideoResults.acceptSuggestions(prefix, requestTab, requestGeneration,
+                    query.trim(), selectedTab, searchGeneration, hasSearched) &&
+                MobsterSession.accountId.value==requestOwner && MobsterSession.sessionGeneration.value==requestSession)
                 suggestions=native
             return@LaunchedEffect
         }
@@ -1296,10 +1304,11 @@ private fun DiscoverySearchScreen(
             coroutineContext.ensureActive()
             if (IndexedVideoResults.acceptSuggestions(prefix, requestTab, requestGeneration,
                     query.trim(), selectedTab, searchGeneration, hasSearched) &&
-                MobsterSession.accountId.value == requestOwner) suggestions = titles
+                MobsterSession.accountId.value == requestOwner &&
+                MobsterSession.sessionGeneration.value == requestSession) suggestions = titles
         } else {
             suggestions = IndexedVideoResults.suggestionTitles(
-                history + suggestionTitles[requestTab].orEmpty(), prefix
+                localSuggestionInputs, prefix
             )
         }
     }
@@ -1337,7 +1346,10 @@ private fun DiscoverySearchScreen(
             BasicTextField(
                 value = query,
                 onValueChange = {
-                    if (it != query) {
+                    if (it != query && IndexedVideoResults.sameUnsubmittedPrefix(query, it, hasSearched)) {
+                        // Whitespace-only draft edits do not restart remote hints.
+                        query = it
+                    } else if (it != query) {
                         directoryJob?.cancel()
                         searchGeneration++
                         loading = false
