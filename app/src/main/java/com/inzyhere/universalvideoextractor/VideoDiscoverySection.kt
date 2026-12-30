@@ -215,7 +215,7 @@ private data class HomeNavigationSnapshot(
 
 /** Same-account, short-lived native feed reuse; never serialized to disk. */
 private data class NativeHomeNavigationSnapshot(
-    val rows: List<NativePost>, val page: NativePage, val publicationRevision: Long, val contentRevision: Long, val sessionGeneration:Long
+    val rows: List<NativePost>, val page: NativePage?, val publicationRevision: Long, val contentRevision: Long, val sessionGeneration:Long
 )
 
 private data class FeedPlaylist(
@@ -488,15 +488,17 @@ fun VideoDiscoverySection(
                 nativeMedia = MobsterFeedIdentity.merge(if (!appendNative) emptyList() else nativeMedia,
                     fresh.posts.filterNot { "native:"+it.id in retired || it.row.optBoolean("notInterested") ||
                         isCreatorSuppressed(FeedEngagement.hiddenCreators(context), "Mobster", it.creator, it.creatorId) }) { it.id }
-                // Cache only bounded public native metadata in this account's
-                // navigation holder; grants/continuations never reach disk.
-                if (nativeMedia.size <= MobsterFeedRestore.MAX_ROWS)
-                    navigationCache?.write("native-home", NativeHomeNavigationSnapshot(
-                        nativeMedia.toList(), fresh, expectedPublication, expectedContent,expectedSession))
-                else navigationCache?.clearMemory("native-home")
+                // Preserve a bounded visible window even after long scrolling.
+                // A cursor cannot skip fetched rows which were evicted from this
+                // window; when its tail is absent, reopen with normal revalidation.
+                val visible=listState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }.toSet()
+                val anchorIndex=nativeMedia.indexOfFirst { it.reference in visible || "native:"+it.id in visible }
+                val warm=selectWarmFeedWindow(nativeMedia,anchorIndex.takeIf { it>=0 },MobsterFeedRestore.MAX_ROWS)
+                navigationCache?.write("native-home", NativeHomeNavigationSnapshot(
+                    warm.rows, fresh.copy(posts=emptyList()).takeIf { warm.includesTail },
+                    expectedPublication,expectedContent,expectedSession))
                 try {
-                    val visible=listState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }.toSet()
-                    val anchor=nativeMedia.firstOrNull { it.reference in visible || "native:"+it.id in visible }?.id
+                    val anchor=nativeMedia.getOrNull(anchorIndex)?.id
                     nativeDisk?.save(fresh.posts.filterNot { "native:"+it.id in retired ||
                         isCreatorSuppressed(FeedEngagement.hiddenCreators(context),"Mobster",it.creator,it.creatorId) },
                         appendNative,anchor,guard)

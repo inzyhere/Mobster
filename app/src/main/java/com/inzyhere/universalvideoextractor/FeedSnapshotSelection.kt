@@ -31,3 +31,18 @@ internal fun <T,R> selectFeedSnapshot(rows:List<T>, anchorIndex:Int, limit:Int,
     }
     return FeedSnapshotSelection(before.asReversed()+after,anchor ?: before.firstOrNull())
 }
+
+/** Keep a bounded warm navigation window containing the visible native row.
+ * Only retain the forward continuation if every row through the fetched tail
+ * remains represented; otherwise reopening must revalidate from page one.
+ */
+internal data class WarmFeedWindow<T>(val rows: List<T>, val includesTail: Boolean)
+
+internal fun <T> selectWarmFeedWindow(rows: List<T>, anchorIndex: Int?, limit: Int): WarmFeedWindow<T> {
+    require(limit > 0)
+    val lastStart = (rows.size - limit).coerceAtLeast(0)
+    val start = if (anchorIndex != null && anchorIndex in rows.indices)
+        (anchorIndex - limit / 4).coerceIn(0, lastStart) else lastStart
+    val end = start + minOf(limit, rows.size - start)
+    return WarmFeedWindow(rows.subList(start, end).toList(), end == rows.size)
+}
