@@ -31,6 +31,10 @@ def verify(database, seed):
                               (ITEM,)).fetchone()[0] == expected
         assert set(db.execute("SELECT mobster_social_hashtags('#हिंदी #MOBSTER')").fetchone()[0]) == {"mobster", "हिंदी"}
         for query in ("UPDATE mobster_feature_activation SET enabled=true", "UPDATE fluxhub_schema_migration SET checksum=NULL",
+                      "UPDATE mobster_operator_authority SET enabled=true",
+                      "DELETE FROM mobster_operator_audit",
+                      "SELECT * FROM mobster_rights_claim",
+                      "SELECT mobster_status_push_enqueue(NULL,NULL,NULL)",
                       "CREATE TABLE portable_forbidden(id int)"):
             try:
                 with db.transaction():
