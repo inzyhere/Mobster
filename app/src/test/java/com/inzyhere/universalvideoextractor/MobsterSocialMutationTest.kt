@@ -44,4 +44,28 @@ class MobsterSocialMutationTest {
         assertTrue(MobsterSocialMutation.validReceipt("/community/comments",create,JSONObject().put("commentId",comment).put("state","pending")))
         assertFalse(MobsterSocialMutation.validReceipt("/community/comments",create,JSONObject().put("commentId",comment).put("state","removed")))
     }
+    @Test fun privateFollowRequestReceiptDrainsWithoutInventingApprovedFollow() {
+        val request = JSONObject().put("targetId",post).put("following",true)
+        val pending = JSONObject().put("targetId",post).put("following",false).put("relationshipState","requested")
+        assertTrue(MobsterSocialMutation.validReceipt("/me/follow",request,pending))
+        assertFalse(MobsterSocialMutation.validReceipt("/me/follow",JSONObject(request.toString()).put("following",false),pending))
+        assertFalse(MobsterSocialMutation.validReceipt("/me/follow",request,JSONObject(pending.toString()).put("following",true)))
+        assertFalse(MobsterSocialMutation.validReceipt("/me/follow",request,JSONObject(pending.toString()).put("followerCount",3)))
+        assertFalse(MobsterSocialMutation.validReceipt("/me/follow",request,JSONObject(pending.toString()).put("targetId",comment)))
+    }
+
+    @Test fun oldReceiptAcknowledgesCurrentStateWithoutRepeatingIntent() {
+        val request = JSONObject().put("targetId",post).put("following",true)
+        val noLongerFollowing = JSONObject().put("targetId",post).put("following",false)
+        assertFalse(MobsterSocialMutation.validReceipt("/me/follow",request,noLongerFollowing))
+        val replay = JSONObject(noLongerFollowing.toString()).put("receiptReplayed",true)
+        assertTrue(MobsterSocialMutation.validReceipt("/me/follow",request,replay))
+        val cancel = JSONObject(request.toString()).put("following",false)
+        assertTrue(MobsterSocialMutation.validReceipt("/me/follow",cancel,JSONObject(replay.toString()).put("relationshipState","requested")))
+        assertTrue(MobsterSocialMutation.validReceipt("/me/follow",cancel,JSONObject(replay.toString()).put("following",true)))
+        assertFalse(MobsterSocialMutation.validReceipt("/me/follow",request,JSONObject(replay.toString()).put("receiptReplayed","true")))
+        assertFalse(MobsterSocialMutation.validReceipt("/me/follow",request,JSONObject(replay.toString()).put("followerCount",99)))
+        assertFalse(MobsterSocialMutation.validReceipt("/me/follow",request,JSONObject(replay.toString()).put("following","false")))
+    }
+
 }

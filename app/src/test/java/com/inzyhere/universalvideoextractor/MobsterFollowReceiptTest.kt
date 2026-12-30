@@ -33,4 +33,14 @@ class MobsterFollowReceiptTest {
         assertEquals(3L, next.getLong("followerCount"))
         assertFalse(next.getBoolean("following"))
     }
+    @Test fun replayDoesNotKeepPriorCountAfterRevocation() {
+        val old = JSONObject().put("following",true).put("followerCount",9).put("_etag","old")
+        val current = JSONObject().put("following",false).put("receiptReplayed",true)
+        val merged = mobsterMergeFollowReceipt(old,current)
+        assertFalse(merged.getBoolean("following"))
+        assertFalse(merged.has("followerCount"))
+        assertFalse(merged.has("_etag"))
+        assertEquals(9L, old.getLong("followerCount"))
+    }
+
 }
