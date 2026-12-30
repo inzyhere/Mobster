@@ -94,3 +94,21 @@ insert, deletion, block revocation, cross-account and malformed/expired/
 oversized tokens, duplicate fields and invalid limit. Compare legacy cursor
 behavior and retain existing projection security tests. Run disposable
 PostgreSQL HTTP and Android CI before any promotion; no live switch changed.
+
+## P1c: preserve warm native Home state after long scrolling
+
+The current branch already has a normalized Room metadata store, scoped
+navigation ViewModel, public-only native disk projection, bounded selection,
+TTL, and account/session-generation guards. Do not duplicate those systems.
+One concrete remaining discontinuity: the native Home navigation snapshot was
+cleared altogether as soon as its accumulated rows exceeded 200. Returning to
+Home lost warm native rows and unnecessarily started another first-page request.
+
+Keep a bounded (200-row) visible window in the existing account-scoped holder.
+Retain the forward continuation only if the fetched tail remains in that window;
+otherwise restore the warm rows and use existing first-page revalidation. Drop
+duplicate page payload from the in-memory continuation. Existing freshness,
+publication/content revision checks, disk privacy projection, rank, player and
+UI contracts are unchanged. This is a source-level regression fix, not a claim
+of measured device latency. Test long/short/empty windows, visible anchor and
+continuation safety, and require Android CI. No schema or production setting.
