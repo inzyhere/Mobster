@@ -444,3 +444,25 @@ https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie.
 Prior P3a verification: canonical commit 9084e699015b4023932406a56ec8a3a4935243c2, CI
 https://github.com/inzyhere/Mobster/actions/runs/52824453832 (backend and
 Android both successful, including PostgreSQL and PHP web auth checks).
+
+P3b canonical verification: 106c6629548a49dcb6a1861f0f47dab38e332c0f
+([CI 52829472799](https://github.com/inzyhere/Mobster/actions/runs/52829472799)):
+backend, PHP account/factor and Android all passed. No live web deployment.
+
+P3 targeted SQL inspection: dynamic direct execute/executemany expressions
+include fixed query fragments and generated placeholder counts. Reviewed
+passkey ticket allowlist, relationship column pairs, operator dashboard
+filters, video index source and concept/hashtag/CJK placeholder generation,
+semantic source selection, media delivery batched typed placeholders and
+role/identifier composition. Values stay bound in these reviewed paths.
+No confirmed injection in that scope; not an exhaustive audit.
+
+## P4a encrypted portable database backup (source candidate)
+
+Reuse existing PostgreSQL 18 real restore rehearsal; stream pg_dump into
+age (offline recipient), require mounted private destination, non-overlap
+and bounded pipeline, atomic ciphertext + checksum publication; no plaintext
+host dump, automatic deletion, cloud provisioning or timer enabled.
+See deploy/selfhost/POSTGRESQL.md. CI must exercise actual encryption,
+failure/no-mount gates and restored restricted runtime. Real OCI capacity,
+independent free backup mount and recovery identity remain prerequisites.
