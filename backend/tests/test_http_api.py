@@ -280,6 +280,29 @@ class FeedHttpApiTests(unittest.TestCase):
         raw = b"".join(self.app(environ, start_response))
         return captured, json.loads(raw.decode()) if raw else None
 
+    def test_unexpected_profile_failure_redacts_diagnostic_and_cleans_up(self):
+        from unittest.mock import patch
+        target = "22222222-2222-4222-8222-222222222222"
+        with patch("backend.mobster.relationship_service.public_profile",
+                   side_effect=RuntimeError("synthetic secret db credential")):
+            with self.assertLogs("backend.mobster.http_api", level="ERROR") as captured:
+                response, body = self.request("/community/profiles/" + target,
+                    headers={"Authorization": "Bearer valid"})
+        self.assertEqual(response["status"], "503 Service Unavailable")
+        self.assertEqual(body["code"], "feed_unavailable")
+        self.assertTrue(body["retryable"])
+        self.assertNotIn("detail", body)
+        self.assertTrue(self.connections[-1].closed)
+        self.assertGreaterEqual(self.connections[-1].rollbacks, 1)
+        event = captured.records[0]
+        self.assertIsNone(event.exc_info)
+        message = event.getMessage()
+        self.assertNotIn("synthetic secret", message)
+        self.assertNotIn(target, message)
+        diagnostic = json.loads(message.split(" ", 1)[1])
+        self.assertEqual(diagnostic["request_id"], body["requestId"])
+        self.assertEqual(diagnostic["route"], "/community/profiles/:id")
+
     def test_profile_header_projection_etag_is_account_scoped_and_returns_empty_304(self):
         from unittest.mock import patch
         account = "11111111-1111-4111-8111-111111111111"
