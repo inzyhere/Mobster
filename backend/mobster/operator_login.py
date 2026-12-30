@@ -38,7 +38,7 @@ FROM mobster_operator_authority a
 JOIN fluxhub_account u ON u.account_id=a.account_id AND u.account_status='active'
 JOIN mobster_auth_factor f ON f.account_id=a.account_id AND f.purpose='operator' AND f.state='active'
 JOIN mobster_operator_credential_state s ON s.account_id=a.account_id AND s.generation=a.generation
-WHERE a.singleton AND a.enabled AND a.rp_id=%s AND a.origin=%s
+WHERE a.singleton AND a.enabled AND mobster_legacy_review_retired() AND a.rp_id=%s AND a.origin=%s
   AND NOT EXISTS (SELECT 1 FROM fluxhub_passkey_credential c WHERE c.credential_id=a.credential_id)
   AND EXISTS (SELECT 1 FROM target WHERE NOT EXISTS (
      SELECT 1 FROM roles WHERE rolsuper OR rolcreaterole OR rolbypassrls
