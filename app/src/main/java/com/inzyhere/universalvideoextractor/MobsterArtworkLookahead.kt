@@ -1,5 +1,7 @@
 package com.inzyhere.universalvideoextractor
 
+import android.app.ActivityManager
+import android.os.PowerManager
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -21,8 +23,12 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 internal object MobsterArtworkBudget {
     fun allowsPrefetch(context: Context): Boolean = try {
         val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val memory = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+        val memoryInfo = ActivityManager.MemoryInfo().also(memory::getMemoryInfo)
         val caps = manager.activeNetwork?.let(manager::getNetworkCapabilities)
-        caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true &&
+        !memory.isLowRamDevice && !memoryInfo.lowMemory && !power.isPowerSaveMode &&
+            caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true &&
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&
             manager.restrictBackgroundStatus != ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED
     } catch (_: Exception) { false }
@@ -35,8 +41,14 @@ internal object MobsterArtworkBudget {
 
     fun allowedUrl(url: String): Boolean = try {
         val uri = java.net.URI(url)
+        // Speculate only on reusable, credential-free posters. A signed or
+        // private URL would bypass the shared cache and be fetched again when
+        // the actual cell arrives. Visible requests keep their own normal path.
         url.length <= 4096 && uri.scheme.equals("https", true) &&
-            !uri.host.isNullOrBlank() && uri.userInfo == null && uri.port in listOf(-1, 443)
+            !uri.host.isNullOrBlank() && uri.rawUserInfo == null && uri.port in listOf(-1, 443) &&
+            uri.rawQuery == null && uri.rawFragment == null && !MobsterPrivateMedia.isGateway(url) &&
+            !uri.path.orEmpty().startsWith("/v1/media/private-original/", ignoreCase = true) &&
+            MobsterImageCachePolicy.network(url, false, null)?.memoryAllowed == true
     } catch (_: Exception) { false }
 }
 
