@@ -101,11 +101,15 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
         from mobster.operator_login import OperatorLogin
         from mobster.operator_proof import proof_message,token_digest,request_context
         from mobster.operator_sessions import OperatorSessions
-        from mobster.operator_http import _audit_ready,_event
-        from mobster import operator_appeals
+        from mobster.operator_http import _audit_ready,_event,OperatorHttp
+        from mobster import operator_appeals,operator_media
+        from mobster.neon_object_storage import NeonObjectStorage
+        from unittest.mock import Mock,patch
+        import io,os,datetime as dt
         from backend.tests.test_native_accounts_postgres import TestAuthenticator,b64
         account,device=uuid.uuid4(),uuid.uuid4()
         recipient,appeal_id,notice_id,original_decision,original_case=(uuid.uuid4() for _ in range(5))
+        media_asset,media_case,media_reporter=(uuid.uuid4() for _ in range(3))
         role='operator_runtime_'+uuid.uuid4().hex
         password=secrets.token_urlsafe(32)
         rp='admin.mobster.online'
@@ -121,8 +125,11 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
         login=OperatorLogin(factors,rp_id=rp,origin=origin,consumer_rp_id='mobster.online',consumer_origins=('https://mobster.online',),deployment_ready=True)
         def cleanup():
             with self.db() as db:
+                db.execute('DELETE FROM fluxhub_upload_session WHERE content_id=%s',(media_asset,))
+                db.execute('DELETE FROM content_item WHERE content_id=%s',(media_asset,))
+                db.execute('DELETE FROM mobster_resource_budget WHERE resource=ANY(%s)',(list(operator_media.RESOURCES),))
                 db.execute('DELETE FROM mobster_operator_authority WHERE account_id=%s',(account,))
-                db.execute('DELETE FROM fluxhub_account WHERE account_id IN (%s,%s)',(account,recipient))
+                db.execute('DELETE FROM fluxhub_account WHERE account_id IN (%s,%s,%s)',(account,recipient,media_reporter))
                 db.execute(sql.SQL('DROP OWNED BY {}').format(sql.Identifier(role)))
                 db.execute(sql.SQL('DROP ROLE {}').format(sql.Identifier(role)))
         with self.db() as db:
@@ -264,6 +271,86 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
             self.assertEqual(outcome['state'],'upheld')
             self.assertEqual(outcome['effect'],'subject_unavailable')
 
+        # Actual isolated restricted-role HTTP path, cryptographically signed
+        # request admission, synthetic one-use receipt, synthetic adapter body.
+        # No provider call, real media, or live database is used.
+        digest='a'*64
+        version='sha256:'+digest+':'+'b'*32+':2026-12-30T00:00:00+00:00'
+        with self.db() as db:
+            db.execute(sql.SQL('GRANT SELECT ON mobster_operator_case,mobster_account_privacy,mobster_private_media_transition,fluxhub_upload_session,content_asset_rights_declaration,content_safety_assessment,mobster_post_comment TO {}').format(sql.Identifier(role)))
+            db.execute(sql.SQL('GRANT SELECT,UPDATE ON content_item,mobster_content_report TO {}').format(sql.Identifier(role)))
+            db.execute(sql.SQL('GRANT SELECT,INSERT,UPDATE ON mobster_operator_media_grant,mobster_resource_budget TO {}').format(sql.Identifier(role)))
+            db.execute('INSERT INTO fluxhub_account(account_id,username) VALUES (%s,%s)',(media_reporter,'media_reporter_'+media_reporter.hex[:10]))
+            db.execute("""INSERT INTO content_item(content_id,creator_account_id,source_type,media_type,mime_type,title,
+              visibility,publication_state,published_at,rights_state,moderation_state,safety_state,availability_state)
+              VALUES (%s,%s,'catalogue_asset','image','image/png','synthetic review','public','published',now(),'cleared','approved','clean','available')""",(media_asset,recipient))
+            db.execute("""INSERT INTO fluxhub_upload_session(upload_id,creator_account_id,idempotency_key,request_digest,
+              display_name,declared_mime_type,expected_size_bytes,visibility,storage_provider,storage_upload_id,
+              storage_object_key,state,verified_sha256,detected_mime_type,actual_size_bytes,object_version,content_id,expires_at,finalized_at)
+              VALUES (%s,%s,%s,%s,'synthetic.png','image/png',10,'public','neon_object_storage',%s,%s,'verified',%s,'image/png',10,%s,%s,now()+interval '1 day',now())""",
+              (uuid.uuid4(),recipient,uuid.uuid4().hex,digest,uuid.uuid4().hex,'private/fluxhub/immutable/'+str(media_asset)+'/'+digest,digest,version,media_asset))
+            db.execute("""INSERT INTO content_safety_assessment(assessment_id,content_id,sha256,scanner_name,scanner_version,verdict)
+              VALUES(%s,%s,%s,'synthetic','1','clean')""",(uuid.uuid4(),media_asset,digest))
+            db.execute("""INSERT INTO content_asset_rights_declaration(declaration_id,content_id,creator_account_id,declaration_version,
+                rights_basis,statement_version,attested,idempotency_key,request_sha256,review_state,reviewed_at,reviewer_account_id)
+                VALUES (%s,%s,%s,1,'owns','synthetic',true,%s,%s,'accepted',now(),%s)""",
+                (uuid.uuid4(),media_asset,recipient,uuid.uuid4().hex,secrets.token_bytes(32),account))
+            db.execute("INSERT INTO mobster_content_report(report_id,reporter_id,post_id,reason) VALUES (%s,%s,%s,'rights')",(media_case,media_reporter,media_asset))
+        storage=object.__new__(NeonObjectStorage)
+        storage.review_only=True;storage.bucket='synthetic'
+        storage.get_object_version=Mock(return_value=version);storage.client=Mock()
+        def synthetic_reply():
+            return {'Body':io.BytesIO(b'abcd'),'ContentLength':4,'ContentRange':'bytes 2-5/10',
+                'ETag':'"'+'b'*32+'"','LastModified':dt.datetime(2026,12,30,tzinfo=dt.timezone.utc),'ResponseMetadata':{'HTTPStatusCode':206}}
+        storage.client.get_object.side_effect=lambda **_:synthetic_reply()
+        api=OperatorHttp(Mock(),runtime,sessions,media_storage=storage)
+        def signed_media(method,path,query='',payload=b'',with_stepup=False):
+            raw_target=('/v1'+path+('?' + query if query else '')).encode()
+            ctx=request_context(method,raw_target,payload)
+            with runtime() as db:
+                ch=sessions.begin(db,token=access,kind='request',context_sha256=ctx)
+                self.assertIsNotNone(ch)
+                receipt=None
+                if with_stepup:
+                    receipt=secrets.token_urlsafe(32)
+                    db.execute("""INSERT INTO mobster_operator_step_up(receipt_sha256,session_id,action_sha256,expires_at)
+                       VALUES (%s,%s,%s,statement_timestamp()+interval '1 minute')""",
+                        (token_digest(receipt),uuid.UUID(session['sessionId']),ctx))
+            env=dict(PATH_INFO=path,RAW_URI=raw_target.decode(),REQUEST_METHOD=method,QUERY_STRING=query,
+                CONTENT_LENGTH=str(len(payload)),CONTENT_TYPE='application/json',HTTP_AUTHORIZATION='Operator '+access,
+                HTTP_X_MOBSTER_OPERATOR_CHALLENGE=ch['challenge'],HTTP_X_MOBSTER_OPERATOR_SIGNATURE=b64(sign_attempt(ch,'request')),
+                **{'wsgi.input':io.BytesIO(payload)})
+            if receipt:env['HTTP_X_MOBSTER_OPERATOR_STEP_UP']=receipt
+            start=Mock();response=api(env,start)
+            try:body=b''.join(response)
+            finally:
+                if hasattr(response,'close'):response.close()
+            return start.call_args.args[0],body
+        with patch.dict(os.environ,{'MOBSTER_OPERATOR_MEDIA_REVIEW_READY':'true',**{'MOBSTER_'+r.upper()+'_MONTHLY_BYTES':'100000' for r in operator_media.RESOURCES}}):
+            p='/admin/cases/'+str(media_case)
+            status,body=signed_media('POST',p+'/media-grant',payload=b'{"expectedRevision":0,"purpose":"review_reported_media"}',with_stepup=True)
+            self.assertEqual(status,'200 OK');grant=json.loads(body)['grantId']
+            self.assertNotIn('private/fluxhub',body.decode())
+            query=f'grant={grant}&first=2&last=5'
+            self.assertEqual(signed_media('GET',p+'/media',query=query),('206 Partial Content',b'abcd'))
+            def privacy_race(**_):
+                with self.db() as change:
+                    change.execute("UPDATE content_item SET visibility='private' WHERE content_id=%s",(media_asset,))
+                return synthetic_reply()
+            storage.client.get_object.side_effect=privacy_race
+            status,body=signed_media('GET',p+'/media',query=query)
+            self.assertEqual(status,'503 Service Unavailable');self.assertNotIn(b'abcd',body)
+            self.assertEqual(signed_media('GET',p+'/media',query=query)[0],'404 Not Found')
+            self.assertEqual(storage.client.get_object.call_count,2)
+        with self.db() as db:
+            rows=db.execute("SELECT event_type,outcome,media_range_id FROM mobster_operator_audit WHERE event_type LIKE 'case_media_%' AND actor_id=%s ORDER BY occurred_at",(account,)).fetchall()
+            self.assertEqual([(x[0],x[1]) for x in rows],[('case_media_grant','success'),('case_media_range_reserved','success'),('case_media_range_ready','success'),('case_media_range_reserved','success'),('case_media_range_ready','denied'),('case_media_range_reserved','denied')])
+            self.assertEqual(rows[1][2],rows[2][2]);self.assertEqual(rows[3][2],rows[4][2])
+            self.assertNotEqual(rows[1][2],rows[3][2])
+            self.assertEqual(db.execute("SELECT reserved_bytes FROM mobster_operator_media_grant WHERE grant_id=%s",(uuid.UUID(grant),)).fetchone()[0],8)
+            self.assertEqual(dict(db.execute("SELECT resource,used_bytes FROM mobster_resource_budget WHERE resource=ANY(%s)",(list(operator_media.RESOURCES),)).fetchall()),{
+                operator_media.RESOURCES[0]:8,operator_media.RESOURCES[1]:8,operator_media.RESOURCES[2]:4})
+
         with runtime() as db:
             r=sessions.begin(db,token=refresh,kind='refresh')
             rotated=sessions.rotate(db,token=refresh,challenge=r['challenge'],signature_der=sign_attempt(r,'refresh'))
@@ -282,7 +369,7 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
                 db.execute("DELETE FROM mobster_operator_audit")
         with self.db() as db:
             self.assertFalse(_audit_ready(db))
-            event=db.execute("SELECT actor_id,event_type,outcome FROM mobster_operator_audit").fetchone()
+            event=db.execute("SELECT actor_id,event_type,outcome FROM mobster_operator_audit WHERE event_type='login_verify' AND actor_id=%s",(account,)).fetchone()
             self.assertEqual(event,(account,'login_verify','success'))
             with self.assertRaises(psycopg.errors.RaiseException),db.transaction():
                 db.execute("TRUNCATE mobster_operator_audit")

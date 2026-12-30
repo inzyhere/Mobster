@@ -17,7 +17,7 @@ from mobster.passkey_config import assetlinks_payload, configured_passkey_servic
 from mobster.phone_signup import configured_phone_signup
 from mobster.email_signup import configured_email_signup
 from mobster.migrations import apply_migrations, migration_status
-from mobster.optional_storage import optional_upload_storage
+from mobster.optional_storage import optional_upload_storage, optional_operator_review_storage
 from mobster.media_delivery import NeonMediaDeliveryAdapter
 from mobster.security_headers import wrap_start_response
 from mobster.rate_limit import DatabaseRateLimitMiddleware
@@ -305,7 +305,9 @@ maintenance = VideoMaintenanceTrigger(discovery.schedule_maintenance,
 from mobster.operator_http import OperatorHttp, configured_operator
 from mobster.consumer_moderation import ConsumerModerationHttp
 consumer_notice_api=ConsumerModerationHttp(search_api,connect_database,os.environ.get("MOBSTER_MODERATION_NOTICE_READY","false").lower()=="true")
-operator_api = OperatorHttp(consumer_notice_api, connect_database, configured_operator(os.environ, passkey_auth))
+operator_sessions = configured_operator(os.environ, passkey_auth)
+operator_api = OperatorHttp(consumer_notice_api, connect_database, operator_sessions,
+                            media_storage=optional_operator_review_storage() if operator_sessions else None)
 app = PrefixAndHealthMiddleware(DatabaseRateLimitMiddleware(operator_api, connect_database, CURSOR_SECRET),
                                 maintenance=maintenance)
 
