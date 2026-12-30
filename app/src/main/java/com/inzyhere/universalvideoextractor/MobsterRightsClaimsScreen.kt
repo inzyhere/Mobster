@@ -140,6 +140,8 @@ internal fun MobsterRightsClaimsScreen(owner:String,onBack:()->Unit){
                             Text(claim.state.replaceFirstChar{it.uppercase()},style=MaterialTheme.typography.titleMedium)
                             Text("Candidate "+claim.candidateId)
                             Text("Claim only · expires "+claim.expiresAt.take(10))
+                            Text("Review: "+claim.reviewState.replace('_',' '))
+                            claim.reviewReason?.let{Text(it.replace('_',' '),style=MaterialTheme.typography.bodySmall)}
                             if(claim.state=="submitted")TextButton(enabled=!busy,onClick={withdraw=claim}){Text("Withdraw claim")}
                         }
                     }
