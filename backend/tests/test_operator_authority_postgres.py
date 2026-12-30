@@ -223,3 +223,44 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
         with runtime() as db:
             self.assertIsNone(login.authority(db))
         # Cleanup runs after the test and removes all synthetic credentials.
+
+    def test_offline_provisioning_and_recovery_only_affect_operator(self):
+        import json
+        from cryptography.hazmat.primitives import hashes,serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+        from mobster.factor_crypto import FactorKeyring,_hotp
+        from mobster.operator_provisioning import prepare_registration,verify_registration_bundle,enrollment_message,authenticator_setup,provision_disabled,recovery_lock
+        from backend.tests.test_native_accounts_postgres import TestAuthenticator,b64
+        owner,device=uuid.uuid4(),uuid.uuid4()
+        origin='android:apk-key-hash:'+b64(secrets.token_bytes(32))
+        key=ec.generate_private_key(ec.SECP256R1())
+        der=key.public_key().public_bytes(serialization.Encoding.DER,serialization.PublicFormat.SubjectPublicKeyInfo)
+        bundle=prepare_registration(owner,device,der,origin,1,consumer_rp='mobster.online',consumer_origins=('https://mobster.online',))
+        auth=TestAuthenticator(origin=origin);auth.rp='admin.mobster.online'
+        response=json.dumps(auth.response({'publicKey':bundle.public_key},True))
+        signed=key.sign(enrollment_message(bundle,response),ec.ECDSA(hashes.SHA256()))
+        verified=verify_registration_bundle(bundle,response,signed)
+        self.assertIsNotNone(verified)
+        seed,_=authenticator_setup()
+        ring=FactorKeyring({'test':secrets.token_bytes(32)},'test')
+        with self.db() as db:
+            db.execute('INSERT INTO fluxhub_account(account_id,username) VALUES (%s,%s)',(owner,'op_fixture_'+owner.hex[:12]))
+            db.execute("INSERT INTO fluxhub_auth_session(session_id,account_id,access_token_sha256,access_expires_at) VALUES (%s,%s,%s,clock_timestamp()+interval '1 hour')",
+                 (uuid.uuid4(),owner,secrets.token_bytes(32)))
+            now=db.execute("SELECT floor(extract(epoch FROM clock_timestamp())/30)::bigint").fetchone()[0]
+            result=provision_disabled(db,verified,ring,seed,_hotp(seed,now),'synthetic proof')
+            self.assertEqual(result,{'provisioned':True,'enabled':False,'generation':1})
+            with self.assertRaises(PermissionError),db.transaction():
+                provision_disabled(db,verified,ring,seed,_hotp(seed,now),'duplicate')
+            self.assertEqual(db.execute("SELECT enabled FROM mobster_operator_authority").fetchone(),(False,))
+            self.assertEqual(db.execute("SELECT count(*) FROM mobster_auth_factor WHERE purpose='operator'").fetchone(),(1,))
+            result=recovery_lock(db,owner,'synthetic recovery')
+            self.assertEqual(result,{'enabled':False,'generation':2})
+            self.assertEqual(db.execute("SELECT count(*) FROM mobster_auth_factor WHERE purpose='operator'").fetchone(),(0,))
+            self.assertEqual(db.execute("SELECT count(*) FROM mobster_operator_credential_state").fetchone(),(0,))
+            self.assertEqual(db.execute("SELECT count(*) FROM fluxhub_auth_session WHERE account_id=%s AND revoked_at IS NULL",(owner,)).fetchone(),(1,))
+            self.assertEqual(db.execute("SELECT event_type FROM mobster_operator_audit WHERE offline_subject_id=%s ORDER BY occurred_at",(owner,)).fetchall(),
+                [('owner_provisioned',),('owner_recovery_locked',)])
+            with self.assertRaises(PermissionError),db.transaction():
+                provision_disabled(db,verified,ring,seed,_hotp(seed,now),'stale generation')
+            db.rollback()
