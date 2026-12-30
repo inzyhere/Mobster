@@ -149,3 +149,29 @@ separately from original uploads with source ACL/expiry and immutable IDs.
 Existing thumbnail and draft JPEG contracts remain intact. Likewise test
 negotiated static compression at one serving layer only, preserving actual
 validators, byte ranges, and auth no-store semantics; no blanket compression.
+
+## P1e.2: opt-in candidate codec foundation (not served yet)
+
+`backend/mobster/photo_derivative.py` is a pure candidate encoder for an
+already-authorized static JPEG/PNG/WebP, with 128/320/640/960 slots, no
+upscaling, exact bounded MIME/pixels/bytes, EXIF orientation, metadata strip,
+source/variant SHA-256 and transform version. It preserves alpha/PNG losslessly,
+requires a decoded PSNR floor for lossy JPEG conversion, rejects animated or
+color-managed inputs and returns no candidate unless the output is at least
+20% smaller. Original source bytes are never mutated. No network, DB, upload,
+publication, serving or worker wiring. This intentionally does not replace
+existing JPEG posters or introduce uncharged variant storage.
+
+Local tests on Pillow 13.0.0 with WebP support: three passed (source-bound
+hash/size/MIME, alpha and rotation, animation/corruption/tiny fallback).
+A synthetic 30-image 1280x720 rectangle fixture (seed 384, 10 each JPEG,
+PNG and RGBA PNG; 640-pixel candidate slot) gave 10/10 JPEG candidates,
+median 87.4% whole-source savings at 92.5 ms median encode+validation.
+PNG/RGBA had 0/10 accepted candidates, 249.8/249.6 ms median. These savings
+include resizing and are not an equal-size codec comparison, not real photo
+quality or ARM evidence. Existing runtime pins Pillow <13, so real CI with
+its pinned dependency is required. Do not automatically generate derivatives:
+next require representative authorized images, target device/ARM evidence,
+separate versioned derivative manifest with quota/ACL/deletion inheritance,
+verified source identity and JPEG/PNG fallback before actual serving. No paid
+infrastructure or production write while quota exhausted.
