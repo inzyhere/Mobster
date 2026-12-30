@@ -57,7 +57,7 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
 
     def test_singleton_and_expiry_constraints(self):
         import psycopg
-        account,other,device,session=(uuid.uuid4() for _ in range(4))
+        account,other,device,session,factor=(uuid.uuid4() for _ in range(5))
         # Rollback synthetic provisioning even when the assertions pass.
         with self.db() as db:
             for aid in (account,other):
@@ -70,12 +70,15 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
             self.assertFalse(db.execute('SELECT enabled FROM mobster_operator_authority').fetchone()[0])
             with self.assertRaises(psycopg.errors.UniqueViolation), db.transaction():
                 db.execute(sql,(other,secrets.token_bytes(32),secrets.token_bytes(64),uuid.uuid4(),secrets.token_bytes(91)))
-            session_sql="""INSERT INTO mobster_operator_session(session_id,account_id,generation,device_id,
+            db.execute("""INSERT INTO mobster_auth_factor(factor_id,account_id,purpose,state,key_id,seed_nonce,seed_ciphertext,pending_expires_at,activated_at)
+              VALUES (%s,%s,'operator','active','synthetic',%s,%s,clock_timestamp()+interval '1 minute',clock_timestamp())""",
+                       (factor,account,secrets.token_bytes(12),secrets.token_bytes(36)))
+            session_sql="""INSERT INTO mobster_operator_session(session_id,account_id,generation,device_id,factor_id,
                    access_sha256,refresh_sha256,absolute_expires_at,access_expires_at)
-                   VALUES (%s,%s,1,%s,%s,%s,statement_timestamp()+interval '8 hours',statement_timestamp()+interval '5 minutes')"""
+                   VALUES (%s,%s,1,%s,%s,%s,%s,statement_timestamp()+interval '8 hours',statement_timestamp()+interval '5 minutes')"""
             with self.assertRaises(psycopg.errors.ForeignKeyViolation), db.transaction():
-                db.execute(session_sql,(session,other,device,secrets.token_bytes(32),secrets.token_bytes(32)))
-            db.execute(session_sql,(session,account,device,secrets.token_bytes(32),secrets.token_bytes(32)))
+                db.execute(session_sql,(session,other,device,factor,secrets.token_bytes(32),secrets.token_bytes(32)))
+            db.execute(session_sql,(session,account,device,factor,secrets.token_bytes(32),secrets.token_bytes(32)))
             with self.assertRaises(psycopg.errors.CheckViolation), db.transaction():
                 db.execute("UPDATE mobster_operator_session SET absolute_expires_at=created_at+interval '9 hours'")
             with self.assertRaises(psycopg.errors.CheckViolation), db.transaction():
@@ -83,3 +86,84 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
                  device_id,kind,context_sha256,expires_at) VALUES (%s,%s,1,%s,'refresh',%s,statement_timestamp()+interval '1 minute')""",
                            (secrets.token_bytes(32),account,device,secrets.token_bytes(32)))
             db.rollback()
+
+    def test_real_restricted_operator_login_requires_all_proofs(self):
+        import base64
+        import cbor2
+        import psycopg
+        from psycopg import sql
+        from urllib.parse import parse_qs,urlsplit
+        from cryptography.hazmat.primitives import hashes,serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+        from mobster.factor_crypto import FactorKeyring,_hotp
+        from mobster.factor_store import FactorStore
+        from mobster.operator_login import OperatorLogin
+        from mobster.operator_proof import proof_message,token_digest
+        from backend.tests.test_native_accounts_postgres import TestAuthenticator,b64
+        account,device=uuid.uuid4(),uuid.uuid4()
+        role='operator_runtime_'+uuid.uuid4().hex
+        password=secrets.token_urlsafe(32)
+        rp='admin.mobster.online'
+        origin='android:apk-key-hash:'+b64(secrets.token_bytes(32))
+        authenticator=TestAuthenticator(origin=origin)
+        authenticator.rp=rp
+        authenticator.handle=b64(account.bytes)
+        point=authenticator.key.public_key().public_numbers()
+        cose=cbor2.dumps({1:2,3:-7,-1:1,-2:point.x.to_bytes(32,'big'),-3:point.y.to_bytes(32,'big')})
+        key=ec.generate_private_key(ec.SECP256R1())
+        der=key.public_key().public_bytes(serialization.Encoding.DER,serialization.PublicFormat.SubjectPublicKeyInfo)
+        factors=FactorStore(FactorKeyring({'test':secrets.token_bytes(32)},'test'))
+        login=OperatorLogin(factors,rp_id=rp,origin=origin,consumer_rp_id='mobster.online',consumer_origins=('https://mobster.online',),deployment_ready=True)
+        def cleanup():
+            with self.db() as db:
+                db.execute('DELETE FROM mobster_operator_authority WHERE account_id=%s',(account,))
+                db.execute('DELETE FROM fluxhub_account WHERE account_id=%s',(account,))
+                db.execute(sql.SQL('DROP OWNED BY {}').format(sql.Identifier(role)))
+                db.execute(sql.SQL('DROP ROLE {}').format(sql.Identifier(role)))
+        with self.db() as db:
+            db.execute(sql.SQL('CREATE ROLE {} LOGIN NOSUPERUSER NOCREATEROLE NOBYPASSRLS PASSWORD {}').format(sql.Identifier(role),sql.Literal(password)))
+            db.execute(sql.SQL('GRANT USAGE ON SCHEMA {} TO {}').format(sql.Identifier(self.schema),sql.Identifier(role)))
+            db.execute(sql.SQL('GRANT SELECT ON mobster_operator_authority,fluxhub_passkey_credential TO {}').format(sql.Identifier(role)))
+            db.execute(sql.SQL('GRANT SELECT,UPDATE ON fluxhub_account TO {}').format(sql.Identifier(role)))
+            db.execute(sql.SQL('GRANT SELECT,INSERT,UPDATE,DELETE ON mobster_auth_factor,mobster_factor_challenge,mobster_factor_attempt_budget,mobster_factor_recovery_code,mobster_operator_credential_state,mobster_operator_session,mobster_operator_proof_challenge TO {}').format(sql.Identifier(role)))
+            db.execute('INSERT INTO fluxhub_account(account_id,username) VALUES (%s,%s)',(account,'operator_'+account.hex[:15]))
+            binding=secrets.token_bytes(32)
+            setup=factors.begin_initial_enrollment(db,account,'operator',binding,'synthetic')
+            encoded=parse_qs(urlsplit(setup.setup_uri).query)['secret'][0]
+            seed=base64.b32decode(encoded+'='*((-len(encoded))%8))
+            last=db.execute('SELECT floor(extract(epoch FROM clock_timestamp())/30)::bigint').fetchone()[0]
+            self.assertTrue(factors.verify(db,account,'operator','enroll',binding,setup.challenge,_hotp(seed,last)).accepted)
+            db.execute("""INSERT INTO mobster_operator_authority(account_id,generation,enabled,rp_id,origin,
+               credential_id,credential_public_key,device_id,device_public_key,change_ref)
+               VALUES (%s,1,true,%s,%s,%s,%s,%s,%s,'synthetic test')""",(account,rp,origin,authenticator.id,cose,device,der))
+            db.execute('INSERT INTO mobster_operator_credential_state(account_id,generation) VALUES (%s,1)',(account,))
+            self.assertIsNone(login.authority(db))  # privileged owner isn't runtime
+        self.addCleanup(cleanup)
+        def runtime():
+            return psycopg.connect(self.dsn,user=role,password=password,options='-c search_path='+self.schema+',public')
+        def payload(challenge):
+            return dict(challenge=challenge['challenge'],credential=authenticator.response(challenge,False),
+              signature_der=key.sign(proof_message(account_id=account,generation=1,device_id=device,kind='login',
+                 challenge=challenge['challenge'],context_sha256=base64.urlsafe_b64decode(challenge['contextSha256']+'=')),ec.ECDSA(hashes.SHA256())))
+        with runtime() as db:
+            self.assertIsNone(login.begin(db,uuid.uuid4()))
+            challenge=login.begin(db,device)
+            self.assertIsNotNone(challenge)
+            self.assertIsNone(login.begin(db,device))
+            first=payload(challenge)
+            self.assertIsNone(login.complete(db,**(first|{'signature_der':b'wrong'}),code=_hotp(seed,last+1)))
+            self.assertIsNone(login.complete(db,**first,code=_hotp(seed,last)))
+            self.assertIsNone(login.complete(db,**first,code=_hotp(seed,last+1)))
+        with runtime() as db:
+            second=payload(login.begin(db,device))
+            session=login.complete(db,**second,code=_hotp(seed,last+1))
+            self.assertIsNotNone(session)
+            self.assertEqual(session['audience'],'mobster-operator')
+            self.assertEqual(db.execute('SELECT access_sha256 FROM mobster_operator_session').fetchone()[0],token_digest(session['accessToken']))
+            self.assertEqual(db.execute('SELECT count(*) FROM mobster_operator_session').fetchone()[0],1)
+            self.assertIsNone(login.complete(db,**second,code=_hotp(seed,last+1)))
+        with self.db() as db:
+            db.execute(sql.SQL('GRANT UPDATE(enabled) ON mobster_operator_authority TO {}').format(sql.Identifier(role)))
+        with runtime() as db:
+            self.assertIsNone(login.authority(db))
+        # Cleanup runs after the test and removes all synthetic credentials.
