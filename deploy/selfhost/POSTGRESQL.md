@@ -128,3 +128,90 @@ The migration binds its creation schema; older deployed migrations remain immuta
 
 No cloud account, instance, object bucket, migration of user data, production
 deployment or APK is created by this packaging.
+
+## Encrypted database backup and recovery (P4)
+
+This is an explicit host-side tool, not a configured live service. The
+database snapshot covers SQL data only; it does not include media objects,
+external provider contents, search indexes or host secrets. Source must remain
+available until recovery succeeds. The backup script streams a complete custom
+PostgreSQL 18 archive directly into authenticated age encryption, checks both
+pipeline processes, publishes ciphertext and a SHA-256 manifest together by
+same-filesystem rename, rejects an unmounted destination and overlapping runs,
+and does not automatically delete prior backups. The archive is not considered
+recoverable solely because the encryption and checksum succeeded.
+
+Prerequisites: a confirmed zero-cost independently hosted/mounted backup
+filesystem (not the OCI boot volume; a second directory on the same disk is
+not an independent copy), a trusted admin-operated Linux host with Docker's
+local socket, GNU coreutils, util-linux, age, and an explicit existing Compose
+project. Mount the destination before invocation, make its root mode 0700
+owned by the invoking operator, and confirm actual available space, filesystem
+semantics (flock, atomic directory rename, durable sync), quota and retention
+terms. If this cannot be provided, keep automated backup activation blocked.
+Use a separately held offline age identity; verify its public recipient and
+test recovery before scheduling. The private decryption key must not be on the
+backup writer, in Git, or included in the archive.
+
+    bash deploy/selfhost/backup-postgres.sh mobster /mnt/approved-backup age1PUBLIC_RECIPIENT
+
+Replace both the example project and recipient with the verified actual values.
+The script does not mount, create a cloud account, send data to an arbitrary
+URL, or accept a source DSN. It requires the local Docker socket and fixed
+`postgres` service/database, taking a snapshot as its local PostgreSQL
+administrator to include FORCE RLS rows. Only the operator/timer may use the
+Docker socket; it is not exposed to API or worker. Timeout or lock failure
+publishes no successful backup; check for an orphaned server-side dump and
+partial hidden staging directory after a host crash before retrying.
+
+After a real encrypted recovery rehearsal, configure a host timer (not GitHub
+Actions) for one low-traffic daily run using the exact absolute script path,
+Compose project, mount and vetted recipient. Use a local restricted environment
+file to point Compose at existing secret-file *paths*. Set an explicit
+working directory, bounded runtime, no retry storm, and alert if the last
+completed/verified backup exceeds the accepted recovery-point objective or a
+run exits nonzero. Check usage before enabling daily retention; a 24-hour RPO
+is a proposed target, not a guarantee. Confirm storage budget and independently
+verified restore before deleting any retained generation. Do not create a paid
+backup destination, disable quota protections or rely on provider snapshots alone.
+
+Recovery: create a separate private empty PostgreSQL 18 environment with the
+same verified extensions/ICU and independently generated role credentials.
+Inspect the archived schema/ledger and provenance, verify the SHA-256 manifest
+on authorized storage, then decrypt with the offline recovery identity in a
+controlled restoration workspace. Use PostgreSQL 18 tools and restore only
+into the isolated empty database with independently bootstrapped owner/runtime
+roles. Example uses the existing disposable CI target naming, not the running
+production database:
+
+    set -o pipefail
+    (cd "$verified_bundle" && sha256sum -c SHA256SUMS)
+    age --decrypt --identity "$offline_identity" "$verified_bundle/database.pgdump.age" |
+      dc exec -T postgres pg_restore -U postgres --role=mobster_migrator \
+        --no-owner --no-privileges --exit-on-error --single-transaction \
+        -d mobster_rehearsal_restore
+    dc run --rm db-admin migrate --database mobster_rehearsal_restore
+    dc run --rm db-admin verify --database mobster_rehearsal_restore
+
+The `dc` function must be bound to that isolated environment and project;
+the database must already exist, be empty and owned by the migrator.
+A restore failure leaves the target quarantined, not a partially admitted
+production server. Do not restore arbitrary grants or the source cluster's
+global users; reconstruct and verify required roles, function privileges,
+row-level policies and immutable migration checksums. Reconcile sequences,
+row counts by approved aggregate, auth/session/passkey continuity, private
+media references, outbox/queue leases, and isolated synthetic device flows;
+record actual backup size/time and recovery time, check remaining disk/WAL.
+A database backup alone cannot guarantee availability of its object keys.
+Recover media via its separately authorized inventory and recovery plan.
+
+The portable CI now exercises this exact tool with a disposable bind mount
+and generated key, rejects an absent source and non-mounted path, verifies
+the ciphertext checksum, decrypts into the existing isolated restore, and
+checks restricted runtime access, private content, Unicode and LISTEN.
+No real backup, provider account, timer, production migration or real user
+data is involved. A CI bind mount is only a fixture, not independent storage.
+
+References: [PostgreSQL 18 pg_dump](https://www.postgresql.org/docs/18/app-pgdump.html),
+[pg_restore](https://www.postgresql.org/docs/18/app-pgrestore.html),
+[age CLI](https://github.com/FiloSottile/age/blob/main/doc/age.1.ronn).
