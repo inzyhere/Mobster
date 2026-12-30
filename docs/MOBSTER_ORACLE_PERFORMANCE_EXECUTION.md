@@ -220,3 +220,41 @@ GET/HEAD/304/identity/q=0/Range, original decoded hashes, Vary and no double
 encoding on each relevant host; check auth and POST are untouched. Roll back
 by removing only the static adapter and retaining original files. No hosting,
 CDN configuration, API behavior, paid resources or APK change in this stage.
+
+Actual P1e.3 canonical run 52782149675 succeeded: 1,714 backend tests
+(1 optional skip), all nine Node tests including the three compression
+checks, and Android compile/JVM/lint. Production compression is unverified.
+
+## P2a.1: prevent private-follow receipts from blocking durable social sync
+
+The existing Room social outbox persists explicit desired-state mutations
+under an authenticated account/session binding. Migration 106 already
+deduplicates writes with a UUID and an atomic receipt; no new queue, table,
+notification system or idempotency namespace is needed. The existing
+Android validator compared requested `following=true` to server
+`following=false`, so a legitimate private follow request
+(`relationshipState=requested`) failed validation. The queued row was never
+deleted; the strict FIFO stopped later social work and kept retrying it.
+A response lost before approval or cancellation could also replay stale
+following/count values and indefinitely retain the row.
+
+Accept the exact target and boolean state for both an approved follow and
+a pending request, without inventing approved access. A matching private
+follow receipt replay now reads the authorized current pair in a single
+PostgreSQL statement, filters inactive/blocked pending requests, omits
+historical follower counts, and adds boolean `receiptReplayed=true` to
+distinguish acknowledged old intent from current relationship state. The
+stored receipt is not modified and its handler is not re-executed. A newer
+request, unfollow, approval, decline or block is never undone by the old
+receipt. Android validates the current replay shape, permits the matching
+row to drain, and clears stale header count/validator for revalidation.
+Ordinary responses and privacy-disabled receipt behavior remain unchanged.
+No new optimistic claims, no schema, no change to offline preferences, and
+no production flags enabled. Existing old APKs require the updated client
+before enabling this receipt capability.
+
+Three isolated Python projection tests pass locally. Full stored-receipt
+HTTP/PG approval, pending, cancellation, conflict and block regression and
+Android receipt validation/merge tests are added for canonical CI. This is
+not a physical process-death, concurrent-device, network or production test;
+the complete optimistic UI/revision, durable observer and rollout gates remain.

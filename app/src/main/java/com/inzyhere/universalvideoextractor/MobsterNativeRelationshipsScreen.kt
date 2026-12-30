@@ -323,7 +323,8 @@ internal fun MobsterNativeRelationshipsScreen(owner: String, target: String, kin
 internal fun mobsterMergeFollowReceipt(profile:JSONObject,result:JSONObject):JSONObject =
     JSONObject(profile.toString()).apply {
         put("following",result.getBoolean("following"))
-        result.optLong("followerCount",-1).takeIf { it>=0 }?.let { put("followerCount",it) }
+        if (result.opt("receiptReplayed") == true) remove("followerCount")
+        else result.optLong("followerCount",-1).takeIf { it>=0 }?.let { put("followerCount",it) }
         if(result.optString("relationshipState")=="requested") {
             put("relationshipState","requested")
             if(!result.has("followerCount")) remove("followerCount")

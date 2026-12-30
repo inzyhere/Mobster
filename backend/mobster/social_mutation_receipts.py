@@ -65,18 +65,24 @@ def change_once(connection, account_id, route, payload, mutation_id, handler):
     if replayed and route == "/me/follow":
         from .ephemeral_api import enabled as feature_enabled
         if feature_enabled("ACCOUNT_PRIVACY"):
+            # A matching key confirms the original mutation was committed, not
+            # that its historical relationship or count is still current.
+            # Project the present pair in a single statement snapshot; never
+            # replay an old count, resurrect a declined request, or reapply it.
             with connection.cursor() as cur:
-                target=payload["targetId"]
-                cur.execute("""SELECT mobster_audience(%s,%s,'signed_in'),
-                    EXISTS(SELECT FROM mobster_follow_request WHERE requester_id=%s AND recipient_id=%s)""",
+                target = payload["targetId"]
+                cur.execute("""SELECT mobster_audience(%s,%s,'followers'),
+                    EXISTS(SELECT FROM mobster_follow_request r
+                    JOIN fluxhub_account v ON v.account_id=r.requester_id AND v.account_status='active'
+                    JOIN fluxhub_account a ON a.account_id=r.recipient_id AND a.account_status='active'
+                    WHERE r.requester_id=%s AND r.recipient_id=%s
+                    AND NOT EXISTS(SELECT FROM account_block b
+                        WHERE (b.blocker_account_id,b.blocked_account_id)
+                        IN ((r.requester_id,r.recipient_id),(r.recipient_id,r.requester_id))))""",
                             (account_id,target,account_id,target))
-                allowed,pending=cur.fetchone()
-                if not allowed:
-                    result=dict(result)
-                    result.pop("followerCount",None)
-                    result["following"]=False
-                    if pending:
-                        result["relationshipState"]="requested"
-                    else:
-                        result.pop("relationshipState",None)
+                following, pending = cur.fetchone()
+            result = {"targetId": result["targetId"], "following": bool(following),
+                      "receiptReplayed": True}
+            if pending and not following:
+                result["relationshipState"] = "requested"
     return result,replayed

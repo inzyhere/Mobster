@@ -176,6 +176,48 @@ class SocialTest(unittest.TestCase):
             set_block(db,self.author,dict(targetId=self.viewer,blocked=True))
             self.assertFalse(db.execute(query,(self.viewer,self.author)).fetchone()[0])
 
+    def test_private_follow_receipt_replay_does_not_reapply_historical_intent(self):
+        # Actual WSGI + PostgreSQL receipt storage, privacy, approve, cancel and block.
+        flags = {"MOBSTER_LIBRARY_OUTBOX_ENABLED": "true", "MOBSTER_SOCIAL_OUTBOX_ENABLED": "true"}
+        with self.db() as db:
+            db.execute("INSERT INTO mobster_account_privacy(account_id,account_mode) VALUES (%s,'private')",
+                       (self.author,))
+        body = {"targetId": self.author, "following": True}
+        key = new()
+        with patch.dict(os.environ, flags):
+            first = self.call("/me/follow", "POST", body, actor=self.viewer, op=key)
+            self.assertEqual(first, dict(targetId=self.author, following=False, relationshipState="requested"))
+            pending = self.call("/me/follow", "POST", body, actor=self.viewer, op=key)
+            self.assertEqual(pending, dict(first, receiptReplayed=True))
+            self.assertEqual(len(self.call("/me/follow-requests")["items"]), 1)
+            self.call("/me/follow-requests/" + self.viewer + "/approve", "POST")
+            approved = self.call("/me/follow", "POST", body, actor=self.viewer, op=key)
+            self.assertEqual(approved, dict(targetId=self.author, following=True, receiptReplayed=True))
+            # A newer cancellation on a second client must not be undone by
+            # replaying the original acknowledged follow request.
+            remove = dict(body, following=False)
+            cancel_key = new()
+            self.call("/me/follow", "POST", remove, actor=self.viewer, op=cancel_key)
+            cancelled = self.call("/me/follow", "POST", body, actor=self.viewer, op=key)
+            self.assertEqual(cancelled, dict(targetId=self.author, following=False, receiptReplayed=True))
+            self.call("/me/follow", "POST", remove, actor=self.viewer, op=key, code=409)
+            # A distinct later intent may request again; an older cancellation
+            # is acknowledged but must not clear that pending request.
+            self.call("/me/follow", "POST", body, actor=self.viewer, op=new())
+            newer = self.call("/me/follow", "POST", remove, actor=self.viewer, op=cancel_key)
+            self.assertEqual(newer, dict(first, receiptReplayed=True))
+            with self.db() as db:
+                set_block(db, self.author, dict(targetId=self.viewer, blocked=True))
+            blocked = self.call("/me/follow", "POST", body, actor=self.viewer, op=key)
+            self.assertEqual(blocked, dict(targetId=self.author, following=False, receiptReplayed=True))
+            self.assertEqual(self.call("/me/follow-requests")["items"], [])
+            with self.db() as db:
+                stored = db.execute("SELECT result FROM mobster_library_mutation_receipt "
+                                    "WHERE account_id=%s AND mutation_id=%s", (self.viewer, key)).fetchone()[0]
+                self.assertEqual(stored, first)
+                self.assertEqual(db.execute("SELECT count(*) FROM account_follow WHERE "
+                    "follower_account_id=%s AND followed_account_id=%s",(self.viewer,self.author)).fetchone()[0],0)
+
     def test_follow_inbox_seek_keeps_tie_order_after_new_request_and_delete(self):
         from urllib.parse import urlencode
         from datetime import datetime, timezone

@@ -69,8 +69,25 @@ internal object MobsterSocialMutation {
         return out
     }
 
+    private fun validFollowReceipt(body: JSONObject, result: JSONObject): Boolean {
+        if (uuid(body.opt("targetId")) == null || result.opt("targetId") != body.opt("targetId")) return false
+        val desired = body.opt("following") as? Boolean ?: return false
+        val following = result.opt("following") as? Boolean ?: return false
+        val requested = result.opt("relationshipState") == "requested"
+        if (result.has("relationshipState") && !requested) return false
+        if (requested && following) return false
+        // A private follow is accepted as a request, not an approved edge.
+        // A server-confirmed replay reports the current pair, which may have
+        // changed on another device since the idempotent write committed.
+        if (result.has("receiptReplayed")) {
+            return result.opt("receiptReplayed") == true && !result.has("followerCount")
+        }
+        if (requested && result.has("followerCount")) return false
+        return desired == (following || requested)
+    }
+
     fun validReceipt(route: String, body: JSONObject, result: JSONObject): Boolean = when(route) {
-        "/me/follow" -> result.opt("targetId") == body.opt("targetId") && result.opt("following") == body.opt("following")
+        "/me/follow" -> validFollowReceipt(body,result)
         "/community/likes" -> result.opt("postId") == body.opt("postId") && when {
             body.has("notInterested") -> result.opt("notInterested") == body.opt("notInterested")
             body.has("liked") -> result.opt("liked") == body.opt("liked") && result.optLong("likeCount",-1)>=0
