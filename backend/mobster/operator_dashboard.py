@@ -20,6 +20,16 @@ _STATES=frozenset({'pending','dismissed','removed'})
 _PROBES={
     'contentReports':"SELECT 1 FROM mobster_content_report WHERE state='pending' LIMIT 1001",
     'liveChatReports':"SELECT 1 FROM native_live_chat_report WHERE state='pending' LIMIT 1001",
+    # Separate aggregate-only lanes; these are not included in the native
+    # public content case reviewer. Story reports have no adjudication state,
+    # so report retained rows, not an invented pending count.
+    'externalCommentReports':"""SELECT 1 FROM mobster_content_report r
+        JOIN mobster_discussion_target t ON t.target_id=r.post_id
+        WHERE r.state='pending' AND r.comment_id IS NOT NULL
+          AND t.native_content_id IS NULL LIMIT 1001""",
+    'retainedStoryReports':"SELECT 1 FROM mobster_story_report LIMIT 1001",
+    'liveChatPendingMessages':"SELECT 1 FROM native_live_chat_message WHERE state='pending' LIMIT 1001",
+
     'safetyBacklog':"""SELECT 1 FROM content_item WHERE source_type='catalogue_asset' AND deleted_at IS NULL
                 AND publication_state='draft' AND safety_state IN ('pending','failed','quarantined','stale') LIMIT 1001""",
     'uploadJobs':"SELECT 1 FROM fluxhub_upload_outbox WHERE state IN ('pending','failed') LIMIT 1001",

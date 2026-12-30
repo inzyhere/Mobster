@@ -706,6 +706,27 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
                 provision_disabled(db,verified,ring,seed,_hotp(seed,now),'stale generation')
             db.rollback()
 
+    def test_external_comment_report_overview_is_count_only(self):
+        from mobster import operator_dashboard as dashboard
+        author, reporter, target, comment, report = (uuid.uuid4() for _ in range(5))
+        with self.db() as db:
+            for aid in (author,reporter):
+                db.execute("INSERT INTO fluxhub_account(account_id,username) VALUES (%s,%s)",
+                           (aid,'overview_'+aid.hex[:12]))
+            db.execute("INSERT INTO mobster_discussion_target(target_id,external_key) VALUES(%s,%s)",(target,'fixture:'+target.hex))
+            db.execute("""INSERT INTO mobster_post_comment(comment_id,post_id,author_id,body,state)
+               VALUES(%s,%s,%s,'synthetic private report evidence','approved')""",(comment,target,author))
+            db.execute("""INSERT INTO mobster_content_report(report_id,reporter_id,post_id,comment_id,reason)
+               VALUES(%s,%s,%s,%s,'spam')""",(report,reporter,target,comment))
+            summary=dashboard.overview(db)
+            self.assertEqual(summary['metrics']['externalCommentReports']['value'],1)
+            self.assertEqual(summary['metrics']['retainedStoryReports']['status'],'observed')
+            self.assertEqual(summary['metrics']['liveChatPendingMessages']['status'],'observed')
+            self.assertNotIn(str(reporter),str(summary))
+            self.assertNotIn(str(comment),str(summary))
+            self.assertNotIn('synthetic private report evidence',str(summary))
+            db.rollback()
+
     def test_operator_case_projection_and_bounded_overview(self):
         from unittest.mock import Mock
         from mobster import operator_dashboard as dash
