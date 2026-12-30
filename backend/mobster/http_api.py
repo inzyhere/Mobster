@@ -2420,13 +2420,11 @@ class FeedHttpApi:
             self._rollback(connection)
             return self._response(start_response, "400 Bad Request",
                                   self._problem(request_id, 400, "invalid_request", "Invalid request", str(exc)))
-        except Exception:
-            # Keep internal diagnostics in server logs; never expose exception details
-            # or stack traces to API clients.
-            logging.getLogger(__name__).exception(
-                "Unhandled Mobster API error request_id=%s method=%s path=%s",
-                request_id, method, path,
-            )
+        except Exception as exc:
+            # Correlate a failure using the generated request ID, not a raw
+            # path or exception traceback that may contain credentials or PII.
+            from .api_failure_log import log_failure
+            log_failure(logging.getLogger(__name__), request_id, method, path, exc)
             self._rollback(connection)
             return self._response(start_response, "503 Service Unavailable",
                                   self._problem(request_id, 503, "feed_unavailable",

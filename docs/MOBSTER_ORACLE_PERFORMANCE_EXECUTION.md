@@ -355,4 +355,23 @@ thread, quota allowance, DB or paid dependency. Existing validation, timeout,
 authorization and KLIPY direct-client behavior remain intact. This is not
 a global quota or distributed circuit and does not resolve connection stalls
 beyond existing transport timeouts. Seven synthetic focused tests pass; no
-real provider call. Full canonical CI and operational verification required.
+real provider call. Canonical run 52814003160 passed Android release compile/
+JVM/lint (job 163482678044) and isolated PostgreSQL backend (job 163482677539).
+Operational verification remains required.
+
+## P2b.3: allowlisted structured API failure logging (staged)
+
+The main FeedHttpApi unexpected exception handler previously logged raw request
+paths and exception tracebacks. These can expose profile IDs, credentials or
+other sensitive provider/database exception text. Replace that one diagnostic
+event with a fixed JSON schema: server-generated UUID4 correlation ID (also
+in existing 503 response), allowlisted method, exact static route or fixed
+profile route template or "other", and bounded database checkout/timeout/
+database/I/O/unexpected category. No arbitrary exception types, raw exception,
+traceback, query, headers or raw dynamic paths. Log-sink failure does not
+interrupt cleanup or the existing retryable response. This is not a full
+hosting/access-log redaction audit or distributed tracing. Three pure tests
+passed locally and source syntax compiled. New WSGI regression exercises
+profile failure, 503, requestId correlation, rollback/close and safe log;
+local execution blocked by missing argon2 dependency, so canonical CI is
+required. No live configuration or deployment.
