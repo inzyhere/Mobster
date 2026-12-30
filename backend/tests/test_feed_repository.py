@@ -26,7 +26,9 @@ class _FakeCursor:
     def execute(self, query, params=None):
         self.connection.calls.append((query, params))
         if "FROM feed_session" in query:
-            self._one = ("session-1", self.connection.session_account_id)
+            self._one = ("session-1", self.connection.session_account_id) if self.connection.session_account_active else None
+        elif "INSERT INTO feed_session" in query and "FROM fluxhub_account" in query:
+            self.rowcount = 1 if self.connection.session_account_active else 0
         elif "FROM social_post_idempotency" in query:
             self._one = self.connection.idempotency_prior
         elif "FROM feed_item_feedback f" in query or "SELECT DISTINCT ON (mapped.content_id" in query:
@@ -77,6 +79,7 @@ class _FakeConnection:
         self.rights_idempotency_prior = None
         self.moderator_active = True
         self.session_account_id = None
+        self.session_account_active = True
         self.feedback_rows = []
         self.review_declaration = (
             "22222222-2222-4222-8222-222222222222",
@@ -253,6 +256,21 @@ class FeedRepositoryTests(unittest.TestCase):
         query, params = self.connection.calls[0]
         self.assertIn("token_sha256 = %s", query)
         self.assertEqual(len(params[0]), 32)
+        self.assertIn("f.account_id IS NULL OR EXISTS",query)
+        self.assertIn("a.account_status='active'",query)
+
+    def test_inactive_account_cannot_issue_or_resolve_bound_feed_session(self):
+        account="11111111-1111-4111-8111-111111111111"
+        self.connection.session_account_id=account
+        self.connection.session_account_active=False
+        with self.assertRaises(InvalidFeedSession):self.repo.issue_feed_session(account_id=account)
+        sql,params=self.connection.calls[-1]
+        self.assertIn("a.account_status='active'",sql)
+        self.assertEqual(params[-1],account)
+        with self.assertRaises(InvalidFeedSession):self.repo._resolve_session("this-is-a-valid-test-token")
+        self.connection.session_account_id=None
+        # Anonymous issuance is unaffected and no account predicate is used.
+        self.assertTrue(self.repo.issue_feed_session()["feedSessionToken"])
 
     def test_event_ingestion_requires_server_recorded_exposure(self):
         result = self.repo.ingest_events("this-is-a-valid-test-token", [{

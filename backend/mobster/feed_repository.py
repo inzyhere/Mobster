@@ -150,12 +150,25 @@ class PostgresFeedRepository:
         session_id = str(uuid.uuid4())
         digest = hashlib.sha256(token.encode("utf-8")).digest()
         with self.connection.cursor() as cur:
-            cur.execute(
-                """INSERT INTO feed_session
-                   (feed_session_id, account_id, token_sha256, expires_at)
-                   VALUES (%s, %s, %s, now() + (%s * interval '1 second'))""",
-                (session_id, account_id, digest, int(ttl_seconds)),
-            )
+            if account_id is None:
+                cur.execute(
+                    """INSERT INTO feed_session
+                       (feed_session_id, account_id, token_sha256, expires_at)
+                       VALUES (%s, %s, %s, now() + (%s * interval '1 second'))""",
+                    (session_id, account_id, digest, int(ttl_seconds)),
+                )
+            else:
+                # Account-bound feed credentials are not an alternative to an
+                # active native account. Keep anonymous issuance unchanged.
+                cur.execute(
+                    """INSERT INTO feed_session
+                       (feed_session_id, account_id, token_sha256, expires_at)
+                       SELECT %s, a.account_id, %s, now() + (%s * interval '1 second')
+                       FROM fluxhub_account a WHERE a.account_id=%s AND a.account_status='active'""",
+                    (session_id, digest, int(ttl_seconds), account_id),
+                )
+                if cur.rowcount != 1:
+                    raise InvalidFeedSession("account unavailable")
         return {"feedSessionId": session_id, "feedSessionToken": token,
                 "expiresInSeconds": int(ttl_seconds)}
 
@@ -165,9 +178,11 @@ class PostgresFeedRepository:
         digest = hashlib.sha256(token.encode("utf-8")).digest()
         with self.connection.cursor() as cur:
             cur.execute(
-                """SELECT feed_session_id, account_id
-                   FROM feed_session
-                   WHERE token_sha256 = %s AND revoked_at IS NULL AND expires_at > now()""",
+                """SELECT f.feed_session_id, f.account_id
+                   FROM feed_session f
+                   WHERE f.token_sha256 = %s AND f.revoked_at IS NULL AND f.expires_at > now()
+                   AND (f.account_id IS NULL OR EXISTS (
+                       SELECT 1 FROM fluxhub_account a WHERE a.account_id=f.account_id AND a.account_status='active'))""",
                 (digest,),
             )
             row = cur.fetchone()
