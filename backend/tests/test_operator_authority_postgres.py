@@ -813,6 +813,10 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
         from unittest.mock import Mock
         from mobster import operator_rights as rights
         owner,creator,other,reviewer,source,candidate,declaration=(uuid.uuid4() for _ in range(7))
+        creator_session,other_session=(uuid.uuid4() for _ in range(2))
+        claim_access,other_access=secrets.token_bytes(32),secrets.token_bytes(32)
+        claim_id=None
+
         role='operator_rights_runtime_'+uuid.uuid4().hex
         password=secrets.token_urlsafe(32)
         digest=secrets.token_hex(32)
@@ -832,6 +836,9 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
             db.execute(sql.SQL('GRANT INSERT ON mobster_operator_rights_event TO {}').format(sql.Identifier(role)))
             for aid in (owner,creator,other,reviewer):
                 db.execute('INSERT INTO fluxhub_account(account_id,username) VALUES (%s,%s)',(aid,'rights_'+aid.hex[:12]))
+            db.execute(sql.SQL('GRANT EXECUTE ON FUNCTION mobster_rights_claim_refs(bytea,uuid),mobster_rights_claim_candidates(bytea,uuid,uuid),mobster_rights_claim_list(bytea,uuid),mobster_rights_claim_submit(bytea,uuid,uuid,bigint,text,bytea,boolean),mobster_rights_claim_withdraw(bytea,uuid,bigint),mobster_rights_claim_expire() TO {}').format(sql.Identifier(role)))
+            for aid,sid,digest_access in ((creator,creator_session,claim_access),(other,other_session,other_access)):
+                db.execute("INSERT INTO fluxhub_auth_session(session_id,account_id,access_token_sha256,access_expires_at,device_label) VALUES (%s,%s,%s,now()+interval '10 minutes','synthetic claimant')",(sid,aid,digest_access))
             for aid,author in ((source,creator),(candidate,other)):
                 db.execute("""INSERT INTO content_item(content_id,creator_account_id,media_type,mime_type,title,
                   visibility,publication_state,rights_state,moderation_state,safety_state,availability_state,published_at)
@@ -866,9 +873,39 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
             self.assertEqual(match['status'],'candidate_only')
             self.assertEqual([item['contentId'] for item in match['items']],[str(candidate)])
             self.assertEqual(db.execute('SELECT moderation_state,publication_state FROM content_item WHERE content_id=%s',(candidate,)).fetchone(),('approved','published'))
+            # Actual claimant-only SQL intake: exact public verified candidate,
+            # no operator spoof, no direct claim-table access, no takedown.
+            refs=db.execute("SELECT mobster_rights_claim_refs(%s,NULL)",(claim_access,)).fetchone()[0]
+            self.assertEqual([r['referenceId'] for r in refs['items']],[str(identifier)])
+            candidates=db.execute("SELECT mobster_rights_claim_candidates(%s,%s,NULL)",(claim_access,identifier)).fetchone()[0]
+            self.assertEqual([r['contentId'] for r in candidates['items']],[str(candidate)])
+            self.assertIsNone(db.execute("SELECT mobster_rights_claim_candidates(%s,%s,NULL)",(other_access,identifier)).fetchone()[0])
+            evidence=secrets.token_bytes(32)
+            sql_submit="SELECT mobster_rights_claim_submit(%s,%s,%s,%s,%s,%s,%s)"
+            self.assertIsNone(db.execute(sql_submit,(other_access,identifier,candidate,2,'synthetic assertion',evidence,True)).fetchone()[0])
+            self.assertTrue(db.execute(sql_submit,(claim_access,identifier,candidate,1,'synthetic assertion',evidence,True)).fetchone()[0]['conflict'])
+            claim=db.execute(sql_submit,(claim_access,identifier,candidate,2,'synthetic assertion',evidence,True)).fetchone()[0]
+            claim_id=uuid.UUID(claim['claimId'])
+            self.assertEqual(claim['state'],'submitted')
+            self.assertEqual(claim['status'],'claim_only')
+            self.assertNotIn('statement',claim)
+            self.assertEqual(db.execute(sql_submit,(claim_access,identifier,candidate,2,'synthetic assertion',evidence,True)).fetchone()[0],claim)
+            self.assertEqual(db.execute("SELECT mobster_rights_claim_list(%s,NULL)",(other_access,)).fetchone()[0]['items'],[])
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege),db.transaction():
+                db.execute("SELECT statement FROM mobster_rights_claim")
+            self.assertIsNone(db.execute("SELECT mobster_rights_claim_withdraw(%s,%s,1)",(other_access,claim_id)).fetchone()[0])
+            self.assertEqual(db.execute("SELECT mobster_rights_claim_withdraw(%s,%s,1)",(claim_access,claim_id)).fetchone()[0]['state'],'withdrawn')
+            self.assertTrue(db.execute("SELECT mobster_rights_claim_withdraw(%s,%s,1)",(claim_access,claim_id)).fetchone()[0]['conflict'])
             self.assertEqual(rights.change(db,admission,identifier,expected=2,action='retire')['state'],'retired')
             with self.assertRaises(rights.CaseConflict),db.transaction():
                 rights.matches(db,admission,identifier,limit=25,cursor=None)
+        with self.db() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM mobster_content_report WHERE post_id=%s",(candidate,)).fetchone()[0],0)
+            self.assertEqual(db.execute("SELECT moderation_state,publication_state FROM content_item WHERE content_id=%s",(candidate,)).fetchone(),('approved','published'))
+            db.execute("UPDATE mobster_rights_claim SET expires_at=clock_timestamp()-interval '1 minute' WHERE claim_id=%s",(claim_id,))
+        with runtime() as db:
+            self.assertEqual(db.execute("SELECT mobster_rights_claim_list(%s,NULL)",(claim_access,)).fetchone()[0]['items'],[])
+            self.assertGreaterEqual(db.execute("SELECT mobster_rights_claim_expire()").fetchone()[0],1)
         # Real isolated SQL fixture for the narrower media source projector.
         # No storage/network call or actual media is involved.
         from mobster import operator_media as media

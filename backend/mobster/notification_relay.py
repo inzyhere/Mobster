@@ -25,6 +25,7 @@ class NotificationRelay:
         self._next = 0.0
         self._transport = None
         self._transport_retry = 0.0
+        self._claim_cleanup_next = 0.0
 
     def wake(self):
         # Health checks must not keep the free database awake. Called only
@@ -78,8 +79,22 @@ class NotificationRelay:
             self._transport = None
             self._transport_retry = time.monotonic() + 300
 
+    def _claim_retention(self):
+        # Authenticated demand only, bounded batch, no keep-alive or new worker.
+        if self.env.get("MOBSTER_RIGHTS_CLAIM_RETENTION_READY","false").lower()!="true":
+            return
+        now=time.monotonic()
+        if now<self._claim_cleanup_next:return
+        self._claim_cleanup_next=now+60
+        try:
+            with self.connect() as db,db.cursor() as cur:
+                cur.execute("SELECT mobster_rights_claim_expire()")
+        except Exception:
+            LOG.warning("Rights claim retention cleanup unavailable")
+
     def _drain(self):
         try:
+            self._claim_retention()
             for producer in (drain_publication_notices,drain_live_notices):
                 try:
                     for _ in range(4):

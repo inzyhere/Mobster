@@ -198,6 +198,7 @@ internal fun MobsterNativeMeScreen(
                 "saved-playlists" -> MobsterSavedPlaylistsScreen("native:" + accountId, onBack = { collection = null })
                 "saved-music" -> MobsterSavedMusicScreen("native:" + accountId, onBack = { collection = null })
                 "account-status" -> MobsterModerationNoticeScreen(accountId, onBack = { collection = null })
+                "rights-claims" -> MobsterRightsClaimsScreen(accountId, onBack = { collection = null })
                 "moderation" -> MobsterNativeReportQueue(accountId, onBack = { collection = null })
                 "account-search" -> MobsterNativeAccountSearch(accountId, onBack = { collection = null })
                 "hidden-creators" -> MobsterHiddenCreatorsScreen(accountId, onBack = { collection = null })
@@ -475,6 +476,7 @@ internal fun MobsterNativeMeScreen(
                 NativeMeDestination(Icons.Outlined.VisibilityOff, "Hidden creators") { collection = "hidden-creators" }
                 NativeMeDestination(Icons.Outlined.Notifications, "Notifications") { collection = "notifications" }
                 NativeMeDestination(Icons.Outlined.Security, "Account status") { collection = "account-status" }
+                NativeMeDestination(Icons.Outlined.Security, "Rights claims") { collection = "rights-claims" }
                 if (canModerate) NativeMeDestination(Icons.Outlined.Security, "Moderation") { collection = "moderation" }
                 NativeMeDestination(Icons.Outlined.Person, "Manage account") {
                     manageAccount.launch(Intent(context, MobsterAuthenticationActivity::class.java))

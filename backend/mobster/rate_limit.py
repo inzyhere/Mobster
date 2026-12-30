@@ -50,6 +50,8 @@ class DatabaseRateLimitMiddleware:
 
     @staticmethod
     def _policy(path, method):
+        if path.startswith("/me/rights/") and method in {"GET","POST"}:
+            return ("rights-claim-read" if method=="GET" else "rights-claim-write",15 if method=="GET" else 5,60)
         if path.startswith("/me/moderation/notices") and method in {"GET","POST"}:
             return ("moderation-notice-read" if method=="GET" else "moderation-appeal-write",30 if method=="GET" else 10,60)
         if path == "/me/events" and method == "GET":
@@ -336,7 +338,7 @@ class DatabaseRateLimitMiddleware:
         live_control = (path in {"/moderation/live-chat","/moderation/live-chat-reports"} or
             (path.startswith("/live/") and (method == "POST" or (method == "GET" and (path == "/live/rooms" or "/chat" in path or "/pulse" in path)))))
         privileged = self._privileged_path(path)
-        identity_control = self._identity_path(path) or path.startswith("/me/moderation/notices")
+        identity_control = self._identity_path(path) or path.startswith(("/me/moderation/notices","/me/rights/"))
         if policy is not None:
             scope, limit, window_seconds = policy
             identity = self._client_address(environ)
@@ -351,6 +353,8 @@ class DatabaseRateLimitMiddleware:
                     if path == "/admin" or path.startswith("/admin/"):
                         buckets.append((self._bucket_key(scope + "-global", "all"), min(120, limit * 3), 60))
                         buckets.append((self._bucket_key("operator-global-day", "all"), 6000, 86400))
+                    if path.startswith("/me/rights/"):
+                        buckets.append((self._bucket_key(scope+"-global","all"),60 if method=="GET" else 15,60))
                     if path == "/me/events":
                         buckets.append((self._bucket_key("realtime-replay-global", "all"), 600, 60))
                     if hls_playback:

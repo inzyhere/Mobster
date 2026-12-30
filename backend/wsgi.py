@@ -304,9 +304,11 @@ maintenance = VideoMaintenanceTrigger(discovery.schedule_maintenance,
                                       enabled=search_api.enabled)
 from mobster.operator_http import OperatorHttp, configured_operator
 from mobster.consumer_moderation import ConsumerModerationHttp
+from mobster.consumer_rights_claims import ConsumerRightsClaimsHttp
 consumer_notice_api=ConsumerModerationHttp(search_api,connect_database,os.environ.get("MOBSTER_MODERATION_NOTICE_READY","false").lower()=="true")
 operator_sessions = configured_operator(os.environ, passkey_auth)
-operator_api = OperatorHttp(consumer_notice_api, connect_database, operator_sessions,
+consumer_rights_api=ConsumerRightsClaimsHttp(consumer_notice_api,connect_database,os.environ.get("MOBSTER_RIGHTS_CLAIM_READY","false").lower()=="true")
+operator_api = OperatorHttp(consumer_rights_api, connect_database, operator_sessions,
                             media_storage=optional_operator_review_storage() if operator_sessions else None)
 app = PrefixAndHealthMiddleware(DatabaseRateLimitMiddleware(operator_api, connect_database, CURSOR_SECRET),
                                 maintenance=maintenance)
