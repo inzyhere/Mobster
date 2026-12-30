@@ -212,3 +212,5 @@ class FactorStore:
     @staticmethod
     def _revoke_consumer_sessions(cur,account_id):
         cur.execute("UPDATE fluxhub_auth_session SET revoked_at=clock_timestamp() WHERE account_id=%s AND revoked_at IS NULL",(account_id,))
+        cur.execute("""UPDATE mobster_factor_challenge SET consumed_at=clock_timestamp()
+            WHERE account_id=%s AND purpose='consumer' AND consumed_at IS NULL""", (account_id,))

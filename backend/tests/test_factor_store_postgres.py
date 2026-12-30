@@ -243,3 +243,15 @@ class FactorStorePostgresTests(unittest.TestCase):
             session=coordinator.complete(db,pending["challenge"],pending["bindingToken"],_hotp(seed,last+1))
             self.assertEqual(session["accountId"],str(self.account))
             self.assertIn("accessToken",session)
+
+    def test_credential_change_invalidates_existing_primary_continuation(self):
+        from mobster.auth_service import PasswordAuthService
+        from mobster.factor_login import ConsumerFactorLogin
+        seed,last,_=self.enroll()
+        coordinator=ConsumerFactorLogin(self.store)
+        with self.db() as db:
+            pending=coordinator.begin(db,self.account)
+            with db.cursor() as cur:
+                PasswordAuthService.revoke_account_sessions(cur,self.account)
+        with self.db() as db:
+            self.assertIsNone(coordinator.complete(db,pending["challenge"],pending["bindingToken"],_hotp(seed,last+1)))

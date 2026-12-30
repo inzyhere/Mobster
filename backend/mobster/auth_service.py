@@ -259,6 +259,10 @@ class PasswordAuthService:
             "UPDATE fluxhub_auth_session SET revoked_at = now() WHERE account_id = %s AND revoked_at IS NULL",
             (account_id,),
         )
+        # Password/passkey changes invalidate already verified primary
+        # continuations as well as issued sessions.
+        cursor.execute("""UPDATE mobster_factor_challenge SET consumed_at=clock_timestamp()
+            WHERE account_id=%s AND purpose='consumer' AND consumed_at IS NULL""", (account_id,))
 
     @classmethod
     def confirm_session(cls, connection, account_id, access_token, proof_token):

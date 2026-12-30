@@ -115,8 +115,8 @@ This increment does not expose enrollment, disable/replacement or reset
 endpoints, configure keys, grant operator permissions, or activate any user
 factor. Android/web continuation UI and safe recovery remain release
 dependencies; old compatible accounts without a factor keep their contract.
-Local focused tests: 109 total, 101 passed, 8 disposable PostgreSQL tests
+Local focused tests: 110 total, 101 passed, 9 disposable PostgreSQL tests
 skipped because the local environment has no running PostgreSQL. New real
 tests cover password HTTP continuation, stale native sessions/refresh,
-invalidated receipts and real WebAuthn primary proof. Require actual PG CI
+invalidated receipts, credential-change invalidation and real WebAuthn primary proof. Require actual PG CI
 before production claims. No prod migration or deploy.
