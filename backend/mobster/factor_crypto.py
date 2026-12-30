@@ -106,6 +106,10 @@ class FactorKeyring:
         self._keys = dict(keys)
         self._active = active_key_id
 
+    def shares_key_material(self, other: "FactorKeyring") -> bool:
+        """Reject accidental cross-audience key reuse without exposing keys."""
+        return any(hmac.compare_digest(left,right) for left in self._keys.values() for right in other._keys.values())
+
     @staticmethod
     def _aad(account_id, factor_id, purpose: str, key_id: str) -> bytes:
         if purpose not in VALID_PURPOSES:
