@@ -410,6 +410,29 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
             self.assertTrue(all(value['status']=='observed' for value in snapshot['queues'].values()))
             self.assertNotIn(key,str(snapshot))
 
+    def test_rate_limit_saturates_under_concurrent_denials(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from unittest.mock import Mock,patch
+        from mobster.rate_limit import DatabaseRateLimitMiddleware
+        identity=secrets.token_hex(32)
+        limiter=DatabaseRateLimitMiddleware(Mock(),self.db,b'x'*32)
+        limiter._cleanup_due=Mock(return_value=False)
+        try:
+            with patch('mobster.rate_limit.time.time',return_value=121):
+                with ThreadPoolExecutor(max_workers=6) as pool:
+                    results=list(pool.map(lambda _:limiter._consume_many([(identity,5,60)]),range(24)))
+                self.assertEqual(sum(result[0] for result in results),5)
+                self.assertEqual(limiter._consume_many([(identity,5,60)]),(False,59))
+            with self.db() as db:
+                self.assertEqual(db.execute("SELECT request_count FROM api_rate_limit_bucket WHERE bucket_key=%s AND window_start=120",(identity,)).fetchone()[0],5)
+            with patch('mobster.rate_limit.time.time',return_value=181):
+                self.assertEqual(limiter._consume_many([(identity,5,60)]),(True,59))
+            with self.db() as db:
+                self.assertEqual(db.execute("SELECT request_count FROM api_rate_limit_bucket WHERE bucket_key=%s ORDER BY window_start",(identity,)).fetchall(),[(5,),(1,)])
+        finally:
+            with self.db() as db:
+                db.execute("DELETE FROM api_rate_limit_bucket WHERE bucket_key=%s",(identity,))
+
     def test_restricted_case_evidence_hold_release_and_notice_are_atomic(self):
         import psycopg
         from psycopg import sql

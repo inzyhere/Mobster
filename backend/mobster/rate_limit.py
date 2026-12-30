@@ -4,6 +4,7 @@ from __future__ import annotations
 import hmac
 import logging
 import time
+from threading import Lock
 from urllib.parse import parse_qs
 
 from .db_pool import DatabasePoolUnavailable
@@ -28,6 +29,9 @@ class DatabaseRateLimitMiddleware:
         self.connection_factory = connection_factory
         self.identity_secret = identity_secret
         self._warned_unavailable = False
+        self._cleanup_lock = Lock()
+        self._next_cleanup = time.monotonic() + 120
+
 
     @staticmethod
     def _privileged_path(path):
@@ -202,12 +206,49 @@ class DatabaseRateLimitMiddleware:
         message = b"fluxhub-rate-limit-v1\0" + (scope + "\0" + identity).encode("utf-8")
         return hmac.new(self.identity_secret, message, "sha256").hexdigest()
 
+    def _cleanup_due(self):
+        # Process-local throttle; wall-clock changes do not amplify cleanup.
+        with self._cleanup_lock:
+            now = time.monotonic()
+            if now < self._next_cleanup:
+                return False
+            self._next_cleanup = now + 120
+            return True
+
+    @staticmethod
+    def _cleanup_expired(connection, cursor):
+        # Maintenance is optional and must not roll back a committed decision
+        # or turn a protected-route admission into a fail-open attempt. A
+        # savepoint isolates timeouts and missing privileges.
+        try:
+            with connection.transaction():
+                cursor.execute("SELECT pg_try_advisory_xact_lock(%s,%s)", (1836281716, 13))
+                if cursor.fetchone() != (True,):
+                    return
+                cursor.execute("SELECT current_setting('statement_timeout')")
+                previous = cursor.fetchone()[0]
+                cursor.execute("SET LOCAL statement_timeout='100ms'")
+                cursor.execute(
+                    """WITH expired AS (
+                           SELECT bucket_key, window_start
+                           FROM api_rate_limit_bucket
+                           WHERE updated_at < statement_timestamp() - interval '2 days'
+                           ORDER BY updated_at, bucket_key, window_start
+                           LIMIT 256 FOR UPDATE SKIP LOCKED
+                       )
+                       DELETE FROM api_rate_limit_bucket b USING expired e
+                       WHERE b.bucket_key=e.bucket_key AND b.window_start=e.window_start"""
+                )
+                cursor.execute("SELECT set_config('statement_timeout',%s,true)", (previous,))
+        except Exception:
+            logging.getLogger(__name__).debug("Rate-limit cleanup deferred")
+
     def _consume_many(self, buckets):
         """Charge ordered buckets in one short transaction, stopping at denial.
 
         The per-client bucket is first, followed by global minute and day
         buckets. This ordering is shared by direct and batched provider routes.
-        A denial commits the charged prefix, including the denied bucket.
+        A denial commits the charged prefix. Saturated counters stop at the limit; a denied request never increments or extends the saturated row.
         A database failure rolls back the entire reservation.
         """
         now = int(time.time())
@@ -216,6 +257,8 @@ class DatabaseRateLimitMiddleware:
             allowed, retry_after = True, 0
             with connection.cursor() as cursor:
                 for key, limit, window_seconds in buckets:
+                    if type(limit) is not int or not 1<=limit<=2**31-1 or type(window_seconds) is not int or window_seconds<1:
+                        raise ValueError("invalid rate-limit policy")
                     window_start = now - (now % window_seconds)
                     cursor.execute(
                         """
@@ -226,29 +269,20 @@ class DatabaseRateLimitMiddleware:
                         DO UPDATE SET
                             request_count = api_rate_limit_bucket.request_count + 1,
                             updated_at = now()
+                        WHERE api_rate_limit_bucket.request_count < %s
                         RETURNING request_count
                         """,
-                        (key, window_start),
+                        (key, window_start, limit),
                     )
-                    count = int(cursor.fetchone()[0])
-                    allowed = count <= limit
+                    row = cursor.fetchone()
+                    allowed = row is not None and int(row[0]) <= limit
                     retry_after = max(1, window_seconds - (now - window_start))
                     if not allowed:
                         break
-                # Bound cleanup work and never wait for another request's row.
-                # Run once per reservation rather than once per quota bucket.
-                if now % 97 == 0:
-                    cursor.execute(
-                        """WITH expired AS (
-                               SELECT bucket_key, window_start
-                               FROM api_rate_limit_bucket
-                               WHERE updated_at < now() - interval '2 days'
-                               ORDER BY updated_at, bucket_key, window_start
-                               LIMIT 256 FOR UPDATE SKIP LOCKED
-                           )
-                           DELETE FROM api_rate_limit_bucket b USING expired e
-                           WHERE b.bucket_key=e.bucket_key AND b.window_start=e.window_start"""
-                    )
+                # Only one bounded maintenance attempt every two minutes
+                # per worker; simultaneous workers never wait on the lock.
+                if self._cleanup_due():
+                    self._cleanup_expired(connection, cursor)
             connection.commit()
             return allowed, retry_after
         except Exception:
