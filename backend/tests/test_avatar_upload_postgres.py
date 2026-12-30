@@ -138,6 +138,76 @@ class AvatarUploadRegression(PostDatabase):
         self.assertEqual({str(row[0]) for row in rows},{avatar})
         self.db.execute("RESET ROLE")
 
+    def test_follow_inbox_projection_matches_legacy_under_restricted_role(self):
+        from psycopg import sql
+        from unittest.mock import patch
+        from backend.mobster.account_privacy import handle
+        from backend.mobster.creator_assets import avatar_id
+        from backend.mobster.ephemeral_api import Request
+
+        post, stage, jpeg = self.fixture()
+        avatar = stage(jpeg(256,256),"image/jpeg",avatar=True)["contentId"]
+        post("/me/avatar",dict(assetId=avatar))
+        other_users = [uid() for _ in range(52)]
+        for i, user in enumerate(other_users):
+            self.db.execute("INSERT INTO fluxhub_account(account_id,username) VALUES(%s,%s)",
+                            (user,"m_"+user[:8] if i==0 else "u"+user[:8]))
+        # The selected private avatar is legitimate; a cross-owner pointer
+        # must not be projected. Most requesters intentionally have no avatar.
+        wrong_owner = other_users[0]
+        self.db.execute("INSERT INTO mobster_profile_avatar(account_id,asset_id) VALUES(%s,%s)",
+                        (wrong_owner,avatar))
+        for user in [self.author] + other_users:
+            self.db.execute("""INSERT INTO mobster_follow_request(requester_id,recipient_id,created_at)
+                VALUES(%s,%s,'2026-01-01T00:00:00Z')""",(user,self.viewer))
+        # Force genuine RLS for both query forms, including selected private
+        # avatar projection, without altering the installed runtime grants.
+        self.db.execute("INSERT INTO mobster_account_privacy(account_id,account_mode) VALUES(%s,'private')",(self.author,))
+        for a,b in ((self.viewer,other_users[-1]),(other_users[-2],self.viewer)):
+            self.db.execute("INSERT INTO account_block(blocker_account_id,blocked_account_id) VALUES(%s,%s)",(a,b))
+        role=sql.Identifier("inbox_test_"+uid().replace("-",""))
+        schema=sql.Identifier(self.db.execute("SELECT current_schema()").fetchone()[0])
+        self.db.execute(sql.SQL("CREATE ROLE {} NOLOGIN NOBYPASSRLS").format(role))
+        self.db.execute(sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(schema,role))
+        self.db.execute(sql.SQL("GRANT SELECT ON ALL TABLES IN SCHEMA {} TO {}").format(schema,role))
+        self.db.execute(sql.SQL("SET LOCAL ROLE {}").format(role))
+        try:
+            self.db.execute("SELECT set_config('mobster.viewer',%s,true)",(self.viewer,))
+            self.assertTrue(self.db.execute("SELECT row_security_active('content_item')").fetchone()[0])
+            req=Request.__new__(Request)
+            req.owner=self.viewer
+            req.path="me/follow-requests"
+            req.route=req.path.split("/")
+            req.method="GET"
+            req.api=SimpleNamespace(cursor_secret=b"synthetic-fixture-cursor")
+            for limit in (1,20,50):
+                req.params={"limit":[str(limit)]}
+                with self.db.cursor() as c, patch.dict(os.environ,{"MOBSTER_FOLLOW_INBOX_BATCH_ENABLED":"false"}), patch(
+                    "backend.mobster.creator_assets.avatar_id",wraps=avatar_id
+                ) as legacy_lookup:
+                    old=handle(c,req)
+                self.assertEqual(legacy_lookup.call_count,limit)
+                with self.db.cursor() as c, patch.dict(os.environ,{"MOBSTER_FOLLOW_INBOX_BATCH_ENABLED":"true"}), patch(
+                    "backend.mobster.creator_assets.avatar_id",side_effect=AssertionError("nested avatar lookup")
+                ):
+                    new=handle(c,req)
+                self.assertEqual(new,old)
+                self.assertEqual(len(new["items"]),limit)
+                self.assertIsNotNone(new["nextCursor"])
+            req.params["cursor"]=[new["nextCursor"]]
+            with self.db.cursor() as c, patch.dict(os.environ,{"MOBSTER_FOLLOW_INBOX_BATCH_ENABLED":"true"}):
+                tail=handle(c,req)
+            self.assertEqual(len(tail["items"]),1)
+            self.assertIsNone(tail["nextCursor"])
+            all_items={str(item["accountId"]):item for item in new["items"]+tail["items"]}
+            self.assertEqual(len(all_items),51)
+            self.assertEqual(all_items[self.author]["avatarAssetId"],avatar)
+            self.assertIsNone(all_items[wrong_owner]["avatarAssetId"])
+            self.assertNotIn(other_users[-1],all_items)
+            self.assertNotIn(other_users[-2],all_items)
+        finally:
+            self.db.execute("RESET ROLE")
+
     @unittest.skipUnless(shutil.which("ffmpeg"), "generated silent MP4 requires ffmpeg")
     def test_automatic_local_video_poster_published_atomically(self):
         from PIL import Image
