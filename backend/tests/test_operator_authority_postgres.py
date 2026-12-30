@@ -231,6 +231,16 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
             receipt=sessions.step_up(db,token=access,challenge=step['challenge'],signature_der=sign_attempt(step,'step_up'),
                  action_sha256=action,credential=authenticator.response(step,False),code=_hotp(seed,last+1))
             self.assertIsNotNone(receipt)
+            # Request creation intentionally removes spent proof rows.
+            # Complete the wrong-action trial BEFORE the final signed request:
+            # production admits and consumes exactly one request in a transaction.
+            req2=sessions.begin(db,token=access,kind='request',context_sha256=changed)
+            wrong=sessions.authorize_request(db,token=access,challenge=req2['challenge'],signature_der=sign_attempt(req2,'request'),
+                        method='POST',body=changed_body,raw_target=evidence_target)
+            self.assertIsNotNone(wrong)
+            self.assertFalse(sessions.consume_step_up(db,wrong,receipt['receipt']))
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege),db.transaction():
+                operator_appeals.evidence(db,wrong,appeal_id,changed_body)
             req=sessions.begin(db,token=access,kind='request',context_sha256=action)
             signature=sign_attempt(req,'request')
             common=dict(token=access,challenge=req['challenge'],signature_der=signature,method='POST')
@@ -238,11 +248,6 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
             admission=sessions.authorize_request(db,**common,raw_target=evidence_target,body=evidence_body)
             self.assertIsNotNone(admission)
             self.assertIsNone(sessions.authorize_request(db,**common,raw_target=evidence_target,body=evidence_body))
-            req2=sessions.begin(db,token=access,kind='request',context_sha256=changed)
-            wrong=sessions.authorize_request(db,token=access,challenge=req2['challenge'],signature_der=sign_attempt(req2,'request'),
-                        method='POST',body=changed_body,raw_target=evidence_target)
-            self.assertIsNotNone(wrong)
-            self.assertFalse(sessions.consume_step_up(db,wrong,receipt['receipt']))
             self.assertTrue(sessions.consume_step_up(db,admission,receipt['receipt']))
             actual=operator_appeals.evidence(db,admission,appeal_id,evidence_body)
             self.assertEqual(actual['statement'],'synthetic appeal private statement')
@@ -273,6 +278,11 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
         version='sha256:'+digest+':'+'b'*32+':2026-12-30T00:00:00+00:00'
         with self.db() as db:
             db.execute(sql.SQL('GRANT SELECT ON mobster_operator_case,mobster_account_privacy,mobster_private_media_transition,fluxhub_upload_session,content_asset_rights_declaration,content_safety_assessment,mobster_post_comment TO {}').format(sql.Identifier(role)))
+            # The existing content_item RLS policies (108 and 114) also
+            # reference follow/block and selected avatar relations, even
+            # for an ordinary public catalogue row. Model the existing
+            # consumer runtime read prerequisites without bypassing RLS.
+            db.execute(sql.SQL('GRANT SELECT ON account_follow,account_block,mobster_profile_avatar TO {}').format(sql.Identifier(role)))
             db.execute(sql.SQL('GRANT SELECT,UPDATE ON content_item,mobster_content_report TO {}').format(sql.Identifier(role)))
             db.execute(sql.SQL('GRANT SELECT,INSERT,UPDATE ON mobster_operator_media_grant,mobster_operator_media_review,mobster_resource_budget,mobster_operator_case,mobster_operator_hold,mobster_moderation_notice,mobster_moderation_notice_outbox TO {}').format(sql.Identifier(role)))
             db.execute(sql.SQL('GRANT INSERT ON mobster_operator_case_decision TO {}').format(sql.Identifier(role)))
@@ -300,6 +310,10 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
                 VALUES (%s,%s,%s,1,'owns','synthetic',true,%s,%s,'accepted',now(),%s)""",
                 (uuid.uuid4(),media_asset,recipient,uuid.uuid4().hex,secrets.token_bytes(32),account))
             db.execute("INSERT INTO mobster_content_report(report_id,reporter_id,post_id,reason) VALUES (%s,%s,%s,'rights')",(media_case,media_reporter,media_asset))
+        with runtime() as db:
+            # Prove the role can read the actual public row through RLS
+            # before attributing a gateway failure to operator admission.
+            self.assertEqual(db.execute('SELECT content_id FROM content_item WHERE content_id=%s',(media_asset,)).fetchone(),(media_asset,))
         storage=object.__new__(NeonObjectStorage)
         storage.review_only=True;storage.bucket='synthetic'
         storage.get_object_version=Mock(return_value=version);storage.client=Mock()
@@ -307,7 +321,19 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
             return {'Body':io.BytesIO(b'abcd'),'ContentLength':4,'ContentRange':'bytes 2-5/10',
                 'ETag':'"'+'b'*32+'"','LastModified':dt.datetime(2026,12,30,tzinfo=dt.timezone.utc),'ResponseMetadata':{'HTTPStatusCode':206}}
         storage.client.get_object.side_effect=lambda **_:synthetic_reply()
-        api=OperatorHttp(Mock(),runtime,sessions,media_storage=storage)
+        # Production returns only a generic 503. In this disposable fixture,
+        # preserve exception class/SQLSTATE (no data, credentials or SQL text)
+        # so any remaining schema/permission error is diagnosable in CI.
+        from contextlib import contextmanager
+        gateway_errors=[]
+        @contextmanager
+        def checked_runtime():
+            try:
+                with runtime() as db:yield db
+            except Exception as exc:
+                gateway_errors.append((type(exc).__name__,getattr(exc,'sqlstate',None)))
+                raise
+        api=OperatorHttp(Mock(),checked_runtime,sessions,media_storage=storage)
         response_headers={}
         def signed_media(method,path,query='',payload=b'',with_stepup=False):
             raw_target=('/v1'+path+('?' + query if query else '')).encode()
@@ -335,10 +361,10 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
         with patch.dict(os.environ,{'MOBSTER_OPERATOR_MEDIA_REVIEW_READY':'true',**{'MOBSTER_'+r.upper()+'_MONTHLY_BYTES':'100000' for r in operator_media.RESOURCES}}):
             p='/admin/cases/'+str(media_case)
             status,body=signed_media('POST',p+'/media-grant',payload=b'{"expectedRevision":0,"purpose":"review_reported_media"}',with_stepup=True)
-            self.assertEqual(status,'200 OK');grant=json.loads(body)['grantId']
+            self.assertEqual(status,'200 OK',gateway_errors);grant=json.loads(body)['grantId']
             self.assertNotIn('private/fluxhub',body.decode())
             query=f'grant={grant}&first=2&last=5'
-            self.assertEqual(signed_media('GET',p+'/media',query=query),('206 Partial Content',b'abcd'))
+            self.assertEqual(signed_media('GET',p+'/media',query=query),('206 Partial Content',b'abcd'),gateway_errors)
             range_id=response_headers['X-Mobster-Review-Range-Id']
             # Receiving a bounded range alone cannot authorize a hold.
             decision=lambda rev,action:json.dumps({'expectedRevision':rev,'action':action,'policyCode':'rights'},separators=(',',':')).encode()
@@ -368,7 +394,7 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
             self.assertEqual(signed_media('GET',p+'/media',query=query)[0],'404 Not Found')
             self.assertEqual(storage.client.get_object.call_count,2)
         with self.db() as db:
-            rows=db.execute("SELECT event_type,outcome,media_range_id FROM mobster_operator_audit WHERE event_type LIKE 'case_media_%' AND actor_id=%s ORDER BY occurred_at",(account,)).fetchall()
+            rows=db.execute("SELECT event_type,outcome,media_range_id FROM mobster_operator_audit WHERE starts_with(event_type,%s) AND actor_id=%s ORDER BY occurred_at",('case_media_',account)).fetchall()
             self.assertEqual([(x[0],x[1]) for x in rows],[('case_media_grant','success'),('case_media_range_reserved','success'),('case_media_range_ready','success'),
                 ('case_media_review_confirmed','success'),('case_media_range_reserved','denied'),('case_media_grant','success'),
                 ('case_media_range_reserved','success'),('case_media_range_ready','denied'),('case_media_range_reserved','denied')])
@@ -572,6 +598,11 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
             db.execute(sql.SQL('GRANT INSERT ON mobster_operator_case_decision TO {}').format(sql.Identifier(role)))
             db.execute(sql.SQL('GRANT SELECT ON mobster_moderation_appeal_resolution TO {}').format(sql.Identifier(role)))
             db.execute(sql.SQL('GRANT SELECT,INSERT,UPDATE,DELETE ON mobster_realtime_account_head,mobster_realtime_account_event TO {}').format(sql.Identifier(role)))
+            # Existing realtime publication triggers run under the runtime
+            # role, even when follow fan-out is disabled. Give only the
+            # existing config read and bounded invalidation queue privileges.
+            db.execute(sql.SQL('GRANT SELECT ON mobster_realtime_producer_config TO {}').format(sql.Identifier(role)))
+            db.execute(sql.SQL('GRANT SELECT,INSERT,UPDATE ON mobster_realtime_follower_pending TO {}').format(sql.Identifier(role)))
             db.execute(sql.SQL('GRANT SELECT,INSERT ON mobster_publication_notice_job,mobster_notification TO {}').format(sql.Identifier(role)))
             db.execute(sql.SQL('GRANT SELECT ON mobster_push_device,fluxhub_auth_session,mobster_notification_preference,fluxhub_auth_refresh_token TO {}').format(sql.Identifier(role)))
             db.execute(sql.SQL('GRANT INSERT ON mobster_push_outbox TO {}').format(sql.Identifier(role)))
