@@ -76,6 +76,9 @@ class FcmTransport:
     def send_moderation(self,token,notice_id,binding_id):
         return self._send(token,notice_id,binding_id,"mobster.native.moderation.v1")
 
+    def send_status(self,token,event_id,binding_id):
+        return self._send(token,event_id,binding_id,"mobster.native.status.v1")
+
     def _send(self, token, notification_id, binding_id, schema):
         """Return delivery disposition, not receipt confirmation.
 

@@ -21,7 +21,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 @Composable
-internal fun MobsterNativeNotificationScreen(owner: String, launchId: String? = null, launchSequence: Int = 0, launchHandled:Int=-1, onLaunchHandled:(Int)->Unit={}, onBack: () -> Unit,launchModeration:Boolean=false) {
+internal fun MobsterNativeNotificationScreen(owner: String, launchId: String? = null, launchSequence: Int = 0, launchHandled:Int=-1, onLaunchHandled:(Int)->Unit={}, onBack: () -> Unit,launchModeration:Boolean=false,launchRightsClaim:Boolean=false) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val generation by MobsterSession.sessionGeneration.collectAsState()
@@ -33,6 +33,7 @@ internal fun MobsterNativeNotificationScreen(owner: String, launchId: String? = 
     var selectedLive by remember(stamp) { mutableStateOf<MobsterNativeLiveApi.Room?>(null) }
     var followRequestsOpen by remember(stamp) { mutableStateOf(false) }
     var accountStatusOpen by remember(stamp) { mutableStateOf(false) }
+    var rightsClaimOpen by remember(stamp) { mutableStateOf(false) }
     val revision = MobsterRealtimeRevision(owner,"notifications","relationships","content","comments")
     val latestRevision=rememberUpdatedState(revision)
     val initial = remember(stamp) { if (current()) cache.read(stamp, MobsterNotificationSnapshot.ROUTE, revision) else null }
@@ -112,18 +113,19 @@ internal fun MobsterNativeNotificationScreen(owner: String, launchId: String? = 
 
     key(stamp) { MobsterRealtimeRefresh(owner,revision,busy,initialApplied = revision) { run { load() } } }
 
-    LaunchedEffect(stamp,launchId,launchSequence,launchModeration) {
+    LaunchedEffect(stamp,launchId,launchSequence,launchModeration,launchRightsClaim) {
         if (launchId == null || launchHandled == launchSequence) return@LaunchedEffect
         onLaunchHandled(launchSequence)
-        if(launchModeration){
+        if(launchModeration||launchRightsClaim){
             // This opens only the currently authenticated account's status.
             // No social-notice lookup, implicit read or cross-account deep link.
             if(current()&&runCatching{java.util.UUID.fromString(launchId).toString()==launchId}.getOrDefault(false)){
-                accountStatusOpen=true
+                accountStatusOpen=launchModeration;rightsClaimOpen=launchRightsClaim
                 selectedLive=null;followRequestsOpen=false
             }
             return@LaunchedEffect
         }
+        accountStatusOpen=false;rightsClaimOpen=false
         try {
             val fresh = MobsterActivityNotice.get(owner,launchId)
             if (fresh != null && current()) {
@@ -144,6 +146,11 @@ internal fun MobsterNativeNotificationScreen(owner: String, launchId: String? = 
         load()
     }
 
+    if(rightsClaimOpen){
+        androidx.activity.compose.BackHandler{rightsClaimOpen=false}
+        MobsterRightsClaimsScreen(owner){rightsClaimOpen=false}
+        return
+    }
     if(accountStatusOpen) {
         androidx.activity.compose.BackHandler { accountStatusOpen=false }
         MobsterModerationNoticeScreen(owner) { accountStatusOpen=false }

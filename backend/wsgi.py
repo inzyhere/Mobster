@@ -305,6 +305,7 @@ maintenance = VideoMaintenanceTrigger(discovery.schedule_maintenance,
 from mobster.operator_http import OperatorHttp, configured_operator
 from mobster.consumer_moderation import ConsumerModerationHttp
 from mobster.consumer_rights_claims import ConsumerRightsClaimsHttp
+from mobster.consumer_status_push import ConsumerStatusPushHttp
 consumer_notice_api=ConsumerModerationHttp(search_api,connect_database,os.environ.get("MOBSTER_MODERATION_NOTICE_READY","false").lower()=="true")
 operator_sessions = configured_operator(os.environ, passkey_auth)
 claim_access=os.environ.get("MOBSTER_RIGHTS_CLAIM_READY","false").lower()=="true"
@@ -312,7 +313,8 @@ claim_submit=(claim_access and operator_sessions is not None
     and os.environ.get("MOBSTER_OPERATOR_CLAIM_REVIEW_READY","false").lower()=="true"
     and os.environ.get("MOBSTER_RIGHTS_CLAIM_RETENTION_READY","false").lower()=="true")
 consumer_rights_api=ConsumerRightsClaimsHttp(consumer_notice_api,connect_database,claim_access,submit_ready=claim_submit)
-operator_api = OperatorHttp(consumer_rights_api, connect_database, operator_sessions,
+consumer_status_api=ConsumerStatusPushHttp(consumer_rights_api,connect_database,os.environ.get("MOBSTER_STATUS_PUSH_READY","false").lower()=="true")
+operator_api = OperatorHttp(consumer_status_api, connect_database, operator_sessions,
                             media_storage=optional_operator_review_storage() if operator_sessions else None)
 app = PrefixAndHealthMiddleware(DatabaseRateLimitMiddleware(operator_api, connect_database, CURSOR_SECRET),
                                 maintenance=maintenance)

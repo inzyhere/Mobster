@@ -39,6 +39,12 @@ def main():
         with connect() as db:
             if not db.execute("SELECT to_regclass('mobster_moderation_push_job') IS NOT NULL").fetchone()[0]:
                 raise SystemExit("Moderation push migration is missing")
+    status_ready=os.getenv("MOBSTER_STATUS_PUSH_READY","false").lower()=="true"
+    status_retention=os.getenv("MOBSTER_STATUS_PUSH_RETENTION_READY","false").lower()=="true"
+    if status_ready:
+        with connect() as db:
+            if not db.execute("SELECT to_regclass('mobster_status_push_job') IS NOT NULL").fetchone()[0]:
+                raise SystemExit("Status push migration is missing")
     next_cleanup=0.0
     cycles=0
     while not stop.is_set():
@@ -47,6 +53,7 @@ def main():
                 with connect() as db:
                     cleanup(db)
                     if moderation_ready:moderation_push.reconcile(db)
+                    if status_retention:db.execute("SELECT mobster_status_push_expire()")
                 next_cleanup=time.monotonic()+60
             status=process_one(connect,transport)
             # One bounded moderation job per cycle, even during ordinary activity.
@@ -54,6 +61,9 @@ def main():
                 moderation_status=moderation_push.process_one(connect,transport)
                 if status=="idle" or moderation_status=="configuration_error":
                     status=moderation_status
+            if status_ready and status not in {"retry","configuration_error"}:
+                status_result=moderation_push.process_one(connect,transport,status_lane=True)
+                if status=="idle" or status_result=="configuration_error":status=status_result
             cycles+=1
             if status=="configuration_error":
                 logger.warning("Push provider configuration unavailable")
