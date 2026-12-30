@@ -97,23 +97,27 @@ def handle(c, req):
         return dict(privacy(c,owner),privateEnrollment=private_signup_available(c))
     if req.path=="me/follow-requests" and method=="GET":
         from .creator_assets import AVATAR_GATE, AVATAR_LOOKUP, avatar_id
+        from .follow_inbox_cursor import seek_page, use_seek
         # One fixed SQL projection under the same viewer transaction, preserving
         # legacy pagination, ordering, block checks, and avatar eligibility.
         # A profile avatar has at most one row per account (primary key).
         inbox = """ FROM mobster_follow_request r
             JOIN fluxhub_account a ON a.account_id=r.requester_id AND a.account_status='active'
             WHERE recipient_id=%s AND NOT EXISTS(SELECT FROM account_block b WHERE
-            (b.blocker_account_id,b.blocked_account_id) IN ((r.requester_id,r.recipient_id),(r.recipient_id,r.requester_id)))
-            ORDER BY r.created_at DESC,r.requester_id"""
+            (b.blocker_account_id,b.blocked_account_id) IN ((r.requester_id,r.recipient_id),(r.recipient_id,r.requester_id)))"""
+        order = " ORDER BY r.created_at DESC,r.requester_id"
+        projected = ("""SELECT a.account_id,a.username,a.display_name,("""
+                     + AVATAR_LOOKUP + " WHERE av.account_id = a.account_id AND "
+                     + AVATAR_GATE + ")")
         def item(i,n,d,avatar):
             return {"accountId":i,"username":"" if n.startswith("m_") else n,
                     "displayName":d or ("" if n.startswith("m_") else n) or "Mobster member",
                     "avatarAssetId":str(avatar) if avatar else None}
+        if use_seek(req):
+            return seek_page(c, req, projected, inbox, item)
         if enabled("FOLLOW_INBOX_BATCH"):
-            return req.page(c, """SELECT a.account_id,a.username,a.display_name,("""
-                + AVATAR_LOOKUP + " WHERE av.account_id = a.account_id AND "
-                + AVATAR_GATE + ")" + inbox, (owner,), item)
-        return req.page(c, "SELECT a.account_id,a.username,a.display_name" + inbox, (owner,),
+            return req.page(c, projected + inbox + order, (owner,), item)
+        return req.page(c, "SELECT a.account_id,a.username,a.display_name" + inbox + order, (owner,),
                         lambda i,n,d: item(i,n,d,avatar_id(c.connection,i)))
     if len(path)<3:
         raise Problem()
