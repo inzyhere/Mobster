@@ -736,6 +736,31 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
                 provision_disabled(db,verified,ring,seed,_hotp(seed,now),'stale generation')
             db.rollback()
 
+    def test_operator_routines_use_trusted_namespace_even_with_temp_objects(self):
+        from pathlib import Path
+        import re
+        migration=Path(__file__).resolve().parents[1]/'migrations'/'146_trusted_operator_routine_namespaces.sql'
+        reviewed=re.findall(r"(?m)^  '(mobster_[a-z_]+)'[,]?$",migration.read_text())
+        self.assertEqual(len(reviewed),53)
+        with self.db() as db:
+            # The existing retirement gate must read its own schema even when
+            # a same-named temporary relation exists in this session.
+            before=db.execute("SELECT mobster_legacy_review_retired(),mobster_legacy_review_allowed()").fetchone()
+            db.execute("CREATE TEMP TABLE mobster_legacy_review_retirement(singleton boolean) ON COMMIT DROP")
+            if not before[0]:
+                db.execute("INSERT INTO pg_temp.mobster_legacy_review_retirement VALUES(true)")
+            else:
+                self.assertTrue(before[0])
+            after=db.execute("SELECT mobster_legacy_review_retired(),mobster_legacy_review_allowed()").fetchone()
+            self.assertEqual(after,before)
+            routines=db.execute("""SELECT p.proname,p.proconfig FROM pg_catalog.pg_proc p
+                JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
+                WHERE n.nspname=%s AND p.proname=ANY(%s)""",(self.schema,reviewed)).fetchall()
+            self.assertEqual(len(routines),53)
+            for name,config in routines:
+                self.assertIn('search_path=pg_catalog, '+self.schema+', pg_temp',config,name)
+            db.rollback()
+
     def test_external_comment_report_overview_is_count_only(self):
         from mobster import operator_dashboard as dashboard
         author, reporter, target, comment, report = (uuid.uuid4() for _ in range(5))
