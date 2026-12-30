@@ -14,7 +14,7 @@ import uuid
 from .operator_login import OperatorLogin
 from .operator_sessions import OperatorSessions
 from .factor_login import configured_factor_login,FactorUnavailable
-from . import operator_dashboard,operator_cases,operator_rights,operator_appeals,operator_operations,operator_media,operator_account_security
+from . import operator_dashboard,operator_cases,operator_rights,operator_appeals,operator_operations,operator_media,operator_account_security,operator_candidate_review
 from .ephemeral_api import Problem
 
 _ROUTES={
@@ -167,6 +167,16 @@ def _event(connection,event,result,admission=None):
     with connection.cursor() as cur:
         cur.execute('INSERT INTO mobster_operator_audit(event_id,event_type,outcome,actor_id,session_id,case_id,reference_id,appeal_id) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)',
                  (uuid.uuid4(),event,'success' if result is not None else 'denied',actor,sid,case_id,reference_id,appeal_id))
+
+
+def _candidate_event(connection,event,result,admission):
+    success=result is not None
+    actor=admission.account_id if admission is not None else None
+    sid=admission.session_id if admission is not None else None
+    with connection.cursor() as cur:
+        cur.execute("""INSERT INTO mobster_operator_audit(event_id,event_type,outcome,actor_id,session_id,reference_id,candidate_target_id)
+            VALUES (%s,%s,%s,%s,%s,%s,%s)""",(uuid.uuid4(),event,'success' if success else 'denied',actor,sid,
+            uuid.UUID(result['referenceId']) if success else None,uuid.UUID(result['contentId']) if success else None))
 
 
 def _media_event(connection,event,admission,*,grant=None,ticket=None,success=False):
@@ -322,6 +332,10 @@ class OperatorHttp:
             if method=='GET' and suffix is None:operation='reference_read'
             elif method=='GET' and suffix=='matches':operation='reference_matches'
             elif method=='POST' and suffix=='actions':operation='reference_action'
+        candidate_match=re.fullmatch(r'/admin/references/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})/matches/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})(/review)?',path)
+        if candidate_match:
+            if method=='GET' and candidate_match.group(3) is None:operation='reference_candidate_read'
+            elif method=='POST' and candidate_match.group(3):operation='reference_candidate_review'
         appeal_match=re.fullmatch(r'/admin/appeals/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})(?:/(evidence|decisions))?',path)
         if appeal_match:
             suffix=appeal_match.group(2)
@@ -332,7 +346,7 @@ class OperatorHttp:
         if account_match:
             if method=='GET' and account_match.group(2) is None:operation='account_read'
             elif method=='POST' and account_match.group(2):operation='account_sessions_revoke'
-        if operation is None or self.sessions is None or (operation in ('case_media_grant','case_media_range_reserved','case_media_review_confirmed') and not self._media_enabled()) or (operation in ('account_lookup','account_read','account_sessions_revoke') and not operator_account_security.configured()):
+        if operation is None or self.sessions is None or (operation in ('case_media_grant','case_media_range_reserved','case_media_review_confirmed') and not self._media_enabled()) or (operation in ('account_lookup','account_read','account_sessions_revoke') and not operator_account_security.configured()) or (operation in ('reference_candidate_read','reference_candidate_review') and not operator_candidate_review.configured()):
             return self._response(start_response,'404 Not Found',{'error':'not_found'})
         try:
             target=_raw_target(environ,path)
@@ -374,6 +388,11 @@ class OperatorHttp:
                         raise OperatorCredentialError('step-up required')
                 elif operation in ('appeal_evidence','appeal_decision'):
                     (operator_appeals.evidence_input if operation=='appeal_evidence' else operator_appeals.decision_input)(data)
+                    receipt=environ.get('HTTP_X_MOBSTER_OPERATOR_STEP_UP')
+                    if not isinstance(receipt,str) or not re.fullmatch(r'[A-Za-z0-9_-]{43}',receipt):
+                        raise OperatorCredentialError('step-up required')
+                elif operation=='reference_candidate_review':
+                    operator_candidate_review.action_input(data)
                     receipt=environ.get('HTTP_X_MOBSTER_OPERATOR_STEP_UP')
                     if not isinstance(receipt,str) or not re.fullmatch(r'[A-Za-z0-9_-]{43}',receipt):
                         raise OperatorCredentialError('step-up required')
@@ -449,6 +468,15 @@ class OperatorHttp:
                                         else: result=operator_appeals.decide(db,admission,uuid.UUID(appeal_match.group(1)),raw,data)
                                 except operator_cases.CaseUnavailable:case_error='not_found'
                                 except operator_cases.CaseConflict as exc:case_error=str(exc)
+                        elif operation in ('reference_candidate_read','reference_candidate_review'):
+                            if operation=='reference_candidate_read' or self.sessions.consume_step_up(db,admission,receipt):
+                                try:
+                                    with db.transaction():
+                                        ids=(uuid.UUID(candidate_match.group(1)),uuid.UUID(candidate_match.group(2)))
+                                        if operation=='reference_candidate_read':result=operator_candidate_review.detail(db,admission,*ids)
+                                        else:result=operator_candidate_review.review(db,admission,*ids,raw)
+                                except operator_cases.CaseUnavailable:case_error='not_found'
+                                except operator_cases.CaseConflict as exc:case_error=str(exc)
                         elif operation=='reference_list': result=operator_rights.list_references(db,**reference_filter)
                         elif operation=='reference_read': result=operator_rights.detail(db,uuid.UUID(reference_match.group(1)))
                         elif operation in ('reference_matches','reference_register','reference_action'):
@@ -480,6 +508,8 @@ class OperatorHttp:
                     _media_event(db,operation,admission,grant=result,success=result is not None)
                 elif operation in ('account_lookup','account_read','account_sessions_revoke'):
                     _account_event(db,operation,result,admission)
+                elif operation in ('reference_candidate_read','reference_candidate_review'):
+                    _candidate_event(db,operation,result,admission)
                 else:_event(db,operation,result,admission)
             if case_error is not None:
                 if case_error=='not_found': return self._response(start_response,'404 Not Found',{'error':'not_found'})

@@ -126,6 +126,7 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
         account,device=uuid.uuid4(),uuid.uuid4()
         recipient,appeal_id,notice_id,original_decision,original_case=(uuid.uuid4() for _ in range(5))
         media_asset,media_case,media_reporter=(uuid.uuid4() for _ in range(3))
+        matched_asset,reference_id=(uuid.uuid4() for _ in range(2))
         role='operator_runtime_'+uuid.uuid4().hex
         password=secrets.token_urlsafe(32)
         rp='admin.mobster.online'
@@ -141,8 +142,8 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
         login=OperatorLogin(factors,rp_id=rp,origin=origin,consumer_rp_id='mobster.online',consumer_origins=('https://mobster.online',),deployment_ready=True)
         def cleanup():
             with self.db() as db:
-                db.execute('DELETE FROM fluxhub_upload_session WHERE content_id=%s',(media_asset,))
-                db.execute('DELETE FROM content_item WHERE content_id=%s',(media_asset,))
+                db.execute('DELETE FROM fluxhub_upload_session WHERE content_id IN (%s,%s)',(media_asset,matched_asset))
+                db.execute('DELETE FROM content_item WHERE content_id IN (%s,%s)',(media_asset,matched_asset))
                 db.execute('DELETE FROM mobster_resource_budget WHERE resource=ANY(%s)',(list(operator_media.RESOURCES),))
                 db.execute('DELETE FROM mobster_operator_authority WHERE account_id=%s',(account,))
                 db.execute('DELETE FROM fluxhub_account WHERE account_id IN (%s,%s,%s)',(account,recipient,media_reporter))
@@ -390,6 +391,43 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT reserved_bytes,prepared_bytes FROM mobster_operator_media_grant WHERE grant_id=%s",(uuid.UUID(second_grant),)).fetchone(),(4,0))
             self.assertEqual(dict(db.execute("SELECT resource,used_bytes FROM mobster_resource_budget WHERE resource=ANY(%s)",(list(operator_media.RESOURCES),)).fetchall()),{
                 operator_media.RESOURCES[0]:8,operator_media.RESOURCES[1]:8,operator_media.RESOURCES[2]:4})
+
+        # Exact candidate is synthetic independently accepted public upload.
+        # No bytes are fetched, and neither decision changes content or rights.
+        with self.db() as db:
+            db.execute(sql.SQL('GRANT EXECUTE ON FUNCTION mobster_operator_candidate_detail(uuid,bytea,uuid,uuid),mobster_operator_candidate_review_write(uuid,bytea,uuid,uuid,bytea) TO {}').format(sql.Identifier(role)))
+            db.execute("UPDATE content_item SET visibility='public' WHERE content_id=%s",(media_asset,))
+            db.execute("""INSERT INTO mobster_rights_reference(reference_id,content_id,declaration_id,source_sha256,
+              source_version,media_type,territory,valid_from,valid_until,proof_sha256,state,revision)
+              SELECT %s,%s,declaration_id,%s,%s,'image','WORLD',CURRENT_DATE-1,CURRENT_DATE+10,%s,'approved',2
+              FROM content_asset_rights_declaration WHERE content_id=%s""",(reference_id,media_asset,digest,version,secrets.token_bytes(32),media_asset))
+            db.execute("""INSERT INTO content_item(content_id,creator_account_id,source_type,media_type,mime_type,title,
+              visibility,publication_state,published_at,rights_state,moderation_state,safety_state,availability_state)
+              VALUES (%s,%s,'catalogue_asset','image','image/png','synthetic candidate','public','published',now(),'cleared','approved','clean','available')""",(matched_asset,media_reporter))
+            db.execute("""INSERT INTO fluxhub_upload_session(upload_id,creator_account_id,idempotency_key,request_digest,
+              display_name,declared_mime_type,expected_size_bytes,visibility,storage_provider,storage_upload_id,
+              storage_object_key,state,verified_sha256,detected_mime_type,actual_size_bytes,object_version,content_id,expires_at,finalized_at)
+              VALUES (%s,%s,%s,%s,'synthetic.png','image/png',10,'public','neon_object_storage',%s,%s,'verified',%s,'image/png',10,%s,%s,now()+interval '1 day',now())""",
+              (uuid.uuid4(),media_reporter,uuid.uuid4().hex,digest,uuid.uuid4().hex,'private/fluxhub/immutable/'+str(matched_asset)+'/'+digest,digest,version,matched_asset))
+            db.execute("""INSERT INTO content_safety_assessment(assessment_id,content_id,sha256,scanner_name,scanner_version,verdict)
+              VALUES(%s,%s,%s,'synthetic','1','clean')""",(uuid.uuid4(),matched_asset,digest))
+        path='/admin/references/'+str(reference_id)+'/matches/'+str(matched_asset)
+        data=b'{"expectedRevision":0,"expectedReferenceRevision":2,"action":"needs_rights_evidence","reasonCode":"license_scope_unknown"}'
+        with patch.dict(os.environ,{'MOBSTER_OPERATOR_RIGHTS_CANDIDATE_READY':'true'}):
+            status,body=signed_media('GET',path)
+            self.assertEqual(status,'200 OK');self.assertEqual(json.loads(body)['state'],'pending')
+            self.assertNotIn('candidateVersion',json.loads(body))
+            self.assertEqual(signed_media('POST',path+'/review',payload=data)[0],'401 Unauthorized')
+            status,body=signed_media('POST',path+'/review',payload=data,with_stepup=True)
+            self.assertEqual(status,'200 OK');self.assertEqual(json.loads(body)['state'],'needs_rights_evidence')
+            self.assertEqual(signed_media('POST',path+'/review',payload=data,with_stepup=True)[0],'409 Conflict')
+            with self.db() as db:
+                self.assertEqual(db.execute('SELECT moderation_state,rights_state,publication_state FROM content_item WHERE content_id=%s',(matched_asset,)).fetchone(),('approved','cleared','published'))
+                db.execute("UPDATE content_item SET visibility='private' WHERE content_id=%s",(matched_asset,))
+            self.assertEqual(signed_media('GET',path)[0],'404 Not Found')
+        with runtime() as db:
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege),db.transaction():
+                db.execute("DELETE FROM mobster_operator_candidate_review")
 
         # Exact scoped account lookup/revocation on a synthetic consumer
         # account. The definer only returns coarse metadata and requires the

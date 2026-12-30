@@ -210,13 +210,13 @@ def matches(connection,admission,identifier,*,limit,cursor):
                  JOIN content_item ci ON ci.content_id=u.content_id AND ci.creator_account_id=u.creator_account_id
                  JOIN fluxhub_account a ON a.account_id=ci.creator_account_id AND a.account_status='active'
                  WHERE u.state='verified' AND u.verified_sha256=%s AND u.object_version LIKE 'sha256:'||u.verified_sha256||':%%'
-                   AND u.creator_account_id<>%s AND ci.content_id<>%s
+                   AND u.creator_account_id<>%s AND ci.creator_account_id<>%s AND ci.content_id<>%s
                    AND ci.source_type='catalogue_asset' AND ci.media_type=%s AND ci.visibility='public' AND ci.publication_state='published'
                    AND ci.moderation_state='approved' AND ci.rights_state='cleared' AND ci.safety_state='clean' AND ci.availability_state='available'
                    AND (SELECT s.verdict FROM content_safety_assessment s WHERE s.content_id=ci.content_id AND s.sha256=u.verified_sha256 ORDER BY s.scanned_at DESC,s.assessment_id DESC LIMIT 1)='clean'
                    AND ci.deleted_at IS NULL AND ci.post_job IS NULL
                    AND NOT EXISTS(SELECT 1 FROM mobster_account_privacy p WHERE p.account_id=ci.creator_account_id AND p.account_mode='private')"""
-        args=[digest,creator,ref[0],media]
+        args=[digest,creator,admission.account_id,ref[0],media]
         if cursor is not None:query+=" AND ci.content_id>%s";args.append(cursor)
         args.append(limit+1)
         cur.execute(query+" ORDER BY ci.content_id LIMIT %s",tuple(args))
