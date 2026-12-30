@@ -14,7 +14,7 @@ import uuid
 from .operator_login import OperatorLogin
 from .operator_sessions import OperatorSessions
 from .factor_login import configured_factor_login,FactorUnavailable
-from . import operator_dashboard,operator_cases,operator_rights,operator_appeals
+from . import operator_dashboard,operator_cases,operator_rights,operator_appeals,operator_operations
 
 _ROUTES={
     ('POST','/admin/auth/options'):'login_options',
@@ -26,6 +26,7 @@ _ROUTES={
     ('POST','/admin/auth/logout'):'logout',
     ('GET','/admin/overview'):'overview_read',
     ('GET','/admin/health'):'health_read',
+    ('GET','/admin/operations'):'operations_read',
     ('GET','/admin/cases'):'case_list',
     ('GET','/admin/references'):'reference_list',
     ('POST','/admin/references'):'reference_register',
@@ -272,6 +273,7 @@ class OperatorHttp:
                             result={'audience':'mobster-operator','sessionId':str(admission.session_id)}
                         elif operation=='overview_read': result=operator_dashboard.overview(db)
                         elif operation=='health_read': result=operator_dashboard.health(db)
+                        elif operation=='operations_read': result=operator_operations.snapshot(db)
                         elif operation=='case_list': result=operator_dashboard.list_cases(db,admission,**case_filter)
                         elif operation=='case_read': result=operator_dashboard.case_detail(db,admission,uuid.UUID(case_match.group(1)))
                         elif operation=='appeal_list': result=operator_appeals.list_appeals(db,admission,**appeal_filter)
