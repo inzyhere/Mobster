@@ -175,3 +175,48 @@ next require representative authorized images, target device/ARM evidence,
 separate versioned derivative manifest with quota/ACL/deletion inheritance,
 verified source identity and JPEG/PNG fallback before actual serving. No paid
 infrastructure or production write while quota exhausted.
+
+Pinned CI for P1e.2: Pillow 12.3.0 installed; all three named derivative
+tests passed, and canonical Android and backend jobs succeeded in
+run 52776556691. This does not activate derivative serving.
+
+## P1e.3: public static compression, staged (not deployed)
+
+`web/tools/public-static-compression.mjs` builds deterministic, independently
+staged Brotli quality 4 and gzip level 6 representations for six explicitly
+reviewed first-party CSS/JS/SVG source paths. No arbitrary path input or
+dynamic HTML/API/media/Range/auth response compression.
+Assets below 1 KiB are left alone; each source is bounded to 2 MiB,
+and only round-trip-identical variants at least 10% smaller are retained.
+The manifest binds asset path, original and variant SHA-256, exact lengths,
+content types and representation-specific strong ETags. Originals remain
+unchanged. No committed binaries or runtime codec dependency.
+
+Run `node web/tools/public-static-compression.mjs /tmp/new-unique-stage`
+with a nonexistent output directory outside the web tree. A reference
+response function negotiates explicit quality values, wildcard and identity,
+returns 406 when no representation is acceptable, emits Vary and distinct
+ETags, supports HEAD and matched If-None-Match 304, and declines requests
+with Range, authentication, cookies or other conditional headers so they
+stay on the existing origin. An actual local loopback HTTP test checks
+decompression, variants, validators, HEAD, exclusions and 406. The reference
+function is not a new production server or a change to existing PHP routes.
+The canonical CI now includes the three new tests.
+
+Measured on the exact reviewed repository asset bytes, 41,244 identity bytes
+became 14,037 with Brotli candidates (66.0% fewer) and 13,842 with gzip
+candidates (66.4% fewer), including the unchanged 200-byte SVG.
+Gzip was slightly smaller at these settings; these are transferred bytes
+before headers, not end-user latency. Nine local Node tests passed.
+
+Deployment gate: inspect actual Hostinger/Cloudflare/OCI compression settings
+and live uncached headers first. If a CDN already negotiates compression
+correctly, use that layer instead of deploying sidecars. Otherwise map only
+the six verified static resources (including explicit version query handling
+on the search host) to matching manifest bytes outside public sidecar paths
+in an adapter that owns representation selection and ETags. Do not use the
+reference response function as a blanket PHP/request proxy. Validate HTTPS
+GET/HEAD/304/identity/q=0/Range, original decoded hashes, Vary and no double
+encoding on each relevant host; check auth and POST are untouched. Roll back
+by removing only the static adapter and retaining original files. No hosting,
+CDN configuration, API behavior, paid resources or APK change in this stage.
