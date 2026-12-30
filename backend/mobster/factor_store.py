@@ -19,7 +19,7 @@ from .factor_crypto import (
     new_recovery_code, provisioning_uri, recovery_digest, recovery_matches,
 )
 
-_KINDS = frozenset({"enroll", "login", "step_up", "recovery"})
+_KINDS = frozenset({"enroll", "login", "step_up", "recovery", "reset_enroll"})
 
 
 @dataclass(frozen=True)
@@ -41,7 +41,7 @@ def _digest(token: str) -> bytes:
 
 
 def _context(account_id, purpose, kind, binding):
-    if purpose not in VALID_PURPOSES or kind not in _KINDS:
+    if purpose not in VALID_PURPOSES or kind not in _KINDS or (kind=="reset_enroll" and purpose!="consumer"):
         raise ValueError("invalid factor context")
     if not isinstance(binding, bytes) or len(binding) != 32:
         raise ValueError("invalid primary binding")
@@ -79,14 +79,22 @@ class FactorStore:
         Caller MUST verify recent primary proof and feature readiness before
         calling. Operator bootstrap needs an additional offline owner binding.
         """
+        return self._begin_enrollment(connection,account_id,purpose,binding,account_label,False)
+
+    def begin_replacement_after_reset(self,connection,account_id,binding,account_label):
+        """Only called after server verification of a restricted reset ticket."""
+        return self._begin_enrollment(connection,account_id,"consumer",binding,account_label,True)
+
+    def _begin_enrollment(self,connection,account_id,purpose,binding,account_label,replacement):
         _require_transaction(connection)
-        account_id = _context(account_id, purpose, "enroll", binding)
+        kind="reset_enroll" if replacement else "enroll"
+        account_id = _context(account_id, purpose, kind, binding)
         with connection.cursor() as cur:
             if not _lock_account(cur, account_id):
                 raise ValueError("factor unavailable")
             cur.execute("SELECT 1 FROM mobster_auth_factor WHERE account_id=%s AND purpose=%s AND state='active'", (account_id,purpose))
-            if cur.fetchone():
-                raise ValueError("factor already active")
+            if (cur.fetchone() is not None) != replacement:
+                raise ValueError("factor state changed")
             cur.execute("""
                 DELETE FROM mobster_auth_factor WHERE account_id=%s AND purpose=%s
                   AND state='pending'
@@ -100,14 +108,14 @@ class FactorStore:
                   (factor_id,account_id,purpose,state,key_id,seed_nonce,seed_ciphertext,pending_expires_at)
                 VALUES (%s,%s,%s,'pending',%s,%s,%s,clock_timestamp()+interval '10 minutes')
                 """, (factor_id,account_id,purpose,sealed.key_id,sealed.nonce,sealed.ciphertext))
-            token = _challenge(cur,account_id,purpose,"enroll",binding,factor_id,600)
+            token = _challenge(cur,account_id,purpose,kind,binding,factor_id,600)
         return Enrollment(token,uri)
 
     def begin_proof(self, connection, account_id, purpose: str, kind: str, binding: bytes) -> str | None:
         """Called only after verified primary proof, not as public account lookup."""
         _require_transaction(connection)
         account_id = _context(account_id,purpose,kind,binding)
-        if kind == "enroll":
+        if kind in {"enroll","reset_enroll"}:
             raise ValueError("invalid proof kind")
         with connection.cursor() as cur:
             if not _lock_account(cur,account_id):
@@ -167,8 +175,8 @@ class FactorStore:
                 WHERE c.challenge_sha256=%s AND c.account_id=%s AND c.purpose=%s AND c.kind=%s
                   AND c.binding_sha256=%s AND c.consumed_at IS NULL AND c.expires_at>clock_timestamp()
                   AND c.attempts<5
-                  AND ((c.kind='enroll' AND f.state='pending' AND f.pending_expires_at>clock_timestamp())
-                       OR (c.kind<>'enroll' AND f.state='active'))
+                  AND ((c.kind IN ('enroll','reset_enroll') AND f.state='pending' AND f.pending_expires_at>clock_timestamp())
+                       OR (c.kind NOT IN ('enroll','reset_enroll') AND f.state='active'))
                 FOR UPDATE OF c,f
                 """,(digest,account_id,purpose,kind,binding))
             row=cur.fetchone()
@@ -198,16 +206,28 @@ class FactorStore:
                 if cur.rowcount != 1:
                     return FactorResult(False)
             cur.execute("UPDATE mobster_factor_challenge SET consumed_at=clock_timestamp(), proof_verified_at=clock_timestamp() WHERE challenge_sha256=%s",(digest,))
-            if kind!="enroll":
+            if kind not in {"enroll","reset_enroll"}:
                 return FactorResult(True)
-            cur.execute("UPDATE mobster_auth_factor SET state='active',activated_at=clock_timestamp() WHERE factor_id=%s AND state='pending'",(factor_id,))
-            codes=tuple(new_recovery_code() for _ in range(10))
-            for slot,backup in enumerate(codes):
-                salt=secrets.token_bytes(16)
-                cur.execute("INSERT INTO mobster_factor_recovery_code(factor_id,slot,salt,digest) VALUES (%s,%s,%s,%s)",(factor_id,slot,salt,recovery_digest(backup,salt)))
             if purpose=="consumer":
                 self._revoke_consumer_sessions(cur,account_id)
-            return FactorResult(True,codes)
+            if kind=="reset_enroll":
+                # Clear previous encrypted seed and backup codes. Access sessions
+                # were revoked first, so ON DELETE SET NULL cannot grant access.
+                cur.execute("""DELETE FROM mobster_auth_factor
+                    WHERE account_id=%s AND purpose='consumer' AND state='active'""",(account_id,))
+                if cur.rowcount!=1:
+                    raise ValueError("factor state changed")
+            cur.execute("UPDATE mobster_auth_factor SET state='active',activated_at=clock_timestamp() WHERE factor_id=%s AND state='pending'",(factor_id,))
+            return FactorResult(True,self._replace_recovery_codes(cur,factor_id))
+
+    @staticmethod
+    def _replace_recovery_codes(cur,factor_id):
+        cur.execute("DELETE FROM mobster_factor_recovery_code WHERE factor_id=%s",(factor_id,))
+        codes=tuple(new_recovery_code() for _ in range(10))
+        for slot,backup in enumerate(codes):
+            salt=secrets.token_bytes(16)
+            cur.execute("INSERT INTO mobster_factor_recovery_code(factor_id,slot,salt,digest) VALUES (%s,%s,%s,%s)",(factor_id,slot,salt,recovery_digest(backup,salt)))
+        return codes
 
     @staticmethod
     def _revoke_consumer_sessions(cur,account_id):

@@ -14,6 +14,7 @@ from typing import Protocol
 from urllib.parse import parse_qs
 
 from .factor_login import FactorRequired, FactorUnavailable
+from .factor_management import EnrollmentUnavailable
 from .auth_service import (
     InvalidAuthInput, InvalidCredentials, RefreshReplayDetected, UsernameUnavailable,
 )
@@ -93,7 +94,7 @@ class FeedHttpApi:
                  auth_service=None, passkey_service=None, recovery_service=None, verify_migration=None,
                  creator_multipart_service=None, creator_publication_service=None,
                  phone_signup_required=False, phone_signup_service=None,
-                 email_signup_required=False, email_signup_service=None, factor_login=None):
+                 email_signup_required=False, email_signup_service=None, factor_login=None, factor_management=None):
         if not callable(connection_factory):
             raise ValueError("connection_factory is required")
         if not isinstance(cursor_secret, (bytes, bytearray)) or len(cursor_secret) < 32:
@@ -111,6 +112,7 @@ class FeedHttpApi:
         self.verify_migration = verify_migration
         self.auth_service = auth_service
         self.factor_login = factor_login
+        self.factor_management = factor_management
         self.passkey_service = passkey_service
         self.recovery_service = recovery_service
         self.creator_multipart_service = creator_multipart_service
@@ -456,14 +458,22 @@ class FeedHttpApi:
             "/auth/passkeys/authentication/verify",
         }
         is_passkey_route = path in passkey_routes
+        factor_recovery_route = path in {"/auth/totp/recovery/options", "/auth/totp/recovery/verify",
+                                         "/auth/totp/reset/options", "/auth/totp/reset/confirm"}
+        factor_management_route = path in {"/me/security/totp", "/me/security/totp/enroll",
+                                           "/me/security/totp/confirm", "/me/security/totp/disable",
+                                           "/me/security/totp/backup-codes"}
         is_auth_route = (
-            is_auth_account_route or is_phone_signup_route or is_email_signup_route or is_auth_username_session_route or is_auth_refresh_route
+            factor_recovery_route or is_auth_account_route or is_phone_signup_route or is_email_signup_route or is_auth_username_session_route or is_auth_refresh_route
             or is_auth_logout_route or is_recovery_contacts_route or is_recovery_consume_route
             or is_passkey_route or path in {"/auth/totp/verify", "/auth/confirm", "/auth/password", "/auth/usernames/availability",
                                             "/auth/passkeys/signup/verify", "/auth/passkeys/migration/options",
                                             "/auth/passkeys/migration/verify"}
         )
-        is_account_security_route = is_credentials_route or is_passkey_revoke_route
+        is_account_security_route = is_credentials_route or is_passkey_revoke_route or factor_management_route
+        if factor_management_route and method != ("GET" if path == "/me/security/totp" else "POST"):
+            return self._response(start_response,"405 Method Not Allowed",
+                                  self._problem(request_id,405,"method_not_allowed","Method Not Allowed"))
         music_playback_match = re.fullmatch(r"/feed/music/([0-9a-fA-F-]{36})/playback", path)
         music_download_match = re.fullmatch(r"/music/tracks/([0-9a-fA-F-]{36})/download", path)
         music_eligibility_match = re.fullmatch(r"/music/tracks/([0-9a-fA-F-]{36})/download-eligibility", path)
@@ -1477,6 +1487,39 @@ class FeedHttpApi:
                 connection.commit()
                 return self._response(start_response, "200 OK", result)
 
+            if factor_management_route:
+                if account_id is None:
+                    raise PermissionError("native sign-in is required")
+                if self.factor_management is None:
+                    raise FactorUnavailable("authenticator service unavailable")
+                auth_match = re.fullmatch(r"Bearer\s+([^\s]+)", self._header(environ,"Authorization"), flags=re.IGNORECASE)
+                if not auth_match:
+                    raise PermissionError("native sign-in is required")
+                token=auth_match.group(1)
+                service=self.factor_management
+                if method=="GET":
+                    if environ.get("QUERY_STRING"):
+                        raise ValueError("invalid authenticator status query")
+                    result=service.status(connection,account_id,token)
+                else:
+                    payload=self._read_json(environ,max_body_bytes=8192)
+                    if path.endswith("/confirm"):
+                        if set(payload)!={"enrollmentId","code"}:
+                            raise ValueError("enrollmentId and code required")
+                        result=service.confirm(connection,account_id,token,payload["enrollmentId"],payload["code"])
+                    elif payload:
+                        raise ValueError("request body must be empty")
+                    elif path.endswith("/enroll"):
+                        result=service.begin(connection,account_id,token)
+                    elif path.endswith("/disable"):
+                        result=service.disable(connection,account_id,token)
+                    else:
+                        result=service.regenerate_backups(connection,account_id,token)
+                connection.commit()
+                if result is None:
+                    return self._response(start_response,"401 Unauthorized",
+                        self._problem(request_id,401,"invalid_factor","Invalid or expired authenticator proof"))
+                return self._response(start_response,"200 OK",result)
             if is_account_security_route:
                 if account_id is None:
                     raise PermissionError("sign-in is required")
@@ -1507,8 +1550,35 @@ class FeedHttpApi:
                         self._problem(request_id, 503, "identity_unavailable",
                                       "Identity service unavailable", retryable=True),
                     )
-                payload = self._read_json(environ, max_body_bytes=8192) if path == "/auth/totp/verify" else self._read_json(environ)
+                payload = self._read_json(environ, max_body_bytes=8192) if path.startswith("/auth/totp/") else self._read_json(environ)
                 factor_capable = self._header(environ, "X-Mobster-Authenticator") == "1"
+                if factor_recovery_route:
+                    if account_id is not None:
+                        raise ValueError("already signed in")
+                    if self.factor_management is None:
+                        raise FactorUnavailable("authenticator recovery unavailable")
+                    service=self.factor_management
+                    if path.endswith("/recovery/options"):
+                        if set(payload)!={"challenge","bindingToken"}:
+                            raise ValueError("challenge and bindingToken required")
+                        result=service.begin_recovery(connection,payload["challenge"],payload["bindingToken"])
+                    elif path.endswith("/recovery/verify"):
+                        if set(payload)!={"challenge","bindingToken","code"}:
+                            raise ValueError("challenge, bindingToken and code required")
+                        result=service.prove_recovery(connection,payload["challenge"],payload["bindingToken"],payload["code"])
+                    elif path.endswith("/reset/options"):
+                        if set(payload)!={"resetTicket"}:
+                            raise ValueError("resetTicket required")
+                        result=service.start_reset(connection,payload["resetTicket"])
+                    else:
+                        if set(payload)!={"resetTicket","enrollmentId","code"}:
+                            raise ValueError("resetTicket, enrollmentId and code required")
+                        result=service.finish_reset(connection,payload["resetTicket"],payload["enrollmentId"],payload["code"])
+                    connection.commit()
+                    if result is None:
+                        return self._response(start_response,"401 Unauthorized",
+                            self._problem(request_id,401,"invalid_factor_recovery","Invalid or expired recovery proof"))
+                    return self._response(start_response,"200 OK",result)
                 if path == "/auth/totp/verify":
                     if account_id is not None:
                         raise ValueError("already signed in")
@@ -2263,6 +2333,11 @@ class FeedHttpApi:
             return self._response(start_response, "409 Conflict",
                                   self._problem(request_id, 409, "credential_conflict",
                                                 "Credential change blocked", str(exc)))
+        except EnrollmentUnavailable:
+            self._rollback(connection)
+            return self._response(start_response,"503 Service Unavailable",
+                                  self._problem(request_id,503,"authenticator_enrollment_unavailable",
+                                                "Authenticator enrollment unavailable",retryable=True))
         except FactorRequired:
             self._rollback(connection)
             return self._response(start_response,"409 Conflict",
@@ -2373,7 +2448,7 @@ def create_feed_app(connection_factory, cursor_secret, authenticate_bearer, *,
                     media_delivery=None, auth_service=None, passkey_service=None,
                     recovery_service=None, verify_migration=None, creator_multipart_service=None,
                     creator_publication_service=None, phone_signup_required=False,
-                    phone_signup_service=None, email_signup_required=False, email_signup_service=None, factor_login=None):
+                    phone_signup_service=None, email_signup_required=False, email_signup_service=None, factor_login=None, factor_management=None):
     """Return a WSGI app; mount it behind TLS, rate limits and request logging."""
     return FeedHttpApi(
         connection_factory, cursor_secret, authenticate_bearer,
@@ -2390,4 +2465,5 @@ def create_feed_app(connection_factory, cursor_secret, authenticate_bearer, *,
         email_signup_required=email_signup_required,
         email_signup_service=email_signup_service,
         factor_login=factor_login,
+        factor_management=factor_management,
     )

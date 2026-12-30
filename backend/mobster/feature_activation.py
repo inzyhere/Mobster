@@ -1,7 +1,7 @@
 """Read-only release switches. Never a substitute for operational proof gates."""
 from __future__ import annotations
 
-FEATURES = frozenset(("stories", "dm", "private_enrollment", "live"))
+FEATURES = frozenset(("stories", "dm", "private_enrollment", "live", "consumer_authenticator_enrollment"))
 
 # Insist the actual login, and any effective role, cannot modify the operator
 # table. SET ROLE from a privileged login is not a separate runtime identity.

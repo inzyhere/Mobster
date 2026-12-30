@@ -255,3 +255,83 @@ class FactorStorePostgresTests(unittest.TestCase):
                 PasswordAuthService.revoke_account_sessions(cur,self.account)
         with self.db() as db:
             self.assertIsNone(coordinator.complete(db,pending["challenge"],pending["bindingToken"],_hotp(seed,last+1)))
+
+    def test_management_initial_enrollment_requires_release_gate_and_recent_native_proof(self):
+        from unittest.mock import patch
+        from mobster.auth_service import PasswordAuthService, InvalidCredentials
+        from mobster.factor_management import ConsumerFactorManagement, EnrollmentUnavailable
+        service=ConsumerFactorManagement(self.store,enrollment_ready=True)
+        with self.db() as db:
+            with db.cursor() as cur:
+                row,session_id=PasswordAuthService._issue_session(cur,self.account)
+            token=row["accessToken"]
+            self.assertFalse(service.status(db,self.account,token)["enrollmentAvailable"])
+            with self.assertRaises(InvalidCredentials):
+                service.begin(db,self.account,token)
+            db.execute("UPDATE fluxhub_auth_session SET step_up_at=now() WHERE session_id=%s",(session_id,))
+            with self.assertRaises(EnrollmentUnavailable):
+                service.begin(db,self.account,token)
+            with patch("mobster.factor_management.activation_active",return_value=True):
+                self.assertTrue(service.status(db,self.account,token)["enrollmentAvailable"])
+                pending=service.begin(db,self.account,token)
+                encoded=parse_qs(urlsplit(pending["setupUri"]).query)["secret"][0]
+                seed=base64.b32decode(encoded+"="*((-len(encoded))%8))
+                step=db.execute("SELECT floor(extract(epoch FROM clock_timestamp())/30)::bigint").fetchone()[0]
+                result=service.confirm(db,self.account,token,pending["enrollmentId"],_hotp(seed,step))
+                self.assertTrue(result["enabled"])
+                self.assertTrue(result["signInRequired"])
+                self.assertEqual(len(result["recoveryCodes"]),10)
+                self.assertNotIn("accessToken",result)
+                self.assertIsNone(PasswordAuthService.authenticate_access_token(db,token))
+
+    def test_backup_recovery_is_reset_only_and_replaces_factor_once(self):
+        from mobster.auth_service import PasswordAuthService
+        from mobster.factor_login import ConsumerFactorLogin
+        from mobster.factor_management import ConsumerFactorManagement
+        old_seed,last,old_codes=self.enroll()
+        coordinator=ConsumerFactorLogin(self.store)
+        management=ConsumerFactorManagement(self.store,enrollment_ready=False)
+        with self.db() as db:
+            pending=coordinator.begin(db,self.account)
+            recovery=management.begin_recovery(db,pending["challenge"],pending["bindingToken"])
+            self.assertTrue(recovery["recoveryRequired"])
+            self.assertIsNone(coordinator.complete(db,pending["challenge"],pending["bindingToken"],_hotp(old_seed,last+1)))
+            ticket=management.prove_recovery(db,recovery["challenge"],recovery["bindingToken"],old_codes[0])
+            self.assertTrue(ticket["resetRequired"])
+            self.assertNotIn("accessToken",ticket)
+            self.assertIsNone(PasswordAuthService.authenticate_access_token(db,ticket["resetTicket"]))
+        with self.db() as db:
+            setup=management.start_reset(db,ticket["resetTicket"])
+            encoded=parse_qs(urlsplit(setup["setupUri"]).query)["secret"][0]
+            new_seed=base64.b32decode(encoded+"="*((-len(encoded))%8))
+            self.assertNotEqual(old_seed,new_seed)
+            step=db.execute("SELECT floor(extract(epoch FROM clock_timestamp())/30)::bigint").fetchone()[0]
+            result=management.finish_reset(db,ticket["resetTicket"],setup["enrollmentId"],_hotp(new_seed,step))
+            self.assertTrue(result["signInRequired"])
+            self.assertEqual(len(result["recoveryCodes"]),10)
+            self.assertNotIn("accessToken",result)
+            self.assertIsNone(management.start_reset(db,ticket["resetTicket"]))
+            self.assertIsNone(management.finish_reset(db,ticket["resetTicket"],setup["enrollmentId"],_hotp(new_seed,step)))
+            self.assertEqual(db.execute("SELECT count(*) FROM mobster_auth_factor WHERE account_id=%s",(self.account,)).fetchone()[0],1)
+        with self.db() as db:
+            pending=coordinator.begin(db,self.account)
+            recovery=management.begin_recovery(db,pending["challenge"],pending["bindingToken"])
+            self.assertIsNone(management.prove_recovery(db,recovery["challenge"],recovery["bindingToken"],old_codes[1]))
+
+    def test_authorized_disable_purges_seed_and_revokes_session(self):
+        from mobster.factor_management import ConsumerFactorManagement
+        from mobster.factor_login import ConsumerFactorLogin
+        from mobster.auth_service import PasswordAuthService
+        seed,last,_=self.enroll()
+        coordinator=ConsumerFactorLogin(self.store)
+        management=ConsumerFactorManagement(self.store)
+        with self.db() as db:
+            pending=coordinator.begin(db,self.account)
+            session=coordinator.complete(db,pending["challenge"],pending["bindingToken"],_hotp(seed,last+1))
+            token=session["accessToken"]
+            db.execute("UPDATE fluxhub_auth_session SET step_up_at=now() WHERE account_id=%s",(self.account,))
+            result=management.disable(db,self.account,token)
+            self.assertFalse(result["enabled"])
+            self.assertTrue(result["signInRequired"])
+            self.assertIsNone(PasswordAuthService.authenticate_access_token(db,token))
+            self.assertEqual(db.execute("SELECT count(*) FROM mobster_auth_factor WHERE account_id=%s",(self.account,)).fetchone()[0],0)
