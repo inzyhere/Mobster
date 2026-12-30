@@ -131,7 +131,7 @@ class OperatorSessions:
                  account_id=authority.account_id,generation=authority.generation,device_id=authority.device_id,
                  kind=kind,challenge=challenge,context_sha256=context,session_id=sid):
                 return None
-            cur.execute("""UPDATE mobster_operator_proof_challenge SET consumed_at=clock_timestamp()
+            cur.execute("""UPDATE mobster_operator_proof_challenge SET consumed_at=clock_timestamp(),consumed_xid=pg_current_xact_id()
                 WHERE challenge_sha256=%s AND account_id=%s AND generation=%s AND device_id=%s AND kind=%s
                   AND session_id=%s AND context_sha256=%s AND consumed_at IS NULL AND expires_at>clock_timestamp()
                 RETURNING challenge_sha256""",
@@ -238,7 +238,7 @@ class OperatorSessions:
             session=self._session(cur,authority,admission.access_digest,'request')
             if session is None or session[0]!=admission.session_id:
                 return False
-            cur.execute("""UPDATE mobster_operator_step_up SET consumed_at=clock_timestamp()
+            cur.execute("""UPDATE mobster_operator_step_up SET consumed_at=clock_timestamp(),consumed_xid=pg_current_xact_id()
               WHERE receipt_sha256=%s AND session_id=%s AND action_sha256=%s AND consumed_at IS NULL
                 AND expires_at>clock_timestamp() RETURNING receipt_sha256""",
                         (digest,admission.session_id,admission.context_sha256))
