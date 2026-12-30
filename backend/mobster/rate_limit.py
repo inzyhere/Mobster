@@ -46,6 +46,8 @@ class DatabaseRateLimitMiddleware:
 
     @staticmethod
     def _policy(path, method):
+        if path.startswith("/me/moderation/notices") and method in {"GET","POST"}:
+            return ("moderation-notice-read" if method=="GET" else "moderation-appeal-write",30 if method=="GET" else 10,60)
         if path == "/me/events" and method == "GET":
             return ("realtime-replay",60,60)
         if path.startswith("/media/hls/") and method in {"GET", "HEAD"}:
@@ -300,7 +302,7 @@ class DatabaseRateLimitMiddleware:
         live_control = (path in {"/moderation/live-chat","/moderation/live-chat-reports"} or
             (path.startswith("/live/") and (method == "POST" or (method == "GET" and (path == "/live/rooms" or "/chat" in path or "/pulse" in path)))))
         privileged = self._privileged_path(path)
-        identity_control = self._identity_path(path)
+        identity_control = self._identity_path(path) or path.startswith("/me/moderation/notices")
         if policy is not None:
             scope, limit, window_seconds = policy
             identity = self._client_address(environ)

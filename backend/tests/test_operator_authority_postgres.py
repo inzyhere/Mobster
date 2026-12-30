@@ -335,7 +335,7 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
             db.execute(sql.SQL('GRANT USAGE ON SCHEMA {} TO {}').format(sql.Identifier(self.schema),sql.Identifier(role)))
             db.execute(sql.SQL('GRANT SELECT ON fluxhub_account,account_follow,account_block,mobster_account_privacy,social_post,mobster_profile_avatar,fluxhub_upload_session,content_asset_rights_declaration TO {}').format(sql.Identifier(role)))
             db.execute(sql.SQL('GRANT SELECT,UPDATE ON content_item,mobster_post_comment,mobster_content_report TO {}').format(sql.Identifier(role)))
-            db.execute(sql.SQL('GRANT SELECT,INSERT,UPDATE ON mobster_operator_case,mobster_operator_hold,mobster_operator_evidence_review,mobster_moderation_notice,mobster_moderation_notice_outbox TO {}').format(sql.Identifier(role)))
+            db.execute(sql.SQL('GRANT SELECT,INSERT,UPDATE ON mobster_operator_case,mobster_operator_hold,mobster_operator_evidence_review,mobster_moderation_notice,mobster_moderation_notice_outbox,mobster_moderation_appeal TO {}').format(sql.Identifier(role)))
             db.execute(sql.SQL('GRANT INSERT ON mobster_operator_case_decision TO {}').format(sql.Identifier(role)))
             db.execute(sql.SQL('GRANT SELECT,INSERT,UPDATE,DELETE ON mobster_realtime_account_head,mobster_realtime_account_event TO {}').format(sql.Identifier(role)))
             db.execute(sql.SQL('GRANT SELECT,INSERT ON mobster_publication_notice_job,mobster_notification TO {}').format(sql.Identifier(role)))
@@ -391,8 +391,20 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
         with runtime() as db:
             self.assertEqual(cases.decide(db,admission,report,expected=4,action='release',policy='spam')['effect'],'released_not_restored')
             self.assertEqual(db.execute('SELECT moderation_state,rights_state FROM content_item WHERE content_id=%s',(content,)).fetchone(),('limited','restricted'))
+            db.execute("SELECT set_config('mobster.viewer',%s,true)",(str(author),))
             self.assertEqual(db.execute('SELECT count(*) FROM mobster_moderation_notice WHERE recipient_id=%s',(author,)).fetchone()[0],4)
             self.assertEqual(db.execute('SELECT count(*) FROM mobster_moderation_notice_outbox').fetchone()[0],4)
+            from mobster.consumer_moderation import list_notices,submit_appeal,withdraw
+            notices=list_notices(db,author,25,None)
+            self.assertEqual(len(notices['items']),4)
+            adverse=uuid.UUID(next(item['noticeId'] for item in notices['items'] if item['action']=='hold'))
+            self.assertIsNone(submit_appeal(db,reporter,adverse,{'reason':'mistake','statement':'synthetic appeal'}))
+            appeal=submit_appeal(db,author,adverse,{'reason':'mistake','statement':'synthetic appeal'})
+            self.assertEqual(appeal['state'],'submitted')
+            self.assertEqual(submit_appeal(db,author,adverse,{'reason':'mistake','statement':'duplicate'}),appeal)
+            self.assertEqual(withdraw(db,author,adverse,{'expectedRevision':1})['state'],'withdrawn')
+            self.assertEqual(db.execute('SELECT moderation_state,rights_state FROM content_item WHERE content_id=%s',(content,)).fetchone(),('limited','restricted'))
+
         with self.db() as db:
             with self.assertRaises(psycopg.errors.RaiseException),db.transaction():
                 db.execute("DELETE FROM mobster_operator_case_decision WHERE case_id=%s",(report,))
