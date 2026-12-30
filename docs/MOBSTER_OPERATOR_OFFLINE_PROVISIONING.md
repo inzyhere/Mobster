@@ -46,3 +46,21 @@ the retained original, verifies distinct RP/origin and key custody, requires
 an actual migration-owner login, and fails without printing exception details.
 This is not a substitute for physical owner verification and protecting the
 trusted terminal. Offline activation and actual device validation remain pending.
+
+## Legacy reviewer cutover (not performed)
+
+Migration131 introduces an empty, immutable retirement ledger protected by the
+actual offline authority owner. All existing consumer reviewer lookups on
+fluxhub_moderator share a DB-level RLS gate, including download-policy review
+outside /moderation. Before cutover, existing legacy reviewer access continues.
+After the verified owner records retirement, legacy reviewer rows become
+invisible to restricted runtime accounts even after a recovery lock. Operator
+activation also requires that exact immutable owner retirement marker. Ordinary
+report submission, content ownership, creator download permission requests
+and room-host controls are not disabled by this reviewer gate.
+
+Do not retire until all equivalent scoped owner moderation/rights/live paths
+and recovery rehearsal are actually verified. No retirement or enable command
+is offered in this source milestone, and no retirement row has been inserted
+in production. The retirement ledger is itself immutable evidence of the
+offline decision; the DB infrastructure owner remains the ultimate custodian.

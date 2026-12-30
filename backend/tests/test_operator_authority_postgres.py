@@ -125,11 +125,12 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
         with self.db() as db:
             db.execute(sql.SQL('CREATE ROLE {} LOGIN NOSUPERUSER NOCREATEROLE NOBYPASSRLS PASSWORD {}').format(sql.Identifier(role),sql.Literal(password)))
             db.execute(sql.SQL('GRANT USAGE ON SCHEMA {} TO {}').format(sql.Identifier(self.schema),sql.Identifier(role)))
-            db.execute(sql.SQL('GRANT SELECT ON mobster_operator_authority,fluxhub_passkey_credential TO {}').format(sql.Identifier(role)))
+            db.execute(sql.SQL('GRANT SELECT ON mobster_operator_authority,fluxhub_passkey_credential,fluxhub_moderator TO {}').format(sql.Identifier(role)))
             db.execute(sql.SQL('GRANT SELECT,UPDATE ON fluxhub_account TO {}').format(sql.Identifier(role)))
             db.execute(sql.SQL('GRANT INSERT ON mobster_operator_audit TO {}').format(sql.Identifier(role)))
             db.execute(sql.SQL('GRANT SELECT,INSERT,UPDATE,DELETE ON mobster_auth_factor,mobster_factor_challenge,mobster_factor_attempt_budget,mobster_factor_recovery_code,mobster_operator_credential_state,mobster_operator_session,mobster_operator_proof_challenge,mobster_operator_spent_refresh,mobster_operator_step_up TO {}').format(sql.Identifier(role)))
             db.execute('INSERT INTO fluxhub_account(account_id,username) VALUES (%s,%s)',(account,'operator_'+account.hex[:15]))
+            db.execute('INSERT INTO fluxhub_moderator(account_id,can_review_content) VALUES (%s,true)',(account,))
             binding=secrets.token_bytes(32)
             setup=factors.begin_initial_enrollment(db,account,'operator',binding,'synthetic')
             encoded=parse_qs(urlsplit(setup.setup_uri).query)['secret'][0]
@@ -138,12 +139,23 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
             self.assertTrue(factors.verify(db,account,'operator','enroll',binding,setup.challenge,_hotp(seed,last-1)).accepted)
             db.execute("""INSERT INTO mobster_operator_authority(account_id,generation,enabled,rp_id,origin,
                credential_id,credential_public_key,device_id,device_public_key,change_ref)
-               VALUES (%s,1,true,%s,%s,%s,%s,%s,%s,'synthetic test')""",(account,rp,origin,authenticator.id,cose,device,der))
+               VALUES (%s,1,false,%s,%s,%s,%s,%s,%s,'synthetic test')""",(account,rp,origin,authenticator.id,cose,device,der))
             db.execute('INSERT INTO mobster_operator_credential_state(account_id,generation) VALUES (%s,1)',(account,))
             self.assertIsNone(login.authority(db))  # privileged owner isn't runtime
         self.addCleanup(cleanup)
         def runtime():
             return psycopg.connect(self.dsn,user=role,password=password,options='-c search_path='+self.schema+',public')
+        with runtime() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM fluxhub_moderator WHERE account_id=%s AND active",(account,)).fetchone()[0],1)
+            self.assertIsNone(login.authority(db))
+        with self.db() as db:
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege),db.transaction():
+                db.execute("UPDATE mobster_operator_authority SET enabled=true WHERE account_id=%s",(account,))
+            db.execute("INSERT INTO mobster_legacy_review_retirement(verified_owner_id,change_ref) VALUES (%s,'synthetic retirement')",(account,))
+            db.execute("UPDATE mobster_operator_authority SET enabled=true WHERE account_id=%s",(account,))
+        with runtime() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM fluxhub_moderator WHERE account_id=%s AND active",(account,)).fetchone()[0],0)
+            self.assertEqual(db.execute("SELECT mobster_legacy_review_allowed()").fetchone(),(False,))
         def payload(challenge):
             return dict(challenge=challenge['challenge'],credential=authenticator.response(challenge,False),
               signature_der=key.sign(proof_message(account_id=account,generation=1,device_id=device,kind='login',
@@ -222,6 +234,10 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
             db.execute(sql.SQL('GRANT UPDATE(enabled) ON mobster_operator_authority TO {}').format(sql.Identifier(role)))
         with runtime() as db:
             self.assertIsNone(login.authority(db))
+        with self.db() as db:
+            db.execute("UPDATE mobster_operator_authority SET enabled=false WHERE account_id=%s",(account,))
+        with runtime() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM fluxhub_moderator WHERE account_id=%s",(account,)).fetchone()[0],0)
         # Cleanup runs after the test and removes all synthetic credentials.
 
     def test_offline_provisioning_and_recovery_only_affect_operator(self):
