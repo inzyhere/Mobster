@@ -639,6 +639,10 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
             db.execute(sql.SQL('GRANT SELECT,INSERT,UPDATE ON mobster_realtime_follower_pending TO {}').format(sql.Identifier(role)))
             db.execute(sql.SQL('GRANT SELECT,INSERT ON mobster_publication_notice_job,mobster_notification TO {}').format(sql.Identifier(role)))
             db.execute(sql.SQL('GRANT SELECT ON mobster_push_device,fluxhub_auth_session,mobster_notification_preference,fluxhub_auth_refresh_token TO {}').format(sql.Identifier(role)))
+            # Consumer session assurance (migration 123) is SECURITY INVOKER.
+            # The synthetic delivery role needs only its four predicate
+            # columns, never factor secrets or any factor mutations.
+            db.execute(sql.SQL('GRANT SELECT (account_id,purpose,state,factor_id) ON mobster_auth_factor TO {}').format(sql.Identifier(role)))
             db.execute(sql.SQL('GRANT INSERT ON mobster_push_outbox TO {}').format(sql.Identifier(role)))
             for a in (owner,author,reporter):
                 db.execute('INSERT INTO fluxhub_account(account_id,username) VALUES (%s,%s)',(a,'case_actor_'+a.hex[:12]))
@@ -719,6 +723,7 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
             db.execute("UPDATE mobster_moderation_push_job SET lease_id=%s,lease_until=now()+interval '60 seconds',attempts=1 WHERE notice_id=%s",
                        (lease,notice))
             job=Job(str(notice),str(author_binding),str(author),str(lease),1)
+            self.assertFalse(db.execute("SELECT has_column_privilege(current_user,'mobster_auth_factor','seed_ciphertext','SELECT')").fetchone()[0])
             self.assertEqual(moderation_push.authorized_token(db,job),'synthetic-'+author_binding.hex)
             http=ConsumerModerationHttp(Mock(),Mock(),True)
             self.assertEqual(http._push_status(db,author,author_bearer,notice,'bindingId='+str(author_binding)),{'unread':True})
