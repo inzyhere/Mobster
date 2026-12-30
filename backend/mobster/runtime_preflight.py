@@ -61,6 +61,24 @@ def inspect_runtime(cursor):
     return {"ready":all(checks.values()),"checks":checks}
 
 
+def readiness_result(*, database, schema, storage, passkeys, restricted_role,
+                     require_restricted_role=False):
+    """Keep legacy readiness compatible; portable admission requires the actual ACL."""
+    dependencies = {
+        "database": database is True,
+        "schema": schema is True,
+        "passkeyConfiguration": passkeys is True,
+        "objectStorage": storage is True,
+        "restrictedRuntime": restricted_role is True,
+    }
+    required = ("database", "schema", "passkeyConfiguration", "objectStorage")
+    if require_restricted_role:
+        required += ("restrictedRuntime",)
+    ready = all(dependencies[key] for key in required)
+    return ("200 OK" if ready else "503 Service Unavailable",
+            {"status": "ready" if ready else "not_ready", "dependencies": dependencies})
+
+
 def main():
     import json
     import os

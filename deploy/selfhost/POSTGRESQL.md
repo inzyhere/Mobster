@@ -215,3 +215,36 @@ data is involved. A CI bind mount is only a fixture, not independent storage.
 References: [PostgreSQL 18 pg_dump](https://www.postgresql.org/docs/18/app-pgdump.html),
 [pg_restore](https://www.postgresql.org/docs/18/app-pgrestore.html),
 [age CLI](https://github.com/FiloSottile/age/blob/main/doc/age.1.ronn).
+
+## Admission and rollback boundary (P4b)
+
+The portable Compose overlay requires restricted runtime readiness in the
+existing /ready dependency response. It enables
+`MOBSTER_REQUIRE_RESTRICTED_RUNTIME=true`; a failed actual runtime-role
+check now makes the response 503 even if database, schema, storage and
+passkeys otherwise pass. Legacy Render stays unchanged unless separately
+configured. Keep /health as shallow process liveness, not permission to
+serve traffic. Startup already invokes `mobster.portable_db check-api`.
+At cutover, require both checks, verify the complete /ready dependency body,
+and use a single explicit bounded operator probe (the existing readiness
+also requests object-storage metadata, so do not add a high-frequency
+external timer). Do not expose diagnostic details or assume this replaces
+authorization or a full integration rehearsal.
+
+Rollback is safe only under an explicit writer-state boundary:
+
+| State | On failed readiness or smoke | Automatic action |
+| --- | --- | --- |
+| Candidate isolated, no writes admitted | Leave current origin and workers unchanged; stop candidate | Reject promotion; no DNS or data mutation |
+| Same authoritative database, compatible schema and previous image verified against it | Restore prior immutable API/config only after route/worker admission checks | Eligible for future guarded rollback, not wired here |
+| New database accepted a write, migration not backward compatible, or writer status unknown | Freeze admission and reconcile authoritative data/media/queue state before any reversal | Refuse automatic rollback |
+
+Record exact source/target image digests, configuration version (never secret
+contents), migration ledger and backup restore receipt before promotion.
+Check current writer/worker leases and route generation; retain previous
+recovery state. A failed smoke is not permission to restore an older DB or
+run down-migrations. On a shared schema, old binaries must pass the current
+schema/readiness contract before routing traffic to them. Never concurrently
+enable worker claims for two independent database copies. Source tests
+exercise readiness decisions only; actual OCI ingress switching, load testing,
+writer fencing and automated rollback execution remain deployment gates.
