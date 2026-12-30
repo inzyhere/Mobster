@@ -224,6 +224,16 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
             receipt=sessions.step_up(db,token=access,challenge=step['challenge'],signature_der=sign_attempt(step,'step_up'),
                  action_sha256=action,credential=authenticator.response(step,False),code=_hotp(seed,last+1))
             self.assertIsNotNone(receipt)
+            # Request creation intentionally removes spent proof rows.
+            # Complete the wrong-action trial BEFORE the final signed request:
+            # production admits and consumes exactly one request in a transaction.
+            req2=sessions.begin(db,token=access,kind='request',context_sha256=changed)
+            wrong=sessions.authorize_request(db,token=access,challenge=req2['challenge'],signature_der=sign_attempt(req2,'request'),
+                        method='POST',body=changed_body,raw_target=evidence_target)
+            self.assertIsNotNone(wrong)
+            self.assertFalse(sessions.consume_step_up(db,wrong,receipt['receipt']))
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege),db.transaction():
+                operator_appeals.evidence(db,wrong,appeal_id,changed_body)
             req=sessions.begin(db,token=access,kind='request',context_sha256=action)
             signature=sign_attempt(req,'request')
             common=dict(token=access,challenge=req['challenge'],signature_der=signature,method='POST')
@@ -231,11 +241,6 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
             admission=sessions.authorize_request(db,**common,raw_target=evidence_target,body=evidence_body)
             self.assertIsNotNone(admission)
             self.assertIsNone(sessions.authorize_request(db,**common,raw_target=evidence_target,body=evidence_body))
-            req2=sessions.begin(db,token=access,kind='request',context_sha256=changed)
-            wrong=sessions.authorize_request(db,token=access,challenge=req2['challenge'],signature_der=sign_attempt(req2,'request'),
-                        method='POST',body=changed_body,raw_target=evidence_target)
-            self.assertIsNotNone(wrong)
-            self.assertFalse(sessions.consume_step_up(db,wrong,receipt['receipt']))
             self.assertTrue(sessions.consume_step_up(db,admission,receipt['receipt']))
             actual=operator_appeals.evidence(db,admission,appeal_id,evidence_body)
             self.assertEqual(actual['statement'],'synthetic appeal private statement')
