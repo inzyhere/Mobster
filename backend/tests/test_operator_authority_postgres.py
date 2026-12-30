@@ -369,6 +369,42 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
             self.assertEqual(dash.health(db)['database'],'reachable')
             db.rollback()
 
+    def test_operations_aggregate_real_role_and_unavailable_sources(self):
+        import psycopg
+        from psycopg import sql
+        from mobster import operator_operations as ops
+        from unittest.mock import patch
+        role='operator_ops_runtime_'+uuid.uuid4().hex
+        password=secrets.token_urlsafe(32)
+        key=secrets.token_hex(32)
+        def cleanup():
+            with self.db() as db:
+                db.execute("DELETE FROM api_rate_limit_bucket WHERE bucket_key=%s",(key,))
+                db.execute(sql.SQL('DROP OWNED BY {}').format(sql.Identifier(role)))
+                db.execute(sql.SQL('DROP ROLE {}').format(sql.Identifier(role)))
+        with self.db() as db:
+            db.execute(sql.SQL('CREATE ROLE {} LOGIN NOSUPERUSER NOCREATEROLE NOBYPASSRLS PASSWORD {}').format(sql.Identifier(role),sql.Literal(password)))
+            db.execute(sql.SQL('GRANT USAGE ON SCHEMA {} TO {}').format(sql.Identifier(self.schema),sql.Identifier(role)))
+            db.execute(sql.SQL('GRANT SELECT ON api_rate_limit_bucket,mobster_resource_budget TO {}').format(sql.Identifier(role)))
+            db.execute("INSERT INTO api_rate_limit_bucket(bucket_key,window_start,request_count) VALUES (%s,0,1)",(key,))
+        self.addCleanup(cleanup)
+        def runtime():
+            return psycopg.connect(self.dsn,user=role,password=password,options='-c search_path='+self.schema+',public')
+        with runtime() as db,patch.object(ops,'limit',return_value=100):
+            snapshot=ops.snapshot(db)
+            self.assertEqual(snapshot['queues']['recentRateBuckets']['status'],'observed')
+            self.assertGreaterEqual(snapshot['queues']['recentRateBuckets']['count'],1)
+            self.assertEqual(snapshot['queues']['uploadReady']['status'],'unknown')
+            self.assertEqual(snapshot['appReservations']['story_ingress']['status'],'observed')
+            self.assertEqual(snapshot['providerQuota']['status'],'unknown')
+            self.assertNotIn(key,str(snapshot))
+        with self.db() as db:
+            db.execute(sql.SQL('GRANT SELECT ON fluxhub_upload_outbox,mobster_publication_notice_job,mobster_push_outbox,mobster_moderation_notice_outbox,mobster_video_watch_job TO {}').format(sql.Identifier(role)))
+        with runtime() as db:
+            snapshot=ops.snapshot(db)
+            self.assertTrue(all(value['status']=='observed' for value in snapshot['queues'].values()))
+            self.assertNotIn(key,str(snapshot))
+
     def test_restricted_case_evidence_hold_release_and_notice_are_atomic(self):
         import psycopg
         from psycopg import sql
