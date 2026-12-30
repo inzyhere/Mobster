@@ -150,3 +150,96 @@ class FactorStorePostgresTests(unittest.TestCase):
             self.assertFalse(self.store.verify(db,self.account,"consumer","recovery",self.binding,token2,codes[0]).accepted)
             self.assertEqual(db.execute("""SELECT count(*) FROM mobster_factor_recovery_code
                WHERE consumed_at IS NOT NULL AND factor_id IN (SELECT factor_id FROM mobster_auth_factor WHERE account_id=%s)""",(self.account,)).fetchone()[0],1)
+
+    def test_password_login_requires_factor_before_session_and_refresh(self):
+        import io,json
+        from mobster.auth_service import PasswordAuthService, build_bearer_verifier, InvalidCredentials
+        from mobster.factor_login import ConsumerFactorLogin
+        from mobster.http_api import FeedHttpApi
+        passwords=PasswordAuthService()
+        username="factor_"+self.account.hex[:15]
+        password="synthetic-test-password-long"
+        with self.db() as db:
+            db.execute("INSERT INTO mobster_password_credential(account_id,password_hash) VALUES (%s,%s)",
+                       (self.account,passwords.password_hasher.hash(password)))
+            old=passwords.create_username_session(db,username,password)
+        seed,last,_=self.enroll()
+        # Simulate a pre-enrollment stale credential even if revocation were
+        # missed; the independent assurance predicate must still reject it.
+        with self.db() as db:
+            db.execute("UPDATE fluxhub_auth_session SET revoked_at=NULL WHERE account_id=%s",(self.account,))
+            self.assertIsNone(passwords.authenticate_access_token(db,old["accessToken"]))
+            with self.assertRaises(InvalidCredentials):
+                passwords.rotate_refresh_token(db,old["refreshToken"])
+        api=FeedHttpApi(self.db,b"x"*32,build_bearer_verifier(self.db,passwords),
+                        auth_service=passwords,factor_login=ConsumerFactorLogin(self.store))
+        def call(path,payload,expected,capable=False):
+            status=[]
+            body=json.dumps(payload).encode()
+            headers={"HTTP_X_MOBSTER_AUTHENTICATOR":"1"} if capable else {}
+            result=b"".join(api({"PATH_INFO":path,"REQUEST_METHOD":"POST",
+              "CONTENT_LENGTH":str(len(body)),"CONTENT_TYPE":"application/json",
+              "wsgi.input":io.BytesIO(body),**headers},lambda s,h:status.append((s,h))))
+            self.assertEqual(int(status[0][0][:3]),expected)
+            self.assertEqual(dict(status[0][1])["Cache-Control"],"no-store")
+            return json.loads(result)
+        primary={"username":username,"password":password}
+        self.assertEqual(call("/auth/username-sessions",primary,409)["code"],"authenticator_required")
+        pending=call("/auth/username-sessions",primary,202,True)
+        self.assertTrue(pending["mfaRequired"])
+        self.assertNotIn("accessToken",pending)
+        self.assertNotIn("refreshToken",pending)
+        proof={k:pending[k] for k in ("challenge","bindingToken")}
+        self.assertEqual(call("/auth/totp/verify",{**proof,"code":"bad"},401)["code"],"invalid_factor")
+        with self.db() as db:
+            self.assertEqual(db.execute("SELECT attempts FROM mobster_factor_challenge WHERE challenge_sha256=%s",
+                (hashlib.sha256(proof["challenge"].encode()).digest(),)).fetchone()[0],1)
+        session=call("/auth/totp/verify",{**proof,"code":_hotp(seed,last+1)},200)
+        self.assertIn("accessToken",session)
+        self.assertIn("refreshToken",session)
+        call("/auth/totp/verify",{**proof,"code":_hotp(seed,last+1)},401)
+        with self.db() as db:
+            self.assertEqual(passwords.authenticate_access_token(db,session["accessToken"]),str(self.account))
+            refreshed=passwords.rotate_refresh_token(db,session["refreshToken"])
+            self.assertEqual(passwords.authenticate_access_token(db,refreshed["accessToken"]),str(self.account))
+
+    def test_invalidated_challenge_cannot_be_used_as_session_receipt(self):
+        from mobster.auth_service import PasswordAuthService
+        from mobster.factor_login import FactorRequired
+        self.enroll()
+        with self.db() as db:
+            old=self.store.begin_proof(db,self.account,"consumer","login",self.binding)
+            self.store.begin_proof(db,self.account,"consumer","login",self.binding)
+            with db.cursor() as cur:
+                with self.assertRaises(FactorRequired):
+                    PasswordAuthService._issue_session(cur,self.account,
+                        factor_receipt=(hashlib.sha256(old.encode()).digest(),self.binding))
+            self.assertEqual(db.execute("SELECT count(*) FROM fluxhub_auth_session WHERE account_id=%s",
+                                        (self.account,)).fetchone()[0],0)
+
+    def test_passkey_primary_returns_only_pending_factor(self):
+        from backend.tests.test_native_accounts_postgres import TestAuthenticator
+        from mobster.passkey_service import PasskeyAuthService
+        from mobster.factor_login import ConsumerFactorLogin, FactorRequired
+        device=TestAuthenticator()
+        service=PasskeyAuthService(rp_id=device.rp,rp_name="Mobster",expected_origins=["https://"+device.rp])
+        with self.db() as db:
+            options=service.begin_signup(db)
+            result=service.complete_registration(db,None,None,options["challengeId"],device.response(options,True),purpose="signup")
+        self.account=uuid.UUID(result["accountId"])
+        seed,last,_=self.enroll()
+        with self.db() as db:
+            options=service.begin_authentication(db,None)
+            with self.assertRaises(FactorRequired):
+                service.complete_authentication(db,options["challengeId"],device.response(options,False))
+        with self.db() as db:
+            options=service.begin_authentication(db,None)
+            coordinator=ConsumerFactorLogin(self.store)
+            pending=service.complete_authentication(db,options["challengeId"],device.response(options,False),
+                factor_login=coordinator,factor_capable=True)
+            self.assertTrue(pending["mfaRequired"])
+            self.assertNotIn("accessToken",pending)
+        with self.db() as db:
+            session=coordinator.complete(db,pending["challenge"],pending["bindingToken"],_hotp(seed,last+1))
+            self.assertEqual(session["accountId"],str(self.account))
+            self.assertIn("accessToken",session)

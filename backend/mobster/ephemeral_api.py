@@ -50,7 +50,8 @@ def current_session(c, owner, token, confirm=False):
     c.execute("""SELECT s.session_id,coalesce(step_up_at>now()-interval '5 minutes',false)
         FROM fluxhub_auth_session s JOIN fluxhub_account a USING(account_id)
         WHERE s.account_id=%s AND access_token_sha256=%s AND revoked_at IS NULL
-        AND access_expires_at>now() AND a.account_status='active'""",
+        AND access_expires_at>now() AND a.account_status='active'
+        AND mobster_consumer_session_assured(s.account_id,s.consumer_factor_id)""",
               (owner, hashlib.sha256(token.encode("ascii")).digest()))
     row = c.fetchone()
     check(row, 401, "session_expired")
