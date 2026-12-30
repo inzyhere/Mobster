@@ -112,6 +112,7 @@ internal object MobsterNativePush {
             "schema" to (intent.getStringExtra("native_notification_schema") ?: NativePushEnvelope.SCHEMA),
             "notificationId" to (intent.getStringExtra("native_notification_id") ?: ""),
             "bindingId" to (intent.getStringExtra("native_binding_id") ?: ""))) ?: return false
+        if(envelope.statusUpdate&&intent.getStringExtra("native_status_destination") !in setOf("account_status","rights_claims"))return false
         val owner=MobsterSession.accountId.value ?: return false
         return binding(owner)==envelope.bindingId
     }
@@ -119,7 +120,7 @@ internal object MobsterNativePush {
     @Synchronized fun receive(envelope: NativePushEnvelope) {
         val owner=MobsterSession.accountId.value ?: return
         if(binding(owner)!=envelope.bindingId || !permitted(context)) return
-        if(foreground && !envelope.moderation) {
+        if(foreground && !envelope.moderation && !envelope.statusUpdate) {
             MobsterRealtime.pushHint(owner)
             return
         }
@@ -141,7 +142,7 @@ internal object MobsterNativePush {
         MobsterSession.accountId.value?.takeIf { binding(it)==envelope.bindingId && permitted(context) && !alreadySeen(envelope) }
 
     @Synchronized fun deliver(envelope: NativePushEnvelope, owner: String, notice: MobsterActivityNotice, avatar: Bitmap?) {
-        if(envelope.moderation || deliveryOwner(envelope)!=owner || notice.id!=envelope.notificationId || notice.read) return
+        if(envelope.moderation || envelope.statusUpdate || deliveryOwner(envelope)!=owner || notice.id!=envelope.notificationId || notice.read) return
         if(foreground) {
             MobsterRealtime.pushHint(owner)
             return
@@ -181,23 +182,25 @@ internal object MobsterNativePush {
 
     /** Only called after a current native bearer and binding verified an
      * unread recipient notice. The OS UI is intentionally generic. */
-    @Synchronized fun deliverModeration(envelope:NativePushEnvelope,owner:String){
-        if(!envelope.moderation||deliveryOwner(envelope)!=owner)return
+    @Synchronized fun deliverModeration(envelope:NativePushEnvelope,owner:String,destination:String="account_status"){
+        if((!envelope.moderation&&!envelope.statusUpdate)||deliveryOwner(envelope)!=owner||
+            destination !in setOf("account_status","rights_claims")||(envelope.moderation&&destination!="account_status"))return
         val manager=context.getSystemService(NotificationManager::class.java)?:return
         manager.createNotificationChannel(NotificationChannel(CHANNEL,"Mobster activity",NotificationManager.IMPORTANCE_DEFAULT)
             .apply{description="Activity in your notification inbox"})
         val intent=Intent(context,MainActivity::class.java).apply{
             action=NativePushEnvelope.ACTION
-            data=Uri.parse("mobster-notification://moderation/"+envelope.notificationId)
+            data=Uri.parse("mobster-notification://"+(if(envelope.statusUpdate)"status" else "moderation")+"/"+envelope.notificationId)
             flags=Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra("native_notification_id",envelope.notificationId)
             putExtra("native_binding_id",envelope.bindingId)
             putExtra("native_notification_schema",envelope.schema)
+            if(envelope.statusUpdate)putExtra("native_status_destination",destination)
         }
         val pending=PendingIntent.getActivity(context,0,intent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notification=NotificationCompat.Builder(context,CHANNEL)
             .setSmallIcon(R.drawable.ic_mobster_notification).setContentTitle("Mobster")
-            .setContentText("You have an account status update.")
+            .setContentText("You have a status update.")
             .setPublicVersion(NotificationCompat.Builder(context,CHANNEL)
                 .setSmallIcon(R.drawable.ic_mobster_notification).setContentTitle("Mobster").setContentText("You have new activity.").build())
             .setContentIntent(pending).setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
@@ -324,6 +327,16 @@ class MobsterNoticeDeliveryWorker(context: Context, params: WorkerParameters): C
         if(elapsed !in 0L..300_000L) return Result.success()
         val owner=MobsterNativePush.deliveryOwner(envelope) ?: return Result.success()
         return try {
+            if(envelope.statusUpdate){
+                val path="/me/status-updates/"+envelope.notificationId+"/push?bindingId="+envelope.bindingId
+                val result=MobsterSession.authenticated("GET",path,expectedId=owner,
+                    requestGuard={MobsterNativePush.deliveryOwner(envelope)==owner})
+                if(result.keys().asSequence().toSet()==setOf("destination")){
+                    val destination=result.getString("destination")
+                    if(destination in setOf("account_status","rights_claims"))MobsterNativePush.deliverModeration(envelope,owner,destination)
+                }
+                return Result.success()
+            }
             if(envelope.moderation){
                 val path="/me/moderation/notices/"+envelope.notificationId+"/push?bindingId="+envelope.bindingId
                 val result=MobsterSession.authenticated("GET",path,expectedId=owner,

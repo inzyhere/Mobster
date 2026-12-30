@@ -26,6 +26,7 @@ class NotificationRelay:
         self._transport = None
         self._transport_retry = 0.0
         self._claim_cleanup_next = 0.0
+        self._status_cleanup_next = 0.0
 
     def wake(self):
         # Health checks must not keep the free database awake. Called only
@@ -54,6 +55,17 @@ class NotificationRelay:
                 self._transport_retry = time.monotonic() + 300
                 LOG.warning("Native push credentials unavailable")
                 return
+        if self.env.get("MOBSTER_STATUS_PUSH_READY","false").lower()=="true":
+            from . import moderation_push
+            try:
+                for _ in range(4):
+                    result=moderation_push.process_one(self.connect,self._transport,status_lane=True)
+                    if result in {"idle","retry","configuration_error"}:break
+                if result=="configuration_error":
+                    self._transport=None;self._transport_retry=time.monotonic()+300
+                    return
+            except Exception:
+                LOG.warning("Status push relay unavailable")
         # Newer Android releases recognize the separate moderation envelope.
         # Both gates must be deliberately activated after backend + client verification.
         if self.env.get("MOBSTER_MODERATION_PUSH_READY","false").lower()=="true" and self.env.get("MOBSTER_MODERATION_NOTICE_READY","false").lower()=="true":
@@ -92,9 +104,21 @@ class NotificationRelay:
         except Exception:
             LOG.warning("Rights claim retention cleanup unavailable")
 
+    def _status_retention(self):
+        if self.env.get("MOBSTER_STATUS_PUSH_RETENTION_READY","false").lower()!="true":return
+        now=time.monotonic()
+        if now<self._status_cleanup_next:return
+        self._status_cleanup_next=now+60
+        try:
+            with self.connect() as db,db.cursor() as cur:
+                cur.execute("SELECT mobster_status_push_expire()")
+        except Exception:
+            LOG.warning("Status push retention unavailable")
+
     def _drain(self):
         try:
             self._claim_retention()
+            self._status_retention()
             for producer in (drain_publication_notices,drain_live_notices):
                 try:
                     for _ in range(4):

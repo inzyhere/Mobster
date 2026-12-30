@@ -432,12 +432,18 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
         # Same real signed operator fixture: claimant's own native bearer
         # submits a synthetic digest/statement; only separate proof-bound
         # human review can read evidence and record triage. No takedown.
-        claim_session=uuid.uuid4();claim_access=secrets.token_bytes(32)
+        claim_session=uuid.uuid4();claim_access=secrets.token_bytes(32);claim_binding=uuid.uuid4()
         with self.db() as db:
             db.execute(sql.SQL('GRANT EXECUTE ON FUNCTION mobster_rights_claim_submit(bytea,uuid,uuid,bigint,text,bytea,boolean),mobster_rights_claim_list(bytea,uuid),mobster_rights_claim_withdraw(bytea,uuid,bigint),mobster_operator_claim_list(uuid,bytea,uuid),mobster_operator_claim_detail(uuid,bytea,uuid),mobster_operator_claim_evidence(uuid,bytea,uuid,bytea),mobster_operator_claim_decide(uuid,bytea,uuid,bytea) TO {}').format(sql.Identifier(role)))
             db.execute("UPDATE content_item SET visibility='public' WHERE content_id=%s",(matched_asset,))
             db.execute("INSERT INTO fluxhub_auth_session(session_id,account_id,access_token_sha256,access_expires_at,device_label) VALUES (%s,%s,%s,now()+interval '10 minutes','synthetic claimant')",
                 (claim_session,recipient,claim_access))
+            db.execute(sql.SQL('GRANT EXECUTE ON FUNCTION mobster_status_push_destination(bytea,uuid,uuid) TO {}').format(sql.Identifier(role)))
+            registration='synthetic-'+claim_binding.hex
+            db.execute("INSERT INTO fluxhub_auth_refresh_token(token_sha256,session_id,family_id,expires_at) VALUES (%s,%s,%s,now()+interval '1 hour')",(secrets.token_bytes(32),claim_session,uuid.uuid4()))
+            db.execute("INSERT INTO mobster_push_device(session_id,binding_id,registration_token,registration_sha256) VALUES (%s,%s,%s,%s)",
+                (claim_session,claim_binding,registration,__import__('hashlib').sha256(registration.encode()).digest()))
+
         with runtime() as db:
             claim=db.execute("SELECT mobster_rights_claim_submit(%s,%s,%s,2,%s,%s,true)",(claim_access,reference_id,matched_asset,'synthetic confidential claim statement',secrets.token_bytes(32))).fetchone()[0]
             claim_id=uuid.UUID(claim['claimId'])
@@ -455,12 +461,23 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
             self.assertEqual(status,'200 OK');self.assertEqual(json.loads(body)['statement'],'synthetic confidential claim statement')
             status,body=signed_media('POST',claim_path+'/actions',payload=decision_body,with_stepup=True)
             self.assertEqual(status,'200 OK');self.assertEqual(json.loads(body)['reviewState'],'needs_documentation')
+            with self.db() as db:
+                event=db.execute("""SELECT e.event_id FROM mobster_status_push_event e JOIN mobster_operator_claim_event c ON c.event_id=e.source_event_id
+                    WHERE c.claim_id=%s AND e.recipient_id=%s""",(claim_id,recipient)).fetchone()[0]
+                self.assertEqual(db.execute("SELECT binding_id FROM mobster_status_push_job WHERE event_id=%s",(event,)).fetchone()[0],claim_binding)
+                self.assertEqual(db.execute("SELECT route_kind FROM mobster_status_push_event WHERE source_event_id=%s",(appeal_id,)).fetchone()[0],'account_status')
+            with runtime() as db:
+                self.assertEqual(db.execute("SELECT mobster_status_push_destination(%s,%s,%s)",(claim_access,event,claim_binding)).fetchone()[0],{'destination':'rights_claims'})
+                self.assertIsNone(db.execute("SELECT mobster_status_push_destination(%s,%s,%s)",(claim_access,event,uuid.uuid4())).fetchone()[0])
+
             self.assertEqual(signed_media('POST',claim_path+'/actions',payload=decision_body,with_stepup=True)[0],'409 Conflict')
             with runtime() as db:
                 own=db.execute('SELECT mobster_rights_claim_list(%s,NULL)',(claim_access,)).fetchone()[0]
                 self.assertEqual(own['items'][0]['reviewState'],'needs_documentation')
                 self.assertNotIn('statement',own['items'][0])
                 self.assertEqual(db.execute('SELECT mobster_rights_claim_withdraw(%s,%s,1)',(claim_access,claim_id)).fetchone()[0]['reviewState'],'withdrawn')
+                self.assertIsNone(db.execute("SELECT mobster_status_push_destination(%s,%s,%s)",(claim_access,event,claim_binding)).fetchone()[0])
+
             self.assertEqual(signed_media('GET',claim_path)[0],'404 Not Found')
         with self.db() as db:
             self.assertEqual(db.execute('SELECT moderation_state,rights_state,publication_state FROM content_item WHERE content_id=%s',(matched_asset,)).fetchone(),('approved','cleared','published'))
