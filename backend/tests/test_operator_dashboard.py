@@ -91,8 +91,8 @@ class OperatorDashboardHttpTests(unittest.TestCase):
             status,_=self.call('/admin/cases/'+str(case),method='GET',authorization='Operator '+self.token,**self._headers())
             self.assertEqual(status,'200 OK')
             detail.assert_called_once_with(self.db,admission,case)
-            self.assertEqual(self.cur.execute.call_args.args[1][-1],case)
+            self.assertEqual(self.cur.execute.call_args.args[1][-2],case)
         with patch('mobster.operator_dashboard.case_detail',return_value=None):
             status,_=self.call('/admin/cases/'+str(case),method='GET',authorization='Operator '+self.token,**self._headers())
             self.assertEqual(status,'404 Not Found')
-            self.assertIsNone(self.cur.execute.call_args.args[1][-1])
+            self.assertIsNone(self.cur.execute.call_args.args[1][-2])
