@@ -307,7 +307,9 @@ from mobster.consumer_moderation import ConsumerModerationHttp
 from mobster.consumer_rights_claims import ConsumerRightsClaimsHttp
 from mobster.consumer_status_push import ConsumerStatusPushHttp
 consumer_notice_api=ConsumerModerationHttp(search_api,connect_database,os.environ.get("MOBSTER_MODERATION_NOTICE_READY","false").lower()=="true")
-operator_sessions = configured_operator(os.environ, passkey_auth)
+from mobster.operator_domain import OperatorDomainMiddleware, operator_association
+operator_domain_association = operator_association(os.environ, passkey_auth)
+operator_sessions = configured_operator(os.environ, passkey_auth) if operator_domain_association else None
 claim_access=os.environ.get("MOBSTER_RIGHTS_CLAIM_READY","false").lower()=="true"
 claim_submit=(claim_access and operator_sessions is not None
     and os.environ.get("MOBSTER_OPERATOR_CLAIM_REVIEW_READY","false").lower()=="true"
@@ -339,3 +341,6 @@ app = VideoThumbnailRelay(connect_database, upload_storage).wrap(app)
 # remain off until configured. Admission and provider verification stay separate.
 from mobster.ephemeral_maintenance_relay import EphemeralMaintenanceRelay
 app = EphemeralMaintenanceRelay(connect_database).wrap(app)
+
+# Public Admin association and host boundary before any database-backed relay.
+app = OperatorDomainMiddleware(app, operator_domain_association)
