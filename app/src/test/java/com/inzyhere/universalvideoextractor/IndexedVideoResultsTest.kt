@@ -86,4 +86,15 @@ class IndexedVideoResultsTest {
         assertEquals(listOf(indexed, other), merge(listOf(indexed), listOf(other)))
         assertEquals(emptyList<Item>(), merge(emptyList(), emptyList()))
     }
+    @Test fun remoteSuggestionDependenciesIgnoreUnrelatedHistoryChanges() {
+        for ((prefix,tab) in listOf("java" to "Videos", "#travel" to "Shorts", "＃travel" to "All",
+            "@riya" to "Music", "riya" to "People")) {
+            assertEquals(emptyList<String>(), IndexedVideoResults.localSuggestionInputs(prefix,tab,listOf("old"),listOf("title")))
+            assertEquals(emptyList<String>(), IndexedVideoResults.localSuggestionInputs(prefix,tab,listOf("new"),listOf("changed")))
+        }
+        assertEquals(listOf("old","title"), IndexedVideoResults.localSuggestionInputs("java","Music",listOf("old"),listOf("title")))
+        assertTrue(IndexedVideoResults.sameUnsubmittedPrefix("java", " java  ", false))
+        assertFalse(IndexedVideoResults.sameUnsubmittedPrefix("java", " java  ", true))
+        assertFalse(IndexedVideoResults.sameUnsubmittedPrefix("java", "javascript", false))
+    }
 }

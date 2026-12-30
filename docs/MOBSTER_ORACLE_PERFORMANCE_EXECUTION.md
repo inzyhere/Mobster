@@ -112,3 +112,19 @@ publication/content revision checks, disk privacy projection, rank, player and
 UI contracts are unchanged. This is a source-level regression fix, not a claim
 of measured device latency. Test long/short/empty windows, visible anchor and
 continuation safety, and require Android CI. No schema or production setting.
+
+## P1d: autocomplete admission and cancellation
+
+The web search wrapper already uses a 260 ms debounce, AbortController,
+request-generation/visibility checks and an immediate explicit form submit.
+Android uses a 450 ms cancellable effect and an immediate `runSearch` on
+submit; the local-index suggestion path does not dispatch global discovery.
+Do not add a second debounce or change explicit submitted search coverage.
+Android's effect previously depended on the entire local history and title
+cache even for network-only suggestions: unrelated updates restarted the
+same request. Scope dependencies to the local-hint branch, keep equivalent
+whitespace-only draft edits stable, and bind asynchronous acceptance to tab,
+query, account, session generation, submission and search generation. Preserve
+the existing private-prefix guard and all search result/submit behavior.
+Tests cover local vs remote dependencies, equivalent draft edits, stale tab,
+generation and submission. Actual Android CI required; no latency claim.

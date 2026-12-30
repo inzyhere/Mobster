@@ -34,6 +34,16 @@ internal object IndexedVideoResults {
             Sort.LONGEST_LOADED -> rows.sortedWith(compareBy<T> { duration(it) <= 0 }.thenByDescending { duration(it).coerceAtLeast(0) })
         }
 
+    /** Only local hints depend on recent history or previously displayed titles.
+     * Native tag/mention and indexed video requests should not be restarted when
+     * unrelated history changes or a background result arrives. */
+    fun localSuggestionInputs(prefix: String, tab: String, history: List<String>, titles: List<String>): List<String> =
+        if (serverVideo(tab) || tab == "People" || prefix.startsWith("#") ||
+            prefix.startsWith("＃") || prefix.startsWith("@")) emptyList() else history + titles
+
+    fun sameUnsubmittedPrefix(old: String, new: String, submitted: Boolean): Boolean =
+        !submitted && old.trim() == new.trim()
+
     /** Don't transmit likely private identifiers as unsubmitted autocomplete queries. */
     fun suggestablePrefix(prefix: String): Boolean =
         prefix.length in 3..100 && prefix.none { it.isISOControl() } &&
