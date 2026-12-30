@@ -72,7 +72,7 @@ jobs:
           php web/tests/account.test.php
           php web/tests/factor.test.php
           node --check web/public/assets/v3/account-ui.js
-          node --test web/tests/core.test.mjs web/tests/passkey.test.mjs
+          node --test web/tests/core.test.mjs web/tests/passkey.test.mjs web/tests/public-static-compression.test.mjs
       - name: Test verification receipt
         if: success()
         run: echo "Backend suite passed with disposable PostgreSQL at $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
