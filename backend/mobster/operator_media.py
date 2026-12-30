@@ -1,0 +1,188 @@
+"""Internal entitlement and quota admission for first-party reported media.
+
+No provider call, arbitrary URL, external extraction, or media grant from
+a consumer token. This foundation is not an HTTP surface. Future adapters must
+bind issue to one-use operator step-up and reserve to an exact signed range,
+commit reservations before provider I/O, and revalidate before returning bytes.
+"""
+from __future__ import annotations
+from dataclasses import dataclass,field
+import hashlib
+import json
+import os
+import re
+import uuid
+from .operator_cases import CaseConflict,CaseUnavailable,_lock_case,revision
+from .private_media_gateway import protected_author
+from .public_media_policy import MEDIA,AUDIO,VIDEO
+from .resource_budget import charge,limit
+
+MAX_RANGE=2*1024**2
+MAX_GRANT=64*1024**2
+GRANT_SECONDS=240
+RESOURCES=('operator_review_provider_read','operator_review_egress','operator_review_origin_operations')
+
+
+def configured():
+    return os.getenv('MOBSTER_OPERATOR_MEDIA_REVIEW_READY','false').lower()=='true' and all(limit(x)>0 for x in RESOURCES)
+
+
+def issue_input(data):
+    if not isinstance(data,dict) or set(data)!={'expectedRevision','purpose'} or data['purpose']!='review_reported_media':
+        raise ValueError('invalid media review request')
+    return revision(data['expectedRevision'])
+
+
+def range_input(query):
+    if not isinstance(query,str) or len(query)>100:raise ValueError('invalid media range')
+    match=re.fullmatch(r'grant=([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})&first=(0|[1-9][0-9]{0,10})&last=(0|[1-9][0-9]{0,10})',query)
+    if not match:raise ValueError('canonical media range required')
+    first,last=int(match.group(2)),int(match.group(3))
+    if not 0<=first<=last or last-first+1>MAX_RANGE:raise ValueError('bounded media range required')
+    return uuid.UUID(match.group(1)),first,last
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    content_id:uuid.UUID
+    media_type:str
+    mime_type:str
+    size:int
+    sha256:str=field(repr=False)
+    storage_key:str=field(repr=False)
+    version:str=field(repr=False)
+    declaration_id:uuid.UUID
+    assessment_id:uuid.UUID
+
+    @property
+    def digest(self):
+        values=[str(self.content_id),self.media_type,self.mime_type,self.size,self.sha256,self.storage_key,
+                self.version,str(self.declaration_id),str(self.assessment_id)]
+        return hashlib.sha256(b'Mobster operator media snapshot v1\0'+json.dumps(values,separators=(',',':')).encode()).digest()
+
+
+@dataclass(frozen=True)
+class ReadTicket:
+    grant_id:uuid.UUID
+    case_id:uuid.UUID
+    revision:int
+    snapshot:Snapshot=field(repr=False)
+    first:int
+    last:int
+    @property
+    def length(self):return self.last-self.first+1
+
+
+def snapshot(cur,case):
+    # Narrow initial scope: direct, verified, independently rights-cleared
+    # Mobster public catalogue assets; no external provider or private media.
+    if (case.comment_id is not None or case.source_type!='catalogue_asset' or
+        case.media_type not in ('image','audio','video') or case.publication_state!='published' or
+        case.moderation_state not in ('approved','limited') or case.safety_state!='clean' or
+        case.rights_state!='cleared' or case.availability_state!='available'):
+        raise CaseConflict('verified public media unavailable')
+    if protected_author(cur,case.subject):raise CaseConflict('private or changing audience')
+    cur.execute("""SELECT ci.media_type,ci.mime_type,u.actual_size_bytes,u.verified_sha256,
+      u.storage_object_key,u.object_version,d.declaration_id,s.assessment_id
+      FROM content_item ci JOIN fluxhub_account a ON a.account_id=ci.creator_account_id AND a.account_status='active'
+      JOIN fluxhub_upload_session u ON u.content_id=ci.content_id AND u.creator_account_id=ci.creator_account_id
+      JOIN LATERAL (SELECT * FROM content_asset_rights_declaration x WHERE x.content_id=ci.content_id
+         ORDER BY x.declaration_version DESC LIMIT 1) d ON d.creator_account_id=ci.creator_account_id
+      JOIN LATERAL (SELECT assessment_id,verdict FROM content_safety_assessment x
+         WHERE x.content_id=ci.content_id AND x.sha256=u.verified_sha256
+         ORDER BY x.scanned_at DESC,x.assessment_id DESC LIMIT 1) s ON s.verdict='clean'
+      WHERE ci.content_id=%s AND ci.creator_account_id=%s AND ci.source_type='catalogue_asset'
+        AND ci.visibility='public' AND ci.deleted_at IS NULL AND ci.post_job IS NULL
+        AND ci.publication_state='published' AND ci.moderation_state IN ('approved','limited')
+        AND ci.safety_state='clean' AND ci.rights_state='cleared' AND ci.availability_state='available'
+        AND u.storage_provider='neon_object_storage' AND u.state='verified' AND u.visibility='public'
+        AND u.verified_sha256 IS NOT NULL AND u.detected_mime_type=ci.mime_type
+        AND d.review_state='accepted' AND d.attested AND d.rights_basis IN ('owns','authorized','licensed','permission')
+        AND d.reviewer_account_id IS NOT NULL AND d.reviewer_account_id<>d.creator_account_id""",(case.content_id,case.subject))
+    row=cur.fetchone()
+    if row is None:raise CaseConflict('verified public media unavailable')
+    kind,mime,size,digest,key,version,declaration,assessment=row
+    allowed={'image':MEDIA-AUDIO-VIDEO,'audio':AUDIO,'video':VIDEO}
+    if (kind!=case.media_type or mime not in allowed.get(kind,set()) or type(size)is not int
+        or not 0<size<=10*1024**3 or not isinstance(digest,str) or not re.fullmatch(r'[0-9a-f]{64}',digest)
+        or key!='private/fluxhub/immutable/'+str(case.content_id)+'/'+digest
+        or not isinstance(version,str) or len(version)>512 or not version.startswith('sha256:'+digest+':')):
+        raise CaseConflict('immutable media identity unavailable')
+    parts=version.split(':',3)
+    if len(parts)!=4 or not re.fullmatch(r'[A-Fa-f0-9]{32}(?:-[0-9]+)?',parts[2]) or not parts[3]:
+        raise CaseConflict('immutable provider version unavailable')
+    return Snapshot(case.content_id,kind,mime,size,digest,key,version,declaration,assessment)
+
+
+def issue(db,admission,case_id,expected):
+    if not configured():raise CaseUnavailable('media review unavailable')
+    grant=uuid.uuid4()
+    with db.cursor() as cur:
+        case=_lock_case(cur,admission,case_id,expected)
+        if case.report_state!='pending':raise CaseConflict('report already resolved')
+        verified=snapshot(cur,case)
+        cur.execute("""UPDATE mobster_operator_media_grant SET revoked_at=clock_timestamp()
+           WHERE session_id=%s AND case_id=%s AND revoked_at IS NULL""",(admission.session_id,case_id))
+        cur.execute("""INSERT INTO mobster_operator_media_grant(grant_id,case_id,session_id,revision,content_id,snapshot_digest,
+              created_at,expires_at) VALUES (%s,%s,%s,%s,%s,%s,statement_timestamp(),statement_timestamp()+interval '4 minutes')""",
+           (grant,case_id,admission.session_id,expected,verified.content_id,verified.digest))
+    # This is not evidence viewed or an authorization to export/download.
+    return {'grantId':str(grant),'caseId':str(case_id),'revision':expected,'kind':verified.media_type,
+        'mimeType':verified.mime_type,'sizeBytes':verified.size,'maxRangeBytes':MAX_RANGE,
+        'grantByteLimit':MAX_GRANT,'expiresInSeconds':GRANT_SECONDS}
+
+
+def _grant(cur,admission,case_id,grant,lock=False):
+    # Caller must have current independently signed operator admission.
+    cur.execute("""SELECT revision,content_id,snapshot_digest,reserved_bytes
+      FROM mobster_operator_media_grant WHERE grant_id=%s AND case_id=%s AND session_id=%s
+        AND revoked_at IS NULL AND expires_at>clock_timestamp()"""+(" FOR UPDATE" if lock else ""),
+        (grant,case_id,admission.session_id))
+    row=cur.fetchone()
+    if row is None:raise CaseUnavailable('media grant unavailable')
+    return row
+
+
+def reserve(db,admission,case_id,grant,first,last):
+    if not configured():raise CaseUnavailable('media review unavailable')
+    if type(first)is not int or type(last)is not int or not 0<=first<=last or last-first+1>MAX_RANGE:
+        raise ValueError('invalid media range')
+    length=last-first+1
+    with db.cursor() as cur:
+        before=_grant(cur,admission,case_id,grant)
+        # Lock case first, grant second, consistent with reissue.
+        case=_lock_case(cur,admission,case_id,before[0])
+        if case.report_state!='pending':raise CaseConflict('report already resolved')
+        verified=snapshot(cur,case)
+        latest=_grant(cur,admission,case_id,grant,lock=True)
+        if latest[:3]!=before[:3] or latest[1]!=verified.content_id or bytes(latest[2])!=verified.digest or last>=verified.size:
+            raise CaseConflict('review media or range changed')
+        if latest[3]>MAX_GRANT-length:raise CaseConflict('review grant byte budget exhausted')
+        # Transactional reservation, consumed even if the future storage read
+        # fails after commit. Never reserve external URLs or retry for free.
+        charge(cur,RESOURCES[0],length);charge(cur,RESOURCES[1],length);charge(cur,RESOURCES[2],2)
+        cur.execute("""UPDATE mobster_operator_media_grant SET reserved_bytes=reserved_bytes+%s
+             WHERE grant_id=%s AND revoked_at IS NULL AND expires_at>clock_timestamp()
+             AND reserved_bytes<=67108864-%s RETURNING grant_id""",(length,grant,length))
+        if cur.fetchone() is None:raise CaseConflict('review grant changed')
+    return ReadTicket(grant,case_id,before[0],verified,first,last)
+
+
+def revalidate(db,sessions,admission,ticket):
+    """Before returning provider bytes, recheck current session and exact case/media."""
+    if not configured():return False
+    authority=sessions._locked_authority(db)
+    if authority is None or (authority.account_id,authority.generation,authority.device_id,authority.factor_id)!=(
+        admission.account_id,admission.generation,admission.device_id,admission.factor_id):
+        return False
+    try:
+        with db.cursor() as cur:
+            current=sessions._session(cur,authority,admission.access_digest,'request')
+            if current is None or current[0]!=admission.session_id:return False
+            case=_lock_case(cur,admission,ticket.case_id,ticket.revision)
+            if case.report_state!='pending':return False
+            verified=snapshot(cur,case)
+            granted=_grant(cur,admission,ticket.case_id,ticket.grant_id,lock=True)
+            return (granted[0]==ticket.revision and granted[1]==verified.content_id and
+                    bytes(granted[2])==verified.digest==ticket.snapshot.digest)
+    except (CaseConflict,CaseUnavailable):return False

@@ -588,3 +588,18 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
             self.assertEqual(rights.change(db,admission,identifier,expected=2,action='retire')['state'],'retired')
             with self.assertRaises(rights.CaseConflict),db.transaction():
                 rights.matches(db,admission,identifier,limit=25,cursor=None)
+        # Real isolated SQL fixture for the narrower media source projector.
+        # No storage/network call or actual media is involved.
+        from mobster import operator_media as media
+        with self.db() as db,db.cursor() as cur:
+            db.execute("UPDATE fluxhub_upload_session SET storage_provider='neon_object_storage',object_version=%s WHERE content_id=%s",
+                       ('sha256:'+digest+':'+'b'*32+':2026-12-30T00:00:00Z',source))
+            case=Mock(content_id=source,subject=creator,comment_id=None,source_type='catalogue_asset',media_type='video',
+                     publication_state='published',moderation_state='approved',safety_state='clean',rights_state='cleared',availability_state='available')
+            verified=media.snapshot(cur,case)
+            self.assertEqual(verified.content_id,source)
+            self.assertEqual(verified.size,10)
+            db.execute("UPDATE content_item SET visibility='private' WHERE content_id=%s",(source,))
+            with self.assertRaises(media.CaseConflict):
+                media.snapshot(cur,case)
+            db.rollback()
