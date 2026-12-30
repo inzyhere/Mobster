@@ -205,6 +205,13 @@ class AvatarUploadRegression(PostDatabase):
             self.assertIsNone(all_items[wrong_owner]["avatarAssetId"])
             self.assertNotIn(other_users[-1],all_items)
             self.assertNotIn(other_users[-2],all_items)
+            req.params={"limit":["50"],"cursorVersion":["2"]}
+            with self.db.cursor() as c, patch.dict(os.environ,{"MOBSTER_FOLLOW_INBOX_SEEK_ENABLED":"true"}):
+                sought=handle(c,req)
+                self.assertEqual(sought["items"],new["items"])
+                self.assertTrue(sought["nextCursor"].startswith("fi2."))
+                req.params["cursor"]=[sought["nextCursor"]]
+                self.assertEqual(handle(c,req),tail)
         finally:
             self.db.execute("RESET ROLE")
 

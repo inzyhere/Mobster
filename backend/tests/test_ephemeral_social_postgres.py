@@ -176,6 +176,43 @@ class SocialTest(unittest.TestCase):
             set_block(db,self.author,dict(targetId=self.viewer,blocked=True))
             self.assertFalse(db.execute(query,(self.viewer,self.author)).fetchone()[0])
 
+    def test_follow_inbox_seek_keeps_tie_order_after_new_request_and_delete(self):
+        from urllib.parse import urlencode
+        from datetime import datetime, timezone
+        fixed = datetime(2026,1,1,tzinfo=timezone.utc)
+        ordered = sorted([self.viewer,self.other])
+        with self.db() as db:
+            for requester in ordered:
+                db.execute("""INSERT INTO mobster_follow_request(requester_id,recipient_id,created_at)
+                    VALUES(%s,%s,%s)""",(requester,self.author,fixed))
+        with patch.dict(os.environ, {"MOBSTER_FOLLOW_INBOX_SEEK_ENABLED":"true"}):
+            first = self.call("/me/follow-requests", QUERY_STRING="cursorVersion=2&limit=1")
+            self.assertEqual(first["items"][0]["accountId"],ordered[0])
+            token=first["nextCursor"]
+            self.assertTrue(token.startswith("fi2."))
+            # A different viewer must not consume the issued cursor.
+            self.call("/me/follow-requests", actor=self.viewer, code=400,
+                      QUERY_STRING=urlencode(dict(cursorVersion=2,limit=1,cursor=token)))
+            with self.db() as db:
+                late=new()
+                db.execute("INSERT INTO fluxhub_account(account_id,username) VALUES(%s,%s)",
+                           (late,"late_"+late[:8]))
+                db.execute("""INSERT INTO mobster_follow_request(requester_id,recipient_id,created_at)
+                    VALUES(%s,%s,statement_timestamp()+interval '1 second')""",(late,self.author))
+                db.execute("DELETE FROM mobster_follow_request WHERE requester_id=%s AND recipient_id=%s",
+                           (ordered[0],self.author))
+            # Continue with the same opaque token despite flag rollback.
+            with patch.dict(os.environ,{"MOBSTER_FOLLOW_INBOX_SEEK_ENABLED":"false"}):
+                tail=self.call("/me/follow-requests",
+                    QUERY_STRING=urlencode(dict(cursorVersion=2,limit=1,cursor=token)))
+            self.assertEqual([item["accountId"] for item in tail["items"]],[ordered[1]])
+            self.assertIsNone(tail["nextCursor"])
+            with self.db() as db:
+                set_block(db,self.author,dict(targetId=ordered[1],blocked=True))
+            denied=self.call("/me/follow-requests",
+                QUERY_STRING=urlencode(dict(cursorVersion=2,limit=1,cursor=token)))
+            self.assertEqual(denied,{"items":[],"nextCursor":None})
+
     def test_physical_storage_budget_accounts_for_assembly_copy(self):
         photo=self.photo()
         request=dict(audience="signed_in",segments=[dict(position=0,sizeBytes=len(photo),

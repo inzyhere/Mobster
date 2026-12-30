@@ -126,7 +126,7 @@ internal fun MobsterFollowRequestsScreen(owner:String,close:()->Unit) {
     var error by remember(owner,generation) {mutableStateOf(false)}
     fun current()=MobsterSession.accountId.value==owner && MobsterSession.sessionGeneration.value==generation
     suspend fun load(next:String?=null) {
-        val page=MobsterSession.authenticated("GET","/me/follow-requests?limit=50"+
+        val page=MobsterSession.authenticated("GET","/me/follow-requests?limit=50&cursorVersion=2"+
             (next?.let { "&cursor="+android.net.Uri.encode(it) } ?: ""), expectedId=owner)
         if (!current()) return
         val rows=page.getJSONArray("items").objects()

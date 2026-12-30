@@ -66,3 +66,31 @@ selected private profile avatar and wrong-owner pointers under real RLS,
 both block directions and second-page cursor. Require these tests to pass
 before source promotion; measure populated page performance before rollout.
 Switch off to restore legacy path if any parity or performance gate fails.
+
+## P1b: additive follow-request seek cursor
+
+The existing request inbox already has the recipient / descending creation
+time / ascending requester index (migration 108). No duplicate index or
+migration is needed. The next source increment offers a signed, account- and
+route-bound `fi2.` cursor when an updated Android client requests
+`cursorVersion=2` and the server flag `MOBSTER_FOLLOW_INBOX_SEEK_ENABLED=true`.
+Old clients and old in-progress offset pages retain the legacy format. Prior
+v2 continuations remain readable through issuance rollback until their
+15-minute expiry. Both formats still apply the current account status,
+recipient, blocks and avatar rules; a token never grants access.
+
+The first page uses the database statement clock as its cutoff. Subsequent
+pages use a strict timestamp/UUID boundary, fixed original cutoff and limit
+plus one, with no OFFSET. The payload is bounded, HMAC-authenticated with
+route and viewer binding, fixed order/version, exact expiry and UUID format.
+No credentials or raw private media in the token. This is a traversal
+boundary, not a frozen snapshot: removed/blocked rows must vanish and new
+rows are visible on a fresh traversal rather than inserted ahead of its
+anchor. Old-client offset issuance remains available behind the prior path.
+The existing screen already resets to first page on Retry.
+
+Tests: fixed tie order, first/next boundary and count, cutoff after later
+insert, deletion, block revocation, cross-account and malformed/expired/
+oversized tokens, duplicate fields and invalid limit. Compare legacy cursor
+behavior and retain existing projection security tests. Run disposable
+PostgreSQL HTTP and Android CI before any promotion; no live switch changed.
