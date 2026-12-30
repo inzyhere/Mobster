@@ -27,6 +27,24 @@ class RightsClaimReviewTests(TestCase):
 class RightsClaimReviewHttpTests(TestCase):
     setUp=http_tests.OperatorHttpTests.setUp
     call=http_tests.OperatorHttpTests.call
+    def test_pagination_preserves_the_exact_signed_cursor(self):
+        path='/admin/rights-claims'; cursor=uuid.uuid4(); query='after='+str(cursor)
+        raw_target='/v1'+path+'?'+query
+        headers={'HTTP_X_MOBSTER_OPERATOR_SIGNATURE':'c3ludGhldGlj','HTTP_X_MOBSTER_OPERATOR_CHALLENGE':'synthetic'}
+        admission=Mock(account_id=uuid.uuid4(),session_id=uuid.uuid4())
+        self.sessions.authorize_request.return_value=admission
+        with patch.object(claims,'configured',return_value=True),patch.object(claims,'page',return_value={'items':[]}) as page:
+            self.assertEqual(self.call(path,method='GET',authorization='Operator '+self.token,QUERY_STRING=query,RAW_URI=raw_target,**headers)[0],'200 OK')
+            self.assertEqual(self.sessions.authorize_request.call_args.kwargs['raw_target'],raw_target.encode('ascii'))
+            page.assert_called_once_with(self.db,admission,cursor)
+            self.sessions.authorize_request.reset_mock(); page.reset_mock()
+            for invalid in ('after=bad',query+'&after='+str(cursor),'limit=100'):
+                self.assertEqual(self.call(path,method='GET',authorization='Operator '+self.token,QUERY_STRING=invalid,RAW_URI='/v1'+path+'?'+invalid,**headers)[0],'400 Bad Request')
+            self.assertEqual(self.call(path,method='GET',authorization='Operator '+self.token,QUERY_STRING=query,RAW_URI='/v1'+path,**headers)[0],'400 Bad Request')
+            detail=path+'/'+str(uuid.uuid4())
+            self.assertEqual(self.call(detail,method='GET',authorization='Operator '+self.token,QUERY_STRING=query,RAW_URI='/v1'+detail+'?'+query,**headers)[0],'400 Bad Request')
+            self.sessions.authorize_request.assert_not_called(); page.assert_not_called()
+
     def test_default_off_and_exact_stepup_for_evidence_and_decision(self):
         headers={'HTTP_X_MOBSTER_OPERATOR_SIGNATURE':'c3ludGhldGlj','HTTP_X_MOBSTER_OPERATOR_CHALLENGE':'synthetic'}
         cid=uuid.uuid4();result={'claimId':str(cid)}

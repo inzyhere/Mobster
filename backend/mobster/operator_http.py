@@ -102,7 +102,7 @@ def _raw_target(environ,path):
     if not isinstance(uri,str) or not isinstance(query,str) or len(uri)>8192:
         raise ValueError('raw request target unavailable')
     expected='/v1'+path+('?' + query if query else '')
-    query_ok=path in ('/admin/cases','/admin/references','/admin/appeals','/admin/accounts') or bool(re.fullmatch(r'/admin/references/[0-9a-f-]{36}/matches',path)) or bool(re.fullmatch(r'/admin/cases/[0-9a-f-]{36}/media',path))
+    query_ok=path in ('/admin/cases','/admin/references','/admin/appeals','/admin/accounts','/admin/rights-claims') or bool(re.fullmatch(r'/admin/references/[0-9a-f-]{36}/matches',path)) or bool(re.fullmatch(r'/admin/cases/[0-9a-f-]{36}/media',path))
     if uri!=expected or (query and not query_ok):
         raise ValueError('invalid auth route target')
     return uri.encode('ascii')
