@@ -405,6 +405,38 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
             self.assertEqual(dict(db.execute("SELECT resource,used_bytes FROM mobster_resource_budget WHERE resource=ANY(%s)",(list(operator_media.RESOURCES),)).fetchall()),{
                 operator_media.RESOURCES[0]:8,operator_media.RESOURCES[1]:8,operator_media.RESOURCES[2]:4})
 
+        # Exact scoped account lookup/revocation on a synthetic consumer
+        # account. The definer only returns coarse metadata and requires the
+        # same-transaction signed/step-up proof; no credential read or reset.
+        consumer_session=uuid.uuid4()
+        username='appeal_fixture_'+recipient.hex[:10]
+        with self.db() as db:
+            db.execute(sql.SQL('GRANT EXECUTE ON FUNCTION mobster_operator_account_lookup(uuid,bytea,text),mobster_operator_account_detail(uuid,bytea,uuid),mobster_operator_account_revoke_sessions(uuid,bytea,uuid,bytea) TO {}').format(sql.Identifier(role)))
+            db.execute("INSERT INTO fluxhub_auth_session(session_id,account_id,access_token_sha256,access_expires_at,device_label) VALUES (%s,%s,%s,now()+interval '10 minutes','synthetic confidential device')",
+                (consumer_session,recipient,secrets.token_bytes(32)))
+        with runtime() as db:
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege),db.transaction():
+                db.execute('SELECT mobster_operator_account_detail(%s,%s,%s)',(uuid.UUID(session['sessionId']),token_digest(access),recipient))
+        with patch.dict(os.environ,{'MOBSTER_OPERATOR_ACCOUNT_SECURITY_READY':'true'}):
+            status,body=signed_media('GET','/admin/accounts',query='username='+username)
+            self.assertEqual(status,'200 OK');result=json.loads(body)
+            self.assertEqual(result['accountId'],str(recipient))
+            self.assertEqual(result['unrevokedSessions'],1)
+            self.assertNotIn('confidential device',body.decode());self.assertNotIn('sessionId',result)
+            action_body=b'{"expectedRevision":0,"reasonCode":"reported_compromise","action":"revoke_consumer_sessions"}'
+            path='/admin/accounts/'+str(recipient)+'/session-revocation'
+            self.assertEqual(signed_media('POST',path,payload=action_body)[0],'401 Unauthorized')
+            status,body=signed_media('POST',path,payload=action_body,with_stepup=True)
+            self.assertEqual(status,'200 OK');self.assertEqual(json.loads(body)['sessionsRevoked'],1)
+            self.assertEqual(signed_media('POST',path,payload=action_body,with_stepup=True)[0],'409 Conflict')
+        with self.db() as db:
+            self.assertIsNotNone(db.execute("SELECT revoked_at FROM fluxhub_auth_session WHERE session_id=%s",(consumer_session,)).fetchone()[0])
+            self.assertEqual(db.execute("SELECT account_status FROM fluxhub_account WHERE account_id=%s",(recipient,)).fetchone()[0],'active')
+            self.assertEqual(db.execute("SELECT reason_code,sessions_revoked FROM mobster_operator_account_security_event WHERE target_account_id=%s",(recipient,)).fetchone(),('reported_compromise',1))
+        with runtime() as db:
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege),db.transaction():
+                db.execute("DELETE FROM mobster_operator_account_security_event")
+
         with runtime() as db:
             r=sessions.begin(db,token=refresh,kind='refresh')
             rotated=sessions.rotate(db,token=refresh,challenge=r['challenge'],signature_der=sign_attempt(r,'refresh'))

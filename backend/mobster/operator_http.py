@@ -14,7 +14,7 @@ import uuid
 from .operator_login import OperatorLogin
 from .operator_sessions import OperatorSessions
 from .factor_login import configured_factor_login,FactorUnavailable
-from . import operator_dashboard,operator_cases,operator_rights,operator_appeals,operator_operations,operator_media
+from . import operator_dashboard,operator_cases,operator_rights,operator_appeals,operator_operations,operator_media,operator_account_security
 from .ephemeral_api import Problem
 
 _ROUTES={
@@ -32,6 +32,7 @@ _ROUTES={
     ('GET','/admin/references'):'reference_list',
     ('POST','/admin/references'):'reference_register',
     ('GET','/admin/appeals'):'appeal_list',
+    ('GET','/admin/accounts'):'account_lookup',
 }
 _AUDIT_READY="""
 WITH target AS (
@@ -100,7 +101,7 @@ def _raw_target(environ,path):
     if not isinstance(uri,str) or not isinstance(query,str) or len(uri)>8192:
         raise ValueError('raw request target unavailable')
     expected='/v1'+path+('?' + query if query else '')
-    query_ok=path in ('/admin/cases','/admin/references','/admin/appeals') or bool(re.fullmatch(r'/admin/references/[0-9a-f-]{36}/matches',path)) or bool(re.fullmatch(r'/admin/cases/[0-9a-f-]{36}/media',path))
+    query_ok=path in ('/admin/cases','/admin/references','/admin/appeals','/admin/accounts') or bool(re.fullmatch(r'/admin/references/[0-9a-f-]{36}/matches',path)) or bool(re.fullmatch(r'/admin/cases/[0-9a-f-]{36}/media',path))
     if uri!=expected or (query and not query_ok):
         raise ValueError('invalid auth route target')
     return uri.encode('ascii')
@@ -184,6 +185,15 @@ def _media_event(connection,event,admission,*,grant=None,ticket=None,success=Fal
         cur.execute("""INSERT INTO mobster_operator_audit(event_id,event_type,outcome,actor_id,session_id,
             case_id,media_grant_id,media_range_id,media_first,media_last) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
             (uuid.uuid4(),event,'success' if success else 'denied',actor,sid,case_id,grant_id,range_id,first,last))
+
+
+def _account_event(connection,event,result,admission):
+    actor=admission.account_id if admission is not None else None
+    sid=admission.session_id if admission is not None else None
+    target=uuid.UUID(result['accountId']) if result is not None else None
+    with connection.cursor() as cur:
+        cur.execute("""INSERT INTO mobster_operator_audit(event_id,event_type,outcome,actor_id,session_id,account_target_id)
+           VALUES (%s,%s,%s,%s,%s,%s)""",(uuid.uuid4(),event,'success' if result is not None else 'denied',actor,sid,target))
 
 
 class _MediaRangeResponse:
@@ -318,7 +328,11 @@ class OperatorHttp:
             if method=='GET' and suffix is None:operation='appeal_read'
             elif method=='POST' and suffix=='evidence':operation='appeal_evidence'
             elif method=='POST' and suffix=='decisions':operation='appeal_decision'
-        if operation is None or self.sessions is None or (operation in ('case_media_grant','case_media_range_reserved','case_media_review_confirmed') and not self._media_enabled()):
+        account_match=re.fullmatch(r'/admin/accounts/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})(/session-revocation)?',path)
+        if account_match:
+            if method=='GET' and account_match.group(2) is None:operation='account_read'
+            elif method=='POST' and account_match.group(2):operation='account_sessions_revoke'
+        if operation is None or self.sessions is None or (operation in ('case_media_grant','case_media_range_reserved','case_media_review_confirmed') and not self._media_enabled()) or (operation in ('account_lookup','account_read','account_sessions_revoke') and not operator_account_security.configured()):
             return self._response(start_response,'404 Not Found',{'error':'not_found'})
         try:
             target=_raw_target(environ,path)
@@ -327,6 +341,7 @@ class OperatorHttp:
                 if any(environ.get(header) for header in ('HTTP_RANGE','HTTP_IF_RANGE','HTTP_IF_MATCH','HTTP_IF_NONE_MATCH')):
                     raise ValueError('range is signed in canonical query')
                 media_range=operator_media.range_input(environ.get('QUERY_STRING',''))
+            username=operator_account_security.query_input(environ.get('QUERY_STRING','')) if operation=='account_lookup' else None
             case_filter=operator_dashboard.case_query(environ.get('QUERY_STRING','')) if operation=='case_list' else None
             appeal_filter=operator_appeals.query_input(environ.get('QUERY_STRING','')) if operation=='appeal_list' else None
             reference_filter=operator_rights.query_input(environ.get('QUERY_STRING',''),matches=operation=='reference_matches') if operation in ('reference_list','reference_matches') else None
@@ -346,6 +361,11 @@ class OperatorHttp:
                 if operation=='step_up':
                     _fields(data,'actionSha256','credential','code')
                     args.update(action_sha256=_bytes(data['actionSha256'],32),credential=data['credential'],code=data['code'])
+                elif operation=='account_sessions_revoke':
+                    operator_account_security.action_input(data)
+                    receipt=environ.get('HTTP_X_MOBSTER_OPERATOR_STEP_UP')
+                    if not isinstance(receipt,str) or not re.fullmatch(r'[A-Za-z0-9_-]{43}',receipt):
+                        raise OperatorCredentialError('step-up required')
                 elif operation in ('case_media_grant','case_media_review_confirmed'):
                     if operation=='case_media_grant':media_revision=operator_media.issue_input(data)
                     else:media_confirmation=operator_media.confirm_input(data)
@@ -410,6 +430,15 @@ class OperatorHttp:
                                         else:result=operator_media.confirm(db,admission,uuid.UUID(media_match.group(1)),*media_confirmation)
                                 except operator_cases.CaseUnavailable:case_error='not_found'
                                 except operator_cases.CaseConflict as exc:case_error=str(exc)
+                        elif operation in ('account_lookup','account_read','account_sessions_revoke'):
+                            if operation!='account_sessions_revoke' or self.sessions.consume_step_up(db,admission,receipt):
+                                try:
+                                    with db.transaction():
+                                        if operation=='account_lookup':result=operator_account_security.lookup(db,admission,username)
+                                        elif operation=='account_read':result=operator_account_security.detail(db,admission,uuid.UUID(account_match.group(1)))
+                                        else:result=operator_account_security.revoke(db,admission,uuid.UUID(account_match.group(1)),raw)
+                                except operator_cases.CaseUnavailable:case_error='not_found'
+                                except operator_cases.CaseConflict as exc:case_error=str(exc)
                         elif operation=='appeal_list': result=operator_appeals.list_appeals(db,admission,**appeal_filter)
                         elif operation=='appeal_read': result=operator_appeals.detail(db,admission,uuid.UUID(appeal_match.group(1)))
                         elif operation in ('appeal_evidence','appeal_decision'):
@@ -449,10 +478,12 @@ class OperatorHttp:
                 # Record outcome before committing credentials/nonces or actions.
                 if operation in ('case_media_grant','case_media_review_confirmed'):
                     _media_event(db,operation,admission,grant=result,success=result is not None)
+                elif operation in ('account_lookup','account_read','account_sessions_revoke'):
+                    _account_event(db,operation,result,admission)
                 else:_event(db,operation,result,admission)
             if case_error is not None:
                 if case_error=='not_found': return self._response(start_response,'404 Not Found',{'error':'not_found'})
-                return self._response(start_response,'409 Conflict',{'error':'appeal_conflict' if operation.startswith('appeal_') else ('reference_conflict' if operation.startswith('reference_') else 'case_conflict'),'detail':case_error})
+                return self._response(start_response,'409 Conflict',{'error':'appeal_conflict' if operation.startswith('appeal_') else ('reference_conflict' if operation.startswith('reference_') else ('account_conflict' if operation.startswith('account_') else 'case_conflict')),'detail':case_error})
             if result is None and operation in ('case_read','reference_read','appeal_read') and admission is not None:
                 return self._response(start_response,'404 Not Found',{'error':'not_found'})
             if result is None:
