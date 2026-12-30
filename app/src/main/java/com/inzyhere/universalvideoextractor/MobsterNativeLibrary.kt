@@ -24,8 +24,9 @@ internal object MobsterNativeLibrary {
     val changes = revision.asStateFlow()
     private val publicReactionRevision = MutableStateFlow(0L)
     val reactionChanges = publicReactionRevision.asStateFlow()
-    private val videoReactions = kotlinx.coroutines.flow.MutableSharedFlow<Pair<String, JSONObject>>(extraBufferCapacity = 8)
-    val postReactions: kotlinx.coroutines.flow.SharedFlow<Pair<String, JSONObject>> = videoReactions
+    data class PostReactionUpdate(val owner:String,val generation:Long,val result:JSONObject)
+    private val videoReactions = kotlinx.coroutines.flow.MutableSharedFlow<PostReactionUpdate>(extraBufferCapacity = 8)
+    val postReactions: kotlinx.coroutines.flow.SharedFlow<PostReactionUpdate> = videoReactions
     data class ReactionState(val saved: Boolean, val liked: Boolean, val disliked: Boolean) {
         fun selected(kind: String): Boolean = when (kind) {
             "saved" -> saved
@@ -117,13 +118,12 @@ internal object MobsterNativeLibrary {
         }
     }
 
-    suspend fun reactToPost(owner: String, post: NativePost, action: String, wasDisliked: Boolean): PostReactionSubmission {
+    suspend fun reactToPost(owner: String, post: NativePost, action: String, wasDisliked: Boolean, generation: Long): PostReactionSubmission {
         require(action in setOf("like","dislike","none"))
         val kind = if (action == "dislike" || (action == "none" && wasDisliked)) "disliked" else "liked"
         val info = JSONObject().put("url", post.reference).put("title", post.title.take(300))
             .put("uploader", post.creator.take(200)).put("platform", "Mobster").put("action", "put")
         val body = if (action == "none") JSONObject().put("url", post.reference).put("action", "remove") else info
-        val generation = MobsterSession.sessionGeneration.value
         return writes.withLock {
             val active={ MobsterSession.sessionGeneration.value==generation && MobsterSession.accountId.value==owner }
             if(!active()) throw CancellationException("Library session changed")
@@ -148,6 +148,7 @@ internal object MobsterNativeLibrary {
 
     private suspend fun performChange(owner: String, kind: String, body: JSONObject, metadata: JSONObject = body,
                                       idempotencyKey: String? = null, requestGuard: (() -> Boolean)? = null): JSONObject {
+        val stamp = MobsterSession.sessionGeneration.value
         val url = body.optString("url")
         val request = if (kind in setOf("liked", "disliked")) {
             val reaction = JSONObject(body.toString())
@@ -155,11 +156,15 @@ internal object MobsterNativeLibrary {
             else reaction.put("publicReaction", true)
         } else body
         val result = MobsterSession.authenticated("POST", "/me/library/" + kind, request, expectedId = owner, idempotencyKey = idempotencyKey, requestGuard = requestGuard)
-        if (MobsterSession.accountId.value == owner && requestGuard?.invoke() != false) {
+        fun current() = MobsterSession.accountId.value == owner &&
+            MobsterSession.sessionGeneration.value == stamp && requestGuard?.invoke() != false
+        if (current()) {
             MobsterNativeEngagement.confirmedLibraryChange(owner, kind, body, metadata)
-            if (result.has("postId")) videoReactions.emit(owner to result)
-            revision.value++
-            if (kind in setOf("liked", "disliked")) publicReactionRevision.value++
+            if (result.has("postId")) videoReactions.emit(PostReactionUpdate(owner,stamp,result))
+            if(current()) {
+                revision.value++
+                if (kind in setOf("liked", "disliked")) publicReactionRevision.value++
+            }
         }
         return result
     }
