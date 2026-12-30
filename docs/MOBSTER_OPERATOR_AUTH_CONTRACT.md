@@ -51,3 +51,34 @@ consumer bearer or disabled authority cannot invoke them.
 Case decisions, evidence grants, live/ephemeral-specific cases and scoped
 privacy requests require separate implementation. Do not infer that a report
 is proof of a violation or automatically remove content from these reads.
+
+## Text case decisions (source-only)
+
+All actions use exact raw target and body in the signed request. Triage is a
+revisioned metadata update. Sensitive evidence and decisions require a
+separate one-use exact-action step-up receipt in an
+`X-Mobster-Operator-Step-Up` header; the receipt is not included in the JSON
+body. A stale revision, stale evidence, policy conflict or changed target
+returns 409; the spent proof/receipt and denied audit remain recorded.
+
+* POST /admin/cases/{id}/triage: expectedRevision, priority
+  (normal/high/urgent), triageState (open/in_review).
+* POST /admin/cases/{id}/evidence: expectedRevision, purpose
+  (review_reported_text). Returns only the precise currently eligible,
+  reported public text; no private messages or media. Fresh proof stores
+  a five-minute evidence digest bound to session/revision, not the text.
+* POST /admin/cases/{id}/decisions: expectedRevision, action
+  (hold/release/dismiss), policyCode from report reason taxonomy.
+  Hold/dismiss require current reviewed text. Hold changes existing
+  moderation gate to limited or comment state to pending, never erases
+  the material. A narrow database trigger prevents approving an active hold.
+  Release restores only the exact unchanged eligible subject and cannot
+  override rights/safety/withdrawal/other restrictions. Otherwise it returns
+  released_not_restored. No permanent deletion. The immutable decision and
+  recipient's durable notice/outbox intent are atomic with the decision.
+  Notification delivery and consumer appeal UI are not wired yet.
+
+Coverage is reported public text posts and text-only comments. Media evidence,
+nonpublic case evidence, live-specific cases, private-account appeals, and
+complete consumer surface/device verification are not covered by this source
+milestone. The feature remains off until scoped end-to-end tests pass.
