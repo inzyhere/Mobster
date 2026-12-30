@@ -14,7 +14,7 @@ import uuid
 from .operator_login import OperatorLogin
 from .operator_sessions import OperatorSessions
 from .factor_login import configured_factor_login,FactorUnavailable
-from . import operator_dashboard
+from . import operator_dashboard,operator_cases
 
 _ROUTES={
     ('POST','/admin/auth/options'):'login_options',
@@ -154,7 +154,7 @@ def _event(connection,event,result,admission=None):
             cur.execute('SELECT account_id FROM mobster_operator_session WHERE session_id=%s',(sid,))
             row=cur.fetchone()
             actor=row[0] if row else None
-    case_id=uuid.UUID(result['caseId']) if event=='case_read' and result is not None else None
+    case_id=uuid.UUID(result['caseId']) if event in ('case_read','case_triage','case_evidence','case_decision') and result is not None else None
     with connection.cursor() as cur:
         cur.execute('INSERT INTO mobster_operator_audit(event_id,event_type,outcome,actor_id,session_id,case_id) VALUES (%s,%s,%s,%s,%s,%s)',
                  (uuid.uuid4(),event,'success' if result is not None else 'denied',actor,sid,case_id))
@@ -182,6 +182,9 @@ class OperatorHttp:
         case_match=re.fullmatch(r'/admin/cases/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})',path)
         if method=='GET' and case_match:
             operation='case_read'
+        action_match=re.fullmatch(r'/admin/cases/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})/(triage|evidence|decisions)',path)
+        if method=='POST' and action_match:
+            operation={'triage':'case_triage','evidence':'case_evidence','decisions':'case_decision'}[action_match.group(2)]
         if operation is None or self.sessions is None:
             return self._response(start_response,'404 Not Found',{'error':'not_found'})
         try:
@@ -204,6 +207,14 @@ class OperatorHttp:
                 if operation=='step_up':
                     _fields(data,'actionSha256','credential','code')
                     args.update(action_sha256=_bytes(data['actionSha256'],32),credential=data['credential'],code=data['code'])
+                elif operation in ('case_triage','case_evidence','case_decision'):
+                    parser={'case_triage':operator_cases.triage_input,'case_evidence':operator_cases.evidence_input,
+                            'case_decision':operator_cases.decision_input}[operation]
+                    case_args=parser(data)
+                    if operation!='case_triage':
+                        receipt=environ.get('HTTP_X_MOBSTER_OPERATOR_STEP_UP')
+                        if not isinstance(receipt,str) or not re.fullmatch(r'[A-Za-z0-9_-]{43}',receipt):
+                            raise OperatorCredentialError('step-up required')
                 else:
                     _fields(data)
             if operation in ('login_verify','step_up') and (not isinstance(args['code'],str) or not re.fullmatch(r'[0-9]{6}',args['code'])):
@@ -217,6 +228,7 @@ class OperatorHttp:
                 if not _audit_ready(db):
                     raise RuntimeError('operator audit not ready')
                 admission=None
+                case_error=None
                 if operation=='login_options': result=self.sessions.login.begin(db,**args)
                 elif operation=='login_verify': result=self.sessions.login.complete(db,**args)
                 elif operation=='session_challenge': result=self.sessions.begin(db,**args)
@@ -232,10 +244,24 @@ class OperatorHttp:
                         elif operation=='health_read': result=operator_dashboard.health(db)
                         elif operation=='case_list': result=operator_dashboard.list_cases(db,admission,**case_filter)
                         elif operation=='case_read': result=operator_dashboard.case_detail(db,admission,uuid.UUID(case_match.group(1)))
+                        elif operation in ('case_triage','case_evidence','case_decision'):
+                            if operation=='case_triage' or self.sessions.consume_step_up(db,admission,receipt):
+                                try:
+                                    with db.transaction():
+                                        handler={'case_triage':operator_cases.triage,'case_evidence':operator_cases.evidence,
+                                                 'case_decision':operator_cases.decide}[operation]
+                                        result=handler(db,admission,uuid.UUID(action_match.group(1)),**case_args)
+                                except operator_cases.CaseUnavailable:
+                                    case_error='not_found'
+                                except operator_cases.CaseConflict as exc:
+                                    case_error=str(exc)
                         elif operation=='logout' and self.sessions.logout(db,admission):
                             result={'loggedOut':True}
                 # Record outcome before committing credentials/nonces or actions.
                 _event(db,operation,result,admission)
+            if case_error is not None:
+                if case_error=='not_found': return self._response(start_response,'404 Not Found',{'error':'not_found'})
+                return self._response(start_response,'409 Conflict',{'error':'case_conflict','detail':case_error})
             if result is None and operation=='case_read' and admission is not None:
                 return self._response(start_response,'404 Not Found',{'error':'not_found'})
             if result is None:

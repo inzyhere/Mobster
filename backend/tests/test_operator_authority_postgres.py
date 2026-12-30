@@ -298,3 +298,85 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
             self.assertEqual(summary['databaseTransferQuota']['status'],'unknown')
             self.assertEqual(dash.health(db)['database'],'reachable')
             db.rollback()
+
+    def test_restricted_case_evidence_hold_release_and_notice_are_atomic(self):
+        import psycopg
+        from psycopg import sql
+        from unittest.mock import Mock
+        from mobster import operator_cases as cases
+        owner,author,reporter,device,factor,session,content,report=(uuid.uuid4() for _ in range(8))
+        role='operator_case_runtime_'+uuid.uuid4().hex
+        password=secrets.token_urlsafe(32)
+        def cleanup():
+            with self.db() as db:
+                db.execute('DELETE FROM content_item WHERE content_id=%s',(content,))
+                db.execute('DELETE FROM mobster_operator_authority WHERE account_id=%s',(owner,))
+                db.execute('DELETE FROM fluxhub_account WHERE account_id IN (%s,%s,%s)',(owner,author,reporter))
+                db.execute(sql.SQL('DROP OWNED BY {}').format(sql.Identifier(role)))
+                db.execute(sql.SQL('DROP ROLE {}').format(sql.Identifier(role)))
+        with self.db() as db:
+            db.execute(sql.SQL('CREATE ROLE {} LOGIN NOSUPERUSER NOCREATEROLE NOBYPASSRLS PASSWORD {}').format(sql.Identifier(role),sql.Literal(password)))
+            db.execute(sql.SQL('GRANT USAGE ON SCHEMA {} TO {}').format(sql.Identifier(self.schema),sql.Identifier(role)))
+            db.execute(sql.SQL('GRANT SELECT ON fluxhub_account,account_follow,account_block,mobster_account_privacy,social_post,mobster_profile_avatar,fluxhub_upload_session,content_asset_rights_declaration TO {}').format(sql.Identifier(role)))
+            db.execute(sql.SQL('GRANT SELECT,UPDATE ON content_item,mobster_post_comment,mobster_content_report TO {}').format(sql.Identifier(role)))
+            db.execute(sql.SQL('GRANT SELECT,INSERT,UPDATE ON mobster_operator_case,mobster_operator_hold,mobster_operator_evidence_review,mobster_moderation_notice,mobster_moderation_notice_outbox TO {}').format(sql.Identifier(role)))
+            db.execute(sql.SQL('GRANT INSERT ON mobster_operator_case_decision TO {}').format(sql.Identifier(role)))
+            db.execute(sql.SQL('GRANT SELECT,INSERT,UPDATE,DELETE ON mobster_realtime_account_head,mobster_realtime_account_event TO {}').format(sql.Identifier(role)))
+            db.execute(sql.SQL('GRANT SELECT,INSERT ON mobster_publication_notice_job,mobster_notification TO {}').format(sql.Identifier(role)))
+            db.execute(sql.SQL('GRANT SELECT ON mobster_push_device,fluxhub_auth_session,mobster_notification_preference,fluxhub_auth_refresh_token TO {}').format(sql.Identifier(role)))
+            db.execute(sql.SQL('GRANT INSERT ON mobster_push_outbox TO {}').format(sql.Identifier(role)))
+            for a in (owner,author,reporter):
+                db.execute('INSERT INTO fluxhub_account(account_id,username) VALUES (%s,%s)',(a,'case_actor_'+a.hex[:12]))
+            db.execute("""INSERT INTO mobster_operator_authority(account_id,generation,enabled,rp_id,origin,credential_id,
+              credential_public_key,device_id,device_public_key,change_ref) VALUES (%s,1,false,'admin.mobster.online','synthetic',%s,%s,%s,%s,'synthetic')""",
+                 (owner,secrets.token_bytes(32),secrets.token_bytes(64),device,secrets.token_bytes(91)))
+            db.execute("""INSERT INTO mobster_auth_factor(factor_id,account_id,purpose,state,key_id,seed_nonce,seed_ciphertext,pending_expires_at,activated_at)
+                VALUES (%s,%s,'operator','active','synthetic',%s,%s,clock_timestamp()+interval '1 minute',clock_timestamp())""",
+                       (factor,owner,secrets.token_bytes(12),secrets.token_bytes(36)))
+            db.execute("""INSERT INTO mobster_operator_session(session_id,account_id,generation,device_id,factor_id,access_sha256,refresh_sha256,
+                absolute_expires_at,access_expires_at) VALUES (%s,%s,1,%s,%s,%s,%s,statement_timestamp()+interval '8 hours',statement_timestamp()+interval '5 minutes')""",
+                (session,owner,device,factor,secrets.token_bytes(32),secrets.token_bytes(32)))
+            db.execute("""INSERT INTO content_item(content_id,creator_account_id,source_type,media_type,title,body_text,
+              visibility,publication_state,published_at,rights_state,moderation_state,safety_state,availability_state)
+              VALUES (%s,%s,'social_post','text','fixture title','synthetic public text','public','published',now(),'cleared','approved','clean','available')""",(content,author))
+            db.execute("""INSERT INTO social_post(post_id,creator_account_id,post_type,body_text,visibility)
+                   VALUES (%s,%s,'text','synthetic public text','public')""",(content,author))
+            db.execute("INSERT INTO mobster_content_report(report_id,reporter_id,post_id,reason) VALUES (%s,%s,%s,'spam')",(report,reporter,content))
+        self.addCleanup(cleanup)
+        admission=Mock(account_id=owner,session_id=session)
+        def runtime():
+            return psycopg.connect(self.dsn,user=role,password=password,options='-c search_path='+self.schema+',public')
+        with runtime() as db:
+            with self.assertRaises(cases.CaseConflict),db.transaction():
+                cases.decide(db,admission,report,expected=0,action='hold',policy='spam')
+            triage=cases.triage(db,admission,report,expected=0,priority='high',triage_state='in_review')
+            self.assertEqual(triage['revision'],1)
+            evidence=cases.evidence(db,admission,report,expected=1)
+            self.assertEqual(evidence['text'],'synthetic public text')
+        with self.db() as db:
+            db.execute("UPDATE social_post SET body_text='changed public text' WHERE post_id=%s",(content,))
+        with runtime() as db:
+            with self.assertRaises(cases.CaseConflict),db.transaction():
+                cases.decide(db,admission,report,expected=1,action='hold',policy='spam')
+            cases.evidence(db,admission,report,expected=1)
+            decision=cases.decide(db,admission,report,expected=1,action='hold',policy='spam')
+            self.assertEqual(decision['effect'],'held')
+            self.assertEqual(decision['revision'],2)
+            self.assertTrue(decision['noticeQueued'])
+            self.assertEqual(db.execute('SELECT moderation_state FROM content_item WHERE content_id=%s',(content,)).fetchone(),('limited',))
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege),db.transaction():
+                db.execute("UPDATE content_item SET moderation_state='approved' WHERE content_id=%s",(content,))
+            self.assertEqual(cases.decide(db,admission,report,expected=2,action='release',policy='spam')['effect'],'restored')
+            self.assertEqual(db.execute('SELECT moderation_state FROM content_item WHERE content_id=%s',(content,)).fetchone(),('approved',))
+            cases.evidence(db,admission,report,expected=3)
+            self.assertEqual(cases.decide(db,admission,report,expected=3,action='hold',policy='spam')['effect'],'held')
+        with self.db() as db:
+            db.execute("UPDATE content_item SET rights_state='restricted',updated_at=clock_timestamp() WHERE content_id=%s",(content,))
+        with runtime() as db:
+            self.assertEqual(cases.decide(db,admission,report,expected=4,action='release',policy='spam')['effect'],'released_not_restored')
+            self.assertEqual(db.execute('SELECT moderation_state,rights_state FROM content_item WHERE content_id=%s',(content,)).fetchone(),('limited','restricted'))
+            self.assertEqual(db.execute('SELECT count(*) FROM mobster_moderation_notice WHERE recipient_id=%s',(author,)).fetchone()[0],4)
+            self.assertEqual(db.execute('SELECT count(*) FROM mobster_moderation_notice_outbox').fetchone()[0],4)
+        with self.db() as db:
+            with self.assertRaises(psycopg.errors.RaiseException),db.transaction():
+                db.execute("DELETE FROM mobster_operator_case_decision WHERE case_id=%s",(report,))
