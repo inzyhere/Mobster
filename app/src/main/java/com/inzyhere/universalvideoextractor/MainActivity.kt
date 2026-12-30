@@ -106,6 +106,7 @@ class MainActivity : ComponentActivity() {
     private val feedNavigationModel by lazy { ViewModelProvider(this)[MobsterFeedNavigationViewModel::class.java] }
     private var incomingAnalyzeUrl by mutableStateOf<String?>(null)
     private var incomingNotificationId by mutableStateOf<String?>(null)
+    private var incomingModerationNotice by mutableStateOf(false)
     private var notificationLaunchSequence by mutableIntStateOf(0)
     private var requestedTab by mutableIntStateOf(-1)
     private var navigationSequence by mutableIntStateOf(0)
@@ -233,6 +234,7 @@ class MainActivity : ComponentActivity() {
         requestedTab = intent.getIntExtra(EXTRA_OPEN_TAB, -1)
             .takeIf { it in setOf(0, 2, 3, 5, 6, 7, 12, 14) } ?: -1
         val nativeTap = MobsterNativePush.tapAllowed(intent)
+        incomingModerationNotice=nativeTap&&intent.getStringExtra("native_notification_schema")==NativePushEnvelope.MODERATION_SCHEMA
         if (nativeTap) requestedTab = 7
         if (requestedTab >= 0) navigationSequence++
         incomingNotificationId = (if (nativeTap) intent.getStringExtra("native_notification_id") else intent.getStringExtra("mobster_notification_id"))
@@ -254,6 +256,7 @@ class MainActivity : ComponentActivity() {
         requestedTab = intent.getIntExtra(EXTRA_OPEN_TAB, -1)
             .takeIf { it in setOf(0, 2, 3, 5, 6, 7, 12, 14) } ?: -1
         val nativeTap = MobsterNativePush.tapAllowed(intent)
+        incomingModerationNotice=nativeTap&&intent.getStringExtra("native_notification_schema")==NativePushEnvelope.MODERATION_SCHEMA
         if (nativeTap) requestedTab = 7
         if (requestedTab >= 0) navigationSequence++
         incomingNotificationId = (if (nativeTap) intent.getStringExtra("native_notification_id") else intent.getStringExtra("mobster_notification_id"))
@@ -283,7 +286,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             ExtractorApp(
                 incomingAnalyzeUrl, clipboardLink, incomingNotificationId, notificationLaunchSequence,
-                requestedTab, navigationSequence, feedNavigationModel
+                requestedTab, navigationSequence, feedNavigationModel, incomingModerationNotice
             )
         }
         sharedLinkIntent?.let(::startActivity)
@@ -318,7 +321,8 @@ private fun ExtractorApp(
     notificationLaunchSequence: Int = 0,
     requestedTab: Int = -1,
     navigationSequence: Int = 0,
-    feedNavigationModel:MobsterFeedNavigationViewModel
+    feedNavigationModel:MobsterFeedNavigationViewModel,
+    initialModerationNotice:Boolean=false
 ) {
     val context = LocalContext.current
     val themePreferences = remember { context.getSharedPreferences("vidzap_settings", 0) }
@@ -374,7 +378,8 @@ private fun ExtractorApp(
                 notificationLaunchSequence = notificationLaunchSequence,
                 requestedTab = requestedTab,
                 navigationSequence = navigationSequence,
-                feedNavigationModel = feedNavigationModel
+                feedNavigationModel = feedNavigationModel,
+                initialModerationNotice=initialModerationNotice
             )
             if (showPermissionSetup) {
                 PermissionSetupWizard(
@@ -398,7 +403,8 @@ private fun ExtractorScreen(
     notificationLaunchSequence: Int = 0,
     requestedTab: Int = -1,
     navigationSequence: Int = 0,
-    feedNavigationModel:MobsterFeedNavigationViewModel
+    feedNavigationModel:MobsterFeedNavigationViewModel,
+    initialModerationNotice:Boolean=false
 ) {
     val context = LocalContext.current
     val downloadScope = rememberCoroutineScope()
@@ -752,7 +758,7 @@ private fun ExtractorScreen(
                 val nativeOwner = nativeFeedOwner
                 if (nativeOwner != null) {
                     androidx.compose.runtime.key(nativeOwner) {
-                        MobsterNativeNotificationScreen(nativeOwner, launchId=initialNotificationId,
+                        MobsterNativeNotificationScreen(nativeOwner, launchId=initialNotificationId,launchModeration=initialModerationNotice,
                             launchSequence=notificationLaunchSequence, launchHandled=handledNativeNoticeSequence,
                             onLaunchHandled={ handledNativeNoticeSequence=it }, onBack = { activeTab = notificationsReturnTab })
                     }

@@ -12,6 +12,7 @@ from threading import Event
 
 from backend.mobster.push_outbox import process_one, cleanup
 from backend.mobster.push_transport import FcmTransport
+from backend.mobster import moderation_push
 
 
 def main():
@@ -32,6 +33,12 @@ def main():
         signal.signal(sig,lambda *_:stop.set())
     logger=logging.getLogger("mobster.push")
     logging.basicConfig(level=logging.INFO)
+    moderation_ready=(os.getenv("MOBSTER_MODERATION_PUSH_READY","false").lower()=="true" and
+                      os.getenv("MOBSTER_MODERATION_NOTICE_READY","false").lower()=="true")
+    if moderation_ready:
+        with connect() as db:
+            if not db.execute("SELECT to_regclass('mobster_moderation_push_job') IS NOT NULL").fetchone()[0]:
+                raise SystemExit("Moderation push migration is missing")
     next_cleanup=0.0
     cycles=0
     while not stop.is_set():
@@ -39,8 +46,14 @@ def main():
             if time.monotonic()>=next_cleanup:
                 with connect() as db:
                     cleanup(db)
+                    if moderation_ready:moderation_push.reconcile(db)
                 next_cleanup=time.monotonic()+60
             status=process_one(connect,transport)
+            # One bounded moderation job per cycle, even during ordinary activity.
+            if moderation_ready and status not in {"retry","configuration_error"}:
+                moderation_status=moderation_push.process_one(connect,transport)
+                if status=="idle" or moderation_status=="configuration_error":
+                    status=moderation_status
             cycles+=1
             if status=="configuration_error":
                 logger.warning("Push provider configuration unavailable")

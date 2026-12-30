@@ -612,6 +612,8 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
         from unittest.mock import Mock
         from mobster import operator_cases as cases
         owner,author,reporter,device,factor,session,content,report=(uuid.uuid4() for _ in range(8))
+        author_session,reporter_session,author_binding,reporter_binding=(uuid.uuid4() for _ in range(4))
+        author_bearer=secrets.token_urlsafe(32)
         role='operator_case_runtime_'+uuid.uuid4().hex
         password=secrets.token_urlsafe(32)
         def cleanup():
@@ -640,6 +642,17 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
             db.execute(sql.SQL('GRANT INSERT ON mobster_push_outbox TO {}').format(sql.Identifier(role)))
             for a in (owner,author,reporter):
                 db.execute('INSERT INTO fluxhub_account(account_id,username) VALUES (%s,%s)',(a,'case_actor_'+a.hex[:12]))
+            import hashlib
+            db.execute(sql.SQL('GRANT SELECT,UPDATE,DELETE ON mobster_moderation_push_job TO {}').format(sql.Identifier(role)))
+            for target,consumer_session,binding,bearer in ((author,author_session,author_binding,author_bearer),
+                    (reporter,reporter_session,reporter_binding,secrets.token_urlsafe(32))):
+                registration='synthetic-'+binding.hex
+                db.execute("INSERT INTO fluxhub_auth_session(session_id,account_id,access_token_sha256,access_expires_at,device_label) VALUES (%s,%s,%s,now()+interval '10 minutes','synthetic')",
+                           (consumer_session,target,hashlib.sha256(bearer.encode()).digest()))
+                db.execute("INSERT INTO fluxhub_auth_refresh_token(token_sha256,session_id,family_id,expires_at) VALUES (%s,%s,%s,now()+interval '1 hour')",
+                           (secrets.token_bytes(32),consumer_session,uuid.uuid4()))
+                db.execute("INSERT INTO mobster_push_device(session_id,binding_id,registration_token,registration_sha256) VALUES (%s,%s,%s,%s)",
+                           (consumer_session,binding,registration,hashlib.sha256(registration.encode()).digest()))
             db.execute("""INSERT INTO mobster_operator_authority(account_id,generation,enabled,rp_id,origin,credential_id,
               credential_public_key,device_id,device_public_key,change_ref) VALUES (%s,1,false,'admin.mobster.online','synthetic',%s,%s,%s,%s,'synthetic')""",
                  (owner,secrets.token_bytes(32),secrets.token_bytes(64),device,secrets.token_bytes(91)))
@@ -695,6 +708,32 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
             notices=list_notices(db,author,25,None)
             self.assertEqual(len(notices['items']),4)
             self.assertEqual(sum(item['appealEligible'] for item in notices['items']),2)
+            from mobster import moderation_push
+            from mobster.push_outbox import Job
+            from mobster.consumer_moderation import ConsumerModerationHttp
+            jobs=db.execute('SELECT notice_id,binding_id,recipient_id FROM mobster_moderation_push_job WHERE recipient_id=%s',(author,)).fetchall()
+            self.assertEqual(len(jobs),4)
+            self.assertTrue(all(j[1:]==(author_binding,author) for j in jobs))
+            self.assertEqual(db.execute('SELECT count(*) FROM mobster_moderation_push_job WHERE recipient_id=%s',(reporter,)).fetchone()[0],0)
+            notice=jobs[0][0];lease=uuid.uuid4()
+            db.execute("UPDATE mobster_moderation_push_job SET lease_id=%s,lease_until=now()+interval '60 seconds',attempts=1 WHERE notice_id=%s",
+                       (lease,notice))
+            job=Job(str(notice),str(author_binding),str(author),str(lease),1)
+            self.assertEqual(moderation_push.authorized_token(db,job),'synthetic-'+author_binding.hex)
+            http=ConsumerModerationHttp(Mock(),Mock(),True)
+            self.assertEqual(http._push_status(db,author,author_bearer,notice,'bindingId='+str(author_binding)),{'unread':True})
+            self.assertIsNone(http._push_status(db,author,author_bearer,notice,'bindingId='+str(reporter_binding)))
+            db.execute("UPDATE mobster_moderation_notice SET read_at=clock_timestamp() WHERE notice_id=%s",(notice,))
+            self.assertIsNone(moderation_push.authorized_token(db,job))
+            self.assertIsNone(http._push_status(db,author,author_bearer,notice,'bindingId='+str(author_binding)))
+            self.assertFalse(moderation_push.finish(db,job,'accepted'))
+            self.assertEqual(db.execute('SELECT outcome FROM mobster_moderation_push_job WHERE notice_id=%s',(notice,)).fetchone()[0],'suppressed')
+            # Test another exact leased notification and record provider acceptance only.
+            second=jobs[1][0]
+            db.execute("UPDATE mobster_moderation_push_job SET lease_id=%s,lease_until=now()+interval '60 seconds',attempts=1 WHERE notice_id=%s",(lease,second))
+            self.assertTrue(moderation_push.finish(db,Job(str(second),str(author_binding),str(author),str(lease),1),'accepted'))
+            moderation_push.reconcile(db)
+            self.assertEqual(db.execute('SELECT state FROM mobster_moderation_notice_outbox WHERE notice_id=%s',(second,)).fetchone()[0],'accepted')
             adverse=uuid.UUID(next(item['noticeId'] for item in notices['items'] if item['action']=='hold'))
             self.assertIsNone(submit_appeal(db,reporter,adverse,{'reason':'mistake','statement':'synthetic appeal'}))
             appeal=submit_appeal(db,author,adverse,{'reason':'mistake','statement':'synthetic appeal'})

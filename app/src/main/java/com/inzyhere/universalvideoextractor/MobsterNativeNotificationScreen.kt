@@ -21,7 +21,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 @Composable
-internal fun MobsterNativeNotificationScreen(owner: String, launchId: String? = null, launchSequence: Int = 0, launchHandled:Int=-1, onLaunchHandled:(Int)->Unit={}, onBack: () -> Unit) {
+internal fun MobsterNativeNotificationScreen(owner: String, launchId: String? = null, launchSequence: Int = 0, launchHandled:Int=-1, onLaunchHandled:(Int)->Unit={}, onBack: () -> Unit,launchModeration:Boolean=false) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val generation by MobsterSession.sessionGeneration.collectAsState()
@@ -112,9 +112,18 @@ internal fun MobsterNativeNotificationScreen(owner: String, launchId: String? = 
 
     key(stamp) { MobsterRealtimeRefresh(owner,revision,busy,initialApplied = revision) { run { load() } } }
 
-    LaunchedEffect(stamp,launchId,launchSequence) {
+    LaunchedEffect(stamp,launchId,launchSequence,launchModeration) {
         if (launchId == null || launchHandled == launchSequence) return@LaunchedEffect
         onLaunchHandled(launchSequence)
+        if(launchModeration){
+            // This opens only the currently authenticated account's status.
+            // No social-notice lookup, implicit read or cross-account deep link.
+            if(current()&&runCatching{java.util.UUID.fromString(launchId).toString()==launchId}.getOrDefault(false)){
+                accountStatusOpen=true
+                selectedLive=null;followRequestsOpen=false
+            }
+            return@LaunchedEffect
+        }
         try {
             val fresh = MobsterActivityNotice.get(owner,launchId)
             if (fresh != null && current()) {
