@@ -344,3 +344,8 @@ app = EphemeralMaintenanceRelay(connect_database).wrap(app)
 
 # Public Admin association and host boundary before any database-backed relay.
 app = OperatorDomainMiddleware(app, operator_domain_association)
+
+# Local, bounded aggregate telemetry; no database calls or identifiers.
+if os.environ.get("MOBSTER_ROUTE_LATENCY_ENABLED", "false").strip().lower() == "true":
+    from mobster.route_latency import RouteLatencyMiddleware
+    app = RouteLatencyMiddleware(app)

@@ -309,5 +309,27 @@ and library/outbox receipt observation to the exact account/auth generation.
 An incomplete unrelated receipt cannot partially mutate the displayed
 reaction. Existing player layout, routes and music mini-player are preserved.
 Add pure tests for like/dislike/undo, repeated receipt, unknown and boundary
-counts and unsupported actions. Canonical Android CI and physical network/
-reconnect verification remain required.
+counts and unsupported actions. Canonical run 52803580997 passed Android
+release compile/JVM/lint (job 163447031242) and isolated PostgreSQL backend
+(job 163447031819). Physical network/reconnect verification remains required.
+
+## P2b.1: bounded route response-header latency histograms (staged)
+
+Measure successful WSGI start_response execution once, from entry to headers,
+including lazy iterables. This is not full transfer, client playback latency,
+or proof of production performance. Exact static allowlist for feed/search,
+profile/library and key social actions only; exclude dynamic paths, auth,
+operator, media delivery, maintenance, health and readiness. Labels are static
+route, method allowlist and status family; no URLs, query, request headers,
+account IDs, IPs, payload, or individual timings. No DB, network, cache or
+additional worker thread. One histogram per bounded label combination per
+process, fixed buckets through 60s plus overflow; threshold p95 uses ceil(0.95n),
+null means above 60s. Merge compatible histograms, never average percentiles.
+Windows rotate on next measured response after 60 seconds; idle/terminated
+workers may leave an unreported final window, windows are not aligned across
+workers. Existing Gunicorn info logger receives aggregate lines; verify
+retention, volume, and redaction in actual hosting before enabling. Disabled by
+default (MOBSTER_ROUTE_LATENCY_ENABLED); no production activation. No request
+or exception behavior changes. Five local focused tests passed (histogram,
+privacy, lazy WSGI/close/callback semantics, fail-open and concurrency), syntax
+compiled. Full canonical CI and real measurement remain required.
