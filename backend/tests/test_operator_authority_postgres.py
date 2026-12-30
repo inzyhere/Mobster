@@ -98,7 +98,8 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
         from mobster.factor_crypto import FactorKeyring,_hotp
         from mobster.factor_store import FactorStore
         from mobster.operator_login import OperatorLogin
-        from mobster.operator_proof import proof_message,token_digest
+        from mobster.operator_proof import proof_message,token_digest,request_context
+        from mobster.operator_sessions import OperatorSessions
         from backend.tests.test_native_accounts_postgres import TestAuthenticator,b64
         account,device=uuid.uuid4(),uuid.uuid4()
         role='operator_runtime_'+uuid.uuid4().hex
@@ -125,14 +126,14 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
             db.execute(sql.SQL('GRANT USAGE ON SCHEMA {} TO {}').format(sql.Identifier(self.schema),sql.Identifier(role)))
             db.execute(sql.SQL('GRANT SELECT ON mobster_operator_authority,fluxhub_passkey_credential TO {}').format(sql.Identifier(role)))
             db.execute(sql.SQL('GRANT SELECT,UPDATE ON fluxhub_account TO {}').format(sql.Identifier(role)))
-            db.execute(sql.SQL('GRANT SELECT,INSERT,UPDATE,DELETE ON mobster_auth_factor,mobster_factor_challenge,mobster_factor_attempt_budget,mobster_factor_recovery_code,mobster_operator_credential_state,mobster_operator_session,mobster_operator_proof_challenge TO {}').format(sql.Identifier(role)))
+            db.execute(sql.SQL('GRANT SELECT,INSERT,UPDATE,DELETE ON mobster_auth_factor,mobster_factor_challenge,mobster_factor_attempt_budget,mobster_factor_recovery_code,mobster_operator_credential_state,mobster_operator_session,mobster_operator_proof_challenge,mobster_operator_spent_refresh,mobster_operator_step_up TO {}').format(sql.Identifier(role)))
             db.execute('INSERT INTO fluxhub_account(account_id,username) VALUES (%s,%s)',(account,'operator_'+account.hex[:15]))
             binding=secrets.token_bytes(32)
             setup=factors.begin_initial_enrollment(db,account,'operator',binding,'synthetic')
             encoded=parse_qs(urlsplit(setup.setup_uri).query)['secret'][0]
             seed=base64.b32decode(encoded+'='*((-len(encoded))%8))
             last=db.execute('SELECT floor(extract(epoch FROM clock_timestamp())/30)::bigint').fetchone()[0]
-            self.assertTrue(factors.verify(db,account,'operator','enroll',binding,setup.challenge,_hotp(seed,last)).accepted)
+            self.assertTrue(factors.verify(db,account,'operator','enroll',binding,setup.challenge,_hotp(seed,last-1)).accepted)
             db.execute("""INSERT INTO mobster_operator_authority(account_id,generation,enabled,rp_id,origin,
                credential_id,credential_public_key,device_id,device_public_key,change_ref)
                VALUES (%s,1,true,%s,%s,%s,%s,%s,%s,'synthetic test')""",(account,rp,origin,authenticator.id,cose,device,der))
@@ -151,17 +152,56 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
             self.assertIsNotNone(challenge)
             self.assertIsNone(login.begin(db,device))
             first=payload(challenge)
-            self.assertIsNone(login.complete(db,**(first|{'signature_der':b'wrong'}),code=_hotp(seed,last+1)))
+            self.assertIsNone(login.complete(db,**(first|{'signature_der':b'wrong'}),code=_hotp(seed,last)))
+            self.assertIsNone(login.complete(db,**first,code=_hotp(seed,last-1)))
             self.assertIsNone(login.complete(db,**first,code=_hotp(seed,last)))
-            self.assertIsNone(login.complete(db,**first,code=_hotp(seed,last+1)))
         with runtime() as db:
             second=payload(login.begin(db,device))
-            session=login.complete(db,**second,code=_hotp(seed,last+1))
+            session=login.complete(db,**second,code=_hotp(seed,last))
             self.assertIsNotNone(session)
             self.assertEqual(session['audience'],'mobster-operator')
             self.assertEqual(db.execute('SELECT access_sha256 FROM mobster_operator_session').fetchone()[0],token_digest(session['accessToken']))
             self.assertEqual(db.execute('SELECT count(*) FROM mobster_operator_session').fetchone()[0],1)
-            self.assertIsNone(login.complete(db,**second,code=_hotp(seed,last+1)))
+            self.assertIsNone(login.complete(db,**second,code=_hotp(seed,last)))
+        sessions=OperatorSessions(login)
+        action=request_context('POST',b'/admin/content/synthetic?revision=1',b'{"hold":true}')
+        changed=request_context('POST',b'/admin/content/synthetic?revision=2',b'{"hold":true}')
+        def sign_attempt(ch,kind):
+            return key.sign(proof_message(account_id=account,generation=1,device_id=device,kind=kind,
+                challenge=ch['challenge'],context_sha256=base64.urlsafe_b64decode(ch['contextSha256']+'='),
+                session_id=uuid.UUID(ch['sessionId'])),ec.ECDSA(hashes.SHA256()))
+        access,refresh=session['accessToken'],session['refreshToken']
+        with runtime() as db:
+            self.assertIsNone(sessions.begin(db,token=secrets.token_urlsafe(32),kind='request',context_sha256=action))
+            step=sessions.begin(db,token=access,kind='step_up',context_sha256=action)
+            receipt=sessions.step_up(db,token=access,challenge=step['challenge'],signature_der=sign_attempt(step,'step_up'),
+                 action_sha256=action,credential=authenticator.response(step,False),code=_hotp(seed,last+1))
+            self.assertIsNotNone(receipt)
+            req=sessions.begin(db,token=access,kind='request',context_sha256=action)
+            signature=sign_attempt(req,'request')
+            common=dict(token=access,challenge=req['challenge'],signature_der=signature,method='POST',body=b'{"hold":true}')
+            self.assertIsNone(sessions.authorize_request(db,**common,raw_target=b'/admin/content/synthetic?revision=2'))
+            admission=sessions.authorize_request(db,**common,raw_target=b'/admin/content/synthetic?revision=1')
+            self.assertIsNotNone(admission)
+            self.assertIsNone(sessions.authorize_request(db,**common,raw_target=b'/admin/content/synthetic?revision=1'))
+            req2=sessions.begin(db,token=access,kind='request',context_sha256=changed)
+            wrong=sessions.authorize_request(db,token=access,challenge=req2['challenge'],signature_der=sign_attempt(req2,'request'),
+                        method='POST',body=b'{"hold":true}',raw_target=b'/admin/content/synthetic?revision=2')
+            self.assertIsNotNone(wrong)
+            self.assertFalse(sessions.consume_step_up(db,wrong,receipt['receipt']))
+            self.assertTrue(sessions.consume_step_up(db,admission,receipt['receipt']))
+            self.assertFalse(sessions.consume_step_up(db,admission,receipt['receipt']))
+        with runtime() as db:
+            r=sessions.begin(db,token=refresh,kind='refresh')
+            rotated=sessions.rotate(db,token=refresh,challenge=r['challenge'],signature_der=sign_attempt(r,'refresh'))
+            self.assertIsNotNone(rotated)
+            self.assertNotEqual(rotated['accessToken'],access)
+            self.assertIsNone(sessions.begin(db,token=access,kind='request',context_sha256=action))
+            r2=sessions.begin(db,token=refresh,kind='refresh')
+            self.assertIsNone(sessions.rotate(db,token=refresh,challenge=r2['challenge'],signature_der=b'bad'))
+            self.assertIsNotNone(sessions.begin(db,token=rotated['accessToken'],kind='request',context_sha256=action))
+            self.assertIsNone(sessions.rotate(db,token=refresh,challenge=r2['challenge'],signature_der=sign_attempt(r2,'refresh')))
+            self.assertIsNone(sessions.begin(db,token=rotated['accessToken'],kind='request',context_sha256=action))
         with self.db() as db:
             db.execute(sql.SQL('GRANT UPDATE(enabled) ON mobster_operator_authority TO {}').format(sql.Identifier(role)))
         with runtime() as db:
