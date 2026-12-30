@@ -55,6 +55,22 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
               aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a
               WHERE c.oid='mobster_operator_authority'::regclass AND a.grantee=0""").fetchone()[0],0)
 
+    def test_feed_session_is_not_an_alternate_suspended_account_credential(self):
+        from mobster.feed_repository import PostgresFeedRepository,InvalidFeedSession
+        aid=uuid.uuid4()
+        with self.db() as db:
+            db.execute("INSERT INTO fluxhub_account(account_id,username) VALUES (%s,%s)",(aid,'feed_fixture_'+aid.hex[:13]))
+            repo=PostgresFeedRepository(db,secrets.token_bytes(32))
+            account_token=repo.issue_feed_session(account_id=aid)['feedSessionToken']
+            anonymous_token=repo.issue_feed_session()['feedSessionToken']
+            self.assertEqual(repo._resolve_session(account_token)[1],str(aid))
+            self.assertIsNone(repo._resolve_session(anonymous_token)[1])
+            db.execute("UPDATE fluxhub_account SET account_status='suspended' WHERE account_id=%s",(aid,))
+            with self.assertRaises(InvalidFeedSession):repo._resolve_session(account_token)
+            with self.assertRaises(InvalidFeedSession):repo.issue_feed_session(account_id=aid)
+            self.assertIsNone(repo._resolve_session(anonymous_token)[1])
+            db.rollback()
+
     def test_singleton_and_expiry_constraints(self):
         import psycopg
         account,other,device,session,factor=(uuid.uuid4() for _ in range(5))
