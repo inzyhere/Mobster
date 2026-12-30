@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/account-session.php';
 require_once __DIR__.'/account-routes.php';
 require_once __DIR__.'/passkey-web.php';
+require_once __DIR__.'/factor-web.php';
 web_headers();
 $method=$_SERVER['REQUEST_METHOD']??'';
 if(!in_array($method,['GET','POST','PATCH'],true))web_json(405,['code'=>'method_not_allowed']);
@@ -11,6 +12,10 @@ $operation=$_GET['operation']??'';
 try{
     $body=$method==='GET'?null:web_body();
     if(count($_GET)===1&&in_array($operation,['passkey-status','passkey-options','passkey-verify'],true))web_passkey_operation($operation,$method,$body);
+    if(count($_GET)===1&&in_array($operation,['totp-verify','totp-cancel'],true)){
+        if(!web_origin_allowed($_SERVER))web_json(403,['code'=>'origin_rejected']);
+        web_factor_operation($operation,$method,$body,$_SERVER['HTTP_ORIGIN']);
+    }
     if($operation==='session'&&$method==='GET'&&count($_GET)===1){
         $active=web_open_session()&&isset($_SESSION['account']['accountId']);
         web_json(200,['signedIn'=>$active,'accountId'=>$active?$_SESSION['account']['accountId']:null]);
@@ -19,13 +24,9 @@ try{
         if(array_keys($body)!==['username','password']&&array_keys($body)!==['password','username'])throw new InvalidArgumentException();
         if(!is_string($body['username'])||!is_string($body['password'])||strlen($body['username'])>128||strlen($body['password'])>2048||trim($body['username'])==='')throw new InvalidArgumentException();
         if(web_open_session()&&isset($_SESSION['account']))web_json(409,['code'=>'already_signed_in']);
-        [$status,$result]=web_upstream('/v1/auth/username-sessions','POST',[],['X-Device-Label: Mobster Web'],['username'=>$body['username'],'password'=>$body['password']]);
-        if($status!==200)web_json($status,['code'=>web_error_code($result)]);
-        if(!web_session_valid($result))web_json(503,['code'=>'invalid_session_response']);
-        web_open_session(true);
-        if(!session_regenerate_id(true))web_json(503,['code'=>'session_unavailable']);
-        $_SESSION['account']=web_saved_session($result);
-        web_json(200,['signedIn'=>true,'accountId'=>$result['accountId']]);
+        if(session_status()===PHP_SESSION_ACTIVE)unset($_SESSION['factor_pending'],$_SESSION['passkey_pending']);
+        [$status,$result]=web_upstream('/v1/auth/username-sessions','POST',[],['X-Device-Label: Mobster Web','X-Mobster-Authenticator: 1'],['username'=>$body['username'],'password'=>$body['password']]);
+        web_finish_primary($status,$result,$_SERVER['HTTP_ORIGIN']);
     }
     if($operation==='logout'&&$method==='POST'&&count($_GET)===1&&$body===[]){
         if(!web_open_session()||!isset($_SESSION['account']))web_json(200,['signedIn'=>false,'revoked'=>true]);

@@ -7,6 +7,8 @@ export function createAccountUI({state,el,make,svg,message,storage,submitSearch,
     const code=String(e?.message||'');
     if(code==='sign_in_required'||code==='session_expired'||code==='account_changed')return 'Your session changed. Please sign in again.';
     if(code==='invalid_credentials'||code==='invalid_login'||code==='authentication_failed')return 'Username or password was not accepted.';
+    if(code==='invalid_factor')return 'Incorrect authenticator code. Try again.';
+    if(code==='factor_expired'||code==='factor_restart_required')return 'Authenticator verification expired. Sign in again.';
     return 'Couldn’t complete this request. Try again.';
   }
   async function request(operation,{method='GET',params={},body,session='',accountRequired=true}={}){
@@ -56,13 +58,43 @@ export function createAccountUI({state,el,make,svg,message,storage,submitSearch,
     username.required=true;username.autocomplete='username';password.required=true;password.autocomplete='current-password';
     const submit=make('button','primary','Sign in');submit.type='submit';f.append(u,p,submit);
     const status=formMsg(f);
+    const factorForm=make('form','form-stack'),[factorLabel,factorCode]=field('Authenticator code','text',6);
+    factorCode.required=true;factorCode.inputMode='numeric';factorCode.pattern='[0-9]{6}';factorCode.autocomplete='one-time-code';
+    const factorSubmit=make('button','primary','Verify');factorSubmit.type='submit';
+    const cancelFactor=make('button','quiet','Cancel');cancelFactor.type='button';
+    factorForm.append(make('p','form-note','Enter the six-digit code from your authenticator app.'),factorLabel,factorSubmit,cancelFactor);
+    const factorStatus=formMsg(factorForm);
+    let pendingFactor=false,passkeyButton=null;
+    factorForm.hidden=true;
+    function showPrimary(){
+      pendingFactor=false;factorForm.hidden=true;f.hidden=false;
+      factorCode.value='';factorStatus.textContent='';if(passkeyButton)passkeyButton.hidden=false;
+    }
+    function finishPrimary(r){
+      if(r.mfaRequired===true){pendingFactor=true;f.hidden=true;factorForm.hidden=false;if(passkeyButton)passkeyButton.hidden=true;
+        factorCode.value='';factorStatus.textContent='';factorCode.focus();return;}
+      if(r.signedIn!==true||typeof r.accountId!=='string')throw Error('invalid_session_response');
+      setIdentity(r.accountId);closePlayer();switchView('account');
+    }
+    factorForm.addEventListener('submit',async e=>{
+      e.preventDefault();if(!pendingFactor||factorSubmit.disabled||!/^\d{6}$/.test(factorCode.value))return;
+      const code=factorCode.value;factorCode.value='';factorSubmit.disabled=true;cancelFactor.disabled=true;
+      try{finishPrimary(await request('totp-verify',{method:'POST',body:{code},accountRequired:false}));}
+      catch(err){if(err.message==='invalid_factor'){factorStatus.textContent=errorText(err);factorCode.focus();}
+        else{showPrimary();status.textContent='Authenticator verification ended. Sign in again.';}}
+      finally{factorSubmit.disabled=false;cancelFactor.disabled=false;}
+    });
+    cancelFactor.addEventListener('click',async()=>{if(factorSubmit.disabled)return;
+      try{await request('totp-cancel',{method:'POST',body:{},accountRequired:false});}catch{}
+      showPrimary();status.textContent='Sign-in cancelled.';
+    });
     f.addEventListener('submit',async e=>{
       e.preventDefault();if(submit.disabled)return;submit.disabled=true;status.textContent='Signing in…';
-      try{const r=await request('login',{method:'POST',body:{username:username.value.trim(),password:password.value},accountRequired:false});password.value='';setIdentity(r.accountId);closePlayer();switchView('account');}
+      try{const r=await request('login',{method:'POST',body:{username:username.value.trim(),password:password.value},accountRequired:false});password.value='';finishPrimary(r);}
       catch(err){password.value='';status.textContent=errorText(err);}finally{submit.disabled=false;}
     });
     const note=make('p','form-note','Existing password sign-in is available. Passkey-only web sign-in requires browser and server related-origin support. Your Android account is unchanged.');
-    parent.append(make('h2','section-title','Sign in to your Mobster account'),f,note);
+    parent.append(make('h2','section-title','Sign in to your Mobster account'),f,factorForm,note);
     const generation=state.generation;
     void (async()=>{
       try{
@@ -70,10 +102,10 @@ export function createAccountUI({state,el,make,svg,message,storage,submitSearch,
         const capability=await request('passkey-status',{accountRequired:false});
         if(!capability.available||state.generation!==generation||account.id)return;
         const passkey=button('Sign in with passkey',async()=>{
-          try{const r=await signInWithPasskey(request);setIdentity(r.accountId);closePlayer();switchView('account');}
+          try{const r=await signInWithPasskey(request);finishPrimary(r);}
           catch(e){status.textContent=e.name==='NotAllowedError'?'Passkey sign-in cancelled or unavailable. Try again.':errorText(e);}
         },'primary');
-        parent.insertBefore(passkey,f);note.textContent='Use your existing Mobster passkey or password. New account creation requires verified mobile signup.';
+        passkeyButton=passkey;passkey.hidden=pendingFactor;parent.insertBefore(passkey,f);note.textContent='Use your existing Mobster passkey or password. New account creation requires verified mobile signup.';
       }catch{}
     })();
   }

@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/account-session.php';
+require_once __DIR__.'/factor-web.php';
 require_once __DIR__.'/account-routes.php';
 
 function web_current_origin(array $server): ?string {
@@ -39,6 +40,7 @@ function web_passkey_operation(string $operation,string $method,?array $body): n
         $rp=parse_url(MOBSTER_API_ORIGIN,PHP_URL_HOST);
         if(!is_array($data['publicKey']??null)||($data['publicKey']['rpId']??null)!==$rp)web_json(503,['code'=>'invalid_passkey_options']);
         web_open_session(true);
+        unset($_SESSION['factor_pending']);
         $_SESSION['passkey_pending']=['challengeId'=>$id,'origin'=>$origin,'expires'=>time()+300];
         web_json(200,['challengeId'=>$id,'publicKey'=>$data['publicKey']]);
     }
@@ -49,12 +51,8 @@ function web_passkey_operation(string $operation,string $method,?array $body): n
         unset($_SESSION['passkey_pending']); // one-shot browser ceremony, including failed verification
         if(!is_array($pending)||($pending['challengeId']??null)!==$id||($pending['origin']??null)!==$origin||($pending['expires']??0)<=time()
             ||!web_assertion_from_origin($body['credential'],$origin))web_json(401,['code'=>'invalid_passkey']);
-        [$status,$data]=web_upstream('/v1/auth/passkeys/authentication/verify','POST',[],['X-Device-Label: Mobster Web'],['challengeId'=>$id,'credential'=>$body['credential']]);
-        if($status!==200)web_json($status,['code'=>web_error_code($data)]);
-        if(!web_session_valid($data))web_json(503,['code'=>'invalid_session_response']);
-        if(!session_regenerate_id(true))web_json(503,['code'=>'session_unavailable']);
-        $_SESSION['account']=web_saved_session($data);
-        web_json(200,['signedIn'=>true,'accountId'=>$data['accountId']]);
+        [$status,$data]=web_upstream('/v1/auth/passkeys/authentication/verify','POST',[],['X-Device-Label: Mobster Web','X-Mobster-Authenticator: 1'],['challengeId'=>$id,'credential'=>$body['credential']]);
+        web_finish_primary($status,$data,$origin);
     }
     web_json(400,['code'=>'invalid_request']);
 }
