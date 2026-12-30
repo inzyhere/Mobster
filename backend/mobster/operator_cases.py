@@ -165,6 +165,9 @@ def evidence(connection,admission,case_id,*,expected):
 
 
 def _reviewed(cur,case,admission):
+    if case.comment_id is None and case.source_type=='catalogue_asset' and case.media_type in ('image','audio','video'):
+        from .operator_media import reviewed_digest
+        return reviewed_digest(cur,case,admission),'media'
     text=_text(cur,case)
     digest=_digest(text)
     cur.execute("""SELECT 1 FROM mobster_operator_evidence_review WHERE case_id=%s AND session_id=%s
@@ -172,11 +175,11 @@ def _reviewed(cur,case,admission):
                 (case.case_id,admission.session_id,case.revision,digest))
     if cur.fetchone() is None:
         raise CaseConflict('fresh current text evidence review required')
-    return digest
+    return digest,'text'
 
 
 def _active_hold(cur,case):
-    cur.execute("""SELECT hold_id,case_id,text_digest,applied_updated_at,policy_code FROM mobster_operator_hold
+    cur.execute("""SELECT hold_id,case_id,text_digest,applied_updated_at,policy_code,evidence_kind FROM mobster_operator_hold
           WHERE content_id=%s AND comment_id IS NOT DISTINCT FROM %s AND released_at IS NULL FOR UPDATE""",
           (case.content_id,case.comment_id))
     return cur.fetchone()
@@ -206,7 +209,7 @@ def decide(connection,admission,case_id,*,expected,action,policy):
         if action=='hold':
             if case.report_state!='pending' or existing:
                 raise CaseConflict('report resolved or subject already held')
-            digest=_reviewed(cur,case,admission)
+            digest,evidence_kind=_reviewed(cur,case,admission)
             if case.comment_id is not None:
                 if case.comment_state!='approved':
                     raise CaseConflict('comment not currently approved')
@@ -222,8 +225,8 @@ def decide(connection,admission,case_id,*,expected,action,policy):
                 if not row: raise CaseConflict('content changed')
                 applied=row[0]
             next_revision=_advance(cur,case,case.priority,'in_review')
-            cur.execute("""INSERT INTO mobster_operator_hold(hold_id,case_id,content_id,comment_id,text_digest,applied_updated_at,policy_code)
-                       VALUES (%s,%s,%s,%s,%s,%s,%s)""",(uuid.uuid4(),case.case_id,case.content_id,case.comment_id,digest,applied,policy))
+            cur.execute("""INSERT INTO mobster_operator_hold(hold_id,case_id,content_id,comment_id,text_digest,applied_updated_at,policy_code,evidence_kind)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""",(uuid.uuid4(),case.case_id,case.content_id,case.comment_id,digest,applied,policy,evidence_kind))
             effect='held'
         elif action=='release':
             if not existing or existing[1]!=case.case_id or existing[4]!=policy:
@@ -234,7 +237,11 @@ def decide(connection,admission,case_id,*,expected,action,policy):
             restore=False
             if case.report_state=='pending' and case.rights_state in ('pending','cleared') and case.safety_state in ('clean','unscanned') and case.availability_state=='available':
                 try:
-                    restore=_digest(_text(cur,case))==bytes(existing[2])
+                    if existing[5]=='media':
+                        from .operator_media import snapshot
+                        restore=snapshot(cur,case).digest==bytes(existing[2])
+                    elif existing[5]=='text':
+                        restore=_digest(_text(cur,case))==bytes(existing[2])
                 except CaseConflict:
                     restore=False
                 if case.comment_id is None:

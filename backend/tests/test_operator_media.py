@@ -90,3 +90,35 @@ class MediaGrantTests(TestCase):
             self.assertTrue(media.revalidate(self.db,sessions,self.admission,ticket))
             sessions._session.return_value=(uuid.uuid4(),b'other',b'refresh')
             self.assertFalse(media.revalidate(self.db,sessions,self.admission,ticket))
+
+    def test_confirmation_needs_current_prepared_range_and_snapshot(self):
+        rid=uuid.uuid4()
+        payload={'expectedRevision':1,'grantId':str(self.grant),'rangeId':str(rid),'purpose':'confirm_reviewed_media'}
+        self.assertEqual(media.confirm_input(payload),(1,self.grant,rid))
+        with self.assertRaises(ValueError):media.confirm_input(payload|{'purpose':'download'})
+        with patch.object(media,'configured',return_value=True),patch.object(media,'_lock_case',return_value=self.case),patch.object(media,'snapshot',return_value=self.verified):
+            self.cur.fetchone.return_value=None
+            with self.assertRaises(CaseConflict):media.confirm(self.db,self.admission,self.case_id,1,self.grant,rid)
+            self.cur.fetchone.side_effect=[(self.verified.digest,100),(self.case_id,)]
+            result=media.confirm(self.db,self.admission,self.case_id,1,self.grant,rid)
+            self.assertEqual(result['preparedBytes'],100)
+            self.assertNotIn('url',result)
+            self.cur.fetchone.side_effect=[(b'x'*32,100)]
+            with self.assertRaises(CaseConflict):media.confirm(self.db,self.admission,self.case_id,1,self.grant,rid)
+
+    def test_prepared_range_cannot_be_marked_twice_beyond_reservation(self):
+        ticket=media.ReadTicket(self.grant,self.case_id,1,self.verified,0,99)
+        self.cur.fetchone.return_value=(self.grant,)
+        media.mark_ready(self.db,self.admission,ticket)
+        self.assertIn('prepared_bytes<=reserved_bytes-%s',self.cur.execute.call_args.args[0])
+        self.cur.fetchone.return_value=None
+        with self.assertRaises(CaseConflict):media.mark_ready(self.db,self.admission,ticket)
+
+    def test_media_decision_requires_fresh_confirmed_exact_digest(self):
+        from mobster import operator_cases
+        with patch.object(media,'configured',return_value=True),patch.object(media,'snapshot',return_value=self.verified):
+            self.cur.fetchone.return_value=None
+            with self.assertRaises(CaseConflict):operator_cases._reviewed(self.cur,self.case,self.admission)
+            self.cur.fetchone.return_value=(1,)
+            self.assertEqual(operator_cases._reviewed(self.cur,self.case,self.admission),(self.verified.digest,'media'))
+            self.assertIn('r.expires_at>clock_timestamp()',self.cur.execute.call_args.args[0])

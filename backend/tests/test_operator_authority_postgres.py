@@ -274,7 +274,12 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
         with self.db() as db:
             db.execute(sql.SQL('GRANT SELECT ON mobster_operator_case,mobster_account_privacy,mobster_private_media_transition,fluxhub_upload_session,content_asset_rights_declaration,content_safety_assessment,mobster_post_comment TO {}').format(sql.Identifier(role)))
             db.execute(sql.SQL('GRANT SELECT,UPDATE ON content_item,mobster_content_report TO {}').format(sql.Identifier(role)))
-            db.execute(sql.SQL('GRANT SELECT,INSERT,UPDATE ON mobster_operator_media_grant,mobster_resource_budget TO {}').format(sql.Identifier(role)))
+            db.execute(sql.SQL('GRANT SELECT,INSERT,UPDATE ON mobster_operator_media_grant,mobster_operator_media_review,mobster_resource_budget,mobster_operator_case,mobster_operator_hold,mobster_moderation_notice,mobster_moderation_notice_outbox TO {}').format(sql.Identifier(role)))
+            db.execute(sql.SQL('GRANT INSERT ON mobster_operator_case_decision TO {}').format(sql.Identifier(role)))
+            db.execute(sql.SQL('GRANT SELECT,INSERT,UPDATE,DELETE ON mobster_realtime_account_head,mobster_realtime_account_event TO {}').format(sql.Identifier(role)))
+            db.execute(sql.SQL('GRANT SELECT,INSERT ON mobster_publication_notice_job,mobster_notification TO {}').format(sql.Identifier(role)))
+            db.execute(sql.SQL('GRANT SELECT ON mobster_push_device,fluxhub_auth_session,mobster_notification_preference,fluxhub_auth_refresh_token TO {}').format(sql.Identifier(role)))
+            db.execute(sql.SQL('GRANT INSERT ON mobster_push_outbox TO {}').format(sql.Identifier(role)))
             db.execute('INSERT INTO fluxhub_account(account_id,username) VALUES (%s,%s)',(media_reporter,'media_reporter_'+media_reporter.hex[:10]))
             db.execute("""INSERT INTO content_item(content_id,creator_account_id,source_type,media_type,mime_type,title,
               visibility,publication_state,published_at,rights_state,moderation_state,safety_state,availability_state)
@@ -299,6 +304,7 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
                 'ETag':'"'+'b'*32+'"','LastModified':dt.datetime(2026,12,30,tzinfo=dt.timezone.utc),'ResponseMetadata':{'HTTPStatusCode':206}}
         storage.client.get_object.side_effect=lambda **_:synthetic_reply()
         api=OperatorHttp(Mock(),runtime,sessions,media_storage=storage)
+        response_headers={}
         def signed_media(method,path,query='',payload=b'',with_stepup=False):
             raw_target=('/v1'+path+('?' + query if query else '')).encode()
             ctx=request_context(method,raw_target,payload)
@@ -320,6 +326,7 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
             try:body=b''.join(response)
             finally:
                 if hasattr(response,'close'):response.close()
+            response_headers.clear();response_headers.update(dict(start.call_args.args[1]))
             return start.call_args.args[0],body
         with patch.dict(os.environ,{'MOBSTER_OPERATOR_MEDIA_REVIEW_READY':'true',**{'MOBSTER_'+r.upper()+'_MONTHLY_BYTES':'100000' for r in operator_media.RESOURCES}}):
             p='/admin/cases/'+str(media_case)
@@ -328,6 +335,25 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
             self.assertNotIn('private/fluxhub',body.decode())
             query=f'grant={grant}&first=2&last=5'
             self.assertEqual(signed_media('GET',p+'/media',query=query),('206 Partial Content',b'abcd'))
+            range_id=response_headers['X-Mobster-Review-Range-Id']
+            # Receiving a bounded range alone cannot authorize a hold.
+            decision=lambda rev,action:json.dumps({'expectedRevision':rev,'action':action,'policyCode':'rights'},separators=(',',':')).encode()
+            self.assertEqual(signed_media('POST',p+'/decisions',payload=decision(0,'hold'),with_stepup=True)[0],'409 Conflict')
+            confirmation=json.dumps({'expectedRevision':0,'grantId':grant,'rangeId':range_id,'purpose':'confirm_reviewed_media'},separators=(',',':')).encode()
+            status,body=signed_media('POST',p+'/media-confirm',payload=confirmation,with_stepup=True)
+            self.assertEqual(status,'200 OK');self.assertEqual(json.loads(body)['preparedBytes'],4)
+            status,body=signed_media('POST',p+'/decisions',payload=decision(0,'hold'),with_stepup=True)
+            self.assertEqual(status,'200 OK');self.assertEqual(json.loads(body)['effect'],'held')
+            with self.db() as db:
+                self.assertEqual(db.execute("SELECT moderation_state FROM content_item WHERE content_id=%s",(media_asset,)).fetchone()[0],'limited')
+                self.assertEqual(db.execute("SELECT evidence_kind FROM mobster_operator_hold WHERE case_id=%s AND released_at IS NULL",(media_case,)).fetchone()[0],'media')
+            status,body=signed_media('POST',p+'/decisions',payload=decision(1,'release'),with_stepup=True)
+            self.assertEqual(status,'200 OK');self.assertEqual(json.loads(body)['effect'],'restored')
+            # A different revision requires a new exact grant before more bytes.
+            self.assertEqual(signed_media('GET',p+'/media',query=query)[0],'409 Conflict')
+            status,body=signed_media('POST',p+'/media-grant',payload=b'{"expectedRevision":2,"purpose":"review_reported_media"}',with_stepup=True)
+            self.assertEqual(status,'200 OK');second_grant=json.loads(body)['grantId']
+            query=f'grant={second_grant}&first=2&last=5'
             def privacy_race(**_):
                 with self.db() as change:
                     change.execute("UPDATE content_item SET visibility='private' WHERE content_id=%s",(media_asset,))
@@ -339,10 +365,13 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
             self.assertEqual(storage.client.get_object.call_count,2)
         with self.db() as db:
             rows=db.execute("SELECT event_type,outcome,media_range_id FROM mobster_operator_audit WHERE event_type LIKE 'case_media_%' AND actor_id=%s ORDER BY occurred_at",(account,)).fetchall()
-            self.assertEqual([(x[0],x[1]) for x in rows],[('case_media_grant','success'),('case_media_range_reserved','success'),('case_media_range_ready','success'),('case_media_range_reserved','success'),('case_media_range_ready','denied'),('case_media_range_reserved','denied')])
-            self.assertEqual(rows[1][2],rows[2][2]);self.assertEqual(rows[3][2],rows[4][2])
-            self.assertNotEqual(rows[1][2],rows[3][2])
-            self.assertEqual(db.execute("SELECT reserved_bytes FROM mobster_operator_media_grant WHERE grant_id=%s",(uuid.UUID(grant),)).fetchone()[0],8)
+            self.assertEqual([(x[0],x[1]) for x in rows],[('case_media_grant','success'),('case_media_range_reserved','success'),('case_media_range_ready','success'),
+                ('case_media_review_confirmed','success'),('case_media_range_reserved','denied'),('case_media_grant','success'),
+                ('case_media_range_reserved','success'),('case_media_range_ready','denied'),('case_media_range_reserved','denied')])
+            self.assertEqual(rows[1][2],rows[2][2]);self.assertEqual(rows[2][2],rows[3][2]);self.assertEqual(rows[6][2],rows[7][2])
+            self.assertNotEqual(rows[1][2],rows[6][2])
+            self.assertEqual(db.execute("SELECT reserved_bytes,prepared_bytes FROM mobster_operator_media_grant WHERE grant_id=%s",(uuid.UUID(grant),)).fetchone(),(4,4))
+            self.assertEqual(db.execute("SELECT reserved_bytes,prepared_bytes FROM mobster_operator_media_grant WHERE grant_id=%s",(uuid.UUID(second_grant),)).fetchone(),(4,0))
             self.assertEqual(dict(db.execute("SELECT resource,used_bytes FROM mobster_resource_budget WHERE resource=ANY(%s)",(list(operator_media.RESOURCES),)).fetchall()),{
                 operator_media.RESOURCES[0]:8,operator_media.RESOURCES[1]:8,operator_media.RESOURCES[2]:4})
 

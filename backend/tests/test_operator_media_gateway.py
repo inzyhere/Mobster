@@ -109,10 +109,12 @@ class MediaGatewayHttpTests(TestCase):
         order=[]
         self.db.__exit__.side_effect=lambda *args:order.append('db-commit')
         self.db.__enter__.side_effect=lambda : self.db
-        with patch.object(media,'configured',return_value=True),patch.object(media,'reserve',return_value=self.ticket) as reserve,patch.object(media,'fetch_chunk',side_effect=lambda *_:order.append('fetch') or b'abcd'),patch.object(media,'revalidate',side_effect=lambda *_:order.append('recheck') or True):
+        with patch.object(media,'configured',return_value=True),patch.object(media,'reserve',return_value=self.ticket) as reserve,patch.object(media,'fetch_chunk',side_effect=lambda *_:order.append('fetch') or b'abcd'),patch.object(media,'revalidate',side_effect=lambda *_:order.append('recheck') or True),patch.object(media,'mark_ready',side_effect=lambda *_:order.append('ready')) as ready:
             status,headers,data=self.raw()
             self.assertEqual((status,data),('206 Partial Content',b'abcd'))
-            self.assertEqual(order,['db-commit','fetch','recheck','db-commit'])
+            self.assertEqual(order,['db-commit','fetch','recheck','ready','db-commit'])
+            ready.assert_called_once_with(self.db,self.admission,self.ticket)
+            self.assertEqual(headers['X-Mobster-Review-Range-Id'],str(self.ticket.request_id))
             self.assertEqual(headers['Content-Range'],'bytes 2-5/10')
             self.assertIn('no-store',headers['Cache-Control'])
             self.assertEqual(self.sessions.authorize_request.call_args.kwargs['raw_target'],('/v1'+self.path+'?'+self.query).encode())
@@ -156,3 +158,18 @@ class MediaGatewayHttpTests(TestCase):
             self.sessions.consume_step_up.return_value=True
             self.assertEqual(self.raw(method='POST',path=path,query='',payload=payload,HTTP_X_MOBSTER_OPERATOR_STEP_UP=self.token)[0],'200 OK')
             issue.assert_called_once_with(self.db,self.admission,self.ticket.case_id,0)
+
+    def test_media_confirmation_separate_stepup_and_trusted_audit(self):
+        path=self.path+'-confirm'
+        payload={'expectedRevision':0,'grantId':str(self.ticket.grant_id),'rangeId':str(self.ticket.request_id),'purpose':'confirm_reviewed_media'}
+        result={'caseId':str(self.ticket.case_id),'grantId':str(self.ticket.grant_id),'rangeId':str(self.ticket.request_id),'revision':0}
+        with patch.object(media,'configured',return_value=True),patch.object(media,'confirm',return_value=result) as confirm:
+            self.sessions.consume_step_up.return_value=False
+            self.assertEqual(self.raw(method='POST',path=path,query='',payload=payload,HTTP_X_MOBSTER_OPERATOR_STEP_UP=self.token)[0],'401 Unauthorized')
+            confirm.assert_not_called()
+            self.sessions.consume_step_up.return_value=True
+            self.assertEqual(self.raw(method='POST',path=path,query='',payload=payload,HTTP_X_MOBSTER_OPERATOR_STEP_UP=self.token)[0],'200 OK')
+            confirm.assert_called_once_with(self.db,self.admission,self.ticket.case_id,0,self.ticket.grant_id,self.ticket.request_id)
+            event=self.cur.execute.call_args.args[1]
+            self.assertEqual(event[1:3],('case_media_review_confirmed','success'))
+            self.assertEqual(event[-3],self.ticket.request_id)

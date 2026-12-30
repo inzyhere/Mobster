@@ -237,3 +237,79 @@ def fetch_chunk(storage,ticket):
         return bytes(chunks)
     finally:
         body.close()
+
+
+def mark_ready(db,admission,ticket):
+    """Called only after successful provider read and in the revalidation/audit transaction.
+
+    Byte readiness is not receipt, playback, or an operator decision. A random
+    range correlation ID in the prepared response binds a later explicit
+    acknowledgement. Duplicate readiness audit causes the transaction to roll back.
+    """
+    with db.cursor() as cur:
+        cur.execute("""UPDATE mobster_operator_media_grant SET prepared_bytes=prepared_bytes+%s,last_ready_range_id=%s
+            WHERE grant_id=%s AND session_id=%s AND case_id=%s AND revision=%s AND snapshot_digest=%s
+              AND revoked_at IS NULL AND expires_at>clock_timestamp()
+              AND prepared_bytes<=reserved_bytes-%s RETURNING grant_id""",
+            (ticket.length,ticket.request_id,ticket.grant_id,admission.session_id,ticket.case_id,ticket.revision,
+             ticket.snapshot.digest,ticket.length))
+        if cur.fetchone()!=(ticket.grant_id,):
+            raise CaseConflict('review readiness changed')
+
+
+def confirm_input(data):
+    if not isinstance(data,dict) or set(data)!={'expectedRevision','grantId','rangeId','purpose'} or data['purpose']!='confirm_reviewed_media':
+        raise ValueError('invalid media confirmation')
+    ids=[]
+    for name in ('grantId','rangeId'):
+        value=data[name]
+        if not isinstance(value,str) or not re.fullmatch(r'[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}',value):
+            raise ValueError('invalid review identity')
+        ids.append(uuid.UUID(value))
+    return revision(data['expectedRevision']),*ids
+
+
+def confirm(db,admission,case_id,expected,grant_id,range_id):
+    """Explicit operator acknowledgement of a specific bounded prepared range.
+
+    Called only by a separately signed, exact one-use step-up. This establishes
+    a review record, not proof of full-media playback or infringement.
+    """
+    if not configured():raise CaseUnavailable('media review unavailable')
+    with db.cursor() as cur:
+        case=_lock_case(cur,admission,case_id,expected)
+        if case.report_state!='pending':raise CaseConflict('report already resolved')
+        verified=snapshot(cur,case)
+        cur.execute("""SELECT snapshot_digest,prepared_bytes FROM mobster_operator_media_grant
+            WHERE grant_id=%s AND case_id=%s AND session_id=%s AND revision=%s AND content_id=%s
+              AND revoked_at IS NULL AND expires_at>clock_timestamp() AND last_ready_range_id=%s
+              AND prepared_bytes>0 FOR UPDATE""",
+            (grant_id,case_id,admission.session_id,expected,verified.content_id,range_id))
+        row=cur.fetchone()
+        if row is None or bytes(row[0])!=verified.digest:
+            raise CaseConflict('current prepared review range required')
+        cur.execute("""INSERT INTO mobster_operator_media_review(case_id,session_id,revision,grant_id,range_id,
+                snapshot_digest,prepared_bytes,confirmed_at,expires_at)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,statement_timestamp(),statement_timestamp()+interval '5 minutes')
+            ON CONFLICT(case_id,session_id,revision) DO UPDATE SET grant_id=excluded.grant_id,range_id=excluded.range_id,
+                snapshot_digest=excluded.snapshot_digest,prepared_bytes=excluded.prepared_bytes,
+                confirmed_at=excluded.confirmed_at,expires_at=excluded.expires_at
+            WHERE mobster_operator_media_review.range_id<>excluded.range_id RETURNING case_id""",
+            (case_id,admission.session_id,expected,grant_id,range_id,verified.digest,row[1]))
+        if cur.fetchone()!=(case_id,):
+            raise CaseConflict('review range already confirmed')
+    return {'caseId':str(case_id),'revision':expected,'grantId':str(grant_id),'rangeId':str(range_id),
+            'kind':'reported_public_media','preparedBytes':row[1],'reviewValidForSeconds':300}
+
+
+def reviewed_digest(cur,case,admission):
+    if not configured():raise CaseConflict('media review unavailable')
+    verified=snapshot(cur,case)
+    cur.execute("""SELECT 1 FROM mobster_operator_media_review r JOIN mobster_operator_media_grant g ON g.grant_id=r.grant_id
+        WHERE r.case_id=%s AND r.session_id=%s AND r.revision=%s AND r.snapshot_digest=%s
+          AND r.expires_at>clock_timestamp() AND r.prepared_bytes>0
+          AND g.case_id=r.case_id AND g.session_id=r.session_id AND g.revision=r.revision
+          AND g.snapshot_digest=r.snapshot_digest AND g.revoked_at IS NULL""",
+        (case.case_id,admission.session_id,case.revision,verified.digest))
+    if cur.fetchone() is None:raise CaseConflict('fresh confirmed media evidence required')
+    return verified.digest
