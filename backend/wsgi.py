@@ -303,7 +303,9 @@ maintenance = VideoMaintenanceTrigger(discovery.schedule_maintenance,
                                       os.getenv("MOBSTER_VIDEO_MAINTENANCE_TOKEN_HEX"),
                                       enabled=search_api.enabled)
 from mobster.operator_http import OperatorHttp, configured_operator
-operator_api = OperatorHttp(search_api, connect_database, configured_operator(os.environ, passkey_auth))
+from mobster.consumer_moderation import ConsumerModerationHttp
+consumer_notice_api=ConsumerModerationHttp(search_api,connect_database,os.environ.get("MOBSTER_MODERATION_NOTICE_READY","false").lower()=="true")
+operator_api = OperatorHttp(consumer_notice_api, connect_database, configured_operator(os.environ, passkey_auth))
 app = PrefixAndHealthMiddleware(DatabaseRateLimitMiddleware(operator_api, connect_database, CURSOR_SECRET),
                                 maintenance=maintenance)
 
