@@ -20,3 +20,14 @@ def optional_upload_storage():
             "are disabled until storage configuration is corrected and the API restarts."
         )
         return None
+
+
+def optional_operator_review_storage():
+    from .operator_media import configured
+    if not configured():
+        return None
+    try:
+        return NeonObjectStorage.from_environment(review_only=True)
+    except (RuntimeError, ValueError, BotoCoreError):
+        logging.getLogger(__name__).warning("Operator media review storage is unavailable")
+        return None

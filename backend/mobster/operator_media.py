@@ -8,6 +8,8 @@ commit reservations before provider I/O, and revalidate before returning bytes.
 from __future__ import annotations
 from dataclasses import dataclass,field
 import hashlib
+from datetime import datetime, timezone
+from threading import BoundedSemaphore
 import json
 import os
 import re
@@ -20,6 +22,7 @@ from .resource_budget import charge,limit
 MAX_RANGE=2*1024**2
 MAX_GRANT=64*1024**2
 GRANT_SECONDS=240
+RANGE_SLOTS=BoundedSemaphore(2)
 RESOURCES=('operator_review_provider_read','operator_review_egress','operator_review_origin_operations')
 
 
@@ -69,6 +72,7 @@ class ReadTicket:
     snapshot:Snapshot=field(repr=False)
     first:int
     last:int
+    request_id:uuid.UUID=field(default_factory=uuid.uuid4)
     @property
     def length(self):return self.last-self.first+1
 
@@ -186,3 +190,50 @@ def revalidate(db,sessions,admission,ticket):
             return (granted[0]==ticket.revision and granted[1]==verified.content_id and
                     bytes(granted[2])==verified.digest==ticket.snapshot.digest)
     except (CaseConflict,CaseUnavailable):return False
+
+
+def eligible_storage(storage):
+    from .neon_object_storage import NeonObjectStorage
+    return type(storage) is NeonObjectStorage and storage.review_only is True
+
+
+def fetch_chunk(storage,ticket):
+    """Read only the immutable first-party range. No database connection here.
+
+    The caller has already committed quota. The dedicated review-only adapter
+    disables automatic ordinary request retries; no redirect or caller URL
+    is used. Metadata is checked against the grant and exact Content-Range.
+    A failure spends the reservation and returns no bytes to the client.
+    """
+    if not configured() or not eligible_storage(storage):
+        raise CaseUnavailable('review storage unavailable')
+    source=ticket.snapshot
+    if ticket.length>MAX_RANGE or not 0<=ticket.first<=ticket.last<source.size:
+        raise CaseConflict('bounded media range required')
+    if storage.get_object_version(source.storage_key,source.sha256)!=source.version:
+        raise CaseConflict('review object changed')
+    parts=source.version.split(':',3)
+    result=storage.client.get_object(Bucket=storage.bucket,Key=source.storage_key,
+        IfMatch='"'+parts[2]+'"',Range=f'bytes={ticket.first}-{ticket.last}')
+    body=result.get('Body')
+    if body is None:raise CaseUnavailable('review object unavailable')
+    try:
+        modified=result.get('LastModified')
+        modified_text=modified.astimezone(timezone.utc).isoformat() if isinstance(modified,datetime) else str(modified or '')
+        etag=str(result.get('ETag','')).strip('"')
+        if (result.get('ResponseMetadata',{}).get('HTTPStatusCode')!=206 or
+            type(result.get('ContentLength')) is not int or result['ContentLength']!=ticket.length or
+            result.get('ContentRange')!=f'bytes {ticket.first}-{ticket.last}/{source.size}' or
+            etag!=parts[2] or modified_text!=parts[3]):
+            raise CaseConflict('review object or range changed')
+        chunks=bytearray()
+        while len(chunks)<ticket.length:
+            data=body.read(min(65536,ticket.length-len(chunks)))
+            if not isinstance(data,bytes) or not data or len(data)>ticket.length-len(chunks):
+                raise CaseUnavailable('incomplete review range')
+            chunks.extend(data)
+        if body.read(1)!=b'':
+            raise CaseUnavailable('unexpected review range length')
+        return bytes(chunks)
+    finally:
+        body.close()

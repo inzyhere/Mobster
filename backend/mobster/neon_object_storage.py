@@ -10,7 +10,7 @@ import hashlib
 import os
 import re
 from datetime import datetime, timezone
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import boto3
 from botocore.config import Config
@@ -21,10 +21,16 @@ class NeonObjectStorage:
     SINGLE_COPY_LIMIT_BYTES = 5_000_000_000
     COPY_PART_SIZE_BYTES = 64 * 1024 * 1024
 
-    def __init__(self, *, endpoint, region, access_key_id, secret_access_key, bucket):
+    def __init__(self, *, endpoint, region, access_key_id, secret_access_key, bucket, review_only=False):
         values = (endpoint, region, access_key_id, secret_access_key, bucket)
         if not all(isinstance(value, str) and value.strip() for value in values):
             raise ValueError("Neon Object Storage configuration is incomplete")
+        self.review_only = bool(review_only)
+        if self.review_only:
+            parsed=urlsplit(endpoint.strip())
+            if (parsed.scheme!='https' or not parsed.hostname or parsed.username or parsed.password
+                    or parsed.query or parsed.fragment):
+                raise ValueError("Review storage requires a configured HTTPS origin")
         self.bucket = bucket.strip()
         self.client = boto3.client(
             "s3",
@@ -35,14 +41,14 @@ class NeonObjectStorage:
             config=Config(
                 signature_version="s3v4",
                 s3={"addressing_style": "path"},
-                connect_timeout=10,
-                read_timeout=60,
-                retries={"max_attempts": 3, "mode": "standard"},
+                connect_timeout=4 if self.review_only else 10,
+                read_timeout=8 if self.review_only else 60,
+                retries={"total_max_attempts": 1, "mode": "standard"} if self.review_only else {"max_attempts": 3, "mode": "standard"},
             ),
         )
 
     @classmethod
-    def from_environment(cls):
+    def from_environment(cls, *, review_only=False):
         values = [
             os.environ.get("MOBSTER_STORAGE_ENDPOINT", "").strip() or os.environ.get("AWS_ENDPOINT_URL_S3", "").strip() or os.environ.get("FLUXHUB_STORAGE_ENDPOINT", "").strip(),
             os.environ.get("MOBSTER_STORAGE_REGION", "").strip() or os.environ.get("AWS_REGION", "").strip() or os.environ.get("FLUXHUB_STORAGE_REGION", "").strip(),
@@ -57,7 +63,7 @@ class NeonObjectStorage:
         if not all(configured):
             missing = [name for name, value in zip(names, values) if not value]
             raise RuntimeError("Incomplete Mobster storage configuration; missing: " + ", ".join(missing))
-        return cls(endpoint=values[0], region=values[1], access_key_id=values[2], secret_access_key=values[3], bucket=values[4])
+        return cls(endpoint=values[0], region=values[1], access_key_id=values[2], secret_access_key=values[3], bucket=values[4], review_only=review_only)
 
     def _transfer(self, object_key, expires_in=3600, *, expected_size_bytes=None):
         params = {"Bucket": self.bucket, "Key": object_key}

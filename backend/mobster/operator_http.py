@@ -14,7 +14,8 @@ import uuid
 from .operator_login import OperatorLogin
 from .operator_sessions import OperatorSessions
 from .factor_login import configured_factor_login,FactorUnavailable
-from . import operator_dashboard,operator_cases,operator_rights,operator_appeals,operator_operations
+from . import operator_dashboard,operator_cases,operator_rights,operator_appeals,operator_operations,operator_media
+from .ephemeral_api import Problem
 
 _ROUTES={
     ('POST','/admin/auth/options'):'login_options',
@@ -99,7 +100,7 @@ def _raw_target(environ,path):
     if not isinstance(uri,str) or not isinstance(query,str) or len(uri)>8192:
         raise ValueError('raw request target unavailable')
     expected='/v1'+path+('?' + query if query else '')
-    query_ok=path in ('/admin/cases','/admin/references','/admin/appeals') or bool(re.fullmatch(r'/admin/references/[0-9a-f-]{36}/matches',path))
+    query_ok=path in ('/admin/cases','/admin/references','/admin/appeals') or bool(re.fullmatch(r'/admin/references/[0-9a-f-]{36}/matches',path)) or bool(re.fullmatch(r'/admin/cases/[0-9a-f-]{36}/media',path))
     if uri!=expected or (query and not query_ok):
         raise ValueError('invalid auth route target')
     return uri.encode('ascii')
@@ -167,11 +168,48 @@ def _event(connection,event,result,admission=None):
                  (uuid.uuid4(),event,'success' if result is not None else 'denied',actor,sid,case_id,reference_id,appeal_id))
 
 
+def _media_event(connection,event,admission,*,grant=None,ticket=None,success=False):
+    # Only trusted service outputs or a previously committed range ticket
+    # may populate identifiers. Never log provider keys, media or tokens.
+    actor=admission.account_id if admission is not None else None
+    sid=admission.session_id if admission is not None else None
+    case_id=None;grant_id=None;range_id=None;first=None;last=None
+    if grant is not None and success:
+        case_id=uuid.UUID(grant['caseId']);grant_id=uuid.UUID(grant['grantId'])
+    if ticket is not None:
+        if success:case_id=ticket.case_id
+        grant_id=ticket.grant_id;range_id=ticket.request_id;first=ticket.first;last=ticket.last
+    with connection.cursor() as cur:
+        cur.execute("""INSERT INTO mobster_operator_audit(event_id,event_type,outcome,actor_id,session_id,
+            case_id,media_grant_id,media_range_id,media_first,media_last) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+            (uuid.uuid4(),event,'success' if success else 'denied',actor,sid,case_id,grant_id,range_id,first,last))
+
+
+class _MediaRangeResponse:
+    """Own the bounded response slot until WSGI consumes/closes the iterable."""
+    def __init__(self,data):
+        self.data=data;self.closed=False
+    def __iter__(self):return self
+    def __next__(self):
+        if self.data is None:
+            self.close()
+            raise StopIteration
+        data=self.data
+        self.data=None
+        return data
+    def close(self):
+        if not self.closed:
+            self.closed=True
+            self.data=None
+            operator_media.RANGE_SLOTS.release()
+
+
 class OperatorHttp:
-    def __init__(self,application,connection_factory,sessions):
+    def __init__(self,application,connection_factory,sessions,*,media_storage=None):
         self.application=application
         self.connection_factory=connection_factory
         self.sessions=sessions
+        self.media_storage=media_storage
 
     @staticmethod
     def _response(start_response,status,result):
@@ -179,6 +217,74 @@ class OperatorHttp:
         start_response(status,[('Content-Type','application/json; charset=utf-8'),('Content-Length',str(len(body))),
               ('Cache-Control','no-store'),('Pragma','no-cache'),('X-Content-Type-Options','nosniff'),('Referrer-Policy','no-referrer')])
         return [body]
+
+    def _media_enabled(self):
+        return operator_media.configured() and operator_media.eligible_storage(self.media_storage)
+
+    def _read_media(self,start_response,args,target,raw,case_id,media_range):
+        # Audit and reserve the full bounded span in its own committed
+        # database transaction. No provider I/O is permitted before commit.
+        ticket=None;admission=None;slot=False;rejection=None
+        try:
+            with self.connection_factory() as db:
+                if not _audit_ready(db):raise RuntimeError('operator audit not ready')
+                admission=self.sessions.authorize_request(db,**args,method='GET',raw_target=target,body=raw)
+                if admission is None:
+                    rejection=('401 Unauthorized','operator_proof_required')
+                elif not operator_media.RANGE_SLOTS.acquire(blocking=False):
+                    rejection=('503 Service Unavailable','operator_media_busy')
+                else:
+                    slot=True
+                    try:
+                        with db.transaction():
+                            ticket=operator_media.reserve(db,admission,case_id,*media_range)
+                    except operator_cases.CaseUnavailable:rejection=('404 Not Found','not_found')
+                    except operator_cases.CaseConflict:rejection=('409 Conflict','media_review_changed')
+                    except Problem as exc:
+                        if exc.status!=429:raise
+                        rejection=('429 Too Many Requests','review_budget_exhausted')
+                _media_event(db,'case_media_range_reserved',admission,ticket=ticket,success=ticket is not None)
+            # Exit the connection context before returning a response or
+            # invoking storage. A failed commit skips the provider entirely.
+            if rejection is not None:
+                return self._response(start_response,rejection[0],{'error':rejection[1]})
+            if ticket is None or admission is None:
+                raise RuntimeError('review reservation missing')
+            data=None
+            try:
+                data=operator_media.fetch_chunk(self.media_storage,ticket)
+                if not isinstance(data,bytes) or len(data)!=ticket.length:
+                    data=None
+            except Exception:
+                # Reservation remains spent. No upstream error, URL or key
+                # reaches logs, clients or the append-only audit.
+                data=None
+            verified=False
+            with self.connection_factory() as db:
+                if not _audit_ready(db):raise RuntimeError('operator audit not ready')
+                if data is not None:
+                    try:
+                        with db.transaction():
+                            verified=operator_media.revalidate(db,self.sessions,admission,ticket)
+                    except Exception:
+                        verified=False
+                _media_event(db,'case_media_range_ready',admission,ticket=ticket,success=verified)
+            if not verified:
+                return self._response(start_response,'503 Service Unavailable',{'error':'operator_media_unavailable'})
+            # This is a response prepared after revalidation, not proof of
+            # receipt, playback or a human evidence review.
+            start_response('206 Partial Content',[
+                ('Content-Type',ticket.snapshot.mime_type),('Content-Length',str(ticket.length)),
+                ('Content-Range',f'bytes {ticket.first}-{ticket.last}/{ticket.snapshot.size}'),
+                ('Cache-Control','private, no-store, max-age=0'),('Vary','Authorization'),
+                ('Pragma','no-cache'),('X-Content-Type-Options','nosniff'),('Referrer-Policy','no-referrer')])
+            response=_MediaRangeResponse(data)
+            slot=False
+            return response
+        except Exception:
+            return self._response(start_response,'503 Service Unavailable',{'error':'operator_media_unavailable'})
+        finally:
+            if slot:operator_media.RANGE_SLOTS.release()
 
     def __call__(self,environ,start_response):
         path=environ.get('PATH_INFO','')
@@ -192,6 +298,10 @@ class OperatorHttp:
         action_match=re.fullmatch(r'/admin/cases/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})/(triage|evidence|decisions)',path)
         if method=='POST' and action_match:
             operation={'triage':'case_triage','evidence':'case_evidence','decisions':'case_decision'}[action_match.group(2)]
+        media_match=re.fullmatch(r'/admin/cases/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})/(media-grant|media)',path)
+        if media_match:
+            if method=='POST' and media_match.group(2)=='media-grant':operation='case_media_grant'
+            elif method=='GET' and media_match.group(2)=='media':operation='case_media_range_reserved'
         reference_match=re.fullmatch(r'/admin/references/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})(?:/(matches|actions))?',path)
         if reference_match:
             suffix=reference_match.group(2)
@@ -204,11 +314,15 @@ class OperatorHttp:
             if method=='GET' and suffix is None:operation='appeal_read'
             elif method=='POST' and suffix=='evidence':operation='appeal_evidence'
             elif method=='POST' and suffix=='decisions':operation='appeal_decision'
-        if operation is None or self.sessions is None:
+        if operation is None or self.sessions is None or (operation in ('case_media_grant','case_media_range_reserved') and not self._media_enabled()):
             return self._response(start_response,'404 Not Found',{'error':'not_found'})
         try:
             target=_raw_target(environ,path)
             raw,data=_body(environ,method)
+            if operation=='case_media_range_reserved':
+                if any(environ.get(header) for header in ('HTTP_RANGE','HTTP_IF_RANGE','HTTP_IF_MATCH','HTTP_IF_NONE_MATCH')):
+                    raise ValueError('range is signed in canonical query')
+                media_range=operator_media.range_input(environ.get('QUERY_STRING',''))
             case_filter=operator_dashboard.case_query(environ.get('QUERY_STRING','')) if operation=='case_list' else None
             appeal_filter=operator_appeals.query_input(environ.get('QUERY_STRING','')) if operation=='appeal_list' else None
             reference_filter=operator_rights.query_input(environ.get('QUERY_STRING',''),matches=operation=='reference_matches') if operation in ('reference_list','reference_matches') else None
@@ -228,6 +342,11 @@ class OperatorHttp:
                 if operation=='step_up':
                     _fields(data,'actionSha256','credential','code')
                     args.update(action_sha256=_bytes(data['actionSha256'],32),credential=data['credential'],code=data['code'])
+                elif operation=='case_media_grant':
+                    media_revision=operator_media.issue_input(data)
+                    receipt=environ.get('HTTP_X_MOBSTER_OPERATOR_STEP_UP')
+                    if not isinstance(receipt,str) or not re.fullmatch(r'[A-Za-z0-9_-]{43}',receipt):
+                        raise OperatorCredentialError('step-up required')
                 elif operation in ('appeal_evidence','appeal_decision'):
                     (operator_appeals.evidence_input if operation=='appeal_evidence' else operator_appeals.decision_input)(data)
                     receipt=environ.get('HTTP_X_MOBSTER_OPERATOR_STEP_UP')
@@ -254,6 +373,8 @@ class OperatorHttp:
             return self._response(start_response,'401 Unauthorized',{'error':'operator_proof_required'})
         except (ValueError,TypeError,KeyError,AttributeError,OverflowError,RecursionError):
             return self._response(start_response,'400 Bad Request',{'error':'invalid_operator_request'})
+        if operation=='case_media_range_reserved':
+            return self._read_media(start_response,args,target,raw,uuid.UUID(media_match.group(1)),media_range)
         try:
             with self.connection_factory() as db:
                 if not _audit_ready(db):
@@ -276,6 +397,13 @@ class OperatorHttp:
                         elif operation=='operations_read': result=operator_operations.snapshot(db)
                         elif operation=='case_list': result=operator_dashboard.list_cases(db,admission,**case_filter)
                         elif operation=='case_read': result=operator_dashboard.case_detail(db,admission,uuid.UUID(case_match.group(1)))
+                        elif operation=='case_media_grant':
+                            if self.sessions.consume_step_up(db,admission,receipt):
+                                try:
+                                    with db.transaction():
+                                        result=operator_media.issue(db,admission,uuid.UUID(media_match.group(1)),media_revision)
+                                except operator_cases.CaseUnavailable:case_error='not_found'
+                                except operator_cases.CaseConflict as exc:case_error=str(exc)
                         elif operation=='appeal_list': result=operator_appeals.list_appeals(db,admission,**appeal_filter)
                         elif operation=='appeal_read': result=operator_appeals.detail(db,admission,uuid.UUID(appeal_match.group(1)))
                         elif operation in ('appeal_evidence','appeal_decision'):
@@ -313,7 +441,9 @@ class OperatorHttp:
                         elif operation=='logout' and self.sessions.logout(db,admission):
                             result={'loggedOut':True}
                 # Record outcome before committing credentials/nonces or actions.
-                _event(db,operation,result,admission)
+                if operation=='case_media_grant':
+                    _media_event(db,operation,admission,grant=result,success=result is not None)
+                else:_event(db,operation,result,admission)
             if case_error is not None:
                 if case_error=='not_found': return self._response(start_response,'404 Not Found',{'error':'not_found'})
                 return self._response(start_response,'409 Conflict',{'error':'appeal_conflict' if operation.startswith('appeal_') else ('reference_conflict' if operation.startswith('reference_') else 'case_conflict'),'detail':case_error})

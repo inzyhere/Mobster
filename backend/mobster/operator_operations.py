@@ -35,6 +35,7 @@ QUEUES={
 RESOURCES={
     'story_ingress':'bytes','story_provider_read':'bytes','story_egress':'bytes',
     'private_provider_read':'bytes','private_egress':'bytes','private_origin_operations':'operations',
+    'operator_review_provider_read':'bytes','operator_review_egress':'bytes','operator_review_origin_operations':'operations',
 }
 
 
@@ -64,7 +65,7 @@ def budget_sample(db,period=None):
     if period is None:period=dt.datetime.now(dt.timezone.utc).date().replace(day=1)
     try:
         rows=_probe(db,"""SELECT resource,used_bytes FROM mobster_resource_budget
-          WHERE resource=ANY(%s) AND period=%s LIMIT 6""",(list(RESOURCES),period))
+          WHERE resource=ANY(%s) AND period=%s LIMIT 9""",(list(RESOURCES),period))
         reservations=dict(rows)
         if len(rows)!=len(reservations) or any(k not in RESOURCES or type(v)is not int or v<0 for k,v in rows):
             raise ValueError('invalid reservation sample')
