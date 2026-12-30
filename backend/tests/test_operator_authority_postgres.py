@@ -71,6 +71,67 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
             self.assertIsNone(repo._resolve_session(anonymous_token)[1])
             db.rollback()
 
+    def test_inactive_creator_cannot_publish_catalogue_or_social_rows(self):
+        import psycopg
+        aid, active, draft, projection, fresh, other = (uuid.uuid4() for _ in range(6))
+        insert = """INSERT INTO content_item(content_id,creator_account_id,source_type,
+          media_type,title,publication_state,published_at)
+          VALUES (%s,%s,%s,'text','Synthetic',%s,
+            CASE WHEN %s='published' THEN now() ELSE NULL END)"""
+        with self.db() as db:
+            for account in (aid,active):
+                db.execute("INSERT INTO fluxhub_account(account_id,username) VALUES (%s,%s)",
+                    (account,'publication_'+account.hex[:13]))
+            db.execute(insert,(draft,aid,'catalogue_asset','draft','draft'))
+            db.execute(insert,(projection,aid,'social_post','published','published'))
+            db.execute(insert,(other,active,'catalogue_asset','published','published'))
+            db.execute("UPDATE fluxhub_account SET account_status='suspended' WHERE account_id=%s",(aid,))
+            # A caller-created temporary table must not spoof the real account.
+            db.execute("CREATE TEMP TABLE fluxhub_account(account_id uuid,account_status text) ON COMMIT DROP")
+            db.execute("INSERT INTO pg_temp.fluxhub_account VALUES (%s,'active')",(aid,))
+            with self.assertRaisesRegex(psycopg.errors.CheckViolation,'active creator'), db.transaction():
+                db.execute(insert,(fresh,aid,'catalogue_asset','published','published'))
+            with self.assertRaisesRegex(psycopg.errors.CheckViolation,'active creator'), db.transaction():
+                db.execute("UPDATE content_item SET publication_state='published',published_at=now() WHERE content_id=%s",(draft,))
+            with self.assertRaisesRegex(psycopg.errors.CheckViolation,'active creator'), db.transaction():
+                db.execute("""INSERT INTO social_post(post_id,creator_account_id,post_type,body_text,visibility)
+                  VALUES(%s,%s,'text','Synthetic','public')""",(projection,aid))
+            # Existing content can be moderated/withdrawn; the fence must not
+            # prevent normal cleanup or an active account's new publication.
+            db.execute("UPDATE content_item SET moderation_state='removed' WHERE content_id=%s",(projection,))
+            db.execute("UPDATE content_item SET publication_state='removed' WHERE content_id=%s",(projection,))
+            db.execute(insert,(fresh,active,'catalogue_asset','published','published'))
+            self.assertEqual(db.execute("SELECT publication_state FROM content_item WHERE content_id=%s",(draft,)).fetchone()[0],'draft')
+            db.rollback()
+
+    def test_publication_and_account_status_updates_serialize(self):
+        import psycopg
+        aid, item, another = (uuid.uuid4() for _ in range(3))
+        insert = """INSERT INTO content_item(content_id,creator_account_id,
+          media_type,title,publication_state,published_at)
+          VALUES (%s,%s,'text','Synthetic','published',now())"""
+        # The fixture is committed only in the disposable per-class schema
+        # to make it visible to two independent connections.
+        with self.db() as db:
+            db.execute("INSERT INTO fluxhub_account(account_id,username) VALUES (%s,%s)",
+                (aid,'publication_lock_'+aid.hex[:13]))
+        try:
+            with self.db() as publisher, self.db() as status:
+                publisher.execute(insert,(item,aid))
+                status.execute("SET LOCAL lock_timeout='250ms'")
+                with self.assertRaises(psycopg.errors.LockNotAvailable), status.transaction():
+                    status.execute("UPDATE fluxhub_account SET account_status='suspended' WHERE account_id=%s",(aid,))
+                publisher.rollback()
+                status.execute("UPDATE fluxhub_account SET account_status='suspended' WHERE account_id=%s",(aid,))
+                status.commit()
+                with self.assertRaisesRegex(psycopg.errors.CheckViolation,'active creator'), publisher.transaction():
+                    publisher.execute(insert,(another,aid))
+                publisher.rollback()
+        finally:
+            with self.db() as db:
+                db.execute("DELETE FROM content_item WHERE creator_account_id=%s",(aid,))
+                db.execute("DELETE FROM fluxhub_account WHERE account_id=%s",(aid,))
+
     def test_singleton_and_expiry_constraints(self):
         import psycopg
         account,other,device,session,factor=(uuid.uuid4() for _ in range(5))
