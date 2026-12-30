@@ -466,3 +466,24 @@ host dump, automatic deletion, cloud provisioning or timer enabled.
 See deploy/selfhost/POSTGRESQL.md. CI must exercise actual encryption,
 failure/no-mount gates and restored restricted runtime. Real OCI capacity,
 independent free backup mount and recovery identity remain prerequisites.
+
+P4a encrypted PostgreSQL real PR rehearsal:
+[52834780787](https://github.com/inzyhere/Mobster/actions/runs/52834780787)
+passed all steps including missing-source/no-mount gates, ciphertext
+checksum, actual age encryption/decryption and PG18 restored role/privacy/
+Unicode/NOTIFY. Canonical merge c397acd65c0fa9c7def2be3fb4465c453a4b8984;
+[Canonical CI 52839198138](https://github.com/inzyhere/Mobster/actions/runs/52839198138)
+also passed actual encrypted restore. No real backups scheduled.
+
+## P4b portable readiness and safe rollback boundary (staged)
+
+The startup preflight already rejects an unrestricted runtime, but /ready
+previously reported ready even when restrictedRuntime was false. The portable
+overlay explicitly opts into requiring that dependency; keep Render behavior
+and process /health unchanged. Five pure policy tests cover strict role drift,
+legacy compatibility, each existing dependency failure and non-boolean input.
+Python syntax passed locally; exact WSGI integration/Compose CI required.
+No new polling or network calls, and no live rollout. The documented writer
+boundary refuses automatic database rollback after admitted writes or unknown
+writer state; isolated candidate rejection and same-DB compatible image
+rollback are distinct. Real ingress/queue fencing and OCI capacity gates remain.

@@ -239,19 +239,15 @@ class PrefixAndHealthMiddleware:
                     storage_ready = True
                 except Exception:
                     storage_ready = False
-            passkeys_ready = passkey_auth is not None
-            ready = database_ready and schema_ready and storage_ready and passkeys_ready
-            body = json.dumps({
-                "status": "ready" if ready else "not_ready",
-                "dependencies": {
-                    "database": database_ready,
-                    "schema": schema_ready,
-                    "passkeyConfiguration": passkeys_ready,
-                    "objectStorage": storage_ready,
-                    "restrictedRuntime": role_ready,
-                },
-            }, separators=(",", ":")).encode("utf-8")
-            start_response("200 OK" if ready else "503 Service Unavailable", [
+            from mobster.runtime_preflight import readiness_result
+            status, payload = readiness_result(
+                database=database_ready, schema=schema_ready, storage=storage_ready,
+                passkeys=passkey_auth is not None, restricted_role=role_ready,
+                require_restricted_role=os.environ.get(
+                    "MOBSTER_REQUIRE_RESTRICTED_RUNTIME", "false").strip().lower() == "true",
+            )
+            body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+            start_response(status, [
                 ("Content-Type", "application/json; charset=utf-8"),
                 ("Content-Length", str(len(body))),
                 ("Cache-Control", "no-store"),

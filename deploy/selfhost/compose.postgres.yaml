@@ -52,6 +52,7 @@ services:
         condition: service_healthy
     environment:
       MOBSTER_APPLY_MIGRATIONS: "false"
+      MOBSTER_REQUIRE_RESTRICTED_RUNTIME: "true"
       MOBSTER_DB_POOL_ENABLED: "true"
       MOBSTER_DB_POOL_MAX_SIZE: "6"
     command: ["sh","-ec","python -m mobster.portable_db check-api && exec gunicorn --bind 0.0.0.0:8080 --workers 1 --threads 4 --timeout 30 wsgi:app"]
