@@ -44,4 +44,13 @@ class MobsterAuthenticatorChallengeTest {
         for(code in listOf("12345","1234567","１２３４５６","12 345","12345a"))
             assertFalse(MobsterAuthenticatorChallenge.validCode(code))
     }
+
+    @Test fun setupKeyRequiresLocalTotpProfile() {
+        val expected="A".repeat(32)
+        val uri="otpauth://totp/Mobster%3Asynthetic?secret="+expected+"&issuer=Mobster&algorithm=SHA1&digits=6&period=30"
+        assertEquals(expected,mobsterSetupKey(uri))
+        assertThrows(IllegalArgumentException::class.java){mobsterSetupKey(uri.replace("otpauth://","https://"))}
+        assertThrows(IllegalArgumentException::class.java){mobsterSetupKey(uri.replace("digits=6","digits=8"))}
+        assertThrows(IllegalArgumentException::class.java){mobsterSetupKey(uri.replace("issuer=Mobster","issuer=Unknown"))}
+    }
 }

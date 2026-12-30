@@ -12,7 +12,7 @@ $operation=$_GET['operation']??'';
 try{
     $body=$method==='GET'?null:web_body();
     if(count($_GET)===1&&in_array($operation,['passkey-status','passkey-options','passkey-verify'],true))web_passkey_operation($operation,$method,$body);
-    if(count($_GET)===1&&in_array($operation,['totp-verify','totp-cancel'],true)){
+    if(count($_GET)===1&&in_array($operation,['totp-verify','totp-cancel','totp-recovery-options','totp-recovery-verify','totp-reset-options','totp-reset-confirm'],true)){
         if(!web_origin_allowed($_SERVER))web_json(403,['code'=>'origin_rejected']);
         web_factor_operation($operation,$method,$body,$_SERVER['HTTP_ORIGIN']);
     }
@@ -24,7 +24,7 @@ try{
         if(array_keys($body)!==['username','password']&&array_keys($body)!==['password','username'])throw new InvalidArgumentException();
         if(!is_string($body['username'])||!is_string($body['password'])||strlen($body['username'])>128||strlen($body['password'])>2048||trim($body['username'])==='')throw new InvalidArgumentException();
         if(web_open_session()&&isset($_SESSION['account']))web_json(409,['code'=>'already_signed_in']);
-        if(session_status()===PHP_SESSION_ACTIVE)unset($_SESSION['factor_pending'],$_SESSION['passkey_pending']);
+        if(session_status()===PHP_SESSION_ACTIVE)unset($_SESSION['factor_pending'],$_SESSION['passkey_pending'],$_SESSION['factor_reset']);
         [$status,$result]=web_upstream('/v1/auth/username-sessions','POST',[],['X-Device-Label: Mobster Web','X-Mobster-Authenticator: 1'],['username'=>$body['username'],'password'=>$body['password']]);
         web_finish_primary($status,$result,$_SERVER['HTTP_ORIGIN']);
     }

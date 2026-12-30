@@ -172,3 +172,25 @@ Three additional disposable PostgreSQL cases cover off-gate/recent primary,
 backup reset-only replacement and disable/purge. Focused local: 113 tests,
 98 passes, 15 skips for unavailable disposable DB. Management/recovery UI
 and actual full PHP/Android/PostgreSQL verification remain pending.
+
+## P0.2e: consumer enrollment, management and recovery UI candidate
+
+Android account security obtains the native factor status and shows
+authenticator controls only from the server projection. The existing
+identity-confirmation component is reused for enrollment, backup replacement
+and disable. Secure native dialogs present a validated local RFC-compatible
+manual setup key and six-digit confirmation; backup codes are displayed
+once in a protected in-memory view. Manual Google Authenticator setup works
+on the same phone and adds no QR dependency or external QR service.
+No secrets are automatically copied, saved or transmitted to another provider.
+
+Both Android and web login continuations now offer one-use backup-code
+recovery and a restricted reset ceremony; no normal session until a fresh
+primary + new authenticator sign-in. Web reset ticket and enrollment
+identifier remain server-side, with strict origin/expiry/attempt controls;
+only the one-time setup key and resulting recovery codes are shown in the
+ephemeral UI. Initial enrollment is still gated by the backend readiness
+and activation flags; no account enrolled in production. No new dependency.
+Local Node syntax and six existing web tests pass; Android/PHP/backend
+integration verification remains required. Consumers without an authenticator
+retain the existing login flow.

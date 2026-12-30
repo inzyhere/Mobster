@@ -40,7 +40,7 @@ function web_passkey_operation(string $operation,string $method,?array $body): n
         $rp=parse_url(MOBSTER_API_ORIGIN,PHP_URL_HOST);
         if(!is_array($data['publicKey']??null)||($data['publicKey']['rpId']??null)!==$rp)web_json(503,['code'=>'invalid_passkey_options']);
         web_open_session(true);
-        unset($_SESSION['factor_pending']);
+        unset($_SESSION['factor_pending'],$_SESSION['factor_reset']);
         $_SESSION['passkey_pending']=['challengeId'=>$id,'origin'=>$origin,'expires'=>time()+300];
         web_json(200,['challengeId'=>$id,'publicKey'=>$data['publicKey']]);
     }
