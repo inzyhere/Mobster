@@ -14,7 +14,7 @@ import uuid
 from .operator_login import OperatorLogin
 from .operator_sessions import OperatorSessions
 from .factor_login import configured_factor_login,FactorUnavailable
-from . import operator_dashboard,operator_cases,operator_rights,operator_appeals,operator_operations,operator_media,operator_account_security,operator_candidate_review
+from . import operator_dashboard,operator_cases,operator_rights,operator_appeals,operator_operations,operator_media,operator_account_security,operator_candidate_review,operator_claim_review
 from .ephemeral_api import Problem
 
 _ROUTES={
@@ -33,6 +33,7 @@ _ROUTES={
     ('POST','/admin/references'):'reference_register',
     ('GET','/admin/appeals'):'appeal_list',
     ('GET','/admin/accounts'):'account_lookup',
+    ('GET','/admin/rights-claims'):'rights_claim_list',
 }
 _AUDIT_READY="""
 WITH target AS (
@@ -167,6 +168,16 @@ def _event(connection,event,result,admission=None):
     with connection.cursor() as cur:
         cur.execute('INSERT INTO mobster_operator_audit(event_id,event_type,outcome,actor_id,session_id,case_id,reference_id,appeal_id) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)',
                  (uuid.uuid4(),event,'success' if result is not None else 'denied',actor,sid,case_id,reference_id,appeal_id))
+
+
+def _rights_claim_event(connection,event,result,admission):
+    success=result is not None
+    actor=admission.account_id if admission is not None else None
+    sid=admission.session_id if admission is not None else None
+    claim_id=uuid.UUID(result['claimId']) if success and event!='rights_claim_list' else None
+    with connection.cursor() as cur:
+        cur.execute("""INSERT INTO mobster_operator_audit(event_id,event_type,outcome,actor_id,session_id,rights_claim_id)
+            VALUES (%s,%s,%s,%s,%s,%s)""",(uuid.uuid4(),event,'success' if success else 'denied',actor,sid,claim_id))
 
 
 def _candidate_event(connection,event,result,admission):
@@ -342,11 +353,17 @@ class OperatorHttp:
             if method=='GET' and suffix is None:operation='appeal_read'
             elif method=='POST' and suffix=='evidence':operation='appeal_evidence'
             elif method=='POST' and suffix=='decisions':operation='appeal_decision'
+        rights_claim_match=re.fullmatch(r'/admin/rights-claims/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})(?:/(evidence|actions))?',path)
+        if rights_claim_match:
+            suffix=rights_claim_match.group(2)
+            if method=='GET' and suffix is None:operation='rights_claim_read'
+            elif method=='POST' and suffix=='evidence':operation='rights_claim_evidence'
+            elif method=='POST' and suffix=='actions':operation='rights_claim_decision'
         account_match=re.fullmatch(r'/admin/accounts/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})(/session-revocation)?',path)
         if account_match:
             if method=='GET' and account_match.group(2) is None:operation='account_read'
             elif method=='POST' and account_match.group(2):operation='account_sessions_revoke'
-        if operation is None or self.sessions is None or (operation in ('case_media_grant','case_media_range_reserved','case_media_review_confirmed') and not self._media_enabled()) or (operation in ('account_lookup','account_read','account_sessions_revoke') and not operator_account_security.configured()) or (operation in ('reference_candidate_read','reference_candidate_review') and not operator_candidate_review.configured()):
+        if operation is None or self.sessions is None or (operation in ('case_media_grant','case_media_range_reserved','case_media_review_confirmed') and not self._media_enabled()) or (operation in ('account_lookup','account_read','account_sessions_revoke') and not operator_account_security.configured()) or (operation in ('reference_candidate_read','reference_candidate_review') and not operator_candidate_review.configured()) or (operation.startswith('rights_claim_') and not operator_claim_review.configured()):
             return self._response(start_response,'404 Not Found',{'error':'not_found'})
         try:
             target=_raw_target(environ,path)
@@ -356,6 +373,7 @@ class OperatorHttp:
                     raise ValueError('range is signed in canonical query')
                 media_range=operator_media.range_input(environ.get('QUERY_STRING',''))
             username=operator_account_security.query_input(environ.get('QUERY_STRING','')) if operation=='account_lookup' else None
+            claim_after=operator_claim_review.query(environ.get('QUERY_STRING','')) if operation=='rights_claim_list' else None
             case_filter=operator_dashboard.case_query(environ.get('QUERY_STRING','')) if operation=='case_list' else None
             appeal_filter=operator_appeals.query_input(environ.get('QUERY_STRING','')) if operation=='appeal_list' else None
             reference_filter=operator_rights.query_input(environ.get('QUERY_STRING',''),matches=operation=='reference_matches') if operation in ('reference_list','reference_matches') else None
@@ -388,6 +406,11 @@ class OperatorHttp:
                         raise OperatorCredentialError('step-up required')
                 elif operation in ('appeal_evidence','appeal_decision'):
                     (operator_appeals.evidence_input if operation=='appeal_evidence' else operator_appeals.decision_input)(data)
+                    receipt=environ.get('HTTP_X_MOBSTER_OPERATOR_STEP_UP')
+                    if not isinstance(receipt,str) or not re.fullmatch(r'[A-Za-z0-9_-]{43}',receipt):
+                        raise OperatorCredentialError('step-up required')
+                elif operation in ('rights_claim_evidence','rights_claim_decision'):
+                    operator_claim_review.action_input(data,operation)
                     receipt=environ.get('HTTP_X_MOBSTER_OPERATOR_STEP_UP')
                     if not isinstance(receipt,str) or not re.fullmatch(r'[A-Za-z0-9_-]{43}',receipt):
                         raise OperatorCredentialError('step-up required')
@@ -468,6 +491,18 @@ class OperatorHttp:
                                         else: result=operator_appeals.decide(db,admission,uuid.UUID(appeal_match.group(1)),raw,data)
                                 except operator_cases.CaseUnavailable:case_error='not_found'
                                 except operator_cases.CaseConflict as exc:case_error=str(exc)
+                        elif operation.startswith('rights_claim_'):
+                            if operation in ('rights_claim_list','rights_claim_read') or self.sessions.consume_step_up(db,admission,receipt):
+                                try:
+                                    with db.transaction():
+                                        if operation=='rights_claim_list':result=operator_claim_review.page(db,admission,claim_after)
+                                        else:
+                                            cid=uuid.UUID(rights_claim_match.group(1))
+                                            if operation=='rights_claim_read':result=operator_claim_review.detail(db,admission,cid)
+                                            elif operation=='rights_claim_evidence':result=operator_claim_review.evidence(db,admission,cid,raw)
+                                            else:result=operator_claim_review.decide(db,admission,cid,raw)
+                                except operator_cases.CaseUnavailable:case_error='not_found'
+                                except operator_cases.CaseConflict as exc:case_error=str(exc)
                         elif operation in ('reference_candidate_read','reference_candidate_review'):
                             if operation=='reference_candidate_read' or self.sessions.consume_step_up(db,admission,receipt):
                                 try:
@@ -510,10 +545,12 @@ class OperatorHttp:
                     _account_event(db,operation,result,admission)
                 elif operation in ('reference_candidate_read','reference_candidate_review'):
                     _candidate_event(db,operation,result,admission)
+                elif operation.startswith('rights_claim_'):
+                    _rights_claim_event(db,operation,result,admission)
                 else:_event(db,operation,result,admission)
             if case_error is not None:
                 if case_error=='not_found': return self._response(start_response,'404 Not Found',{'error':'not_found'})
-                return self._response(start_response,'409 Conflict',{'error':'appeal_conflict' if operation.startswith('appeal_') else ('reference_conflict' if operation.startswith('reference_') else ('account_conflict' if operation.startswith('account_') else 'case_conflict')),'detail':case_error})
+                return self._response(start_response,'409 Conflict',{'error':'rights_claim_conflict' if operation.startswith('rights_claim_') else 'appeal_conflict' if operation.startswith('appeal_') else ('reference_conflict' if operation.startswith('reference_') else ('account_conflict' if operation.startswith('account_') else 'case_conflict')),'detail':case_error})
             if result is None and operation in ('case_read','reference_read','appeal_read') and admission is not None:
                 return self._response(start_response,'404 Not Found',{'error':'not_found'})
             if result is None:

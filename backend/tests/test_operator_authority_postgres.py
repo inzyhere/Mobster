@@ -429,6 +429,48 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
             with self.assertRaises(psycopg.errors.InsufficientPrivilege),db.transaction():
                 db.execute("DELETE FROM mobster_operator_candidate_review")
 
+        # Same real signed operator fixture: claimant's own native bearer
+        # submits a synthetic digest/statement; only separate proof-bound
+        # human review can read evidence and record triage. No takedown.
+        claim_session=uuid.uuid4();claim_access=secrets.token_bytes(32)
+        with self.db() as db:
+            db.execute(sql.SQL('GRANT EXECUTE ON FUNCTION mobster_rights_claim_submit(bytea,uuid,uuid,bigint,text,bytea,boolean),mobster_rights_claim_list(bytea,uuid),mobster_rights_claim_withdraw(bytea,uuid,bigint),mobster_operator_claim_list(uuid,bytea,uuid),mobster_operator_claim_detail(uuid,bytea,uuid),mobster_operator_claim_evidence(uuid,bytea,uuid,bytea),mobster_operator_claim_decide(uuid,bytea,uuid,bytea) TO {}').format(sql.Identifier(role)))
+            db.execute("UPDATE content_item SET visibility='public' WHERE content_id=%s",(matched_asset,))
+            db.execute("INSERT INTO fluxhub_auth_session(session_id,account_id,access_token_sha256,access_expires_at,device_label) VALUES (%s,%s,%s,now()+interval '10 minutes','synthetic claimant')",
+                (claim_session,recipient,claim_access))
+        with runtime() as db:
+            claim=db.execute("SELECT mobster_rights_claim_submit(%s,%s,%s,2,%s,%s,true)",(claim_access,reference_id,matched_asset,'synthetic confidential claim statement',secrets.token_bytes(32))).fetchone()[0]
+            claim_id=uuid.UUID(claim['claimId'])
+        claim_path='/admin/rights-claims/'+str(claim_id)
+        evidence_body=b'{"expectedClaimRevision":1,"expectedReviewRevision":0,"purpose":"review_claim_statement"}'
+        decision_body=b'{"expectedClaimRevision":1,"expectedReviewRevision":0,"action":"needs_documentation","reasonCode":"document_digest_only"}'
+        with patch.dict(os.environ,{'MOBSTER_OPERATOR_CLAIM_REVIEW_READY':'true'}):
+            status,body=signed_media('GET','/admin/rights-claims')
+            self.assertEqual(status,'200 OK')
+            self.assertNotIn('confidential claim',body.decode())
+            self.assertIn(str(claim_id),body.decode())
+            self.assertEqual(signed_media('POST',claim_path+'/actions',payload=decision_body,with_stepup=True)[0],'409 Conflict')
+            self.assertEqual(signed_media('POST',claim_path+'/evidence',payload=evidence_body)[0],'401 Unauthorized')
+            status,body=signed_media('POST',claim_path+'/evidence',payload=evidence_body,with_stepup=True)
+            self.assertEqual(status,'200 OK');self.assertEqual(json.loads(body)['statement'],'synthetic confidential claim statement')
+            status,body=signed_media('POST',claim_path+'/actions',payload=decision_body,with_stepup=True)
+            self.assertEqual(status,'200 OK');self.assertEqual(json.loads(body)['reviewState'],'needs_documentation')
+            self.assertEqual(signed_media('POST',claim_path+'/actions',payload=decision_body,with_stepup=True)[0],'409 Conflict')
+            with runtime() as db:
+                own=db.execute('SELECT mobster_rights_claim_list(%s,NULL)',(claim_access,)).fetchone()[0]
+                self.assertEqual(own['items'][0]['reviewState'],'needs_documentation')
+                self.assertNotIn('statement',own['items'][0])
+                self.assertEqual(db.execute('SELECT mobster_rights_claim_withdraw(%s,%s,1)',(claim_access,claim_id)).fetchone()[0]['reviewState'],'withdrawn')
+            self.assertEqual(signed_media('GET',claim_path)[0],'404 Not Found')
+        with self.db() as db:
+            self.assertEqual(db.execute('SELECT moderation_state,rights_state,publication_state FROM content_item WHERE content_id=%s',(matched_asset,)).fetchone(),('approved','cleared','published'))
+            db.execute("UPDATE fluxhub_auth_session SET revoked_at=clock_timestamp() WHERE session_id=%s",(claim_session,))
+        with runtime() as db:
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege),db.transaction():
+                db.execute('SELECT statement FROM mobster_rights_claim')
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege),db.transaction():
+                db.execute('DELETE FROM mobster_operator_claim_event')
+
         # Exact scoped account lookup/revocation on a synthetic consumer
         # account. The definer only returns coarse metadata and requires the
         # same-transaction signed/step-up proof; no credential read or reset.

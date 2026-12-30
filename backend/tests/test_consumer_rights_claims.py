@@ -31,6 +31,14 @@ class ConsumerRightsClaimTests(unittest.TestCase):
         self.assertEqual(self.call('/me/rights/claims',ready=False)[0],'404 Not Found')
         self.assertEqual(self.call('/me/rights/claims',header='Operator '+self.bearer)[0],'401 Unauthorized')
         self.factory.assert_not_called()
+    def test_intake_outage_preserves_existing_claim_access(self):
+        self.http=ConsumerRightsClaimsHttp(self.app,self.factory,True,False)
+        self.cur.fetchone.return_value=({'items':[]},)
+        self.assertEqual(self.call('/me/rights/references')[0],'404 Not Found')
+        self.assertEqual(self.call('/me/rights/claims','POST',self.data)[0],'404 Not Found')
+        self.assertEqual(self.call('/me/rights/claims')[0],'200 OK')
+        self.assertEqual(self.call('/me/rights/claims/'+str(uuid.uuid4())+'/withdraw','POST',{'expectedRevision':1})[0],'200 OK')
+
     def test_only_digest_and_exact_definer_parameters(self):
         self.cur.fetchone.return_value=({'status':'claim_only'},)
         self.assertEqual(self.call('/me/rights/claims','POST',self.data),('200 OK',{'status':'claim_only'}))

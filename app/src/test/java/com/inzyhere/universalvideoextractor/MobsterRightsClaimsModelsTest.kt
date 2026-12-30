@@ -37,6 +37,7 @@ class MobsterRightsClaimsModelsTest {
             .put("revision",1).put("state","submitted").put("territory","WORLD").put("rightsBasis","owns").put("status","claim_only")
             .put("createdAt","2026-12-30T00:00:00Z").put("expiresAt","2027-03-30T00:00:00Z")
         assertEquals("submitted",RightsClaimModels.claim(row).state)
+        assertEquals("needs_documentation",RightsClaimModels.claim(row.put("reviewState","needs_documentation").put("reviewReason","document_digest_only")).reviewState)
         assertThrows(IllegalArgumentException::class.java){RightsClaimModels.claim(row.put("state","removed"))}
     }
 }

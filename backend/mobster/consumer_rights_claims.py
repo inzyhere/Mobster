@@ -38,8 +38,9 @@ def claim_input(data):
 
 
 class ConsumerRightsClaimsHttp:
-    def __init__(self,app,connect,ready=False):
+    def __init__(self,app,connect,ready=False,submit_ready=None):
         self.app=app;self.connect=connect;self.ready=ready
+        self.submit_ready=ready if submit_ready is None else submit_ready
 
     @staticmethod
     def response(start,status,data):
@@ -55,6 +56,11 @@ class ConsumerRightsClaimsHttp:
         withdraw=re.fullmatch('/me/rights/claims/('+UUID+')/withdraw',path) if method=='POST' else None
         if not self.ready or not ((method=='GET' and (path in ('/me/rights/references','/me/rights/claims') or candidates))
                                   or (method=='POST' and (path=='/me/rights/claims' or withdraw))):
+            return self.response(start,'404 Not Found',{'error':'not_found'})
+        # A temporary operator or maintenance outage must not strand prior
+        # claimants: own list/withdrawal remain readable while new intake closes.
+        existing=(method=='GET' and path=='/me/rights/claims') or withdraw is not None
+        if not existing and not self.submit_ready:
             return self.response(start,'404 Not Found',{'error':'not_found'})
         auth=environ.get('HTTP_AUTHORIZATION','')
         bearer=re.fullmatch(r'Bearer ([A-Za-z0-9_-]{32,2048})',auth) if isinstance(auth,str) else None

@@ -9,7 +9,8 @@ internal data class RightsClaimReference(val id:String,val contentId:String,val 
     val validUntil:String,val basis:String)
 internal data class RightsClaimCandidate(val id:String,val mediaType:String,val title:String,val createdAt:String)
 internal data class OwnRightsClaim(val id:String,val referenceId:String,val candidateId:String,val revision:Long,
-    val referenceRevision:Long,val state:String,val territory:String,val basis:String,val createdAt:String,val expiresAt:String)
+    val referenceRevision:Long,val state:String,val territory:String,val basis:String,val createdAt:String,val expiresAt:String,
+    val reviewState:String="pending",val reviewReason:String?=null)
 internal data class RightsClaimPage<T>(val items:List<T>,val next:String?)
 internal object RightsClaimModels {
     fun id(value:String):String=value.also {require(UUID.fromString(it).toString()==it)}
@@ -38,9 +39,16 @@ internal object RightsClaimModels {
     fun claim(obj:JSONObject):OwnRightsClaim{
         require(obj.getString("status")=="claim_only")
         val state=obj.getString("state").also{require(it in setOf("submitted","withdrawn"))}
+        val reviewState=obj.optString("reviewState",if(state=="withdrawn")"withdrawn" else "pending")
+        val reviewReason=if(obj.isNull("reviewReason"))null else obj.getString("reviewReason")
+        val reasons=mapOf("needs_documentation" to setOf("document_digest_only","ownership_scope_unverified","license_scope_unverified"),
+            "reviewed_no_action" to setOf("insufficient_evidence","possible_authorized_use","no_action_needed"),
+            "refer_to_policy_review" to setOf("human_policy_review_required"))
+        require(if(state=="withdrawn")reviewState=="withdrawn"&&reviewReason==null
+            else if(reviewState=="pending")reviewReason==null else reviewReason in reasons[reviewState].orEmpty())
         return OwnRightsClaim(id(obj.getString("claimId")),id(obj.getString("referenceId")),id(obj.getString("candidateId")),
             revision(obj,"revision"),revision(obj,"referenceRevision"),state,territory(obj.getString("territory")),basis(obj.getString("rightsBasis")),
-            OffsetDateTime.parse(obj.getString("createdAt")).toString(),OffsetDateTime.parse(obj.getString("expiresAt")).toString())
+            OffsetDateTime.parse(obj.getString("createdAt")).toString(),OffsetDateTime.parse(obj.getString("expiresAt")).toString(),reviewState,reviewReason)
     }
     fun claims(obj:JSONObject)=page(obj,::claim)
     fun submission(ref:RightsClaimReference,candidate:RightsClaimCandidate,statement:String,evidence:String,attested:Boolean):JSONObject{
