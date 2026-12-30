@@ -98,8 +98,8 @@ private fun NativePulseOverlay(owner: String, streamId: String, provider: String
     val subscription=remember { if(nativeRoomId!=null) MobsterRealtimeScope("pulse",nativeRoomId)
         else MobsterRealtimeScope("external_pulse",streamId,provider=provider,providerStreamId=providerStreamId) }
     MobsterRealtimeLease(owner,subscription)
-    val realtime by MobsterRealtime.view.collectAsState()
-    val pushed=realtime.snapshots[subscription].takeIf { realtime.owner==owner && realtime.online }
+    val realtime = MobsterRealtime.view.collectAsState().value
+    val pushed=realtime.snapshots[subscription].takeIf { realtime.matchesCurrent(owner) && realtime.online }
     val latestPushed by androidx.compose.runtime.rememberUpdatedState(pushed)
     val lifecycle=LocalLifecycleOwner.current.lifecycle
     var resumed by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
@@ -142,8 +142,9 @@ private fun NativePulseOverlay(owner: String, streamId: String, provider: String
         if(latestPushed==null) applySnapshot(snapshot)
     }
     LaunchedEffect(resumed,pushed) {
-        if(!resumed || pushed==null) return@LaunchedEffect
+        if(!resumed || pushed==null || !realtime.matchesCurrent(owner)) return@LaunchedEffect
         mutex.withLock {
+            if(!realtime.matchesCurrent(owner)) return@withLock
             try {
                 if(pushed.isEmpty()) { moments=emptyList(); joinedMomentIds=emptySet(); available=false }
                 else applySnapshot(api.decode(org.json.JSONObject(pushed)))

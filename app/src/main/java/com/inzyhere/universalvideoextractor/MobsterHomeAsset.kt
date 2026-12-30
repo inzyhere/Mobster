@@ -197,15 +197,15 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
     }
     val reactionScope = remember(post.id) { MobsterRealtimeScope("reactions",post.id) }
     MobsterRealtimeLease(owner,reactionScope,enabled=post.public)
-    val realtime by MobsterRealtime.view.collectAsState()
+    val realtime = MobsterRealtime.view.collectAsState().value
     val liveSnapshot = realtime.snapshots.entries.firstOrNull {
         it.key.kind=="reactions" && post.id in it.key.ids
-    }?.value.takeIf { realtime.owner==owner && realtime.online }
+    }?.value.takeIf { realtime.matchesCurrent(owner) && realtime.online }
     val reactionSnapshot = liveSnapshot ?: realtime.fallbackSnapshots.entries.firstOrNull {
         it.key.kind=="reactions" && post.id in it.key.ids
-    }?.value.takeIf { realtime.owner==owner }
+    }?.value.takeIf { realtime.matchesCurrent(owner) }
     LaunchedEffect(owner,post.id,reactionSnapshot) {
-        if (busy || reactionSnapshot.isNullOrEmpty() || MobsterSession.accountId.value!=owner) return@LaunchedEffect
+        if (busy || reactionSnapshot.isNullOrEmpty() || !realtime.matchesCurrent(owner)) return@LaunchedEffect
         val items=runCatching {
             val array=JSONObject(reactionSnapshot).getJSONArray("items")
             List(array.length()) { array.getJSONObject(it) }

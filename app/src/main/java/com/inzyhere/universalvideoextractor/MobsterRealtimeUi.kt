@@ -12,7 +12,7 @@ import kotlinx.coroutines.delay
 internal fun MobsterRealtimeRevision(owner:String?, vararg topics:String):Long {
     MobsterRealtimeLease(owner)
     val view by MobsterRealtime.view.collectAsState()
-    return if(owner!=null && view.owner==owner) topics.maxOfOrNull { view.revisions[it] ?: 0L } ?: 0L else 0L
+    return if(view.matchesCurrent(owner)) topics.maxOfOrNull { view.revisions[it] ?: 0L } ?: 0L else 0L
 }
 
 /** Wait until an existing user operation completes; don't cancel it on a remote event.

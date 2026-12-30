@@ -258,3 +258,31 @@ HTTP/PG approval, pending, cancellation, conflict and block regression and
 Android receipt validation/merge tests are added for canonical CI. This is
 not a physical process-death, concurrent-device, network or production test;
 the complete optimistic UI/revision, durable observer and rollout gates remain.
+
+Actual P2a.1 canonical run 52787813344: 1,718 backend tests, one optional skip;
+the real PostgreSQL/WSGI receipt regression and all three isolated projection
+tests passed. All nine Node tests passed. Android first attempt was blocked by
+a Maven 429 dependency response; the same-source retry 163408957880 completed
+release Kotlin compile, JVM tests and lint successfully. No dependency or test
+was weakened. No production rollout.
+
+## P2a.2: fence realtime revisions and snapshots by exact authentication session
+
+The socket previously observed only account-ID changes. Accepting a new
+authentication session for the same account increments the existing
+`MobsterSession.sessionGeneration` without changing its account ID. This
+could leave the old connection and replay cursor in use. The same foreground
+lease set also let reconciliation return without restarting. Fix the
+existing socket/cursor, not a second realtime transport: observe both values,
+reset the cursor and view and cancel/reconnect when either changes;
+foreground lease churn and normal access-token rotation retain the same
+authenticated generation. Every frame/current connection check rejects a
+replaced session. The view carries its generation, and the existing
+reaction/discussion/chat/Pulse snapshot consumers and revision helpers check
+the exact account and generation before applying the view. No extra polling,
+backend calls per card, storage changes or wire protocol changes.
+
+Add tests for same-account new authentication generation, unchanged generation,
+cross-account/sign-out cursor reset, and view matching. This is a source
+regression scope, not proof that every UI cache or native socket has been
+exercised across Android process death. Full canonical Android CI required.
