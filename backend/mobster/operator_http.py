@@ -176,6 +176,7 @@ def _media_event(connection,event,admission,*,grant=None,ticket=None,success=Fal
     case_id=None;grant_id=None;range_id=None;first=None;last=None
     if grant is not None and success:
         case_id=uuid.UUID(grant['caseId']);grant_id=uuid.UUID(grant['grantId'])
+        if event=='case_media_review_confirmed':range_id=uuid.UUID(grant['rangeId'])
     if ticket is not None:
         if success:case_id=ticket.case_id
         grant_id=ticket.grant_id;range_id=ticket.request_id;first=ticket.first;last=ticket.last
@@ -266,6 +267,7 @@ class OperatorHttp:
                     try:
                         with db.transaction():
                             verified=operator_media.revalidate(db,self.sessions,admission,ticket)
+                            if verified:operator_media.mark_ready(db,admission,ticket)
                     except Exception:
                         verified=False
                 _media_event(db,'case_media_range_ready',admission,ticket=ticket,success=verified)
@@ -276,6 +278,7 @@ class OperatorHttp:
             start_response('206 Partial Content',[
                 ('Content-Type',ticket.snapshot.mime_type),('Content-Length',str(ticket.length)),
                 ('Content-Range',f'bytes {ticket.first}-{ticket.last}/{ticket.snapshot.size}'),
+                ('X-Mobster-Review-Range-Id',str(ticket.request_id)),
                 ('Cache-Control','private, no-store, max-age=0'),('Vary','Authorization'),
                 ('Pragma','no-cache'),('X-Content-Type-Options','nosniff'),('Referrer-Policy','no-referrer')])
             response=_MediaRangeResponse(data)
@@ -298,9 +301,10 @@ class OperatorHttp:
         action_match=re.fullmatch(r'/admin/cases/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})/(triage|evidence|decisions)',path)
         if method=='POST' and action_match:
             operation={'triage':'case_triage','evidence':'case_evidence','decisions':'case_decision'}[action_match.group(2)]
-        media_match=re.fullmatch(r'/admin/cases/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})/(media-grant|media)',path)
+        media_match=re.fullmatch(r'/admin/cases/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})/(media-grant|media-confirm|media)',path)
         if media_match:
             if method=='POST' and media_match.group(2)=='media-grant':operation='case_media_grant'
+            elif method=='POST' and media_match.group(2)=='media-confirm':operation='case_media_review_confirmed'
             elif method=='GET' and media_match.group(2)=='media':operation='case_media_range_reserved'
         reference_match=re.fullmatch(r'/admin/references/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})(?:/(matches|actions))?',path)
         if reference_match:
@@ -314,7 +318,7 @@ class OperatorHttp:
             if method=='GET' and suffix is None:operation='appeal_read'
             elif method=='POST' and suffix=='evidence':operation='appeal_evidence'
             elif method=='POST' and suffix=='decisions':operation='appeal_decision'
-        if operation is None or self.sessions is None or (operation in ('case_media_grant','case_media_range_reserved') and not self._media_enabled()):
+        if operation is None or self.sessions is None or (operation in ('case_media_grant','case_media_range_reserved','case_media_review_confirmed') and not self._media_enabled()):
             return self._response(start_response,'404 Not Found',{'error':'not_found'})
         try:
             target=_raw_target(environ,path)
@@ -342,8 +346,9 @@ class OperatorHttp:
                 if operation=='step_up':
                     _fields(data,'actionSha256','credential','code')
                     args.update(action_sha256=_bytes(data['actionSha256'],32),credential=data['credential'],code=data['code'])
-                elif operation=='case_media_grant':
-                    media_revision=operator_media.issue_input(data)
+                elif operation in ('case_media_grant','case_media_review_confirmed'):
+                    if operation=='case_media_grant':media_revision=operator_media.issue_input(data)
+                    else:media_confirmation=operator_media.confirm_input(data)
                     receipt=environ.get('HTTP_X_MOBSTER_OPERATOR_STEP_UP')
                     if not isinstance(receipt,str) or not re.fullmatch(r'[A-Za-z0-9_-]{43}',receipt):
                         raise OperatorCredentialError('step-up required')
@@ -397,11 +402,12 @@ class OperatorHttp:
                         elif operation=='operations_read': result=operator_operations.snapshot(db)
                         elif operation=='case_list': result=operator_dashboard.list_cases(db,admission,**case_filter)
                         elif operation=='case_read': result=operator_dashboard.case_detail(db,admission,uuid.UUID(case_match.group(1)))
-                        elif operation=='case_media_grant':
+                        elif operation in ('case_media_grant','case_media_review_confirmed'):
                             if self.sessions.consume_step_up(db,admission,receipt):
                                 try:
                                     with db.transaction():
-                                        result=operator_media.issue(db,admission,uuid.UUID(media_match.group(1)),media_revision)
+                                        if operation=='case_media_grant':result=operator_media.issue(db,admission,uuid.UUID(media_match.group(1)),media_revision)
+                                        else:result=operator_media.confirm(db,admission,uuid.UUID(media_match.group(1)),*media_confirmation)
                                 except operator_cases.CaseUnavailable:case_error='not_found'
                                 except operator_cases.CaseConflict as exc:case_error=str(exc)
                         elif operation=='appeal_list': result=operator_appeals.list_appeals(db,admission,**appeal_filter)
@@ -441,7 +447,7 @@ class OperatorHttp:
                         elif operation=='logout' and self.sessions.logout(db,admission):
                             result={'loggedOut':True}
                 # Record outcome before committing credentials/nonces or actions.
-                if operation=='case_media_grant':
+                if operation in ('case_media_grant','case_media_review_confirmed'):
                     _media_event(db,operation,admission,grant=result,success=result is not None)
                 else:_event(db,operation,result,admission)
             if case_error is not None:
