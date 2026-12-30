@@ -62,6 +62,12 @@ connect_database = DatabaseConnector(
 # Mobster-owned sessions are checked first. Firebase ID tokens remain a
 # compatibility path while the Android client migrates to Mobster sessions.
 password_auth = PasswordAuthService()
+from mobster.factor_login import FactorUnavailable, configured_factor_login, active_consumer_factor
+try:
+    factor_login = configured_factor_login(os.environ)
+except FactorUnavailable:
+    logging.getLogger(__name__).error("Authenticator key custody unavailable")
+    factor_login = None
 legacy_project = os.environ.get("FIREBASE_PROJECT_ID", "").strip()
 firebase_identity = FirebaseIdentityVerifier(legacy_project) if legacy_project else None
 # Independent compatibility switches. Preserve existing deployments by default;
@@ -98,7 +104,7 @@ def authenticate_bearer(token: str):
                                                        allow_create=not (email_signup_required or phone_signup_required))
         with connection.cursor() as cursor:
             cursor.execute("SELECT migrated_at FROM mobster_firebase_identity WHERE account_id = %s", (account_id,))
-            if cursor.fetchone()[0] is not None:
+            if cursor.fetchone()[0] is not None or active_consumer_factor(cursor,account_id):
                 return None
         connection.commit()
         return account_id
@@ -114,8 +120,12 @@ def verify_migration(connection, token):
         raise PermissionError("legacy account verification unavailable")
     try:
         uid, display_name = firebase_identity.verify(token, require_recent=True)
-        return resolve_mobster_account_id(connection, uid, display_name,
+        account_id = resolve_mobster_account_id(connection, uid, display_name,
                                           allow_create=not (email_signup_required or phone_signup_required))
+        with connection.cursor() as cursor:
+            if active_consumer_factor(cursor,account_id):
+                raise PermissionError("authenticator sign-in required")
+        return account_id
     except ValueError as exc:
         raise PermissionError("verify your existing account again") from exc
 
@@ -139,6 +149,7 @@ api = create_feed_app(
     phone_signup_service=phone_signup_service,
     email_signup_required=email_signup_required,
     email_signup_service=email_signup_service,
+    factor_login=factor_login,
 )
 
 

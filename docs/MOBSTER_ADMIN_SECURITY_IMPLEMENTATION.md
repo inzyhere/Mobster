@@ -91,3 +91,32 @@ purpose/binding denial, atomic concurrency/replay, attempt persistence,
 session revocation, autocommit refusal and one-use recovery. Real PostgreSQL must run in CI;
 the current workspace lacks a local server and the offline test runner
 skips those five checks. No production migration or factor activation.
+
+## P0.2b: consumer sign-in continuation candidate
+
+Migration 123 binds native access/refresh sessions to the exact active factor
+used at issuance. The shared Mobster consumer-session assurance predicate
+is used by native bearer, refresh, credential confirmation, current session,
+realtime replay and scope, native Live grants, push registration and recovery
+contact checks. Legacy Firebase bearer/migration cannot replace an active
+authenticator. Password and verified WebAuthn primary paths issue an opaque,
+short-lived continuation only to clients that announce
+X-Mobster-Authenticator: 1; a non-capable client receives a refusal and no
+session. /auth/totp/verify resolves account from opaque challenge and primary
+binding tokens (not submitted username/UUID); the validated code, advancing
+counter, verified challenge and one-use session receipt are consumed in a
+single caller transaction. Invalidated challenges are distinct from verified
+ones. Failed attempts commit. No ordinary access/refresh tokens are returned
+in the pending response, and recovered codes are never accepted as login
+codes. The keyring comes only from separate server-secret configuration;
+missing key custody fails closed for enrolled accounts.
+
+This increment does not expose enrollment, disable/replacement or reset
+endpoints, configure keys, grant operator permissions, or activate any user
+factor. Android/web continuation UI and safe recovery remain release
+dependencies; old compatible accounts without a factor keep their contract.
+Local focused tests: 110 total, 101 passed, 9 disposable PostgreSQL tests
+skipped because the local environment has no running PostgreSQL. New real
+tests cover password HTTP continuation, stale native sessions/refresh,
+invalidated receipts, credential-change invalidation and real WebAuthn primary proof. Require actual PG CI
+before production claims. No prod migration or deploy.

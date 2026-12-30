@@ -13,7 +13,8 @@ def _session(cur, account, bearer):
         JOIN fluxhub_account a ON a.account_id=s.account_id
         WHERE s.account_id=%s AND s.access_token_sha256=%s
           AND s.revoked_at IS NULL AND s.access_expires_at>now()
-          AND a.account_status='active' FOR UPDATE OF s""",
+          AND a.account_status='active'
+          AND mobster_consumer_session_assured(s.account_id,s.consumer_factor_id) FOR UPDATE OF s""",
         (_id(account), hashlib.sha256(bearer.encode("ascii")).digest()))
     row = cur.fetchone()
     if not row:

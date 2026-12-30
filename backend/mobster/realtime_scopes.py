@@ -143,7 +143,8 @@ def _authorize(db,digest,owner):
         cur.execute("""SELECT s.account_id FROM fluxhub_auth_session s
             JOIN fluxhub_account a ON a.account_id=s.account_id
             WHERE s.access_token_sha256=%s AND s.revoked_at IS NULL
-            AND s.access_expires_at>now() AND a.account_status='active'""",(digest,))
+            AND s.access_expires_at>now() AND a.account_status='active'
+            AND mobster_consumer_session_assured(s.account_id,s.consumer_factor_id)""",(digest,))
         row=cur.fetchone()
     if not row or account_uuid(row[0])!=owner:
         raise PermissionError("credential expired or revoked")

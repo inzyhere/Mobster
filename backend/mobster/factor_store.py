@@ -197,7 +197,7 @@ class FactorStore:
                 cur.execute("UPDATE mobster_auth_factor SET last_step=%s WHERE factor_id=%s AND last_step<%s",(step,factor_id,step))
                 if cur.rowcount != 1:
                     return FactorResult(False)
-            cur.execute("UPDATE mobster_factor_challenge SET consumed_at=clock_timestamp() WHERE challenge_sha256=%s",(digest,))
+            cur.execute("UPDATE mobster_factor_challenge SET consumed_at=clock_timestamp(), proof_verified_at=clock_timestamp() WHERE challenge_sha256=%s",(digest,))
             if kind!="enroll":
                 return FactorResult(True)
             cur.execute("UPDATE mobster_auth_factor SET state='active',activated_at=clock_timestamp() WHERE factor_id=%s AND state='pending'",(factor_id,))
@@ -212,3 +212,5 @@ class FactorStore:
     @staticmethod
     def _revoke_consumer_sessions(cur,account_id):
         cur.execute("UPDATE fluxhub_auth_session SET revoked_at=clock_timestamp() WHERE account_id=%s AND revoked_at IS NULL",(account_id,))
+        cur.execute("""UPDATE mobster_factor_challenge SET consumed_at=clock_timestamp()
+            WHERE account_id=%s AND purpose='consumer' AND consumed_at IS NULL""", (account_id,))

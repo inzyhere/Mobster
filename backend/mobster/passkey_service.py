@@ -336,7 +336,8 @@ class PasskeyAuthService:
             )
             return {"challengeId": challenge_id, "publicKey": json.loads(w["options_to_json"](options))}
 
-    def complete_authentication(self, connection, challenge_id, credential, device_label=None):
+    def complete_authentication(self, connection, challenge_id, credential, device_label=None, *,
+                                factor_login=None, factor_capable=False):
         w = self._load_webauthn()
         try:
             challenge_uuid = uuid.UUID(str(challenge_id))
@@ -410,9 +411,12 @@ class PasskeyAuthService:
                    WHERE credential_id = %s AND revoked_at IS NULL""",
                 (verified.new_sign_count, credential_id),
             )
-            session, session_id = PasswordAuthService._issue_session(cursor, account_id, device_label)
-            self._audit(cursor, account_id, "passkey_login_succeeded", "success",
-                        {"sessionId": str(session_id)})
+            from .factor_login import issue_primary_or_challenge
+            session, session_id = issue_primary_or_challenge(connection,cursor,account_id,device_label,
+                                                              factor_login,factor_capable)
+            if session_id is not None:
+                self._audit(cursor, account_id, "passkey_login_succeeded", "success",
+                            {"sessionId": str(session_id)})
             return session
 
 

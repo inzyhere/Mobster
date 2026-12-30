@@ -13,6 +13,7 @@ import uuid
 from typing import Protocol
 from urllib.parse import parse_qs
 
+from .factor_login import FactorRequired, FactorUnavailable
 from .auth_service import (
     InvalidAuthInput, InvalidCredentials, RefreshReplayDetected, UsernameUnavailable,
 )
@@ -92,7 +93,7 @@ class FeedHttpApi:
                  auth_service=None, passkey_service=None, recovery_service=None, verify_migration=None,
                  creator_multipart_service=None, creator_publication_service=None,
                  phone_signup_required=False, phone_signup_service=None,
-                 email_signup_required=False, email_signup_service=None):
+                 email_signup_required=False, email_signup_service=None, factor_login=None):
         if not callable(connection_factory):
             raise ValueError("connection_factory is required")
         if not isinstance(cursor_secret, (bytes, bytearray)) or len(cursor_secret) < 32:
@@ -109,6 +110,7 @@ class FeedHttpApi:
         self.media_delivery = media_delivery
         self.verify_migration = verify_migration
         self.auth_service = auth_service
+        self.factor_login = factor_login
         self.passkey_service = passkey_service
         self.recovery_service = recovery_service
         self.creator_multipart_service = creator_multipart_service
@@ -457,7 +459,7 @@ class FeedHttpApi:
         is_auth_route = (
             is_auth_account_route or is_phone_signup_route or is_email_signup_route or is_auth_username_session_route or is_auth_refresh_route
             or is_auth_logout_route or is_recovery_contacts_route or is_recovery_consume_route
-            or is_passkey_route or path in {"/auth/confirm", "/auth/password", "/auth/usernames/availability",
+            or is_passkey_route or path in {"/auth/totp/verify", "/auth/confirm", "/auth/password", "/auth/usernames/availability",
                                             "/auth/passkeys/signup/verify", "/auth/passkeys/migration/options",
                                             "/auth/passkeys/migration/verify"}
         )
@@ -1505,7 +1507,22 @@ class FeedHttpApi:
                         self._problem(request_id, 503, "identity_unavailable",
                                       "Identity service unavailable", retryable=True),
                     )
-                payload = self._read_json(environ)
+                payload = self._read_json(environ, max_body_bytes=8192) if path == "/auth/totp/verify" else self._read_json(environ)
+                factor_capable = self._header(environ, "X-Mobster-Authenticator") == "1"
+                if path == "/auth/totp/verify":
+                    if account_id is not None:
+                        raise ValueError("already signed in")
+                    if set(payload) != {"challenge", "bindingToken", "code"}:
+                        raise ValueError("challenge, bindingToken and code required")
+                    if self.factor_login is None:
+                        raise FactorUnavailable("authenticator verification unavailable")
+                    result = self.factor_login.complete(connection, payload["challenge"], payload["bindingToken"],
+                                                        payload["code"], self._header(environ, "X-Device-Label"))
+                    connection.commit()  # Includes failed attempt counters.
+                    if result is None:
+                        return self._response(start_response, "401 Unauthorized",
+                            self._problem(request_id,401,"invalid_factor","Invalid or expired authenticator proof"))
+                    return self._response(start_response,"200 OK",result)
                 signup_gate = self.email_signup_required or self.phone_signup_required
                 signup_service = (self.email_signup_service if self.email_signup_required else
                                   self.phone_signup_service if self.phone_signup_required else None)
@@ -1713,12 +1730,13 @@ class FeedHttpApi:
                 if is_auth_username_session_route:
                     if set(payload) != {"username", "password"}:
                         raise ValueError("username and password are required")
+                    kwargs = {"factor_login":self.factor_login,"factor_capable":True} if factor_capable else {}
                     result = self.auth_service.create_username_session(
                         connection, payload["username"], payload["password"],
-                        self._header(environ, "X-Device-Label"),
+                        self._header(environ, "X-Device-Label"), **kwargs
                     )
                     connection.commit()
-                    return self._response(start_response, "200 OK", result)
+                    return self._response(start_response, "202 Accepted" if result.get("mfaRequired") else "200 OK", result)
                 if is_passkey_route:
                     if self.passkey_service is None:
                         return self._response(
@@ -1759,12 +1777,13 @@ class FeedHttpApi:
                         return self._response(start_response, "200 OK", result)
                     if set(payload) != {"challengeId", "credential"}:
                         raise ValueError("challengeId and credential are required")
+                    kwargs = {"factor_login":self.factor_login,"factor_capable":True} if factor_capable else {}
                     result = self.passkey_service.complete_authentication(
                         connection, payload["challengeId"], payload["credential"],
-                        self._header(environ, "X-Device-Label"),
+                        self._header(environ, "X-Device-Label"), **kwargs
                     )
                     connection.commit()
-                    return self._response(start_response, "200 OK", result)
+                    return self._response(start_response, "202 Accepted" if result.get("mfaRequired") else "200 OK", result)
                 if set(payload) != {"refreshToken"}:
                     raise ValueError("refreshToken is required")
                 result = self.auth_service.rotate_refresh_token(
@@ -2244,6 +2263,16 @@ class FeedHttpApi:
             return self._response(start_response, "409 Conflict",
                                   self._problem(request_id, 409, "credential_conflict",
                                                 "Credential change blocked", str(exc)))
+        except FactorRequired:
+            self._rollback(connection)
+            return self._response(start_response,"409 Conflict",
+                                  self._problem(request_id,409,"authenticator_required",
+                                                "Use an authenticator-compatible client and sign in again"))
+        except FactorUnavailable:
+            self._rollback(connection)
+            return self._response(start_response,"503 Service Unavailable",
+                                  self._problem(request_id,503,"authenticator_unavailable",
+                                                "Authenticator verification unavailable",retryable=True))
         except InvalidCredentials as exc:
             # Failed password attempts write a coarse audit event. The auth
             # request has no other writes on this failure path.
@@ -2344,7 +2373,7 @@ def create_feed_app(connection_factory, cursor_secret, authenticate_bearer, *,
                     media_delivery=None, auth_service=None, passkey_service=None,
                     recovery_service=None, verify_migration=None, creator_multipart_service=None,
                     creator_publication_service=None, phone_signup_required=False,
-                    phone_signup_service=None, email_signup_required=False, email_signup_service=None):
+                    phone_signup_service=None, email_signup_required=False, email_signup_service=None, factor_login=None):
     """Return a WSGI app; mount it behind TLS, rate limits and request logging."""
     return FeedHttpApi(
         connection_factory, cursor_secret, authenticate_bearer,
@@ -2360,4 +2389,5 @@ def create_feed_app(connection_factory, cursor_secret, authenticate_bearer, *,
         phone_signup_service=phone_signup_service,
         email_signup_required=email_signup_required,
         email_signup_service=email_signup_service,
+        factor_login=factor_login,
     )

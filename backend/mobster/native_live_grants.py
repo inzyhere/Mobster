@@ -92,7 +92,8 @@ def _session(cur, account, token):
         raise PermissionError("native session required") from None
     cur.execute("""SELECT session_id FROM fluxhub_auth_session
         WHERE account_id=%s AND access_token_sha256=%s AND revoked_at IS NULL
-          AND access_expires_at>now()""", (account,hashed))
+          AND access_expires_at>now()
+          AND mobster_consumer_session_assured(account_id,consumer_factor_id)""", (account,hashed))
     row = cur.fetchone()
     if not row:
         raise PermissionError("native session required")
@@ -267,7 +268,8 @@ class LiveGrantService:
         if slot and room_id == slot[0]:
             ephemeral_session_sql = """(c.source_type<>'live_session' OR (
                 EXISTS(SELECT 1 FROM fluxhub_auth_session s WHERE s.session_id=g.session_id
-                    AND s.account_id=g.account_id AND s.revoked_at IS NULL AND s.access_expires_at>now())
+                    AND s.account_id=g.account_id AND s.revoked_at IS NULL AND s.access_expires_at>now()
+                    AND mobster_consumer_session_assured(s.account_id,s.consumer_factor_id))
                 AND ((g.purpose='publish' AND ((r.room_state='broadcasting' AND r.heartbeat_at>now()-interval '30 seconds')
                     OR (r.room_state='scheduled' AND r.startup_deadline>now())))
                 OR (g.purpose='view' AND mobster_live_allowed(r.room_id,g.account_id)
