@@ -396,3 +396,67 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
         with self.db() as db:
             with self.assertRaises(psycopg.errors.RaiseException),db.transaction():
                 db.execute("DELETE FROM mobster_operator_case_decision WHERE case_id=%s",(report,))
+
+    def test_authorized_exact_reference_candidate_never_auto_removes(self):
+        import datetime as dt
+        import psycopg
+        from psycopg import sql
+        from unittest.mock import Mock
+        from mobster import operator_rights as rights
+        owner,creator,other,reviewer,source,candidate,declaration=(uuid.uuid4() for _ in range(7))
+        role='operator_rights_runtime_'+uuid.uuid4().hex
+        password=secrets.token_urlsafe(32)
+        digest=secrets.token_hex(32)
+        def cleanup():
+            with self.db() as db:
+                db.execute('DELETE FROM fluxhub_upload_session WHERE content_id IN (%s,%s)',(source,candidate))
+                db.execute('DELETE FROM content_item WHERE content_id IN (%s,%s)',(source,candidate))
+                db.execute('DELETE FROM fluxhub_account WHERE account_id IN (%s,%s,%s,%s)',(owner,creator,other,reviewer))
+                db.execute(sql.SQL('DROP OWNED BY {}').format(sql.Identifier(role)))
+                db.execute(sql.SQL('DROP ROLE {}').format(sql.Identifier(role)))
+        with self.db() as db:
+            db.execute(sql.SQL('CREATE ROLE {} LOGIN NOSUPERUSER NOCREATEROLE NOBYPASSRLS PASSWORD {}').format(sql.Identifier(role),sql.Literal(password)))
+            db.execute(sql.SQL('GRANT USAGE ON SCHEMA {} TO {}').format(sql.Identifier(self.schema),sql.Identifier(role)))
+            db.execute(sql.SQL('GRANT SELECT ON fluxhub_account,account_follow,account_block,mobster_account_privacy,mobster_profile_avatar,content_safety_assessment TO {}').format(sql.Identifier(role)))
+            db.execute(sql.SQL('GRANT SELECT,UPDATE ON content_item,fluxhub_upload_session,content_asset_rights_declaration TO {}').format(sql.Identifier(role)))
+            db.execute(sql.SQL('GRANT SELECT,INSERT,UPDATE ON mobster_rights_reference TO {}').format(sql.Identifier(role)))
+            db.execute(sql.SQL('GRANT INSERT ON mobster_operator_rights_event TO {}').format(sql.Identifier(role)))
+            for aid in (owner,creator,other,reviewer):
+                db.execute('INSERT INTO fluxhub_account(account_id,username) VALUES (%s,%s)',(aid,'rights_'+aid.hex[:12]))
+            for aid,author in ((source,creator),(candidate,other)):
+                db.execute("""INSERT INTO content_item(content_id,creator_account_id,media_type,mime_type,title,
+                  visibility,publication_state,rights_state,moderation_state,safety_state,availability_state,published_at)
+                  VALUES(%s,%s,'video','video/mp4','synthetic fixture','public','published','cleared','approved','clean','available',now())""",(aid,author))
+                db.execute("""INSERT INTO fluxhub_upload_session(upload_id,creator_account_id,idempotency_key,request_digest,
+                  display_name,declared_mime_type,expected_size_bytes,visibility,storage_provider,storage_upload_id,
+                  storage_object_key,state,verified_sha256,detected_mime_type,actual_size_bytes,object_version,content_id,
+                  expires_at,finalized_at)
+                  VALUES(%s,%s,%s,%s,'fixture.mp4','video/mp4',10,'public','fixture',%s,%s,'verified',%s,'video/mp4',10,%s,%s,
+                  now()+interval '1 day',now())""",(uuid.uuid4(),author,uuid.uuid4().hex,digest,uuid.uuid4().hex,
+                  'private/fluxhub/immutable/'+str(aid)+'/'+digest,digest,'sha256:'+digest+':fixture',aid))
+                db.execute("""INSERT INTO content_safety_assessment(assessment_id,content_id,sha256,scanner_name,scanner_version,verdict)
+                   VALUES(%s,%s,%s,'synthetic scanner','1','clean')""",(uuid.uuid4(),aid,digest))
+            db.execute("""INSERT INTO content_asset_rights_declaration(declaration_id,content_id,creator_account_id,declaration_version,
+                rights_basis,statement_version,attested,idempotency_key,request_sha256,review_state,reviewed_at,reviewer_account_id)
+               VALUES (%s,%s,%s,1,'owns','synthetic',true,%s,%s,'accepted',now(),%s)""",
+                       (declaration,source,creator,uuid.uuid4().hex,secrets.token_bytes(32),reviewer))
+        self.addCleanup(cleanup)
+        admission=Mock(account_id=owner,session_id=uuid.uuid4())
+        def runtime():
+            return psycopg.connect(self.dsn,user=role,password=password,options='-c search_path='+self.schema+',public')
+        today=dt.datetime.now(dt.timezone.utc).date()
+        with runtime() as db:
+            result=rights.register(db,admission,content_id=source,declaration_id=declaration,
+              territory='WORLD',valid_from=today-dt.timedelta(days=1),valid_until=today+dt.timedelta(days=10),proof_digest=secrets.token_bytes(32))
+            identifier=uuid.UUID(result['referenceId'])
+            self.assertEqual(result['state'],'pending')
+            with self.assertRaises(rights.CaseConflict),db.transaction():
+                rights.matches(db,admission,identifier,limit=25,cursor=None)
+            self.assertEqual(rights.change(db,admission,identifier,expected=1,action='approve')['state'],'approved')
+            match=rights.matches(db,admission,identifier,limit=25,cursor=None)
+            self.assertEqual(match['status'],'candidate_only')
+            self.assertEqual([item['contentId'] for item in match['items']],[str(candidate)])
+            self.assertEqual(db.execute('SELECT moderation_state,publication_state FROM content_item WHERE content_id=%s',(candidate,)).fetchone(),('approved','published'))
+            self.assertEqual(rights.change(db,admission,identifier,expected=2,action='retire')['state'],'retired')
+            with self.assertRaises(rights.CaseConflict),db.transaction():
+                rights.matches(db,admission,identifier,limit=25,cursor=None)

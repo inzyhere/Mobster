@@ -60,7 +60,7 @@ class OperatorCaseHttpTests(unittest.TestCase):
             self.sessions.consume_step_up.return_value=True
             self.assertEqual(self.call(path,payload=payload,authorization='Operator '+self.token,**self.headers)[0],'200 OK')
             decide.assert_called_once_with(self.db,self.admission,self.case,expected=0,action='hold',policy='rights')
-            self.assertEqual(self.cur.execute.call_args.args[1][-1],self.case)
+            self.assertEqual(self.cur.execute.call_args.args[1][-2],self.case)
         with patch('mobster.operator_cases.evidence') as evidence:
             headers={k:v for k,v in self.headers.items() if k!='HTTP_X_MOBSTER_OPERATOR_STEP_UP'}
             self.assertEqual(self.call('/admin/cases/'+str(self.case)+'/evidence',payload={'expectedRevision':1,'purpose':'review_reported_text'},

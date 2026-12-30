@@ -82,3 +82,29 @@ Coverage is reported public text posts and text-only comments. Media evidence,
 nonpublic case evidence, live-specific cases, private-account appeals, and
 complete consumer surface/device verification are not covered by this source
 milestone. The feature remains off until scoped end-to-end tests pass.
+
+## Rights reference registry (source-only)
+
+Signed reads: GET /admin/references?state=pending&limit=25&cursor=<uuid>,
+GET /admin/references/{referenceId}, GET /admin/references/{referenceId}/matches?limit=25.
+Reference creation and approve/retire require fresh exact step-up, not an
+ordinary consumer credential.
+
+POST /admin/references accepts contentId, declarationId, territory (WORLD or
+two-uppercase-character label), validFrom, validUntil (UTC dates, bounded
+renewable window), and proofSha256 (separate authorized evidence document digest
+verified out of band). The media digest is **server-derived**, not trusted input:
+an existing public verified Mobster upload, current independently accepted
+rights declaration, matching immutable object version and clean scan. The
+registry rejects self-review, self-attestation and expired or duplicate
+references. The operator must verify actual ownership/scope of the evidence
+before approval; a document hash alone does not establish copyright.
+
+POST /admin/references/{referenceId}/actions accepts expectedRevision and
+approve or retire; it rechecks current declaration and verified source before
+approval, commits an immutable rights event and never changes content state.
+Matches are bounded exact SHA-256 candidates among other owners' verified,
+currently public clean uploads, not determinations of infringement. No media
+file is downloaded or scanned from an external service. No automatic removal,
+claims, licensing determination, similarity fingerprints, continuous crawler,
+appeal adjudication or actual rights-provider access in this source milestone.
