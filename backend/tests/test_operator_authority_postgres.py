@@ -90,6 +90,7 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
     def test_real_restricted_operator_login_requires_all_proofs(self):
         import base64
         import cbor2
+        import json
         import psycopg
         from psycopg import sql
         from urllib.parse import parse_qs,urlsplit
@@ -101,8 +102,10 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
         from mobster.operator_proof import proof_message,token_digest,request_context
         from mobster.operator_sessions import OperatorSessions
         from mobster.operator_http import _audit_ready,_event
+        from mobster import operator_appeals
         from backend.tests.test_native_accounts_postgres import TestAuthenticator,b64
         account,device=uuid.uuid4(),uuid.uuid4()
+        recipient,appeal_id,notice_id,original_decision,original_case=(uuid.uuid4() for _ in range(5))
         role='operator_runtime_'+uuid.uuid4().hex
         password=secrets.token_urlsafe(32)
         rp='admin.mobster.online'
@@ -119,7 +122,7 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
         def cleanup():
             with self.db() as db:
                 db.execute('DELETE FROM mobster_operator_authority WHERE account_id=%s',(account,))
-                db.execute('DELETE FROM fluxhub_account WHERE account_id=%s',(account,))
+                db.execute('DELETE FROM fluxhub_account WHERE account_id IN (%s,%s)',(account,recipient))
                 db.execute(sql.SQL('DROP OWNED BY {}').format(sql.Identifier(role)))
                 db.execute(sql.SQL('DROP ROLE {}').format(sql.Identifier(role)))
         with self.db() as db:
@@ -128,6 +131,8 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
             db.execute(sql.SQL('GRANT SELECT ON mobster_operator_authority,fluxhub_passkey_credential,fluxhub_moderator TO {}').format(sql.Identifier(role)))
             db.execute(sql.SQL('GRANT SELECT,UPDATE ON fluxhub_account TO {}').format(sql.Identifier(role)))
             db.execute(sql.SQL('GRANT INSERT ON mobster_operator_audit TO {}').format(sql.Identifier(role)))
+            db.execute(sql.SQL('GRANT EXECUTE ON FUNCTION mobster_operator_appeal_page(uuid,bytea,text,int,uuid),mobster_operator_appeal_detail(uuid,bytea,uuid),mobster_operator_appeal_evidence(uuid,bytea,uuid,bytea),mobster_operator_appeal_prepare(uuid,bytea,uuid,bytea),mobster_operator_appeal_finish(uuid,bytea,uuid,bytea,uuid) TO {}').format(sql.Identifier(role)))
+
             db.execute(sql.SQL('GRANT SELECT,INSERT,UPDATE,DELETE ON mobster_auth_factor,mobster_factor_challenge,mobster_factor_attempt_budget,mobster_factor_recovery_code,mobster_operator_credential_state,mobster_operator_session,mobster_operator_proof_challenge,mobster_operator_spent_refresh,mobster_operator_step_up TO {}').format(sql.Identifier(role)))
             db.execute('INSERT INTO fluxhub_account(account_id,username) VALUES (%s,%s)',(account,'operator_'+account.hex[:15]))
             db.execute('INSERT INTO fluxhub_moderator(account_id,can_review_content) VALUES (%s,true)',(account,))
@@ -178,13 +183,41 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT count(*) FROM mobster_operator_session').fetchone()[0],1)
             self.assertIsNone(login.complete(db,**second,code=_hotp(seed,last)))
         sessions=OperatorSessions(login)
-        action=request_context('POST',b'/admin/content/synthetic?revision=1',b'{"hold":true}')
-        changed=request_context('POST',b'/admin/content/synthetic?revision=2',b'{"hold":true}')
+        # Synthetic recipient appeal; no real user data or media. Actual
+        # signed device admission and TOTP step-up are used for scoped read.
+        with self.db() as db:
+            db.execute('INSERT INTO fluxhub_account(account_id,username) VALUES (%s,%s)',(recipient,'appeal_fixture_'+recipient.hex[:10]))
+            db.execute('''INSERT INTO mobster_operator_case_decision(decision_id,case_id,revision,actor_id,session_id,action,policy_code,effect)
+              VALUES (%s,%s,1,%s,%s,'hold','spam','held')''',(original_decision,original_case,account,uuid.UUID(session['sessionId'])))
+            db.execute('''INSERT INTO mobster_moderation_notice(notice_id,recipient_id,decision_id,subject_kind,subject_id,action,policy_code,effect)
+              VALUES (%s,%s,%s,'content',%s,'hold','spam','held')''',(notice_id,recipient,original_decision,uuid.uuid4()))
+            db.execute("SELECT set_config('mobster.viewer',%s,true)",(str(recipient),))
+            db.execute('''INSERT INTO mobster_moderation_appeal(appeal_id,notice_id,recipient_id,reason,statement)
+              VALUES (%s,%s,%s,'mistake','synthetic appeal private statement')''',(appeal_id,notice_id,recipient))
+        evidence_target=('/v1/admin/appeals/'+str(appeal_id)+'/evidence').encode()
+        evidence_body=b'{"expectedRevision":1,"purpose":"review_appeal_statement"}'
+        changed_body=b'{"expectedRevision":2,"purpose":"review_appeal_statement"}'
+        action=request_context('POST',evidence_target,evidence_body)
+        changed=request_context('POST',evidence_target,changed_body)
         def sign_attempt(ch,kind):
             return key.sign(proof_message(account_id=account,generation=1,device_id=device,kind=kind,
                 challenge=ch['challenge'],context_sha256=base64.urlsafe_b64decode(ch['contextSha256']+'='),
                 session_id=uuid.UUID(ch['sessionId'])),ec.ECDSA(hashes.SHA256()))
         access,refresh=session['accessToken'],session['refreshToken']
+        with runtime() as db:
+            page_target=b'/v1/admin/appeals?state=submitted&limit=25'
+            page_context=request_context('GET',page_target,b'')
+            self.assertEqual(db.execute("SELECT mobster_operator_sql_context('GET',%s,%s)",(page_target.decode(),b'')).fetchone()[0],page_context)
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege),db.transaction():
+                db.execute("SELECT * FROM mobster_operator_appeal_page(%s,%s,'submitted',25,NULL)",(uuid.UUID(session['sessionId']),token_digest(access)))
+            page_ch=sessions.begin(db,token=access,kind='request',context_sha256=page_context)
+            page_admission=sessions.authorize_request(db,token=access,challenge=page_ch['challenge'],signature_der=sign_attempt(page_ch,'request'),
+                                        method='GET',raw_target=page_target,body=b'')
+            page=operator_appeals.list_appeals(db,page_admission,state='submitted',limit=25,cursor=None)
+            self.assertEqual([r['appealId'] for r in page['items']],[str(appeal_id)])
+            self.assertNotIn('private statement',str(page))
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege),db.transaction():
+                operator_appeals.list_appeals(db,page_admission,state='submitted',limit=24,cursor=None)
         with runtime() as db:
             self.assertIsNone(sessions.begin(db,token=secrets.token_urlsafe(32),kind='request',context_sha256=action))
             step=sessions.begin(db,token=access,kind='step_up',context_sha256=action)
@@ -193,18 +226,39 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
             self.assertIsNotNone(receipt)
             req=sessions.begin(db,token=access,kind='request',context_sha256=action)
             signature=sign_attempt(req,'request')
-            common=dict(token=access,challenge=req['challenge'],signature_der=signature,method='POST',body=b'{"hold":true}')
-            self.assertIsNone(sessions.authorize_request(db,**common,raw_target=b'/admin/content/synthetic?revision=2'))
-            admission=sessions.authorize_request(db,**common,raw_target=b'/admin/content/synthetic?revision=1')
+            common=dict(token=access,challenge=req['challenge'],signature_der=signature,method='POST')
+            self.assertIsNone(sessions.authorize_request(db,**common,raw_target=evidence_target,body=changed_body))
+            admission=sessions.authorize_request(db,**common,raw_target=evidence_target,body=evidence_body)
             self.assertIsNotNone(admission)
-            self.assertIsNone(sessions.authorize_request(db,**common,raw_target=b'/admin/content/synthetic?revision=1'))
+            self.assertIsNone(sessions.authorize_request(db,**common,raw_target=evidence_target,body=evidence_body))
             req2=sessions.begin(db,token=access,kind='request',context_sha256=changed)
             wrong=sessions.authorize_request(db,token=access,challenge=req2['challenge'],signature_der=sign_attempt(req2,'request'),
-                        method='POST',body=b'{"hold":true}',raw_target=b'/admin/content/synthetic?revision=2')
+                        method='POST',body=changed_body,raw_target=evidence_target)
             self.assertIsNotNone(wrong)
             self.assertFalse(sessions.consume_step_up(db,wrong,receipt['receipt']))
             self.assertTrue(sessions.consume_step_up(db,admission,receipt['receipt']))
+            actual=operator_appeals.evidence(db,admission,appeal_id,evidence_body)
+            self.assertEqual(actual['statement'],'synthetic appeal private statement')
             self.assertFalse(sessions.consume_step_up(db,admission,receipt['receipt']))
+        with runtime() as db:
+            # A fresh exact signed decision request plus a synthetic one-use
+            # step-up fixture isolates SQL resolution from 30-second TOTP clock.
+            # The preceding actual step-up/receipt verified the real crypto path.
+            decision_target=('/v1/admin/appeals/'+str(appeal_id)+'/decisions').encode()
+            data={'expectedRevision':1,'expectedCaseRevision':None,'action':'uphold','reasonCode':'policy_upheld'}
+            raw=json.dumps(data,separators=(',',':')).encode()
+            ctx=request_context('POST',decision_target,raw)
+            ch=sessions.begin(db,token=access,kind='request',context_sha256=ctx)
+            admitted=sessions.authorize_request(db,token=access,challenge=ch['challenge'],signature_der=sign_attempt(ch,'request'),
+                method='POST',raw_target=decision_target,body=raw)
+            fake_receipt=secrets.token_urlsafe(32)
+            db.execute('''INSERT INTO mobster_operator_step_up(receipt_sha256,session_id,action_sha256,expires_at)
+                VALUES (%s,%s,%s,statement_timestamp()+interval '1 minute')''',(token_digest(fake_receipt),admitted.session_id,ctx))
+            self.assertTrue(sessions.consume_step_up(db,admitted,fake_receipt))
+            outcome=operator_appeals.decide(db,admitted,appeal_id,raw,data)
+            self.assertEqual(outcome['state'],'upheld')
+            self.assertEqual(outcome['effect'],'subject_unavailable')
+
         with runtime() as db:
             r=sessions.begin(db,token=refresh,kind='refresh')
             rotated=sessions.rotate(db,token=refresh,challenge=r['challenge'],signature_der=sign_attempt(r,'refresh'))
@@ -337,6 +391,7 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
             db.execute(sql.SQL('GRANT SELECT,UPDATE ON content_item,mobster_post_comment,mobster_content_report TO {}').format(sql.Identifier(role)))
             db.execute(sql.SQL('GRANT SELECT,INSERT,UPDATE ON mobster_operator_case,mobster_operator_hold,mobster_operator_evidence_review,mobster_moderation_notice,mobster_moderation_notice_outbox,mobster_moderation_appeal TO {}').format(sql.Identifier(role)))
             db.execute(sql.SQL('GRANT INSERT ON mobster_operator_case_decision TO {}').format(sql.Identifier(role)))
+            db.execute(sql.SQL('GRANT SELECT ON mobster_moderation_appeal_resolution TO {}').format(sql.Identifier(role)))
             db.execute(sql.SQL('GRANT SELECT,INSERT,UPDATE,DELETE ON mobster_realtime_account_head,mobster_realtime_account_event TO {}').format(sql.Identifier(role)))
             # Existing realtime publication triggers run under the runtime
             # role, even when follow fan-out is disabled. Give only the

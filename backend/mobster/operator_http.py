@@ -14,7 +14,7 @@ import uuid
 from .operator_login import OperatorLogin
 from .operator_sessions import OperatorSessions
 from .factor_login import configured_factor_login,FactorUnavailable
-from . import operator_dashboard,operator_cases,operator_rights
+from . import operator_dashboard,operator_cases,operator_rights,operator_appeals
 
 _ROUTES={
     ('POST','/admin/auth/options'):'login_options',
@@ -29,6 +29,7 @@ _ROUTES={
     ('GET','/admin/cases'):'case_list',
     ('GET','/admin/references'):'reference_list',
     ('POST','/admin/references'):'reference_register',
+    ('GET','/admin/appeals'):'appeal_list',
 }
 _AUDIT_READY="""
 WITH target AS (
@@ -97,7 +98,7 @@ def _raw_target(environ,path):
     if not isinstance(uri,str) or not isinstance(query,str) or len(uri)>8192:
         raise ValueError('raw request target unavailable')
     expected='/v1'+path+('?' + query if query else '')
-    query_ok=path in ('/admin/cases','/admin/references') or bool(re.fullmatch(r'/admin/references/[0-9a-f-]{36}/matches',path))
+    query_ok=path in ('/admin/cases','/admin/references','/admin/appeals') or bool(re.fullmatch(r'/admin/references/[0-9a-f-]{36}/matches',path))
     if uri!=expected or (query and not query_ok):
         raise ValueError('invalid auth route target')
     return uri.encode('ascii')
@@ -159,9 +160,10 @@ def _event(connection,event,result,admission=None):
             actor=row[0] if row else None
     case_id=uuid.UUID(result['caseId']) if event in ('case_read','case_triage','case_evidence','case_decision') and result is not None else None
     reference_id=uuid.UUID(result['referenceId']) if event in ('reference_read','reference_register','reference_action','reference_matches') and result is not None else None
+    appeal_id=uuid.UUID(result['appealId']) if event in ('appeal_read','appeal_evidence','appeal_decision') and result is not None else None
     with connection.cursor() as cur:
-        cur.execute('INSERT INTO mobster_operator_audit(event_id,event_type,outcome,actor_id,session_id,case_id,reference_id) VALUES (%s,%s,%s,%s,%s,%s,%s)',
-                 (uuid.uuid4(),event,'success' if result is not None else 'denied',actor,sid,case_id,reference_id))
+        cur.execute('INSERT INTO mobster_operator_audit(event_id,event_type,outcome,actor_id,session_id,case_id,reference_id,appeal_id) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)',
+                 (uuid.uuid4(),event,'success' if result is not None else 'denied',actor,sid,case_id,reference_id,appeal_id))
 
 
 class OperatorHttp:
@@ -195,12 +197,19 @@ class OperatorHttp:
             if method=='GET' and suffix is None:operation='reference_read'
             elif method=='GET' and suffix=='matches':operation='reference_matches'
             elif method=='POST' and suffix=='actions':operation='reference_action'
+        appeal_match=re.fullmatch(r'/admin/appeals/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})(?:/(evidence|decisions))?',path)
+        if appeal_match:
+            suffix=appeal_match.group(2)
+            if method=='GET' and suffix is None:operation='appeal_read'
+            elif method=='POST' and suffix=='evidence':operation='appeal_evidence'
+            elif method=='POST' and suffix=='decisions':operation='appeal_decision'
         if operation is None or self.sessions is None:
             return self._response(start_response,'404 Not Found',{'error':'not_found'})
         try:
             target=_raw_target(environ,path)
             raw,data=_body(environ,method)
             case_filter=operator_dashboard.case_query(environ.get('QUERY_STRING','')) if operation=='case_list' else None
+            appeal_filter=operator_appeals.query_input(environ.get('QUERY_STRING','')) if operation=='appeal_list' else None
             reference_filter=operator_rights.query_input(environ.get('QUERY_STRING',''),matches=operation=='reference_matches') if operation in ('reference_list','reference_matches') else None
             if operation=='login_options':
                 _fields(data,'deviceId')
@@ -218,6 +227,11 @@ class OperatorHttp:
                 if operation=='step_up':
                     _fields(data,'actionSha256','credential','code')
                     args.update(action_sha256=_bytes(data['actionSha256'],32),credential=data['credential'],code=data['code'])
+                elif operation in ('appeal_evidence','appeal_decision'):
+                    (operator_appeals.evidence_input if operation=='appeal_evidence' else operator_appeals.decision_input)(data)
+                    receipt=environ.get('HTTP_X_MOBSTER_OPERATOR_STEP_UP')
+                    if not isinstance(receipt,str) or not re.fullmatch(r'[A-Za-z0-9_-]{43}',receipt):
+                        raise OperatorCredentialError('step-up required')
                 elif operation in ('reference_register','reference_action'):
                     reference_args=(operator_rights.register_input if operation=='reference_register' else operator_rights.action_input)(data)
                     receipt=environ.get('HTTP_X_MOBSTER_OPERATOR_STEP_UP')
@@ -260,6 +274,16 @@ class OperatorHttp:
                         elif operation=='health_read': result=operator_dashboard.health(db)
                         elif operation=='case_list': result=operator_dashboard.list_cases(db,admission,**case_filter)
                         elif operation=='case_read': result=operator_dashboard.case_detail(db,admission,uuid.UUID(case_match.group(1)))
+                        elif operation=='appeal_list': result=operator_appeals.list_appeals(db,admission,**appeal_filter)
+                        elif operation=='appeal_read': result=operator_appeals.detail(db,admission,uuid.UUID(appeal_match.group(1)))
+                        elif operation in ('appeal_evidence','appeal_decision'):
+                            if self.sessions.consume_step_up(db,admission,receipt):
+                                try:
+                                    with db.transaction():
+                                        if operation=='appeal_evidence': result=operator_appeals.evidence(db,admission,uuid.UUID(appeal_match.group(1)),raw)
+                                        else: result=operator_appeals.decide(db,admission,uuid.UUID(appeal_match.group(1)),raw,data)
+                                except operator_cases.CaseUnavailable:case_error='not_found'
+                                except operator_cases.CaseConflict as exc:case_error=str(exc)
                         elif operation=='reference_list': result=operator_rights.list_references(db,**reference_filter)
                         elif operation=='reference_read': result=operator_rights.detail(db,uuid.UUID(reference_match.group(1)))
                         elif operation in ('reference_matches','reference_register','reference_action'):
@@ -290,8 +314,8 @@ class OperatorHttp:
                 _event(db,operation,result,admission)
             if case_error is not None:
                 if case_error=='not_found': return self._response(start_response,'404 Not Found',{'error':'not_found'})
-                return self._response(start_response,'409 Conflict',{'error':'reference_conflict' if operation.startswith('reference_') else 'case_conflict','detail':case_error})
-            if result is None and operation in ('case_read','reference_read') and admission is not None:
+                return self._response(start_response,'409 Conflict',{'error':'appeal_conflict' if operation.startswith('appeal_') else ('reference_conflict' if operation.startswith('reference_') else 'case_conflict'),'detail':case_error})
+            if result is None and operation in ('case_read','reference_read','appeal_read') and admission is not None:
                 return self._response(start_response,'404 Not Found',{'error':'not_found'})
             if result is None:
                 return self._response(start_response,'401 Unauthorized',{'error':'operator_proof_required'})

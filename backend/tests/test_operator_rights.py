@@ -52,7 +52,7 @@ class OperatorRightsHttpTests(unittest.TestCase):
             register.assert_not_called()
             self.sessions.consume_step_up.return_value=True
             self.assertEqual(self.call('/admin/references',payload=data,authorization='Operator '+self.token,**headers)[0],'200 OK')
-            self.assertEqual(self.cur.execute.call_args.args[1][-1],identifier)
+            self.assertEqual(self.cur.execute.call_args.args[1][-2],identifier)
         with patch('mobster.operator_rights.matches',return_value={'referenceId':str(identifier),'status':'candidate_only','items':[]}) as matches:
             path='/admin/references/'+str(identifier)+'/matches'
             status,response=self.call(path,method='GET',authorization='Operator '+self.token,**(headers|{'RAW_URI':'/v1'+path+'?limit=10','QUERY_STRING':'limit=10'}))
