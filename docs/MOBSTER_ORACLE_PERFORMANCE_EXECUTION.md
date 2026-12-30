@@ -285,4 +285,29 @@ backend calls per card, storage changes or wire protocol changes.
 Add tests for same-account new authentication generation, unchanged generation,
 cross-account/sign-out cursor reset, and view matching. This is a source
 regression scope, not proof that every UI cache or native socket has been
-exercised across Android process death. Full canonical Android CI required.
+exercised across Android process death. Canonical run 52798239377 passed
+both Android release compile/JVM/lint (job 163428749622) and backend
+with isolated PostgreSQL 16 (job 163428748976). No device or live rollout.
+
+## P2a.3: immediate in-flight feed reaction display, without false commits
+
+A shared native post card previously waited for the network before updating
+the selected Like state and count. Keep the existing explicit desired-state
+mutation and authoritative outbox/library receipt. Derive only a local
+in-flight selected-state/count overlay from the last confirmed data. An
+unknown count stays unknown; a known count changes by at most one, saturates
+at the valid bounds, and is not incremented twice when a matching receipt
+arrives during the pending action. Concurrent clicks remain serialized by
+the existing busy guard. Commit replaces the confirmed row from the actual
+response; failure, expiry/cancellation or durable queued (not committed) result
+clears the overlay, not the confirmed row. The existing queued toast remains.
+No persisted optimistic counter, fabricated notification, or new backend write.
+
+The same card is reused for multiple native surfaces; do not claim every
+distinct player, reply and follow UI is now optimistic. Scope in-flight state
+and library/outbox receipt observation to the exact account/auth generation.
+An incomplete unrelated receipt cannot partially mutate the displayed
+reaction. Existing player layout, routes and music mini-player are preserved.
+Add pure tests for like/dislike/undo, repeated receipt, unknown and boundary
+counts and unsupported actions. Canonical Android CI and physical network/
+reconnect verification remain required.

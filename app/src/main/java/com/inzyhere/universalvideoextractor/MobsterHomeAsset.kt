@@ -180,19 +180,29 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
     var menu by remember { mutableStateOf(false) }
     var visualDownloadAsset by remember(owner, post.id) { mutableStateOf<String?>(null) }
     var report by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
-    var liked by remember(owner, post.row) { mutableStateOf(post.row.optBoolean("liked")) }
-    var disliked by remember(owner, post.row) { mutableStateOf(post.row.optBoolean("disliked")) }
-    var count by remember(owner, post.row) {
+    val reactionGeneration = MobsterSession.sessionGeneration.collectAsState().value
+    var busy by remember(owner,post.id,reactionGeneration) { mutableStateOf(false) }
+    var pendingReaction by remember(owner,post.id,reactionGeneration) { mutableStateOf<String?>(null) }
+    var liked by remember(owner, post.row,reactionGeneration) { mutableStateOf(post.row.optBoolean("liked")) }
+    var disliked by remember(owner, post.row,reactionGeneration) { mutableStateOf(post.row.optBoolean("disliked")) }
+    var count by remember(owner, post.row,reactionGeneration) {
         mutableStateOf(post.row.optLong("likeCount").takeIf { post.row.has("likeCount") && !post.row.isNull("likeCount") })
     }
     var commentCount by remember(owner, post.row) {
         mutableStateOf(post.row.optLong("commentCount").takeIf { post.row.has("commentCount") && !post.row.isNull("commentCount") })
     }
+    val reactionDisplay = MobsterReactionProjection(liked,disliked,count).withIntent(pendingReaction)
+    fun currentReactionSession() = MobsterSession.accountId.value==owner &&
+        MobsterSession.sessionGeneration.value==reactionGeneration
     fun applyReaction(result: JSONObject) {
-        liked = result.getBoolean("liked")
-        disliked = result.getBoolean("disliked")
-        count = result.getLong("likeCount")
+        if (!currentReactionSession()) return
+        val nextLiked = result.opt("liked") as? Boolean ?: return
+        val nextDisliked = result.opt("disliked") as? Boolean ?: return
+        val nextCount = result.optLong("likeCount",-1).takeIf { it>=0 } ?: return
+        if (nextLiked && nextDisliked) return
+        liked = nextLiked
+        disliked = nextDisliked
+        count = nextCount
         post.row.put("liked", liked).put("disliked", disliked).put("likeCount", count)
     }
     val reactionScope = remember(post.id) { MobsterRealtimeScope("reactions",post.id) }
@@ -204,8 +214,8 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
     val reactionSnapshot = liveSnapshot ?: realtime.fallbackSnapshots.entries.firstOrNull {
         it.key.kind=="reactions" && post.id in it.key.ids
     }?.value.takeIf { realtime.matchesCurrent(owner) }
-    LaunchedEffect(owner,post.id,reactionSnapshot) {
-        if (busy || reactionSnapshot.isNullOrEmpty() || !realtime.matchesCurrent(owner)) return@LaunchedEffect
+    LaunchedEffect(owner,post.id,reactionGeneration,reactionSnapshot) {
+        if (busy || reactionSnapshot.isNullOrEmpty() || !currentReactionSession() || !realtime.matchesCurrent(owner)) return@LaunchedEffect
         val items=runCatching {
             val array=JSONObject(reactionSnapshot).getJSONArray("items")
             List(array.length()) { array.getJSONObject(it) }
@@ -253,47 +263,56 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
                 }
             }) { Text("Save") } })
     }
-    if (playable) LaunchedEffect(owner, post.row) {
-        MobsterNativeLibrary.postReactions.collect { (viewer, result) ->
-            if (viewer == owner && result.optString("postId") == post.id) applyReaction(result)
+    if (playable) LaunchedEffect(owner, post.row,reactionGeneration) {
+        MobsterNativeLibrary.postReactions.collect { (viewer,stamp,result) ->
+            if (viewer == owner && stamp==reactionGeneration && currentReactionSession() && result.optString("postId") == post.id) applyReaction(result)
         }
     }
-    LaunchedEffect(owner,post.id) {
+    LaunchedEffect(owner,post.id,reactionGeneration) {
         MobsterSocialOutbox.acknowledgements.collect { ack ->
-            if(ack.owner==owner && ack.generation==MobsterSession.sessionGeneration.value &&
+            if(ack.owner==owner && ack.generation==reactionGeneration && currentReactionSession() &&
                 ack.route=="/community/likes" && ack.target==post.id) {
                 if(ack.result.optBoolean("notInterested")) onHide(false) else applyReaction(ack.result)
             }
         }
     }
     fun react(action: String) {
-        if (busy) return
+        if (busy || !currentReactionSession()) return
+        val previouslyLiked = liked
+        val previouslyDisliked = disliked
         busy = true
+        pendingReaction = action.takeIf { it in setOf("like","dislike","none") }
         scope.launch {
             try {
+                if (!currentReactionSession()) return@launch
                 val body = JSONObject().put("postId", post.id)
                 if (action == "not_interested") body.put("notInterested", true) else body.put("reaction", action)
                 val libraryVote = playable && action != "not_interested"
-                val result = if (libraryVote) when(val submission=MobsterNativeLibrary.reactToPost(owner,post,action,disliked)) {
+                val result = if (libraryVote) when(val submission=MobsterNativeLibrary.reactToPost(owner,post,action,previouslyDisliked,reactionGeneration)) {
                     is MobsterNativeLibrary.PostReactionSubmission.Confirmed -> submission.result
                     MobsterNativeLibrary.PostReactionSubmission.Queued -> {
-                        Toast.makeText(context,"Feedback queued.",Toast.LENGTH_SHORT).show()
+                        if(currentReactionSession()) Toast.makeText(context,"Feedback queued.",Toast.LENGTH_SHORT).show()
                         return@launch
                     }
-                } else when(val queued=MobsterSocialOutbox.submit(owner,"/community/likes",body)) {
+                } else when(val queued=MobsterSocialOutbox.submit(owner,"/community/likes",body,guard={currentReactionSession()})) {
                         is MobsterSocialOutbox.Submission.Committed -> queued.response
                         MobsterSocialOutbox.Submission.Queued -> {
-                            Toast.makeText(context,"Feedback queued.",Toast.LENGTH_SHORT).show()
+                            if(currentReactionSession()) Toast.makeText(context,"Feedback queued.",Toast.LENGTH_SHORT).show()
                             return@launch
                         }
                     }
-                check(result.getString("postId") == post.id && MobsterSession.accountId.value == owner)
-                if (!libraryVote) FeedEngagement.record(context, if (action == "none") (if (liked) "unlike" else "undislike") else action,
+                if (!currentReactionSession()) return@launch
+                check(result.getString("postId") == post.id)
+                if (!libraryVote) FeedEngagement.record(context, if (action == "none") (if (previouslyLiked) "unlike" else "undislike") else action,
                     post.reference, post.title, post.creator, "Mobster",surface=recommendationSurface,mediaType=post.kind)
                 if (action == "not_interested") onHide(false) else applyReaction(result)
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { Toast.makeText(context, "Could not save feedback. Try again.", Toast.LENGTH_SHORT).show() }
-            finally { busy = false }
+            catch (_: Exception) {
+                if(currentReactionSession()) Toast.makeText(context, "Could not save feedback. Try again.", Toast.LENGTH_SHORT).show()
+            }
+            // Queued is not committed. Drop only the in-flight display intent;
+            // preserve the last confirmed row and any newer authoritative receipt.
+            finally { pendingReaction = null; busy = false }
         }
     }
     fun play() {
@@ -372,8 +391,8 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
             IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreHoriz, "More actions") }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 if (post.public) {
-                    DropdownMenuItem(text = { Text(if (disliked) "Undo dislike" else "Dislike") },
-                        leadingIcon = { Icon(if (disliked) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown, null) },
+                    DropdownMenuItem(text = { Text(if (reactionDisplay.disliked) "Undo dislike" else "Dislike") },
+                        leadingIcon = { Icon(if (reactionDisplay.disliked) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown, null) },
                         enabled = !busy, onClick = { menu = false; react(if (disliked) "none" else "dislike") })
                     if (post.creatorId == owner && !post.asset && post.kind in setOf("image", "video", "audio")) {
                         DropdownMenuItem(text = { Text("Edit caption") },
@@ -481,9 +500,9 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
             if (post.public) Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween) {
-                MobsterFeedAction(if (liked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
-                    if (liked) "Unlike" else "Like", { react(if (liked) "none" else "like") },
-                    label = count?.toString(), selected = liked, enabled = !busy)
+                MobsterFeedAction(if (reactionDisplay.liked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
+                    if (reactionDisplay.liked) "Unlike" else "Like", { react(if (liked) "none" else "like") },
+                    label = reactionDisplay.count?.toString(), selected = reactionDisplay.liked, enabled = !busy)
                 MobsterFeedAction(Icons.Outlined.ChatBubbleOutline, "Comments", { comments = true },
                     label = commentCount?.toString())
                 MobsterFeedAction(Icons.Outlined.Share, "Share", ::sharePost, label = "Share")
