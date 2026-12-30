@@ -74,7 +74,7 @@ internal object MobsterCommunityMedia {
     private val previews = android.util.LruCache<PreviewKey, PreviewEntry>(128)
     private val previewLocks = Array(8) { kotlinx.coroutines.sync.Mutex() }
     private fun previewRevision(owner: String): Long = MobsterRealtime.view.value.let { view ->
-        if (view.owner == owner) listOf("content", "profile", "relationships").maxOf { view.revisions[it] ?: 0L }
+        if (view.matchesCurrent(owner)) listOf("content", "profile", "relationships").maxOf { view.revisions[it] ?: 0L }
         else 0L
     }
     suspend fun previewGrant(owner: String, post: String, asset: Boolean = false,

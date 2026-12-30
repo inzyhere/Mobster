@@ -129,11 +129,11 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, focusCommen
     }
     val subscription=MobsterRealtimeScope("discussion",post,parentId=parent?.optString("commentId"))
     MobsterRealtimeLease(owner,subscription)
-    val realtime by MobsterRealtime.view.collectAsState()
-    val pushed=realtime.snapshots[subscription].takeIf { realtime.owner==owner && realtime.online }
+    val realtime = MobsterRealtime.view.collectAsState().value
+    val pushed=realtime.snapshots[subscription].takeIf { realtime.matchesCurrent(owner) && realtime.online }
     var applied by remember(commentStamp,subscription) { mutableStateOf<String?>(null) }
     LaunchedEffect(commentStamp,subscription,pushed,busy) {
-        if(busy || pushed==null || pushed==applied || !currentDiscussion() || !rootVerified) return@LaunchedEffect
+        if(busy || pushed==null || pushed==applied || !realtime.matchesCurrent(owner) || !currentDiscussion() || !rootVerified) return@LaunchedEffect
         try {
             if(pushed.isEmpty()) {
                 invalidateDiscussion(); rootVerified = false

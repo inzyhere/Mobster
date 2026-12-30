@@ -10,6 +10,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.combine
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -50,7 +51,13 @@ internal object MobsterRealtime {
     data class View(val owner: String? = null, val online: Boolean = false,
         val revisions: Map<String,Long> = emptyMap(),
         val snapshots: Map<MobsterRealtimeScope,String> = emptyMap(),
-        val fallbackSnapshots:Map<MobsterRealtimeScope,String> = emptyMap())
+        val fallbackSnapshots:Map<MobsterRealtimeScope,String> = emptyMap(),
+        val sessionGeneration:Long = -1L) {
+        fun matches(account:String?, stamp:Long):Boolean =
+            account!=null && owner==account && sessionGeneration==stamp
+        fun matchesCurrent(account:String?):Boolean =
+            matches(account,MobsterSession.sessionGeneration.value) && MobsterSession.accountId.value==account
+    }
     private val state=MutableStateFlow(View())
     val view=state.asStateFlow()
     private val main=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
@@ -69,7 +76,10 @@ internal object MobsterRealtime {
     private var revision=0L
 
     init {
-        main.launch { MobsterSession.accountId.collect { reconcile() } }
+        main.launch {
+            combine(MobsterSession.accountId,MobsterSession.sessionGeneration) { account,stamp -> account to stamp }
+                .collect { reconcile() }
+        }
         main.launch {
             // A single bounded repair request per foreground session, never
             // one HTTP request per visible card or one per scroll event.
@@ -110,18 +120,18 @@ internal object MobsterRealtime {
     /** A push is only a hint; never advance the durable WebSocket cursor. */
     fun pushHint(owner:String) {
         main.launch {
-            if(MobsterSession.accountId.value!=owner || state.value.owner!=owner) return@launch
+            if(!state.value.matchesCurrent(owner)) return@launch
             revision++
             state.value=state.value.copy(revisions=state.value.revisions+("notifications" to revision))
         }
     }
     private fun reconcile() {
         val account=MobsterSession.accountId.value
-        // The socket follows foreground leases; replay state follows the signed-in
-        // account. Backgrounding must not discard already-acknowledged revisions.
-        if (replay.switchAccount(account)) {
-            state.value=View(owner=account)
-        }
+        val stamp=MobsterSession.sessionGeneration.value
+        // The socket follows foreground leases; replay state follows the exact
+        // authenticated session. Backgrounding preserves it, reauthentication does not.
+        val sessionChanged=replay.switchSession(account,stamp)
+        if (sessionChanged) state.value=View(owner=account,sessionGeneration=stamp)
         val owner=account?.takeIf { id -> leases.values.any { it.owner==id } }
         val requested=leases.values.filter { it.owner==owner }.mapNotNull { it.scope }
         val last=requested.lastOrNull { it.kind!="reactions" }
@@ -134,7 +144,7 @@ internal object MobsterRealtime {
             }.distinctBy { it.kind }.takeLast(2).sortedBy { it.kind }
             else -> listOf(last)
         }
-        if (owner==activeOwner && desired==activeScopes) return
+        if (!sessionChanged && owner==activeOwner && desired==activeScopes) return
         generation++
         job?.cancel()
         job=null
@@ -147,7 +157,8 @@ internal object MobsterRealtime {
         }
     }
     private fun current(owner:String,epoch:Long)=generation==epoch &&
-        activeOwner==owner && MobsterSession.accountId.value==owner
+        activeOwner==owner && MobsterSession.accountId.value==owner &&
+        replay.matches(owner,MobsterSession.sessionGeneration.value)
 
     private sealed interface Signal {
         data object Open:Signal
@@ -200,8 +211,12 @@ internal object MobsterRealtime {
                 while(current(owner,epoch)) {
                     // An open TCP/WebSocket is not a valid protocol response.
                     // Bound the entire wait for the first accepted server frame.
-                    when(val signal=if(authenticated) inbox.receive() else
-                        withTimeout(realtimeOpeningRemainingMs(initialDeadline,SystemClock.elapsedRealtime())) { inbox.receive() }) {
+                    val signal=if(authenticated) inbox.receive() else
+                        withTimeout(realtimeOpeningRemainingMs(initialDeadline,SystemClock.elapsedRealtime())) { inbox.receive() }
+                    // Receive suspends: a same-account session replacement can
+                    // happen even before Open or a terminal callback arrives.
+                    if(!current(owner,epoch)) return
+                    when(signal) {
                         Signal.Open -> {
                             val resume=JSONObject().put("type","resume").put("cursor",cursor ?: JSONObject.NULL)
                             if(subscriptions.isNotEmpty()) resume.put("scopes",JSONArray(subscriptions.map { it.json() }))

@@ -39,10 +39,10 @@ internal fun rememberVideoEngagementCounts(url: String, enabled: Boolean, opened
     val nativeId = url.takeIf { MobsterCommunityMedia.isReference(it) }?.substringAfterLast('/')
     val scoped = nativeId?.let { MobsterRealtimeScope("reactions",it) }
     MobsterRealtimeLease(owner,scoped,enabled=scoped!=null && !opened)
-    val realtime by MobsterRealtime.view.collectAsState()
+    val realtime = MobsterRealtime.view.collectAsState().value
     val nativeSnapshot = realtime.snapshots.entries.firstOrNull {
         it.key.kind=="reactions" && it.key.ids.any { id -> id==nativeId }
-    }?.value.takeIf { realtime.online && realtime.owner==owner }
+    }?.value.takeIf { realtime.online && realtime.matchesCurrent(owner) }
     val latestNativeSnapshot by rememberUpdatedState(nativeSnapshot)
     val remoteRevision = MobsterRealtimeRevision(owner,"comments","content","library")
     val refreshTick = MobsterVisibleSocialRefresh(owner,enabled && !opened)
@@ -74,7 +74,7 @@ internal fun rememberVideoEngagementCounts(url: String, enabled: Boolean, opened
         catch (_: Exception) { /* Keep the last confirmed count when offline. */ }
     }
     LaunchedEffect(owner,generation,nativeSnapshot) {
-        if(nativeSnapshot.isNullOrEmpty() || MobsterSession.accountId.value!=owner ||
+        if(nativeSnapshot.isNullOrEmpty() || !realtime.matchesCurrent(owner) ||
             MobsterSession.sessionGeneration.value!=generation) return@LaunchedEffect
         val snapshot=runCatching {
             val rows=JSONObject(nativeSnapshot).getJSONArray("items")

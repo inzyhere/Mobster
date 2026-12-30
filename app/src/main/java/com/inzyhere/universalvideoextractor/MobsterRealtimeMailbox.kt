@@ -19,14 +19,20 @@ internal fun realtimeNeedsInitialFrame(cursor: String?, hasScopes: Boolean): Boo
     cursor == null || hasScopes
 
 /** In-process replay state survives temporary loss of all foreground leases.
- * Never resume another account's cursor, including after a sign-out. */
+ * Never resume a cursor from another account or replaced authentication
+ * session, including a same-account credential replacement. */
 internal class RealtimeAccountCursor {
     private var owner: String? = null
+    private var session: Long = -1L
     var cursor: String? = null
 
-    fun switchAccount(account: String?): Boolean {
-        if (owner == account) return false
+    fun matches(account: String?, generation: Long): Boolean =
+        owner == account && session == generation
+
+    fun switchSession(account: String?, generation: Long): Boolean {
+        if (matches(account, generation)) return false
         owner = account
+        session = generation
         cursor = null
         return true
     }

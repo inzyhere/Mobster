@@ -74,8 +74,8 @@ internal fun MobsterLiveChat(owner:String,room:String,modifier:Modifier=Modifier
     MobsterRealtimeLease(owner,subscription)
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val resumed=lifecycle.isAtLeast(Lifecycle.State.RESUMED)
-    val realtime by MobsterRealtime.view.collectAsState()
-    val pushed=realtime.snapshots[subscription].takeIf { realtime.owner==owner && realtime.online }
+    val realtime = MobsterRealtime.view.collectAsState().value
+    val pushed=realtime.snapshots[subscription].takeIf { realtime.matchesCurrent(owner) && realtime.online }
     val latestPushed by rememberUpdatedState(pushed)
     var messages by remember { mutableStateOf<List<LiveChatApi.Message>>(emptyList()) }
     var text by remember { mutableStateOf("") }
@@ -89,7 +89,7 @@ internal fun MobsterLiveChat(owner:String,room:String,modifier:Modifier=Modifier
     var reportReason by remember { mutableStateOf<String?>(null) }
     val list=rememberLazyListState()
     LaunchedEffect(owner,room,resumed,pushed) {
-        if(!resumed || pushed==null) return@LaunchedEffect
+        if(!resumed || pushed==null || !realtime.matchesCurrent(owner)) return@LaunchedEffect
         try {
             if(pushed.isEmpty()) {
                 messages=emptyList()

@@ -49,16 +49,38 @@ class MobsterRealtimeMailboxTest {
     }
     @Test fun replayCursorSurvivesSameAccountButNotAccountChanges() {
         val replay=RealtimeAccountCursor()
-        assertTrue(replay.switchAccount("a"))
+        assertTrue(replay.switchSession("a",1L))
         replay.cursor="42"
-        assertFalse(replay.switchAccount("a"))
+        assertFalse(replay.switchSession("a",1L))
         assertEquals("42",replay.cursor)
-        assertTrue(replay.switchAccount("b"))
+        assertTrue(replay.switchSession("b",1L))
         assertNull(replay.cursor)
         replay.cursor="99"
-        assertTrue(replay.switchAccount(null))
+        assertTrue(replay.switchSession(null,2L))
         assertNull(replay.cursor)
-        assertTrue(replay.switchAccount("b"))
+        assertTrue(replay.switchSession("b",1L))
         assertNull(replay.cursor)
     }
+    @Test fun sameAccountReplacementCannotResumePreviousCredentials() {
+        val replay=RealtimeAccountCursor()
+        assertTrue(replay.switchSession("a",7L))
+        replay.cursor="123"
+        assertTrue(replay.matches("a",7L))
+        assertFalse(replay.matches("a",8L))
+        assertTrue(replay.switchSession("a",8L))
+        assertNull(replay.cursor)
+        assertFalse(replay.matches("a",7L))
+        replay.cursor="124"
+        assertFalse(replay.switchSession("a",8L))
+        assertEquals("124",replay.cursor)
+    }
+
+    @Test fun viewOnlyMatchesExactAccountAndAuthenticationGeneration() {
+        val view=MobsterRealtime.View(owner="a",sessionGeneration=7L)
+        assertTrue(view.matches("a",7L))
+        assertFalse(view.matches("a",8L))
+        assertFalse(view.matches("b",7L))
+        assertFalse(view.matches(null,7L))
+    }
+
 }
