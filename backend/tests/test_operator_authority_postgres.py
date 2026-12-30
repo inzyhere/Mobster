@@ -100,6 +100,7 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
         from mobster.operator_login import OperatorLogin
         from mobster.operator_proof import proof_message,token_digest,request_context
         from mobster.operator_sessions import OperatorSessions
+        from mobster.operator_http import _audit_ready,_event
         from backend.tests.test_native_accounts_postgres import TestAuthenticator,b64
         account,device=uuid.uuid4(),uuid.uuid4()
         role='operator_runtime_'+uuid.uuid4().hex
@@ -126,6 +127,7 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
             db.execute(sql.SQL('GRANT USAGE ON SCHEMA {} TO {}').format(sql.Identifier(self.schema),sql.Identifier(role)))
             db.execute(sql.SQL('GRANT SELECT ON mobster_operator_authority,fluxhub_passkey_credential TO {}').format(sql.Identifier(role)))
             db.execute(sql.SQL('GRANT SELECT,UPDATE ON fluxhub_account TO {}').format(sql.Identifier(role)))
+            db.execute(sql.SQL('GRANT INSERT ON mobster_operator_audit TO {}').format(sql.Identifier(role)))
             db.execute(sql.SQL('GRANT SELECT,INSERT,UPDATE,DELETE ON mobster_auth_factor,mobster_factor_challenge,mobster_factor_attempt_budget,mobster_factor_recovery_code,mobster_operator_credential_state,mobster_operator_session,mobster_operator_proof_challenge,mobster_operator_spent_refresh,mobster_operator_step_up TO {}').format(sql.Identifier(role)))
             db.execute('INSERT INTO fluxhub_account(account_id,username) VALUES (%s,%s)',(account,'operator_'+account.hex[:15]))
             binding=secrets.token_bytes(32)
@@ -202,6 +204,20 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
             self.assertIsNotNone(sessions.begin(db,token=rotated['accessToken'],kind='request',context_sha256=action))
             self.assertIsNone(sessions.rotate(db,token=refresh,challenge=r2['challenge'],signature_der=sign_attempt(r2,'refresh')))
             self.assertIsNone(sessions.begin(db,token=rotated['accessToken'],kind='request',context_sha256=action))
+        with runtime() as db:
+            self.assertTrue(_audit_ready(db))
+            _event(db,'login_verify',session)
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege),db.transaction():
+                db.execute("DELETE FROM mobster_operator_audit")
+        with self.db() as db:
+            self.assertFalse(_audit_ready(db))
+            event=db.execute("SELECT actor_id,event_type,outcome FROM mobster_operator_audit").fetchone()
+            self.assertEqual(event,(account,'login_verify','success'))
+            with self.assertRaises(psycopg.errors.RaiseException),db.transaction():
+                db.execute("TRUNCATE mobster_operator_audit")
+            db.execute(sql.SQL('GRANT UPDATE(outcome) ON mobster_operator_audit TO {}').format(sql.Identifier(role)))
+        with runtime() as db:
+            self.assertFalse(_audit_ready(db))
         with self.db() as db:
             db.execute(sql.SQL('GRANT UPDATE(enabled) ON mobster_operator_authority TO {}').format(sql.Identifier(role)))
         with runtime() as db:

@@ -112,6 +112,8 @@ class DatabaseRateLimitMiddleware:
         if path == "/music/playlists" and method == "POST":
             return ("music-write", 30, 60)
         if method != "OPTIONS" and DatabaseRateLimitMiddleware._privileged_path(path):
+            if path == "/admin/auth/challenge":
+                return ("operator-challenge", 60, 60)
             if path.startswith(("/admin/auth/", "/staff/auth/")):
                 return ("operator-auth", 10, 60)
             if path.startswith("/moderation/preview/"):
@@ -310,6 +312,9 @@ class DatabaseRateLimitMiddleware:
                 elif path in OPENVERSE_PATHS:
                     buckets = self._provider_buckets("openverse", identity)
                 else:
+                    if path == "/admin" or path.startswith("/admin/"):
+                        buckets.append((self._bucket_key(scope + "-global", "all"), min(120, limit * 3), 60))
+                        buckets.append((self._bucket_key("operator-global-day", "all"), 6000, 86400))
                     if path == "/me/events":
                         buckets.append((self._bucket_key("realtime-replay-global", "all"), 600, 60))
                     if hls_playback:

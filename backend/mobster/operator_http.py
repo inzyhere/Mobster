@@ -1,0 +1,231 @@
+"""Isolated, default-off native operator HTTP entry point.
+
+Mount inside DatabaseRateLimitMiddleware, outside the consumer API. Never
+interpret ordinary Bearer/Firebase credentials as operator tokens. No browser
+CORS, cookie auth, open registration or generic admin/database operations.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import re
+import uuid
+
+from .operator_login import OperatorLogin
+from .operator_sessions import OperatorSessions
+from .factor_login import configured_factor_login,FactorUnavailable
+
+_ROUTES={
+    ('POST','/admin/auth/options'):'login_options',
+    ('POST','/admin/auth/verify'):'login_verify',
+    ('POST','/admin/auth/challenge'):'session_challenge',
+    ('POST','/admin/auth/refresh'):'refresh',
+    ('POST','/admin/auth/step-up'):'step_up',
+    ('GET','/admin/auth/session'):'session_read',
+    ('POST','/admin/auth/logout'):'logout',
+}
+_AUDIT_READY="""
+WITH target AS (
+ SELECT oid,relowner FROM pg_catalog.pg_class WHERE oid=pg_catalog.to_regclass('mobster_operator_audit') AND relkind='r' AND relpersistence='p'
+), roles AS (
+ SELECT oid,rolsuper,rolcreaterole,rolbypassrls FROM pg_catalog.pg_roles
+ WHERE rolname IN (current_user,session_user)
+   OR pg_catalog.pg_has_role(current_user,oid,'MEMBER') OR pg_catalog.pg_has_role(session_user,oid,'MEMBER')
+)
+SELECT EXISTS(SELECT 1 FROM target WHERE pg_catalog.has_table_privilege(current_user,target.oid,'INSERT')
+ AND NOT EXISTS (SELECT 1 FROM roles WHERE rolsuper OR rolcreaterole OR rolbypassrls
+ OR pg_catalog.pg_has_role(roles.oid,target.relowner,'MEMBER')
+ OR pg_catalog.has_table_privilege(roles.oid,target.oid,'UPDATE,DELETE,TRUNCATE,TRIGGER,REFERENCES')
+ OR pg_catalog.has_any_column_privilege(roles.oid,target.oid,'UPDATE,REFERENCES')))
+"""
+
+
+def configured_operator(environ, consumer_passkey):
+    if environ.get('MOBSTER_OPERATOR_AUTH_READY','').strip().lower()!='true' or consumer_passkey is None:
+        return None
+    try:
+        config=configured_factor_login({'MOBSTER_FACTOR_KEYRING_JSON':environ.get('MOBSTER_OPERATOR_FACTOR_KEYRING_JSON',''),
+                                       'MOBSTER_FACTOR_ACTIVE_KEY_ID':environ.get('MOBSTER_OPERATOR_FACTOR_ACTIVE_KEY_ID','')})
+        if config is None:
+            return None
+        consumer_factor=configured_factor_login(environ)
+        if consumer_factor is not None and config.store.keyring.shares_key_material(consumer_factor.store.keyring):
+            return None
+        login=OperatorLogin(config.store,rp_id=environ.get('MOBSTER_OPERATOR_RP_ID',''),
+            origin=environ.get('MOBSTER_OPERATOR_ANDROID_ORIGIN',''),consumer_rp_id=consumer_passkey.rp_id,
+            consumer_origins=consumer_passkey.expected_origins,deployment_ready=True)
+        return OperatorSessions(login)
+    except (ValueError,FactorUnavailable):
+        return None
+
+
+def _bytes(value,maximum=128):
+    if not isinstance(value,str) or len(value)>maximum*2 or not re.fullmatch(r'[A-Za-z0-9_-]+',value):
+        raise ValueError('invalid proof encoding')
+    decoded=base64.urlsafe_b64decode(value+'='*((-len(value))%4))
+    if len(decoded)>maximum or base64.urlsafe_b64encode(decoded).rstrip(b'=').decode()!=value:
+        raise ValueError('invalid proof encoding')
+    return decoded
+
+
+class OperatorCredentialError(ValueError):
+    pass
+
+
+def _token(environ):
+    value=environ.get('HTTP_AUTHORIZATION','')
+    if not isinstance(value,str) or not re.fullmatch(r'Operator [A-Za-z0-9_-]{43}',value):
+        raise OperatorCredentialError('operator authentication required')
+    return value[9:]
+
+
+def _raw_target(environ,path):
+    """Gunicorn supplies RAW_URI, never trust a client-provided rewrite header.
+
+    Canonical fixed auth route paths must match the versioned raw target; an
+    ASGI adapter that doesn't preserve raw targets is deliberately unsupported
+    for operators until explicitly verified.
+    """
+    uri=environ.get('RAW_URI')
+    query=environ.get('QUERY_STRING','')
+    if not isinstance(uri,str) or not isinstance(query,str) or len(uri)>8192:
+        raise ValueError('raw request target unavailable')
+    expected='/v1'+path+('?' + query if query else '')
+    if uri!=expected or query:
+        raise ValueError('invalid auth route target')
+    return uri.encode('ascii')
+
+
+def _unique_object(pairs):
+    result={}
+    for k,v in pairs:
+        if k in result:
+            raise ValueError('duplicate field')
+        result[k]=v
+    return result
+
+
+def _body(environ,method):
+    if environ.get('HTTP_TRANSFER_ENCODING'):
+        raise ValueError('unsupported body framing')
+    raw_size=environ.get('CONTENT_LENGTH','')
+    if method=='GET':
+        if raw_size not in ('','0',None):
+            raise ValueError('unexpected body')
+        return b'',{}
+    if not isinstance(raw_size,str) or not re.fullmatch(r'[0-9]{1,6}',raw_size):
+        raise ValueError('invalid length')
+    size=int(raw_size)
+    if not 1<=size<=65536 or environ.get('CONTENT_TYPE','').split(';')[0].strip().lower()!='application/json':
+        raise ValueError('invalid payload')
+    raw=environ['wsgi.input'].read(size)
+    if len(raw)!=size:
+        raise ValueError('incomplete payload')
+    obj=json.loads(raw.decode('utf-8'),object_pairs_hook=_unique_object,parse_constant=lambda _: (_ for _ in ()).throw(ValueError('invalid JSON constant')))
+    if not isinstance(obj,dict):
+        raise ValueError('invalid object')
+    return raw,obj
+
+
+def _fields(obj,*names):
+    if set(obj)!=set(names):
+        raise ValueError('unexpected request fields')
+
+
+def _audit_ready(connection):
+    with connection.cursor() as cur:
+        cur.execute(_AUDIT_READY)
+        return cur.fetchone()==(True,)
+
+
+def _event(connection,event,result,admission=None):
+    sid=None
+    actor=None
+    if admission is not None:
+        sid,actor=admission.session_id,admission.account_id
+    elif isinstance(result,dict) and isinstance(result.get('sessionId'),str):
+        sid=uuid.UUID(result['sessionId'])
+        # Only identifiers from trusted service output, not request JSON.
+        with connection.cursor() as cur:
+            cur.execute('SELECT account_id FROM mobster_operator_session WHERE session_id=%s',(sid,))
+            row=cur.fetchone()
+            actor=row[0] if row else None
+    with connection.cursor() as cur:
+        cur.execute('INSERT INTO mobster_operator_audit(event_id,event_type,outcome,actor_id,session_id) VALUES (%s,%s,%s,%s,%s)',
+                 (uuid.uuid4(),event,'success' if result is not None else 'denied',actor,sid))
+
+
+class OperatorHttp:
+    def __init__(self,application,connection_factory,sessions):
+        self.application=application
+        self.connection_factory=connection_factory
+        self.sessions=sessions
+
+    @staticmethod
+    def _response(start_response,status,result):
+        body=json.dumps(result,separators=(',',':')).encode('utf-8')
+        start_response(status,[('Content-Type','application/json; charset=utf-8'),('Content-Length',str(len(body))),
+              ('Cache-Control','no-store'),('Pragma','no-cache'),('X-Content-Type-Options','nosniff'),('Referrer-Policy','no-referrer')])
+        return [body]
+
+    def __call__(self,environ,start_response):
+        path=environ.get('PATH_INFO','')
+        if path!='/admin' and not path.startswith('/admin/'):
+            return self.application(environ,start_response)
+        method=environ.get('REQUEST_METHOD','')
+        operation=_ROUTES.get((method,path))
+        if operation is None or self.sessions is None:
+            return self._response(start_response,'404 Not Found',{'error':'not_found'})
+        try:
+            target=_raw_target(environ,path)
+            raw,data=_body(environ,method)
+            if operation=='login_options':
+                _fields(data,'deviceId')
+                args={'device_id':uuid.UUID(data['deviceId'])}
+            elif operation=='login_verify':
+                _fields(data,'challenge','credential','signature','code')
+                args={'challenge':data['challenge'],'credential':data['credential'],'signature_der':_bytes(data['signature'],72),'code':data['code']}
+            elif operation=='session_challenge':
+                _fields(data,'kind','contextSha256')
+                args={'token':_token(environ),'kind':data['kind'],
+                      'context_sha256':None if data['contextSha256'] is None else _bytes(data['contextSha256'],32)}
+            else:
+                args={'token':_token(environ),'challenge':environ.get('HTTP_X_MOBSTER_OPERATOR_CHALLENGE'),
+                      'signature_der':_bytes(environ.get('HTTP_X_MOBSTER_OPERATOR_SIGNATURE'),72)}
+                if operation=='step_up':
+                    _fields(data,'actionSha256','credential','code')
+                    args.update(action_sha256=_bytes(data['actionSha256'],32),credential=data['credential'],code=data['code'])
+                else:
+                    _fields(data)
+            if operation in ('login_verify','step_up') and (not isinstance(args['code'],str) or not re.fullmatch(r'[0-9]{6}',args['code'])):
+                raise ValueError('invalid code')
+        except OperatorCredentialError:
+            return self._response(start_response,'401 Unauthorized',{'error':'operator_proof_required'})
+        except (ValueError,TypeError,KeyError,AttributeError,OverflowError,RecursionError):
+            return self._response(start_response,'400 Bad Request',{'error':'invalid_operator_request'})
+        try:
+            with self.connection_factory() as db:
+                if not _audit_ready(db):
+                    raise RuntimeError('operator audit not ready')
+                admission=None
+                if operation=='login_options': result=self.sessions.login.begin(db,**args)
+                elif operation=='login_verify': result=self.sessions.login.complete(db,**args)
+                elif operation=='session_challenge': result=self.sessions.begin(db,**args)
+                elif operation=='refresh': result=self.sessions.rotate(db,**args)
+                elif operation=='step_up': result=self.sessions.step_up(db,**args)
+                else:
+                    admission=self.sessions.authorize_request(db,**args,method=method,raw_target=target,body=raw)
+                    result=None
+                    if admission is not None:
+                        if operation=='session_read':
+                            result={'audience':'mobster-operator','sessionId':str(admission.session_id)}
+                        elif self.sessions.logout(db,admission):
+                            result={'loggedOut':True}
+                # Record outcome before committing credentials/nonces or actions.
+                _event(db,operation,result,admission)
+            if result is None:
+                return self._response(start_response,'401 Unauthorized',{'error':'operator_proof_required'})
+            return self._response(start_response,'200 OK',result)
+        except Exception:
+            # Never dump privileged request bodies, SQL errors or raw keys.
+            return self._response(start_response,'503 Service Unavailable',{'error':'operator_unavailable'})

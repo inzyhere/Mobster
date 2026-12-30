@@ -302,7 +302,9 @@ search_api = SearchGateway(api, discovery=discovery, semantic=semantic_search, a
 maintenance = VideoMaintenanceTrigger(discovery.schedule_maintenance,
                                       os.getenv("MOBSTER_VIDEO_MAINTENANCE_TOKEN_HEX"),
                                       enabled=search_api.enabled)
-app = PrefixAndHealthMiddleware(DatabaseRateLimitMiddleware(search_api, connect_database, CURSOR_SECRET),
+from mobster.operator_http import OperatorHttp, configured_operator
+operator_api = OperatorHttp(search_api, connect_database, configured_operator(os.environ, passkey_auth))
+app = PrefixAndHealthMiddleware(DatabaseRateLimitMiddleware(operator_api, connect_database, CURSOR_SECRET),
                                 maintenance=maintenance)
 
 # WSGI does not start the ASGI notification fan-out drainer.
