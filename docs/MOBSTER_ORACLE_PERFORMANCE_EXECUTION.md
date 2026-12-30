@@ -475,15 +475,73 @@ Unicode/NOTIFY. Canonical merge c397acd65c0fa9c7def2be3fb4465c453a4b8984;
 [Canonical CI 52839198138](https://github.com/inzyhere/Mobster/actions/runs/52839198138)
 also passed actual encrypted restore. No real backups scheduled.
 
-## P4b portable readiness and safe rollback boundary (staged)
+## P4b portable readiness and safe rollback boundary (verified source)
 
 The startup preflight already rejects an unrestricted runtime, but /ready
 previously reported ready even when restrictedRuntime was false. The portable
 overlay explicitly opts into requiring that dependency; keep Render behavior
 and process /health unchanged. Five pure policy tests cover strict role drift,
 legacy compatibility, each existing dependency failure and non-boolean input.
-Python syntax passed locally; exact WSGI integration/Compose CI required.
+Python syntax and five policy tests passed locally. Canonical merge
+b6d4957d75036e1cada61e7f9347b006134ccb8a; portable PostgreSQL 18 CI
+[52844174087](https://github.com/inzyhere/Mobster/actions/runs/52844174087)
+passed. Canonical [52844174072](https://github.com/inzyhere/Mobster/actions/runs/52844174072)
+backend/PHP and Android release compile, JVM tests and lint passed. The
+first Android attempt failed before compile resolving the pinned KSP 2.3.16
+plugin; the retry succeeded without source or dependency changes (Android
+job 163601240237, backend job 163601242618). No APK was packaged.
 No new polling or network calls, and no live rollout. The documented writer
 boundary refuses automatic database rollback after admitted writes or unknown
 writer state; isolated candidate rejection and same-DB compatible image
 rollback are distinct. Real ingress/queue fencing and OCI capacity gates remain.
+
+## P4c capacity, queue and tracing decision
+
+The portable overlay sets one Gunicorn worker/four threads, a bounded
+six-connection runtime pool and PostgreSQL max_connections=40. The search
+container shares API networking and uses a persistent index. Upload work
+is a separate opt-in worker; existing PostgreSQL outboxes, claim leases
+and SELECT FOR UPDATE SKIP LOCKED cover uploads, notifications, thumbnails,
+crawl jobs and other durable work. Preserve those ownership/lease contracts.
+A second API process must not silently multiply pool capacity, search
+maintenance loops, notification drains or worker throughput. No shared
+filesystem or in-memory cache may become authoritative social state.
+
+Start with the reviewed single-host deployment and measure actual host
+CPU/RAM, swap, disk/WAL, peak pool use, request latency/error rates, queue
+oldest-age and media bandwidth using synthetic load on an isolated host.
+Keep the documented OCI no-paid-upgrade constraint. Set hard cgroup limits
+and worker concurrency only after real ARM64 builds and peak scanner/search
+measurements show safe headroom. Do not activate a scheduler, Redis,
+extra instances, sharding or load balancer based on assumed workload.
+If sustained saturation warrants horizontal service replicas, first
+separate search availability/loopback topology, budget total DB connections
+across processes and verify session/realtime/idempotent-write behavior.
+Store authoritative session/social state in PostgreSQL and preserve the
+existing signing-key scope. No duplicate independent writer.
+
+The implemented route-header histogram and structured request ID/error logs
+are lightweight local diagnostics, not full distributed OpenTelemetry.
+A privacy-reviewed, bounded sampled SDK/collector and retention budget
+require actual measured cross-service diagnostic need. Never export auth,
+URLs with queries, private account identifiers or signed media links, and
+do not provision a paid collector. This phase leaves those deployment-only
+decisions explicit rather than presenting inactive code as live scale.
+
+## P5 repository consolidation
+
+See docs/MOBSTER_BRANCH_CONSOLIDATION_20261230.md for the branch inventory,
+direct comparisons and active dependency references. 416 refs at #406,
+187 reachable tips in a bounded pinned walk, 229 not proven. Existing
+workflow dependencies and diverged integration history prohibit blind
+deletion. No refs deleted; canonical protected/default branch remains.
+
+## Source verification closeout (30 December 2026 UTC)
+
+P1 through P4 verified source candidates and P5 branch audit are documented
+above. No performance rollout, paid resource, production data migration or
+new signed APK was performed by this execution. OCI provisioning, independent
+backup storage and real quota recovery must precede live capacity/restore
+validation, optional cache activation, ingress cutover and owner enrollment.
+Keep the existing source and release gates; do not infer measured production
+latency, reliability or scale from isolated CI.
