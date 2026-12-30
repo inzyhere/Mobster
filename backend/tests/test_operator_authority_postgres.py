@@ -364,7 +364,7 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
             self.assertEqual(signed_media('GET',p+'/media',query=query)[0],'404 Not Found')
             self.assertEqual(storage.client.get_object.call_count,2)
         with self.db() as db:
-            rows=db.execute("SELECT event_type,outcome,media_range_id FROM mobster_operator_audit WHERE event_type LIKE 'case_media_%' AND actor_id=%s ORDER BY occurred_at",(account,)).fetchall()
+            rows=db.execute("SELECT event_type,outcome,media_range_id FROM mobster_operator_audit WHERE starts_with(event_type,%s) AND actor_id=%s ORDER BY occurred_at",('case_media_',account)).fetchall()
             self.assertEqual([(x[0],x[1]) for x in rows],[('case_media_grant','success'),('case_media_range_reserved','success'),('case_media_range_ready','success'),('case_media_range_reserved','success'),('case_media_range_ready','denied'),('case_media_range_reserved','denied')])
             self.assertEqual(rows[1][2],rows[2][2]);self.assertEqual(rows[3][2],rows[4][2])
             self.assertNotEqual(rows[1][2],rows[3][2])
