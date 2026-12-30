@@ -71,6 +71,12 @@ class FcmTransport:
         return cls(project_id, AuthorizedSession(credentials))
 
     def send(self, token, notification_id, binding_id):
+        return self._send(token,notification_id,binding_id,"mobster.native.activity.v1")
+
+    def send_moderation(self,token,notice_id,binding_id):
+        return self._send(token,notice_id,binding_id,"mobster.native.moderation.v1")
+
+    def _send(self, token, notification_id, binding_id, schema):
         """Return delivery disposition, not receipt confirmation.
 
         Use opaque identifiers only. Future native receiver must validate its
@@ -78,7 +84,7 @@ class FcmTransport:
         """
         if not isinstance(token, str) or not 1 <= len(token) <= 4096 or not token.isascii() or any(c.isspace() or ord(c)<33 or ord(c)>126 for c in token):
             raise ValueError("invalid registration")
-        data = {"schema": "mobster.native.activity.v1",
+        data = {"schema": schema,
                 "notificationId": _uuid(notification_id),
                 "bindingId": _uuid(binding_id)}
         payload = {"message": {"token": token, "data": data,

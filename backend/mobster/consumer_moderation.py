@@ -1,4 +1,5 @@
 """Authenticated recipient notice/appeal intake; never self-restore content."""
+import hashlib
 import json
 import re
 import uuid
@@ -73,13 +74,28 @@ class ConsumerModerationHttp:
         body=json.dumps(data,separators=(',',':')).encode()
         start(status,[('Content-Type','application/json'),('Cache-Control','no-store'),('Content-Length',str(len(body)))])
         return [body]
+    def _push_status(self,db,owner,bearer,notice,raw_query):
+        binding=re.fullmatch(r'bindingId=([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})',raw_query)
+        if not binding:raise ValueError('exact binding required')
+        with db.cursor() as c:
+            c.execute("""SELECT 1 FROM mobster_moderation_notice n
+              JOIN fluxhub_auth_session s ON s.account_id=n.recipient_id
+              JOIN mobster_push_device d ON d.session_id=s.session_id
+              JOIN fluxhub_account a ON a.account_id=s.account_id AND a.account_status='active'
+              WHERE n.notice_id=%s AND n.recipient_id=%s AND n.read_at IS NULL
+              AND n.created_at>clock_timestamp()-interval '20 minutes'
+              AND d.binding_id=%s AND s.access_token_sha256=%s AND s.revoked_at IS NULL
+              AND s.access_expires_at>now() AND mobster_consumer_session_assured(s.account_id,s.consumer_factor_id)""",
+              (notice,owner,uuid.UUID(binding.group(1)),hashlib.sha256(bearer.encode('ascii')).digest()))
+            return {'unread':True} if c.fetchone() else None
+
     def __call__(self,environ,start):
         path=environ.get('PATH_INFO','')
         if not (path=='/me/moderation/notices' or path.startswith('/me/moderation/notices/')):
             return self.application(environ,start)
         method=environ.get('REQUEST_METHOD')
-        match=re.fullmatch(r'/me/moderation/notices/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})/(read|appeal|withdraw)',path)
-        if not self.ready or not ((path=='/me/moderation/notices' and method=='GET') or (match and method=='POST')):
+        match=re.fullmatch(r'/me/moderation/notices/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})/(read|appeal|withdraw|push)',path)
+        if not self.ready or not ((path=='/me/moderation/notices' and method=='GET') or (match and ((match.group(2)=='push' and method=='GET') or (match.group(2)!='push' and method=='POST')))):
             return self.reply(start,'404 Not Found',{'error':'not_found'})
         header=environ.get('HTTP_AUTHORIZATION','')
         token=re.fullmatch(r'Bearer ([A-Za-z0-9_-]{32,2048})',header) if isinstance(header,str) else None
@@ -92,7 +108,9 @@ class ConsumerModerationHttp:
                 else:
                     # Only a verified native session may set the local RLS viewer.
                     with db.cursor() as c:c.execute("SELECT set_config('mobster.viewer',%s,true)",(owner,))
-                    if method=='GET':
+                    if match and match.group(2)=='push':
+                        result=self._push_status(db,owner,token.group(1),uuid.UUID(match.group(1)),environ.get('QUERY_STRING',''))
+                    elif method=='GET':
                         limit,cursor=query(environ.get('QUERY_STRING',''));result=list_notices(db,owner,limit,cursor)
                     else:
                         if environ.get('QUERY_STRING'):raise ValueError('unexpected query')

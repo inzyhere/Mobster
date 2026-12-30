@@ -53,6 +53,23 @@ class NotificationRelay:
                 self._transport_retry = time.monotonic() + 300
                 LOG.warning("Native push credentials unavailable")
                 return
+        # Newer Android releases recognize the separate moderation envelope.
+        # Both gates must be deliberately activated after backend + client verification.
+        if self.env.get("MOBSTER_MODERATION_PUSH_READY","false").lower()=="true" and self.env.get("MOBSTER_MODERATION_NOTICE_READY","false").lower()=="true":
+            from . import moderation_push
+            try:
+                for _ in range(4):
+                    moderation_status=moderation_push.process_one(self.connect,self._transport)
+                    if moderation_status in {"idle","retry","configuration_error"}:
+                        break
+                with self.connect() as db:
+                    moderation_push.reconcile(db)
+                if moderation_status=="configuration_error":
+                    self._transport=None
+                    self._transport_retry=time.monotonic()+300
+                    return
+            except Exception:
+                LOG.warning("Moderation push relay unavailable")
         for _ in range(16):
             status = process_one(self.connect,self._transport)
             if status in {"idle","retry","configuration_error"}:

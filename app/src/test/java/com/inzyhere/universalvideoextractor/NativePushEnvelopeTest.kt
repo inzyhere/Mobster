@@ -11,6 +11,13 @@ class NativePushEnvelopeTest {
     @Test fun opaqueEnvelopeAccepted() {
         assertEquals(NativePushEnvelope(notice,binding),NativePushEnvelope.parse(valid))
     }
+    @Test fun moderationEnvelopeUsesDistinctSeenKey(){
+        val envelope=NativePushEnvelope.parse(valid+("schema" to NativePushEnvelope.MODERATION_SCHEMA))!!
+        assertTrue(envelope.moderation)
+        assertEquals("moderation:"+notice,envelope.seenKey)
+        assertEquals(notice,NativePushEnvelope.parse(valid)!!.seenKey)
+        assertNull(NativePushEnvelope.parse(valid+("schema" to NativePushEnvelope.MODERATION_SCHEMA)+("policy" to "private")))
+    }
     @Test fun unknownSchemaRejected() {
         assertNull(NativePushEnvelope.parse(valid+("schema" to "other")))
     }
