@@ -322,6 +322,11 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
             db.execute(sql.SQL('GRANT SELECT,INSERT,UPDATE ON mobster_operator_case,mobster_operator_hold,mobster_operator_evidence_review,mobster_moderation_notice,mobster_moderation_notice_outbox TO {}').format(sql.Identifier(role)))
             db.execute(sql.SQL('GRANT INSERT ON mobster_operator_case_decision TO {}').format(sql.Identifier(role)))
             db.execute(sql.SQL('GRANT SELECT,INSERT,UPDATE,DELETE ON mobster_realtime_account_head,mobster_realtime_account_event TO {}').format(sql.Identifier(role)))
+            # Existing realtime publication triggers run under the runtime
+            # role, even when follow fan-out is disabled. Give only the
+            # existing config read and bounded invalidation queue privileges.
+            db.execute(sql.SQL('GRANT SELECT ON mobster_realtime_producer_config TO {}').format(sql.Identifier(role)))
+            db.execute(sql.SQL('GRANT SELECT,INSERT,UPDATE ON mobster_realtime_follower_pending TO {}').format(sql.Identifier(role)))
             db.execute(sql.SQL('GRANT SELECT,INSERT ON mobster_publication_notice_job,mobster_notification TO {}').format(sql.Identifier(role)))
             db.execute(sql.SQL('GRANT SELECT ON mobster_push_device,fluxhub_auth_session,mobster_notification_preference,fluxhub_auth_refresh_token TO {}').format(sql.Identifier(role)))
             db.execute(sql.SQL('GRANT INSERT ON mobster_push_outbox TO {}').format(sql.Identifier(role)))
