@@ -373,5 +373,39 @@ interrupt cleanup or the existing retryable response. This is not a full
 hosting/access-log redaction audit or distributed tracing. Three pure tests
 passed locally and source syntax compiled. New WSGI regression exercises
 profile failure, 503, requestId correlation, rollback/close and safe log;
-local execution blocked by missing argon2 dependency, so canonical CI is
-required. No live configuration or deployment.
+local execution blocked by missing argon2 dependency. Canonical run 52819242458
+passed Android release compile/JVM/lint (job 163500448027) and isolated
+PostgreSQL backend (job 163500447479), including HTTP regression. No live
+configuration or deployment.
+
+## P2c: external cache decision and measurement gate
+
+Existing valkey==6.1.1 is a SearXNG dependency, not an application cache.
+The public /topics route is a possible pilot: stable public taxonomy, one
+bounded SELECT, no user-specific fields. Most expensive media and feed reads
+depend on current permission, grants, revisions or global discovery and must
+not be blindly cached. A generic cache middleware would risk storing signed
+URLs or stale private data. Use the existing local-first Android caches and
+indexed queries first. No production repeat-read baseline is available while
+Neon transfer quota is exhausted, and OCI is not provisioned. No new paid
+Redis, extra DB, network endpoint, or live cache dependency. Revisit a
+private, memory-capped Valkey pilot on OCI only with actual query repetition,
+hit-rate, p95, memory and outage comparison; verify TTL, invalidation and
+security on real infrastructure before activation. PostgreSQL remains
+authoritative for permissions, quota, writes, jobs, cache invalidation and
+session state. This gate is not a claim that Redis is already integrated.
+
+## P3a: close one existing rate-limit uncovered failure branch (staged)
+
+The established GET /community/comment-gifs/search and /item routes already
+have per-IP budgets, but the generic limiter exception branch still dispatched
+them when a database failure was not a pool exhaustion. An optional external
+provider call must not run unmetered during a limiter outage. Fail closed with
+503, no-store, retry-after and existing comment_gif_unavailable code for those
+two exact GET routes. Existing 429 and bounded-pool behavior remain the same;
+no new per-provider quota or provider access, no change to client-config,
+direct KLIPY, recent references or normal allowed calls. Three new focused tests and 14 existing privileged/
+transaction rate-limit tests passed locally; syntax compiled.
+Canonical CI still required. This is not a blanket fix for every legacy
+fail-open policy: audit each remaining route and trusted proxy configuration
+before removing fallback behavior from unrelated DB-backed social writes.

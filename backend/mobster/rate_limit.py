@@ -326,6 +326,12 @@ class DatabaseRateLimitMiddleware:
         policy = self._policy(path, method)
         hls_playback = path.startswith("/media/hls/")
         comment_storage = path == "/community/comment-media" and method == "POST"
+        # Optional server provider calls must never bypass their existing
+        # admission budget on a limiter outage. KLIPY's separate direct
+        # client configuration endpoint is not a provider proxy.
+        comment_gif_provider = method == "GET" and path in {
+            "/community/comment-gifs/search", "/community/comment-gifs/item",
+        }
         creator_storage = (path.startswith(("/me/storage/", "/media/terabox/")) or
             path in {"/me/uploads/policy", "/storage/cloudflare/callback"})
         music_feed = path == "/feed" and method == "GET" and "music" in parse_qs(
@@ -405,7 +411,7 @@ class DatabaseRateLimitMiddleware:
                         "API rate limiting unavailable; verify migration 013 and database connectivity"
                     )
                     self._warned_unavailable = True
-                if privileged or identity_control or path in {"/search","/search/history","/me/events"} or protected_music or live_feed or live_control or creator_storage or comment_storage or hls_playback or path in {"/feed/providers/peertube", BATCH_PATH}:
+                if privileged or identity_control or path in {"/search","/search/history","/me/events"} or protected_music or live_feed or live_control or creator_storage or comment_storage or comment_gif_provider or hls_playback or path in {"/feed/providers/peertube", BATCH_PATH}:
                     body = (b'{"code":"search_unavailable","status":503}' if path == "/search"
                             else b'{"code":"provider_batch_unavailable","status":503}' if path == BATCH_PATH
                             else b'{"code":"video_provider_unavailable","status":503}' if path == "/feed/providers/peertube"
@@ -413,6 +419,7 @@ class DatabaseRateLimitMiddleware:
                             else b'{"code":"music_unavailable","status":503}' if protected_music
                             else b'{"code":"hls_unavailable","status":503}' if hls_playback
                             else b'{"code":"comment_storage_unavailable","status":503}' if comment_storage
+                            else b'{"code":"comment_gif_unavailable","status":503}' if comment_gif_provider
                             else b'{"code":"creator_storage_unavailable","status":503}' if creator_storage
                             else b'{"code":"privileged_unavailable","status":503}' if privileged
                             else b'{"code":"identity_unavailable","status":503}')
