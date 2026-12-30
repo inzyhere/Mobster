@@ -4,7 +4,7 @@ name: Mobster ephemeral social verification
 on:
   push:
     branches: [feature/mobster-discovery-feed]
-    paths: ['app/**', 'backend/**', '.github/workflows/ephemeral-social-verification.yml']
+    paths: ['app/**', 'backend/**', 'web/**', '.github/workflows/ephemeral-social-verification.yml']
   workflow_dispatch:
 
 permissions:
@@ -29,7 +29,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -o Acquire::Retries=2
-          sudo apt-get install -y --no-install-recommends postgresql-16 postgresql-16-pgvector ffmpeg
+          sudo apt-get install -y --no-install-recommends postgresql-16 postgresql-16-pgvector ffmpeg php-cli
           echo /usr/lib/postgresql/16/bin >> "$GITHUB_PATH"
           python -m pip install --disable-pip-version-check -r backend/requirements.txt
       - name: Prepare checksum-pinned synthetic live media runtime
@@ -63,6 +63,16 @@ jobs:
           # The private media test uses generated fixtures only, never user data or a live provider.
           python -m unittest discover -s backend/tests -v
           MOBSTER_SYNTHETIC_REAL_DB_REQUIRED=true python -m backend.tests.live_media_e2e
+      - name: Verify web authentication continuation
+        run: |
+          set -euo pipefail
+          php -l web/public/factor-web.php
+          php -l web/public/account.php
+          php -l web/public/passkey-web.php
+          php web/tests/account.test.php
+          php web/tests/factor.test.php
+          node --check web/public/assets/v3/account-ui.js
+          node --test web/tests/core.test.mjs web/tests/passkey.test.mjs
       - name: Test verification receipt
         if: success()
         run: echo "Backend suite passed with disposable PostgreSQL at $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"

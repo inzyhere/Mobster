@@ -120,3 +120,25 @@ skipped because the local environment has no running PostgreSQL. New real
 tests cover password HTTP continuation, stale native sessions/refresh,
 invalidated receipts, credential-change invalidation and real WebAuthn primary proof. Require actual PG CI
 before production claims. No prod migration or deploy.
+
+## P0.2c: Android and web continuation clients
+
+Both consumer password and passkey clients now announce authenticator
+continuation support and complete the opaque pending proof before accepting
+any account session. Android reuses one secure native prompt for sign-in and
+all callers of primary credential confirmation, validates a bounded
+continuation, accepts six ASCII digits, never saves the pending credentials,
+protects the dialog from screenshots, and expires or cancels the prompt
+without account state mutation. The web server stores short-lived pending
+proof credentials only in the existing origin-bound HTTP-only session;
+the browser receives a boolean and TTL, not proof tokens, and submits just
+the code. PHP session rotation occurs at the pending and full-auth boundaries.
+No access or refresh token is persisted until the verified response arrives.
+No automatic retry follows uncertain network outcomes. These are sign-in
+clients, not enrollment or recovery interfaces. Enrollment is still OFF.
+
+Local Node syntax and six existing web unit checks passed. New PHP and Android
+contract tests are staged, but the local environment lacks PHP/Android SDK;
+existing test-only CI is extended to run PHP lint, PHP account/factor tests,
+and Node tests and already runs Android JVM/lint. Do not package APK or
+release either client until this source and server assurance pass actual CI.

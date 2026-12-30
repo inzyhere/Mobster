@@ -230,7 +230,8 @@ internal class MobsterAccountClient(private val activity: Activity) {
         Log.i("MobsterPasskey", "Credential retrieved; preparing server verification")
         val body = JSONObject().put("challengeId", options.getString("challengeId"))
             .put("credential", JSONObject(reply.authenticationResponseJson))
-        return MobsterSession.call("POST", "/auth/passkeys/authentication/verify", body)
+        return finishMobsterAuthenticator(activity, MobsterSession.call("POST",
+            "/auth/passkeys/authentication/verify", body, authenticatorCapable=true))
     }
 
     suspend fun passwordSignUp(username: String, password: String, signupTicket: String, privateAccount: Boolean = false): JSONObject =
@@ -240,7 +241,8 @@ internal class MobsterAccountClient(private val activity: Activity) {
             .apply { if (privateAccount) put("accountMode", "private") })
 
     suspend fun passwordSignIn(username: String, password: String): JSONObject =
-        MobsterSession.call("POST", "/auth/username-sessions", JSONObject().put("username", username).put("password", password))
+        finishMobsterAuthenticator(activity, MobsterSession.call("POST", "/auth/username-sessions",
+            JSONObject().put("username", username).put("password", password), authenticatorCapable=true))
 
     suspend fun confirm(proof: JSONObject, accountId: String) {
         val token = proof.getString("accessToken")

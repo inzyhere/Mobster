@@ -108,6 +108,7 @@ internal object MobsterSession {
     }
 
     private fun validate(value: JSONObject): String {
+        require(!value.has("mfaRequired") && !value.has("challenge") && !value.has("bindingToken"))
         require(value.getString("accessToken").isNotBlank())
         require(value.getString("refreshToken").isNotBlank())
         val rawId = value.getString("accountId")
@@ -156,6 +157,7 @@ internal object MobsterSession {
     }
 
     suspend fun accept(value: JSONObject) = withContext(Dispatchers.IO) {
+        validate(value) // refuse a partial authenticator response before invalidating account state
         lock.withLock {
             readFence.sessionChanged()
             MobsterWarmSurfaceCache.memory.clear()
@@ -207,7 +209,8 @@ internal object MobsterSession {
     suspend fun call(method: String, path: String, body: JSONObject? = null, token: String? = null,
                      idempotencyKey: String? = null, feedSession: String? = null,
                      chunk: ByteArray? = null, part: Int = 0,
-                     metadataOnlyFeed: Boolean = false, profileValidator:String?=null): JSONObject =
+                     metadataOnlyFeed: Boolean = false, profileValidator:String?=null,
+                     authenticatorCapable:Boolean=false): JSONObject =
         withContext(Dispatchers.IO) {
             val origin = BuildConfig.MOBSTER_ACCOUNT_API_URL
             if (origin.isBlank()) throw AccountError(503, "Account service is not connected in this build.")
@@ -230,6 +233,10 @@ internal object MobsterSession {
             }
             if (metadataOnlyFeed && nativeMetadataFeedRequest(method, path)) {
                 request.header("X-Mobster-Feed-Metadata-Only", "1")
+            }
+            if(authenticatorCapable) {
+                require(method=="POST" && path in setOf("/auth/username-sessions","/auth/passkeys/authentication/verify"))
+                request.header("X-Mobster-Authenticator","1")
             }
             token?.let { request.header("Authorization", "Bearer " + it) }
             idempotencyKey?.let { request.header("Idempotency-Key", it) }
