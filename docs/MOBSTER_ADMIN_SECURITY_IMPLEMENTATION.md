@@ -194,3 +194,7 @@ and activation flags; no account enrolled in production. No new dependency.
 Local Node syntax and six existing web tests pass; Android/PHP/backend
 integration verification remains required. Consumers without an authenticator
 retain the existing login flow.
+
+### Bounded rate-limit writes
+
+A fixed-window reservation now atomically increments only while below the configured limit. After the window saturates, the conditional PostgreSQL upsert returns no row and the request is denied without rewriting the counter or refreshing retention. Existing oversized historical counters remain denied until the window changes. The ordered per-client/global prefix, protected-route fail-closed behavior, retry-after calculations and transaction rollback are preserved. Expired bucket cleanup uses monotonic per-worker throttling (at most one attempt per 120 seconds), a non-blocking transaction advisory lock, 256-row SKIP LOCKED limit, 100 ms cleanup query timeout and a savepoint so maintenance cannot erase a successful reservation. No new infrastructure or caching of mutable security decisions. Real isolated PostgreSQL concurrent-admission test ensures 24 parallel attempts against a limit of five admit exactly five and store exactly five, with a fresh window admitting again. Local mock tests are not a substitute for that CI result. Measure the resulting database reservation/queue workload before any broader cache or sharding proposal.
