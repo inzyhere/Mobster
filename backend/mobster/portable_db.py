@@ -79,16 +79,9 @@ def bootstrap():
 
 
 def grant_runtime(db):
-    """Reapply only runtime CRUD; operator and migration tables stay read-only."""
-    from psycopg import sql
-    role = sql.Identifier(RUNTIME)
-    db.execute(sql.SQL("GRANT USAGE ON SCHEMA public TO {}").format(role))
-    db.execute(sql.SQL("REVOKE CREATE ON SCHEMA public FROM {}").format(role))
-    db.execute(sql.SQL("GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO {}").format(role))
-    db.execute(sql.SQL("GRANT SELECT,USAGE ON ALL SEQUENCES IN SCHEMA public TO {}").format(role))
-    db.execute(sql.SQL("GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO {}").format(role))
-    db.execute(sql.SQL("REVOKE ALL ON TABLE mobster_feature_activation,fluxhub_schema_migration FROM {}").format(role))
-    db.execute(sql.SQL("GRANT SELECT ON TABLE mobster_feature_activation,fluxhub_schema_migration TO {}").format(role))
+    """Apply only reviewed per-relation and exact function grants."""
+    from .portable_runtime_acl import apply
+    apply(db, "public", RUNTIME)
 
 
 def migrate(database):

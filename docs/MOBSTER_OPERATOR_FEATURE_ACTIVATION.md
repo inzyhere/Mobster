@@ -93,29 +93,19 @@ does not suspend safety-critical cleanup, authorization, privacy or revocation.
    SUPERUSER, CREATEROLE, CREATEDB, REPLICATION or BYPASSRLS. Configure its
    password through the database provider's protected credential workflow;
    do not paste credentials in chat, Git, logs, or SQL receipts.
-3. For a database schema dedicated to Mobster, the migration owner grants the
-   runtime schema usage, the CRUD required by the existing application, and
-   sequence usage. Keep the two operator-controlled tables read-only and
-   never grant CREATE in the application schema. For example, after verifying
-   the actual role and schema names (use the appropriate schema, not database-
-   wide grants):
-
-   ```sql
-   -- EXAMPLE ONLY: replace schema and role with verified names.
-   GRANT USAGE ON SCHEMA mobster_schema TO mobster_runtime;
-   GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA mobster_schema TO mobster_runtime;
-   GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA mobster_schema TO mobster_runtime;
-   REVOKE ALL ON TABLE mobster_schema.mobster_feature_activation,
-     mobster_schema.fluxhub_schema_migration FROM mobster_runtime;
-   GRANT SELECT ON TABLE mobster_schema.mobster_feature_activation,
-     mobster_schema.fluxhub_schema_migration TO mobster_runtime;
-   ```
-
-   Verify inherited/schema privileges as well: REVOKE of a direct grant alone
-   does not remove privileges inherited from PUBLIC or another role. Do not
-   revoke permissions from unrelated roles or modify the old production user
-   blindly. Repeat this review after later migrations; never grant broad
-   default write ACLs for the two operator relations.
+3. Apply a reviewed per-relation and exact-function runtime ACL, not blanket
+   grants over all tables/functions or future objects. The portable PostgreSQL
+   installer uses `backend/mobster/portable_runtime_acl.py`, including the
+   existing consumer contract and narrowly scoped post-122 operator/2FA
+   relations. Migration and operator authority remain read-only, operator
+   audit insert-only, and private claim/appeal/candidate evidence and helper
+   functions receive no generic runtime grants. Never grant CREATE in the
+   application schema. Review the manifest for the actual production role and
+   schema; do not copy portable role names or run against live data blindly.
+   Direct REVOKE alone does not remove privileges inherited from PUBLIC or
+   another role; validate effective table, column and function permissions.
+   Do not modify any unrelated identity. Repeat the reviewed ACL and preflight
+   after migrations, preserving the no-owner/no-elevated-role boundary.
 4. Set the service `DATABASE_URL` to the separate runtime credential through
    Render secret configuration. When migrations are needed, use a dedicated
    migration process or separate `MOBSTER_MIGRATION_DATABASE_URL`; leave

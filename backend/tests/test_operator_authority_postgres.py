@@ -132,6 +132,55 @@ class OperatorAuthorityPostgresTests(unittest.TestCase):
                 db.execute("DELETE FROM content_item WHERE creator_account_id=%s",(aid,))
                 db.execute("DELETE FROM fluxhub_account WHERE account_id=%s",(aid,))
 
+    def test_portable_acl_does_not_regrant_private_authority_or_helpers(self):
+        from psycopg import sql
+        from mobster.portable_runtime_acl import apply,EXECUTE
+        role='portable_acl_'+uuid.uuid4().hex
+        with self.db() as db:
+            principal=sql.Identifier(role)
+            schema=sql.Identifier(self.schema)
+            db.execute(sql.SQL("CREATE ROLE {} NOLOGIN NOSUPERUSER NOBYPASSRLS").format(principal))
+            # Reproduce the previous installer's broad grants and a future
+            # relation the current runtime manifest has not reviewed.
+            db.execute("CREATE TABLE unreviewed_future_operator_record (id int)")
+            db.execute("CREATE FUNCTION unreviewed_future_operator_helper() RETURNS boolean LANGUAGE sql SECURITY DEFINER AS 'SELECT true'")
+            db.execute(sql.SQL("GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA {} TO {}").format(schema,principal))
+            db.execute(sql.SQL("GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA {} TO {}").format(schema,principal))
+            db.execute(sql.SQL("GRANT UPDATE(enabled) ON mobster_operator_authority TO {}").format(principal))
+            # Restore with --no-privileges returns a SECURITY DEFINER to
+            # default PUBLIC EXECUTE, even if its original migration revoked it.
+            db.execute("GRANT EXECUTE ON FUNCTION mobster_status_push_enqueue(uuid,text,uuid) TO PUBLIC")
+            db.execute("GRANT EXECUTE ON FUNCTION mobster_operator_claim_decide(uuid,bytea,uuid,bytea) TO PUBLIC")
+            apply(db,self.schema,role)
+            apply(db,self.schema,role)  # repeat migrations/provisioning
+            def table(name,priv):
+                return db.execute("SELECT has_table_privilege(%s,%s,%s)",(role,self.schema+'.'+name,priv)).fetchone()[0]
+            def function(signature):
+                return db.execute("SELECT has_function_privilege(%s,%s,'EXECUTE')",(role,self.schema+'.'+signature)).fetchone()[0]
+            self.assertTrue(table('mobster_operator_authority','SELECT'))
+            self.assertFalse(table('mobster_operator_authority','UPDATE'))
+            self.assertFalse(db.execute("SELECT has_column_privilege(%s,'mobster_operator_authority','enabled','UPDATE')",(role,)).fetchone()[0])
+            self.assertTrue(table('mobster_operator_audit','INSERT'))
+            self.assertFalse(table('mobster_operator_audit','UPDATE'))
+            self.assertFalse(table('mobster_operator_audit','DELETE'))
+            self.assertFalse(table('mobster_legacy_review_retirement','SELECT'))
+            self.assertFalse(table('mobster_rights_claim','SELECT'))
+            self.assertFalse(table('mobster_operator_claim_evidence_review','INSERT'))
+            self.assertFalse(table('unreviewed_future_operator_record','SELECT'))
+            self.assertFalse(function('unreviewed_future_operator_helper()'))
+            self.assertTrue(table('content_item','SELECT'))
+            self.assertTrue(table('mobster_factor_reset_ticket','INSERT'))
+            for signature in EXECUTE:self.assertTrue(function(signature),signature)
+            self.assertTrue(function('mobster_legacy_review_allowed()'))
+            self.assertFalse(db.execute("SELECT EXISTS(SELECT 1 FROM pg_proc p CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE p.oid='mobster_operator_claim_decide(uuid,bytea,uuid,bytea)'::regprocedure AND a.grantee=0 AND a.privilege_type='EXECUTE')").fetchone()[0])
+            for signature in ('mobster_operator_appeal_admitted(uuid,bytea,text,text,bytea,boolean)',
+                'mobster_operator_account_project(uuid,uuid)','mobster_operator_candidate_snapshot(uuid,uuid,uuid)',
+                'mobster_rights_claim_owner(bytea,boolean)','mobster_claim_candidate_snapshot(uuid,uuid,uuid)',
+                'mobster_claim_reference_current(uuid,uuid,uuid)','mobster_operator_claim_current(uuid,uuid)',
+                'mobster_status_push_enqueue(uuid,text,uuid)','mobster_require_active_publication_creator()'):
+                self.assertFalse(function(signature),signature)
+            db.rollback()
+
     def test_singleton_and_expiry_constraints(self):
         import psycopg
         account,other,device,session,factor=(uuid.uuid4() for _ in range(5))
