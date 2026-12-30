@@ -45,6 +45,15 @@ class OperatorDashboardTests(unittest.TestCase):
         cur.fetchone.return_value=None
         self.assertIsNone(dashboard.case_detail(connection,owner,case))
 
+    def test_extra_safety_probes_are_aggregate_only_and_bounded(self):
+        for key in ('externalCommentReports','retainedStoryReports','liveChatPendingMessages'):
+            probe=dashboard._PROBES[key]
+            self.assertIn('SELECT 1 FROM',probe)
+            self.assertIn('LIMIT 1001',probe)
+            self.assertNotIn('SELECT *',probe)
+        self.assertNotIn("state='pending'",dashboard._PROBES['retainedStoryReports'])
+        self.assertIn('t.native_content_id IS NULL',dashboard._PROBES['externalCommentReports'])
+
     def test_capped_probe_and_unknown(self):
         db=MagicMock();cur=db.cursor.return_value.__enter__.return_value
         cur.fetchone.side_effect=[('0',),(1001,)]
