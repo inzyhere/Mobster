@@ -31,11 +31,15 @@ AVATAR_GATE = """c.source_type = 'catalogue_asset' AND c.post_job IS NULL
                   AND d.statement_version='2026-12-27-profile-avatar-self-attested'))))"""
 
 
+# Both the individual lookup and the follow inbox projection must use the
+# exact same owner-bound asset join and existing RLS/eligibility predicate.
+AVATAR_LOOKUP = """SELECT c.content_id FROM mobster_profile_avatar av
+    JOIN content_item c ON c.content_id = av.asset_id AND c.creator_account_id = av.account_id"""
+
+
 def avatar_id(connection, account_id):
     with connection.cursor() as cur:
-        cur.execute("""SELECT c.content_id FROM mobster_profile_avatar av
-            JOIN content_item c ON c.content_id = av.asset_id AND c.creator_account_id = av.account_id
-            WHERE av.account_id = %s AND """ + AVATAR_GATE, (_id(account_id),))
+        cur.execute(AVATAR_LOOKUP + " WHERE av.account_id = %s AND " + AVATAR_GATE, (_id(account_id),))
         row = cur.fetchone()
     return str(row[0]) if row else None
 
