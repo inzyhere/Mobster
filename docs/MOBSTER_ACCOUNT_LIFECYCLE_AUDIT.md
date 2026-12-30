@@ -39,3 +39,22 @@ new token denial for a synthetic suspended account and unchanged anonymous
 access. This alone does not establish full suspension enforcement. Future
 activation requires the remaining surface/race tests and the limited appeal
 path, not merely migration or UI presence.
+
+### Publication transition fence (migration 145)
+
+All ordinary catalogue and social publication insert/transition paths now
+require an active creator inside the database transaction, including a late
+queued writer using an earlier authentication decision. The trigger takes a
+shared lock on the account row, conflicting with an account status update.
+A future account lifecycle implementation must handle lock ordering and
+deadlock retry safely when it also modifies content rows. The trigger does
+not require publication workers to gain account-table write permissions.
+The function has a fixed trusted schema search path and no public EXECUTE;
+an isolated test exercises a temporary shadow table, inactive direct insert,
+draft-to-published transition, social post insert, active publication and
+moderation/withdrawal after restriction.
+
+It does not cancel jobs, remotely recall already-delivered bytes, forbid
+draft staging, or cover comments, live/DM, private grants, visibility-only
+changes or already-open sessions. Do not infer that full suspension can be
+activated. Existing published rows are not changed by applying this migration.
