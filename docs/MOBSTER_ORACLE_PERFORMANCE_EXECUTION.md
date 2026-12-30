@@ -409,3 +409,38 @@ transaction rate-limit tests passed locally; syntax compiled.
 Canonical CI still required. This is not a blanket fix for every legacy
 fail-open policy: audit each remaining route and trusted proxy configuration
 before removing fallback behavior from unrelated DB-backed social writes.
+
+## P3b: enforce host-only web session cookie configuration (staged)
+
+Existing password auth already uses pinned Argon2id (time 3, memory 64 MiB,
+parallelism 4, 32-byte output/16-byte salt), dummy verification and successful
+rehash; PostgreSQL account tests assert the Argon2id prefix. Do not introduce
+a new password scheme or change passkey/TOTP flows. Backend keys remain
+server environment credentials; documented KLIPY client app capability is
+not the server secret. Admin source includes restricted runtime roles and
+RLS/routine checks, but live migration and deployment gates remain pending.
+Existing SQL uses bound values; dynamic fragments require targeted review,
+not a blanket SQL injection claim.
+
+The PHP same-origin web session already specifies Secure/HttpOnly/SameSite=Lax,
+strict mode, cookie-only and session-ID rotation, but the shared hosting
+session.cookie_domain default was not explicitly cleared. Enforce empty
+Domain, Path=/, cookie-only configuration, strict mode, no URL session IDs,
+no-cache and __Host- name; check effective settings before start and refuse
+a mismatched already-active session. Delete cookie with the same host-only
+scope. Preserve login, origin checks, refresh, logout and Android paths.
+Fixture deliberately changes inherited domain and cookie settings, rejects a
+foreign active session and checks effective policy. Local PHP runtime absent:
+do not claim syntax/test pass; canonical PHP CLI verification is required.
+After merge and before real web rollout verify Hostinger effective PHP
+settings, HTTPS Set-Cookie, browser storage and real login/logout.
+
+Reference: PHP session configuration and cookie parameter documentation
+(https://www.php.net/manual/en/session.configuration.php,
+https://www.php.net/manual/en/function.session-set-cookie-params.php);
+browser prefix requirements:
+https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie.
+
+Prior P3a verification: canonical commit 9084e699015b4023932406a56ec8a3a4935243c2, CI
+https://github.com/inzyhere/Mobster/actions/runs/52824453832 (backend and
+Android both successful, including PostgreSQL and PHP web auth checks).

@@ -32,7 +32,41 @@ check(!web_session_valid($data,'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'));
 check(!web_session_valid(array_replace($data,['refreshToken'=>"bad\r\n"])));
 check(!web_session_valid(array_replace($data,['expiresAt'=>gmdate('c',time()-1)])));
 check(!isset(web_saved_session($data)['extra']));
-echo "25 session, origin and route checks passed\n";
+// Verify inherited shared-host defaults cannot produce a Domain cookie or
+// permit session IDs outside cookies. No external HTTP calls or real tokens.
+$fixtureDir=sys_get_temp_dir().'/mobster-session-'.bin2hex(random_bytes(8));
+check(mkdir($fixtureDir,0700));
+$previousPath=ini_get('session.save_path');
+try{
+    check(ini_set('session.save_path',$fixtureDir)!==false);
+    // An auto-started or mismatched pre-existing session must not be adopted.
+    session_name('unrelatedSessionFixture');
+    check(session_start());
+    $rejected=false;
+    try{web_open_session(true);}catch(RuntimeException $e){$rejected=true;}
+    check($rejected);
+    check(session_destroy());
+    session_id('');
+    ini_set('session.cookie_domain','.mobster.online');
+    ini_set('session.use_strict_mode','0');
+    ini_set('session.use_cookies','0');
+    ini_set('session.use_only_cookies','0');
+    ini_set('session.use_trans_sid','1');
+    check(web_open_session(true));
+    check(web_open_session());
+    $cookie=session_get_cookie_params();
+    check($cookie['domain']===''&&$cookie['path']==='/'&&$cookie['lifetime']===0);
+    check($cookie['secure']===true&&$cookie['httponly']===true&&$cookie['samesite']==='Lax');
+    check(session_name()===WEB_SESSION_COOKIE&&session_cache_limiter()==='nocache');
+    check(ini_get('session.use_strict_mode')==='1'&&ini_get('session.use_cookies')==='1');
+    check(ini_get('session.use_only_cookies')==='1'&&ini_get('session.use_trans_sid')==='0');
+}finally{
+    if(session_status()===PHP_SESSION_ACTIVE){$_SESSION=[];session_destroy();}
+    ini_set('session.save_path',$previousPath);
+    foreach(glob($fixtureDir.'/sess_*')?:[] as $file)unlink($file);
+    rmdir($fixtureDir);
+}
+echo "Session, origin, route and host-only cookie checks passed\n";
 require_once __DIR__.'/../public/passkey-web.php';
 $origin='https://mobster.online';
 $encode=static fn($v)=>rtrim(strtr(base64_encode(json_encode($v)),'+/','-_'),'=');
