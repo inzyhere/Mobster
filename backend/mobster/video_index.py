@@ -326,12 +326,18 @@ def search_index(connection,query,page,count,*,safe_only=False,public_index=Fals
             compact_order_params=()
             if compact:=compact_intent_groups(query):
                 compact_sql,compact_params=concept_predicate(compact)
-                compact_clause=f" OR {context_vector} @@ ({compact_sql})"
+                # The context GIN index is partial on non-null descriptions. For
+                # null descriptions the concatenated vector is exactly title_tokens.
+                # Make both disjoint branches explicit so PostgreSQL can use the
+                # existing title/context indexes without dropping eligible rows.
+                compact_clause=f""" OR (video_description IS NULL AND title_tokens @@ ({compact_sql}))
+                    OR (video_description IS NOT NULL AND {context_vector} @@ ({compact_sql}))"""
                 # Preserve stronger original full title/description results.
                 context_order=f"({context_vector} @@ ({conditions})) DESC,"
                 context_order_params=alias_params
                 compact_order=f"({context_vector} @@ ({compact_sql})) DESC,"
                 compact_order_params=compact_params
+                compact_params=(*compact_params,*compact_params)
             long_clause=''
             long_params=()
             _,anchors=long_related_groups(query)
