@@ -1,0 +1,81 @@
+name: Queue restart and public nomination native verification
+on:
+  push:
+    branches: [verify/search-queue-native-20270101]
+    paths: ['.github/workflows/search-queue-native-once.yml']
+permissions:
+  contents: read
+jobs:
+  native-queue:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: canonical
+            sha: d8d494581c25691b9b33b298541d4dd5c9ae7d2b
+          - label: isolated-schema120
+            sha: 7b85ae36056dc022281985487073be28a8b36207
+    name: Native queue (${{ matrix.label }})
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install disposable native PostgreSQL
+        run: |
+          sudo apt-get update -o Acquire::Retries=2
+          sudo apt-get install -y --no-install-recommends postgresql-16 postgresql-16-pgvector
+          echo /usr/lib/postgresql/16/bin >> "$GITHUB_PATH"
+      - name: Install dependencies
+        run: python -m pip install --disable-pip-version-check -r backend/requirements.txt
+      - name: Verify exact commit and native PostgreSQL availability
+        env:
+          EXPECTED_SHA: ${{ matrix.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          python -c 'from backend.tests.native_postgres import native_available; assert native_available()'
+      - name: Test lifecycle and no-network regressions
+        run: |
+          unset DATABASE_URL MOBSTER_DATABASE_URL
+          python -m unittest -v backend.tests.test_video_worker_lifecycle backend.tests.test_video_demand.WatchTests backend.tests.test_search_gateway backend.tests.test_video_maintenance_trigger backend.tests.test_video_search
+      - name: Native durable queue and admission checks
+        run: |
+          unset DATABASE_URL MOBSTER_DATABASE_URL
+          python -m unittest -v backend.tests.test_video_demand.DurableTests.test_public_permanent_move_survives_without_active_demand backend.tests.test_video_demand.DurableTests.test_background_permanent_move_respects_disabled_origin backend.tests.test_video_demand.DurableTests.test_late_embed_link_lives_until_demand_expiry_without_extending_it backend.tests.test_video_demand.DurableTests.test_home_resumes_persisted_work_even_if_first_scan_fails backend.tests.test_video_demand.DurableTests.test_two_dispatchers_drain_shared_backlog_without_duplicate_or_overlapping_fetches 2>&1 | tee /tmp/queue-native
+          grep -F 'Ran 5 tests' /tmp/queue-native
+          grep -Fx 'OK' /tmp/queue-native
+          ! grep -i 'skipped' /tmp/queue-native
+      - name: Exercise real Gunicorn boot and shutdown without a request
+        run: |
+          temp="$(mktemp -d)"
+          cp backend/gunicorn.conf.py "$temp/"
+          cat > "$temp/wsgi.py" <<'PY'
+          from pathlib import Path
+          from types import SimpleNamespace
+          search_api = SimpleNamespace(enabled=True)
+          class Discovery:
+              def start(self): Path("started").touch()
+              def request_stop(self): Path("stopped").touch()
+          discovery = Discovery()
+          def app(environ, start_response):
+              start_response("200 OK", [])
+              return [b"ok"]
+          PY
+          cd "$temp"
+          gunicorn --bind "unix:$temp/app.sock" wsgi:app >gunicorn.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for n in $(seq 1 50); do
+            if test -e started; then break; fi
+            sleep 0.2
+          done
+          test -e started
+          kill -TERM "$pid"
+          wait "$pid"
+          test -e stopped
+          cat gunicorn.log
