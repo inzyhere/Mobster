@@ -1,4 +1,4 @@
-"""Native comments: explicit moderation before public visibility."""
+"""Native comments: immediate text publication, reviewed media, and post-publication reports."""
 from __future__ import annotations
 from datetime import datetime
 import json
@@ -430,10 +430,15 @@ def change_comment(connection, account_id, payload):
                     raise ValueError("GIF source is not available")
             elif lookup(provider, gif_key) is None:
                 raise ValueError("GIF is no longer available")
+        # Match ordinary text-post publication: authenticated, eligible text
+        # comments and replies are visible immediately and can be reported or
+        # removed. Media still requires its existing independent review. Never
+        # modify an existing pending/removed comment on an idempotent retry.
+        initial_state = "approved" if attachment is None and gif_key is None else "pending"
         cur.execute("""INSERT INTO mobster_post_comment (comment_id, post_id, author_id,
                        body, parent_id, reply_to_id, attachment_content_id, external_gif_provider, external_gif_key, external_gif_delivery, state)
-                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,'pending') ON CONFLICT DO NOTHING""",
-                    (identifier, post, owner, body, parent, target, attachment, provider, gif_key, delivery))
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s) ON CONFLICT DO NOTHING""",
+                    (identifier, post, owner, body, parent, target, attachment, provider, gif_key, delivery, initial_state))
         cur.execute("""SELECT state FROM mobster_post_comment c
                        WHERE comment_id = %s AND author_id = %s AND post_id = %s AND body = %s
                        AND (c.parent_id::text) IS NOT DISTINCT FROM %s::text
