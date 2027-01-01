@@ -192,6 +192,41 @@ class VideoSearchTests(unittest.TestCase):
         self.assertEqual(list(completed), ["rust"])
         self.assertEqual(failed, ["index"])
 
+    def test_retrieval_failure_log_is_bounded_and_redacted(self):
+        from concurrent.futures import Future
+        from backend.mobster.video_search import gather
+        class FailedSql(RuntimeError):
+            sqlstate = "57014"
+        first, second, third = Future(), Future(), Future()
+        first.set_exception(FailedSql("secret raw query and credential"))
+        second.set_result((["ok"], False))
+        with patch("backend.mobster.video_search._POOL.submit", side_effect=[first, second, third]), \
+             patch("backend.mobster.video_search.wait", return_value=([first, second], [third])), \
+             self.assertLogs("gunicorn.error", level="WARNING") as log:
+            completed, failed = gather([("index", lambda: None), ("rust", lambda: None),
+                                        ("private query text", lambda: None)])
+        self.assertEqual(completed, {"rust": (["ok"], False)})
+        self.assertEqual(failed, ["index", "private query text"])
+        msg = " ".join(log.output)
+        self.assertIn("index:query_deadline:1", msg)
+        self.assertIn("other:deadline:1", msg)
+        self.assertNotIn("secret raw query", msg)
+        self.assertNotIn("private query text", msg)
+        self.assertNotIn("credential", msg)
+
+    def test_retrieval_diagnostic_sink_failure_does_not_change_contract(self):
+        from concurrent.futures import Future
+        from backend.mobster.video_search import gather
+        good, bad = Future(), Future()
+        good.set_result((["ok"], False))
+        bad.set_exception(TimeoutError("untrusted response"))
+        with patch("backend.mobster.video_search._POOL.submit", side_effect=[good, bad]), \
+             patch("backend.mobster.video_search.wait", return_value=([good, bad], [])), \
+             patch("backend.mobster.video_search.logging.getLogger") as logger:
+            logger.return_value.warning.side_effect = OSError("sink down")
+            self.assertEqual(gather([("index", lambda: None), ("rust", lambda: None)]),
+                             ({"index": (["ok"], False)}, ["rust"]))
+
     def test_cjk_query_matches_inside_title_without_latin_substring_relaxation(self):
         from backend.mobster.video_search import relevance
         candidate=row("絶対！バターチキンカレー", "https://example.org/watch/1", provider="Index")
