@@ -125,7 +125,7 @@ def public_live_headroom(cur, origins):
 def enqueue(db, urls, priority, fingerprint=None, *, metadata_evidence=False, hint_titles=None,
             discovery_landing=False, deferred_metadata=(), public_results=False,
             live_expansion=False):
-    pending = 0
+    pending = already_fresh = 0
     with db.cursor() as cur:
         # Retain relevance order when choosing the bounded candidate set.
         # Acquire origin locks in deterministic order to avoid cross-query deadlocks.
@@ -190,6 +190,7 @@ def enqueue(db, urls, priority, fingerprint=None, *, metadata_evidence=False, hi
                     ON CONFLICT(watch_url) DO NOTHING""",(url,origin,terms or None,observed[url],origin))
                 if cur.rowcount:
                     # No demand lease for a document already available to search.
+                    already_fresh += 1
                     continue
             # now() is identical for the entire transaction. Use each
             # statement's arrival time to keep the ranker's nomination order
@@ -226,6 +227,12 @@ def enqueue(db, urls, priority, fingerprint=None, *, metadata_evidence=False, hi
                         primary_origins.add(origin)
                     cur.execute("""INSERT INTO mobster_video_validation(fingerprint,watch_url)
                         VALUES (%s,%s) ON CONFLICT DO NOTHING""", (fingerprint, url))
+    if fingerprint and priority == 2:
+        logging.getLogger('gunicorn.error').info(
+            'Video nomination candidates=%d allowed=%d selected=%d fresh=%d queued=%d deferred_or_full=%d',
+            len(candidates), len([u for u in candidates
+                if "https://" + urlsplit(u).hostname in permitted]), len(selected),
+            already_fresh, pending, len(selected) - already_fresh - pending)
     return pending
 
 
@@ -587,10 +594,11 @@ def landing_shortlist(hints, topic, declarations, limit):
 
 
 def expand_demand_links(connect, job, error, *, public_metadata=False):
-    """Retain first-hop children for the active demand, even after the UI poll.
+    """Retain first-hop children for active demand and public permanent moves.
 
     The 20-second client deadline does not expire the 90-second reservation.
-    The parent must still be linked, leased and direct. Do not extend demand.
+    A permanent publisher move is also a durable background nomination when
+    no live demand remains. It never restores expired query associations.
     """
     from .video_crawl_runner import nominate_open_web, open_web_target
     from .video_snapshot_hints import hint_title
@@ -623,6 +631,15 @@ def expand_demand_links(connect, job, error, *, public_metadata=False):
                 batches.append((key,options,endpoint_options,terms))
                 related.update('https://'+urlsplit(u).hostname
                                for u in options+endpoint_options)
+            # A permanent 301/308 observed by the robots-aware public
+            # transport is lost if the parent is retired after a restart or
+            # demand expiry. Preserve that destination as *one background
+            # hint*, never as evidence, a redirect fetch, or a renewed demand.
+            # Ordinary inconclusive/landing pages keep their existing limits.
+            moved = []
+            if public_metadata and not batches and isinstance(error, PermanentWatchMove):
+                moved = [url for url in hints if url != job[0] and url in declarations][:1]
+                related.update('https://'+urlsplit(url).hostname for url in moved)
             # Existing origin locks use one deterministic order. If a concurrent
             # nomination causes a transaction conflict, rollback also retains
             # the parent's leased work for retry; no link is silently lost.
@@ -632,6 +649,10 @@ def expand_demand_links(connect, job, error, *, public_metadata=False):
             if not finish(db,job,None,error.delay if exhausted else 120,
                           failed=not exhausted,page_delay=error.delay):
                 return False
+            if moved:
+                nominate_open_web(db, moved, metadata_evidence=True)
+                count = enqueue(db, moved, 0, metadata_evidence=True, hint_titles=hints)
+                _publisher_log.info('Public permanent moves queued=%d', count)
             for key,options,endpoint_options,terms in batches:
                 if options:
                     nominate_open_web(db,options,metadata_evidence=True)
