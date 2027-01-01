@@ -7,6 +7,7 @@ Only source-page links are returned, never stream or download grants.
 import ipaddress
 import hashlib
 import json
+import logging
 import re
 import threading
 import unicodedata
@@ -1055,24 +1056,61 @@ def surface_publishers(query, ranked):
     return first + repeats + ranked[len(first)+len(repeats):]
 
 
+def _retrieval_failure_category(error):
+    # Keep all fields bounded. Never log exception text, SQL, URLs, identifiers
+    # or credentials, even if a provider supplied the exception.
+    sqlstate = getattr(error, "sqlstate", None)
+    if sqlstate == "57014":
+        return "query_deadline"
+    if isinstance(sqlstate, str) and sqlstate.startswith("08"):
+        return "database_connection"
+    if isinstance(sqlstate, str) and sqlstate.startswith("42"):
+        return "database_statement"
+    if isinstance(error, TimeoutError):
+        return "timeout"
+    if isinstance(error, OSError):
+        return "io"
+    if isinstance(error, ValueError):
+        return "invalid_response"
+    return "unexpected"
+
+
 def gather(lanes,deadline=6.5):
-    """Bound concurrent provider calls and preserve partial failures."""
-    futures={}; failed=[]; completed={}
+    """Bound concurrent retrieval and retain privacy-safe failure diagnostics."""
+    futures={}; failed=[]; completed={}; reasons={}
+    def mark(name, reason):
+        failed.append(name)
+        reasons[name] = reason
     for name,fn in lanes:
         if not _SLOTS.acquire(blocking=False):
-            failed.append(name); continue
+            mark(name, "saturated"); continue
         try:
             f=_POOL.submit(fn)
             f.add_done_callback(lambda _: _SLOTS.release())
             futures[f]=name
         except Exception:
-            _SLOTS.release(); failed.append(name)
+            _SLOTS.release(); mark(name, "submit_failed")
     done,pending=wait(futures,timeout=deadline)
     for f in done:
         try: completed[futures[f]]=f.result()
-        except Exception: failed.append(futures[f])
+        except Exception as error: mark(futures[f], _retrieval_failure_category(error))
     for f in pending:
-        f.cancel(); failed.append(futures[f])
+        f.cancel(); mark(futures[f], "deadline")
+    if failed:
+        # One bounded event per failed gather. This does not change retries,
+        # cursor semantics or result admission and cannot expose the query.
+        lanes_allowed = {"index", "rust", "vector", "semantic"}
+        counts = {}
+        for name in failed:
+            key = (name if name in lanes_allowed else "other", reasons[name])
+            counts[key] = counts.get(key, 0) + 1
+        try:
+            logging.getLogger("gunicorn.error").warning(
+                "Video retrieval incomplete completed=%d failures=%s",
+                len(completed), ",".join(f"{lane}:{reason}:{count}"
+                for (lane, reason), count in sorted(counts.items())))
+        except Exception:
+            pass
     # wait() returns a set: completion order must never decide equal-tier
     # ranking or which copy of a canonical video survives deduplication.
     return ({name:completed[name] for name,_ in lanes if name in completed},
