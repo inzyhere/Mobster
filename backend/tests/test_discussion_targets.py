@@ -162,10 +162,10 @@ class DiscussionIntegrationTests(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT count(*) FROM mobster_discussion_target").fetchone()[0], 0)
         post = resolve_discussion(self.db,self.author,{"url":"https://youtu.be/abcdefghijk"})["postId"]
         root, reply = [str(uuid.uuid4()) for _ in range(2)]
-        change_comment(self.db,self.author,{"action":"create","postId":post,"commentId":root,"body":"Root"})
+        self.db.execute("INSERT INTO mobster_post_comment(comment_id,post_id,author_id,body,state) VALUES(%s,%s,%s,'Root','pending')", (root,post,self.author))
         self.assertEqual(count(self.author),0)
         self.db.execute("UPDATE mobster_post_comment SET state='approved' WHERE comment_id=%s",(root,))
-        change_comment(self.db,self.viewer,{"action":"create","postId":post,"parentId":root,"commentId":reply,"body":"Reply"})
+        self.db.execute("INSERT INTO mobster_post_comment(comment_id,post_id,author_id,body,parent_id,state) VALUES(%s,%s,%s,'Reply',%s,'pending')", (reply,post,self.viewer,root))
         self.assertEqual(count(self.viewer),1)
         self.assertEqual(list_comments(self.db,self.viewer,post,parent_id=root)["replyCount"],1)
         self.db.execute("UPDATE mobster_post_comment SET state='approved' WHERE comment_id=%s",(reply,))
@@ -211,10 +211,8 @@ class DiscussionIntegrationTests(unittest.TestCase):
         self.assertEqual(first, second)
         post = first["postId"]
         comment = str(uuid.uuid4())
-        change_comment(self.db,self.author,{"action":"create","postId":post,
-                       "commentId":comment,"body":"Hello"})
-        self.assertFalse(list_comments(self.db,self.viewer,post)["items"])
-        self.db.execute("UPDATE mobster_post_comment SET state='approved' WHERE comment_id=%s",(comment,))
+        self.assertEqual(change_comment(self.db,self.author,{"action":"create","postId":post,
+                       "commentId":comment,"body":"Hello"})["state"],"approved")
         self.assertEqual(list_comments(self.db,self.viewer,post)["items"][0]["commentId"],comment)
         result = change_comment(self.db,self.viewer,{"action":"like","postId":post,
                                 "commentId":comment,"liked":True})
