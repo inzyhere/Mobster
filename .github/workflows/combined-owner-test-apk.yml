@@ -11,12 +11,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: mobster-combined-owner-test-20270101
+  group: mobster-combined-owner-test-20270101-retry
   cancel-in-progress: false
 
 jobs:
   build:
-    if: ${{ github.event.repository.id == 1462986075 && github.ref == 'refs/heads/feature/mobster-discovery-feed' && startsWith(github.event.head_commit.message, '[combined-apk-once-20270101]') }}
+    if: ${{ github.event.repository.id == 1462986075 && github.ref == 'refs/heads/feature/mobster-discovery-feed' && startsWith(github.event.head_commit.message, '[combined-apk-once-20270101-retry]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -225,30 +225,30 @@ jobs:
           mkdir -p transport
           cat > "$RUNNER_TEMP/transport-cert.pem" <<'PEM'
           -----BEGIN CERTIFICATE-----
-          MIIETzCCAregAwIBAgIULBc7575GBoD3Lhly6DAn1f/TxnowDQYJKoZIhvcNAQEL
-          BQAwNzE1MDMGA1UEAwwsTW9ic3RlciBwcml2YXRlIGNhbmRpZGF0ZSB0cmFuc3Bv
-          cnQgMjAyNzAxMDEwHhcNMjcwMTAxMDIwMDA3WhcNMjcwMTA4MDIwMDA3WjA3MTUw
-          MwYDVQQDDCxNb2JzdGVyIHByaXZhdGUgY2FuZGlkYXRlIHRyYW5zcG9ydCAyMDI3
-          MDEwMTCCAaIwDQYJKoZIhvcNAQEBBQADggGPADCCAYoCggGBAL95W+ACiv7I9MsH
-          mqbhCNbKruSKOGKmHtzlBysfoA7/JdWHEDSdH2LYOEY3W8kXCEAwDnVeYv5PljLR
-          m1wYpby0PGJ0ycfxgTg8Vkr3uhHiP7dgXePYuCp+s1fJ4K5GOU+LWA+vq0PYxsn9
-          E3r9OjXgC1dqel5HznSNhied9hl4t0WUIKgWApgV/oub8LR9XD9pQi5lZppWG83A
-          jj0Wr/ruytryYJ4cmAQNsasJ09BuE9dfBil9OFsYtO3JwGNkJn9k/t8wen0514qr
-          bGF/t4aLYDTv5YltotLtPScWPMWj9NLGvKgFT+uPg/L/ymLoiXtXR72qtXkbFQ0q
-          10wRjEsQKIj3T/3bf3cbrNjCzxASUuUr2DgrTBzWBP4kkEiiKjiicYg/Lup+Q2UF
-          J6l46xM/qY8jTywFl7KULbgUtiEElITv8oJKF0/Lt1OV3KOyARi55QvWkWWUcVYK
-          1O18nFxfyXeJlUpr7hQsFIlyO0KPuMeMpgqmcsfbvFb4WdEZ/QIDAQABo1MwUTAd
-          BgNVHQ4EFgQUKMvzK1iMRGHITNtNRGQAr5ERK68wHwYDVR0jBBgwFoAUKMvzK1iM
-          RGHITNtNRGQAr5ERK68wDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOC
-          AYEAGe4YmaX8vE4MG3sJVGXISemjP6jIwBrhV/ysJlZiqKeQ3VPFC06zKdyJa53N
-          V2f2ODmtPnJI2ldl/NpJhrTid8P9SZg5gu371sM1ktHdKNblsVekWeu2uOWUmNQL
-          icxV4Irmol7wyvtSCe87djYd2PL+K4GH663gP/zXarK7/zBOGVCXTIb9bHk8BmU/
-          5mcxJ/2BZkv6AoPPNTNzCzAjWZoZRQILPBt3iit4q4Th9DYu/oedF/GaTgCoRP3N
-          o1tZy4lcI42tbrvyj9Lo755SvfXNRqshAyiCsGgRPHAys6x1N0Ls3VcqceaZ8oH2
-          wkSkZ/3WQRQmHtK6h5PvkZ1MChtlakLGvfhScAVtLGXFDlzyvg2giW55a8yXiy3X
-          60Dcx8RrbnIsmfKYZNJ3UZYBiD28mYsIzf1uheBE46y6RTD7di4b/vnIgrMCJQ/V
-          C2RN/ElMfYTX5YVyzt3whF3bGQW9MSg07rPKWl5sHTBt6xItOEsR/3JpOFGuDJ4f
-          ruIy
+          MIIEWzCCAsOgAwIBAgIUE5tpwqOak9995cMErn0vhNfGnTUwDQYJKoZIhvcNAQEL
+          BQAwPTE7MDkGA1UEAwwyTW9ic3RlciBwcml2YXRlIGNhbmRpZGF0ZSB0cmFuc3Bv
+          cnQgMjAyNzAxMDEgcmV0cnkwHhcNMjcwMTAxMDIyNTA0WhcNMjcwMTA4MDIyNTA0
+          WjA9MTswOQYDVQQDDDJNb2JzdGVyIHByaXZhdGUgY2FuZGlkYXRlIHRyYW5zcG9y
+          dCAyMDI3MDEwMSByZXRyeTCCAaIwDQYJKoZIhvcNAQEBBQADggGPADCCAYoCggGB
+          ALkH5+KeL4ZWzM/qahp3hJjQ2D/JR5kb38ET0aR7sJD83nlyeE3ZXV19hn0oDQ43
+          mpBYCqiKgTQxFGgJXTxwTEwiT+RLMp5dmWmuXuItX4FMfiJvWU21CKDipfNb5VaD
+          SaFt/M3k2JQDO753k9mrypQJo+FYdHiUk1Oz8dpVP6XzL4mUvxZ3vBZxXsoDXoOk
+          bW+QWBarD+0fiKzglaRUVl9XEY82qdtwRN5sRWf37JRl9gN3wgTe42eJbABpiadT
+          aexW95i3ORGTNh4bPyZaT0/URjWNACUNxAAeoU/yoaIBN3brc+ofRcpKIpc9ufBn
+          CHj+CegQaK+rGal1extX/6o/bWqQXP8pj+d0q9nMlJaGHdLwF/Dz4hs7aXemUPr4
+          bOkRT+d3Ptgdu82T9NcCbhXxIz3tY68UrvrSxXlLL/UGdtZiDjDWd4lqLbn0wdc5
+          JTCavUU+/gpkEUY201WicHEKY8Fk8UZE/tMDwVg6w0HnBs6+Kzokzsu78RMT8IF1
+          hQIDAQABo1MwUTAdBgNVHQ4EFgQUrRGM5JPk10aqr622R5ufdCKr6UQwHwYDVR0j
+          BBgwFoAUrRGM5JPk10aqr622R5ufdCKr6UQwDwYDVR0TAQH/BAUwAwEB/zANBgkq
+          hkiG9w0BAQsFAAOCAYEAlSvZLv54esqxR3xUuYyeuzXcndtD6zbeg7vBaRRbGP5a
+          Rmr3SNEHrGGTpEJJFz77LU4V9g0Hxz11fu1GqYQW89TYzRbIJ2QXT6u8obTP6Jxm
+          0HuqE3eaEArWcIBgfiGSWt6jNTO0tmAAOJe0GeLOP3XehV2VuvzwmMgHBgre/2Rk
+          Teeigf1dHQGEVtB7/qOMd0FMRyn1uTO/tlmSiKO2BEsQoQgA9wbH7pUBnPzvcapS
+          PX7va5VgtFMkFH5ULjuPV4TjHB+Fydfz6uOxq/RAmq3+/pfumbYt5S73rpTTTi9m
+          fTmlYO9PhCVNKlj3+jtLbGkaVd1MkiZbRqOWqSxH1/t1C50lDfAlzz4nitpj3wv7
+          sAQ75hEEaKhNCAbdCLyUy306l3NLZ1dwcACXCbleMJrvTAFx5YLgeNeAMTOpYO1X
+          d8NMFdYtrl/KM8/ex6QqSNoGnvM3hPVOnR2caTB47vu5GT3YgTtzOVDfM9YexM7m
+          ZNFUdS9l1FMLiW541pnj
           -----END CERTIFICATE-----
           PEM
           (cd signed-dist && zip -0 "$RUNNER_TEMP/private-candidate.zip" Mobster-owner-signed.apk SHA256SUMS.txt SOURCE_COMMIT.txt)
