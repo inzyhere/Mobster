@@ -56,7 +56,7 @@ android {
         applicationId = "online.mobster"
         minSdk = 29
         targetSdk = 36
-        versionCode = 7
+        versionCode = 8
         versionName = "0.6.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "MOBSTER_SEARCH_API_BASE_URL", "\"$mobsterSearchApiBaseUrl\"")
