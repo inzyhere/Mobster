@@ -3298,6 +3298,45 @@ class DurableTests(unittest.TestCase):
         with patch.object(self.service,'start'):
             self.assertEqual([r['url'] for r in self.search('ocean currents')['results']],[child])
 
+    def test_public_permanent_move_survives_without_active_demand(self):
+        from backend.mobster.video_frontier import expand_demand_links
+        from backend.mobster.video_watch import PermanentWatchMove
+        destination = 'https://moved.example.org/watch/lesson'
+        with self.connect() as db:
+            key = self.service.consider(db, 'ocean currents')[1][0]
+            enqueue(db, [URL], 2, key)
+            db.execute("UPDATE mobster_video_demand SET expires_at=now()-interval '1 second'")
+            job = claim(db, public_metadata=True)
+        self.assertTrue(expand_demand_links(self.connect, job,
+            PermanentWatchMove(destination, 0), public_metadata=True))
+        with self.connect() as db:
+            self.assertEqual(db.execute(
+                "SELECT priority, outcome FROM mobster_video_watch_job WHERE watch_url=%s",
+                (destination,)).fetchone(), (0, None))
+            self.assertEqual(db.execute("SELECT count(*) FROM mobster_video_validation").fetchone(), (0,))
+            self.assertEqual(db.execute("SELECT count(*) FROM mobster_video_search_document").fetchone(), (0,))
+            self.assertEqual(db.execute(
+                "SELECT enabled, watch_allowed, editorial_ratings FROM mobster_video_crawl_source WHERE origin=%s",
+                ('https://moved.example.org',)).fetchone(), (True, True, False))
+            self.assertEqual(claim(db, public_metadata=True)[0], destination)
+
+    def test_background_permanent_move_respects_disabled_origin(self):
+        from backend.mobster.video_frontier import expand_demand_links
+        from backend.mobster.video_watch import PermanentWatchMove
+        destination = 'https://disabled.example.org/watch/lesson'
+        with self.connect() as db:
+            db.execute("INSERT INTO mobster_video_crawl_source(origin,enabled,watch_allowed) VALUES (%s,false,false)",
+                       ('https://disabled.example.org',))
+            enqueue(db, [URL], 0)
+            job = claim(db, public_metadata=True)
+        self.assertTrue(expand_demand_links(self.connect, job,
+            PermanentWatchMove(destination, 0), public_metadata=True))
+        with self.connect() as db:
+            self.assertIsNone(db.execute(
+                "SELECT 1 FROM mobster_video_watch_job WHERE watch_url=%s",
+                (destination,)).fetchone())
+            self.assertEqual(db.execute("SELECT count(*) FROM mobster_video_search_document").fetchone(), (0,))
+
     def test_late_embed_link_lives_until_demand_expiry_without_extending_it(self):
         from backend.mobster.video_frontier import expand_demand_links
         from backend.mobster.video_watch import DiscoveryLanding

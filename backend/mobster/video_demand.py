@@ -253,14 +253,18 @@ class Discovery:
         self.wake.set()
         return True
 
-    def close(self):
-        """Stop the dispatcher and maintenance worker before disposable DB cleanup."""
+    def request_stop(self):
+        """Stop submitting work before process shutdown, without waiting for I/O."""
         self.stopping.set()
         with self.lock:
             if not self._watch_change.done():
                 self._watch_change.set_result(None)
             self._embedding_change.set()
         self.wake.set()
+
+    def close(self):
+        """Stop and join all executors before disposable DB cleanup."""
+        self.request_stop()
         self.workers.shutdown(wait=True, cancel_futures=True)
         if self.worker and self.worker.is_alive():
             self.worker.join()
@@ -978,7 +982,17 @@ class Discovery:
         retry_at = None
         pause = 5
         active = set()
+        # Report completed queue turns, not indexed-video counts: a completed
+        # turn may instead withdraw or retry a candidate. No URLs or queries.
+        next_report = time.monotonic() + 60
+        completed_turns = empty_turns = failed_turns = 0
         while not self.stopping.is_set():
+            if time.monotonic() >= next_report:
+                _PROVIDER_LOG.info(
+                    'Video maintenance turns completed=%d empty=%d failed=%d in_flight=%d',
+                    completed_turns, empty_turns, failed_turns, len(active))
+                completed_turns = empty_turns = failed_turns = 0
+                next_report = time.monotonic() + 60
             delay = pause
             stage = 'scan'
             try:
@@ -1027,12 +1041,22 @@ class Discovery:
                         task = self.watch_pool.submit(run_one, self.connect)
                     active.add(task)
                     task.add_done_callback(self._watch_finished)
-                done, active = wait(active, return_when=FIRST_COMPLETED)
+                # Bound the wait so shutdown, scans and aggregate diagnostics
+                # remain responsive even while all publisher slots are busy.
+                done, active = wait(active, timeout=1, return_when=FIRST_COMPLETED)
+                if self.stopping.is_set():
+                    break
+                if not done:
+                    continue
                 processed = False
                 for task in done:
                     try:
-                        processed |= bool(task.result())
+                        completed = bool(task.result())
+                        processed |= completed
+                        completed_turns += int(completed)
+                        empty_turns += int(not completed)
                     except Exception as exc:
+                        failed_turns += 1
                         logging.warning('Watch job deferred=%s', type(exc).__name__)
                 if processed:
                     pause = 5
@@ -1042,6 +1066,8 @@ class Discovery:
                     with self.connect() as db:
                         delay = validation_delay(db, pause, public_metadata=public_metadata)
             except Exception as error:
+                if self.stopping.is_set():
+                    break
                 logging.warning('Video maintenance deferred stage=%s error=%s',
                                 stage, type(error).__name__)
             # An idle worker must still honour the next scheduled scan.
