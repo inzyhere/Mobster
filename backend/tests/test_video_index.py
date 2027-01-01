@@ -185,6 +185,34 @@ class VideoIndexTests(unittest.TestCase):
         self.assertEqual([r["title"] for r in ranked],["Ocean currents","Marine documentary"])
         self.assertNotIn("_publisher_description",ranked[1])
 
+    def test_compact_recall_uses_existing_partial_index_predicates(self):
+        from backend.mobster.video_index import concept_predicate
+        from backend.mobster.video_search import compact_intent_groups
+        query="why indian diesel locomotive wheels slip on wet monsoon rails"
+        compact_sql,compact_params=concept_predicate(compact_intent_groups(query))
+        self.assertTrue(compact_params)
+        db=MagicMock()
+        cur=db.cursor.return_value.__enter__.return_value
+        cur.fetchall.return_value=[]
+        search_index(db,query,2,5,public_index=True)
+        sql,args=cur.execute.call_args.args
+        title=f"(video_description IS NULL AND title_tokens @@ ({compact_sql}))"
+        combined="(title_tokens || to_tsvector('simple'::regconfig,coalesce(video_description,'')))"
+        context=f"(video_description IS NOT NULL AND {combined} @@ ({compact_sql}))"
+        where=sql.split("ORDER BY",1)[0]
+        self.assertIn(title,where)
+        self.assertIn(context,where)
+        # Both indexable disjoint branches bind the same compact concepts;
+        # the existing combined-vector order remains untouched.
+        index=where[:where.index(title)].count("%s")
+        self.assertEqual(args[index:index+len(compact_params)*2],compact_params*2)
+        self.assertIn(f"({combined} @@ ({compact_sql})) DESC",sql.split("ORDER BY",1)[1])
+        self.assertEqual(sql.count("%s"),len(args))
+        self.assertEqual(args[-2:],(6,10))
+        self.assertIn("FROM mobster_public_video_search_document",where)
+        self.assertIn("admission_kind='primary_watch'",where)
+        self.assertIn("observed_at >= now()-interval '30 days'",where)
+
     def test_context_recall_keeps_structured_and_suggestion_routes_title_only(self):
         db=MagicMock()
         cur=db.cursor.return_value.__enter__.return_value
@@ -239,7 +267,11 @@ class VideoIndexTests(unittest.TestCase):
                         record("context","Ocean documentary","Explains currents and marine ecosystems"),
                         record("unrelated","Forest documentary","Ocean life"),
                         record("stale","Marine documentary","Ocean currents",stamp-timedelta(days=31)),
-                        record("withdrawn","Water documentary","Ocean currents")])
+                        record("withdrawn","Water documentary","Ocean currents"),
+                        record("compact-title","Indian diesel locomotive wheels slip wet monsoon rails",None),
+                        record("compact-context","Indian diesel locomotive wheels slip","wet monsoon rails"),
+                        record("compact-missing","Indian diesel locomotive wheels slip","wet rails"),
+                        record("compact-stale","Indian diesel locomotive wheels slip wet monsoon rails",None,stamp-timedelta(days=31))])
                     db.execute("UPDATE mobster_video_search_document SET admission_kind='legacy' WHERE canonical_key='withdrawn'")
                     for query in ("jazz piano tutorial","जैज़ पियानो ट्यूटोरियल"):
                         first,more=search_index(db,query,0,1,public_index=True)
@@ -272,6 +304,21 @@ class VideoIndexTests(unittest.TestCase):
                     self.assertFalse(more)
                     self.assertEqual([r["title"] for r in first+second],
                                      ["Ocean currents","Ocean documentary"])
+                    query="why indian diesel locomotive wheels slip on wet monsoon rails"
+                    candidates,more=search_index(db,query,0,10,public_index=True)
+                    self.assertFalse(more)
+                    urls={r["url"] for r in candidates}
+                    self.assertIn("https://example.org/watch/compact-title",urls)
+                    self.assertIn("https://example.org/watch/compact-context",urls)
+                    self.assertNotIn("https://example.org/watch/compact-stale",urls)
+                    # Related-anchor fallback may admit other raw candidates;
+                    # verify the entire unchanged SQL order across pages.
+                    pages=[]
+                    for i in range(len(candidates)):
+                        found,more=search_index(db,query,i,1,public_index=True)
+                        self.assertEqual(more,i+1<len(candidates))
+                        pages.extend(found)
+                    self.assertEqual(pages,candidates)
             finally:
                 pg.cleanup()
 
