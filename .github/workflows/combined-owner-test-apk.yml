@@ -11,19 +11,19 @@ permissions:
   contents: read
 
 concurrency:
-  group: mobster-combined-owner-test-20261229
+  group: mobster-combined-owner-test-20270101
   cancel-in-progress: false
 
 jobs:
   build:
-    if: ${{ github.event.repository.id == 1462986075 && github.ref == 'refs/heads/feature/mobster-discovery-feed' && startsWith(github.event.head_commit.message, '[combined-apk-once-20261229]') }}
+    if: ${{ github.event.repository.id == 1462986075 && github.ref == 'refs/heads/feature/mobster-discovery-feed' && startsWith(github.event.head_commit.message, '[combined-apk-once-20270101]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: 6980d8af7028f1920b9e21c1cc986b4cb3eee172
+          ref: 50296585b208cbb9ab49df1bd5f5c97dd578efdc
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -79,7 +79,7 @@ jobs:
       - name: Run complete debug-variant regression tests
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 6980d8af7028f1920b9e21c1cc986b4cb3eee172
+          test "$(git rev-parse HEAD)" = 50296585b208cbb9ab49df1bd5f5c97dd578efdc
           gradle --no-daemon --stacktrace :app:testDebugUnitTest -PMOBSTER_BUILD_PYTHON="$(command -v python)"
           python - <<'PY'
           import glob, os, xml.etree.ElementTree as ET
@@ -213,7 +213,7 @@ jobs:
           echo "Signed APK alignment verified."
           unzip -tq "$out"
           "$aapt2" dump badging "$out" > "$RUNNER_TEMP/signed-badging.txt"
-          grep -q "^package: name='online.mobster'" "$RUNNER_TEMP/signed-badging.txt"
+          grep -q "^package: name='online.mobster' versionCode='8'" "$RUNNER_TEMP/signed-badging.txt"
           grep -q "^native-code: 'arm64-v8a'" "$RUNNER_TEMP/signed-badging.txt"
           (cd signed-dist && sha256sum Mobster-owner-signed.apk > SHA256SUMS.txt)
           cp dist/SOURCE_COMMIT.txt signed-dist/
@@ -225,30 +225,30 @@ jobs:
           mkdir -p transport
           cat > "$RUNNER_TEMP/transport-cert.pem" <<'PEM'
           -----BEGIN CERTIFICATE-----
-          MIIETzCCAregAwIBAgIUJzvA0T18vphlvsuRUweWLA0BKs0wDQYJKoZIhvcNAQEL
+          MIIETzCCAregAwIBAgIULBc7575GBoD3Lhly6DAn1f/TxnowDQYJKoZIhvcNAQEL
           BQAwNzE1MDMGA1UEAwwsTW9ic3RlciBwcml2YXRlIGNhbmRpZGF0ZSB0cmFuc3Bv
-          cnQgMjAyNjEyMjkwHhcNMjYxMjI5MDkyNDE2WhcNMjcwMTA1MDkyNDE2WjA3MTUw
-          MwYDVQQDDCxNb2JzdGVyIHByaXZhdGUgY2FuZGlkYXRlIHRyYW5zcG9ydCAyMDI2
-          MTIyOTCCAaIwDQYJKoZIhvcNAQEBBQADggGPADCCAYoCggGBALFRETOGiBkgMEmE
-          SMmvsm87MRVkQE6O0TqF6POITMTayYP57HwXdpCySGFk6LlMjtHm/30/6SYPGOHb
-          TzTFPUIM4srAjQ1EP0K4PPECGNs7PEmDD+zG7QswxXRDP1hYSGPTKLaitOt5ys5r
-          US4CwqG2YB+/SyHH/mf17sI7RcISzryhFSJn8reBr7UxDYcW2LT7tEN9P+Sele+i
-          HhEiSKdPh/h28V/Xejh70pQ+FZA/kC42NP8a5TVZx4TzKP3JlCIJBsJ48oyYtIIA
-          0TIn51Vubuc5e2ivcY8o1tyTHmoApcPAQNth2D636js+ElEiPtSzFbZg1LZfHle0
-          PcW9sipI4ht/4P1UEQHQmmBNPSWotrXJXujQQYbMajXbQKUl4mYh2uWGgAwxkV0h
-          0sNkRfaAhtzyVTnhTxPAaqgWvn/Gm50TLaN/MjDQyqrXo9IEBeUsHoi8Os+kpwaz
-          OtxJps2SBYowNCaWLcURUUHvGVKYD8QLNqfDt2kiTH89gu1UwQIDAQABo1MwUTAd
-          BgNVHQ4EFgQUKMHWvjSAQXX6XaCU/QwSp6TKW3AwHwYDVR0jBBgwFoAUKMHWvjSA
-          QXX6XaCU/QwSp6TKW3AwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOC
-          AYEAMNMhDZq+/LxyG4wH6NxLQ6l4yP2XtTApVQ24btN5avlCtZ5p+lL3+CzxkDlw
-          W2fSlkdojcW2L2sgANtkGx8++l3g/xMsXUgPlOtcxpkBJQ6OyjiBXs57ceQKqgUO
-          8pVRtZlZq+FGFaG9cxVVq1ml2gRU5vo15I3yONCN43pAu/NJhdQt6sCwtuo5rc/P
-          KjCawvoxSlz76/3cYcz6M2n2d+L3wWARMyCAHgdg0xWTmEirXBF4PaQOsXaRutPH
-          sEKtmB3IwGlWn4CDKJDvTLvFq1wnOF3rNrTzR1yRgSxz4doBkXA2T24AjT+ke2Rr
-          HE3eAEY4klt0WZQjhb7do9GxFSI6oWXDxdQqZGNJbR0ke9OyNB+uOQRF9yNJB8dt
-          m4LhICdaJS5TfL5Oj2jaek9pYghEAYQgyukUIB7kPKkeXCDYG4Uluz58ks5Rr4bh
-          q/he0i9boZpQBiqv/txl5dtDK9GdgkHz/SQJ4IZgYaipwQpNxvUPqGPsQQS+CrOR
-          /Ag3
+          cnQgMjAyNzAxMDEwHhcNMjcwMTAxMDIwMDA3WhcNMjcwMTA4MDIwMDA3WjA3MTUw
+          MwYDVQQDDCxNb2JzdGVyIHByaXZhdGUgY2FuZGlkYXRlIHRyYW5zcG9ydCAyMDI3
+          MDEwMTCCAaIwDQYJKoZIhvcNAQEBBQADggGPADCCAYoCggGBAL95W+ACiv7I9MsH
+          mqbhCNbKruSKOGKmHtzlBysfoA7/JdWHEDSdH2LYOEY3W8kXCEAwDnVeYv5PljLR
+          m1wYpby0PGJ0ycfxgTg8Vkr3uhHiP7dgXePYuCp+s1fJ4K5GOU+LWA+vq0PYxsn9
+          E3r9OjXgC1dqel5HznSNhied9hl4t0WUIKgWApgV/oub8LR9XD9pQi5lZppWG83A
+          jj0Wr/ruytryYJ4cmAQNsasJ09BuE9dfBil9OFsYtO3JwGNkJn9k/t8wen0514qr
+          bGF/t4aLYDTv5YltotLtPScWPMWj9NLGvKgFT+uPg/L/ymLoiXtXR72qtXkbFQ0q
+          10wRjEsQKIj3T/3bf3cbrNjCzxASUuUr2DgrTBzWBP4kkEiiKjiicYg/Lup+Q2UF
+          J6l46xM/qY8jTywFl7KULbgUtiEElITv8oJKF0/Lt1OV3KOyARi55QvWkWWUcVYK
+          1O18nFxfyXeJlUpr7hQsFIlyO0KPuMeMpgqmcsfbvFb4WdEZ/QIDAQABo1MwUTAd
+          BgNVHQ4EFgQUKMvzK1iMRGHITNtNRGQAr5ERK68wHwYDVR0jBBgwFoAUKMvzK1iM
+          RGHITNtNRGQAr5ERK68wDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOC
+          AYEAGe4YmaX8vE4MG3sJVGXISemjP6jIwBrhV/ysJlZiqKeQ3VPFC06zKdyJa53N
+          V2f2ODmtPnJI2ldl/NpJhrTid8P9SZg5gu371sM1ktHdKNblsVekWeu2uOWUmNQL
+          icxV4Irmol7wyvtSCe87djYd2PL+K4GH663gP/zXarK7/zBOGVCXTIb9bHk8BmU/
+          5mcxJ/2BZkv6AoPPNTNzCzAjWZoZRQILPBt3iit4q4Th9DYu/oedF/GaTgCoRP3N
+          o1tZy4lcI42tbrvyj9Lo755SvfXNRqshAyiCsGgRPHAys6x1N0Ls3VcqceaZ8oH2
+          wkSkZ/3WQRQmHtK6h5PvkZ1MChtlakLGvfhScAVtLGXFDlzyvg2giW55a8yXiy3X
+          60Dcx8RrbnIsmfKYZNJ3UZYBiD28mYsIzf1uheBE46y6RTD7di4b/vnIgrMCJQ/V
+          C2RN/ElMfYTX5YVyzt3whF3bGQW9MSg07rPKWl5sHTBt6xItOEsR/3JpOFGuDJ4f
+          ruIy
           -----END CERTIFICATE-----
           PEM
           (cd signed-dist && zip -0 "$RUNNER_TEMP/private-candidate.zip" Mobster-owner-signed.apk SHA256SUMS.txt SOURCE_COMMIT.txt)
