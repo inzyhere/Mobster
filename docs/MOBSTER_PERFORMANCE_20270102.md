@@ -322,3 +322,48 @@ replica stops. This tests routing, not real OCI capacity or production
 traffic; no infrastructure is deployed by the source patch.
 
 Reference: [official HAProxy images](https://hub.docker.com/_/haproxy).
+
+## Native UX, pagination and existing performance features
+
+Post-recovery audit confirmed the existing search suggestion effect uses
+450ms debounce, cancellation and current query/tab/account/session
+generation checks; the explicit submitted search is immediate and still
+uses global discovery. Native feed uses keyed LazyColumn rows, reserved
+aspect-ratio artwork, initial/append skeletons, bounded artwork lookahead
+and cache policy. Native Home social reaction projection immediately shows
+the pending desired state but retains authoritative receipt, replay,
+session fencing and rollback behavior. Do not create a duplicate search
+debounce, optimistic mutation queue, or alternate media player.
+
+The recovered library screen had reverted to manual Load more and cold
+blank rows even though the current account-scoped Room/Paging repository
+was already present and compiled. The screen now reuses that repository
+(page size 30, initial 50, prefetch distance 8, max displayed load 300),
+keeps the original header and HistoryRow geometry, rechecks owner/session
+generation, preserves warm rows while refreshing, shows cold-only 76dp
+skeleton rows and context-specific empty/error states, and loads additional
+pages automatically with retry. Cached metadata remains in the existing
+no-backup account-scoped database; unknown/signed URLs are never stored
+as playable references and are resolved only for the active account on
+demand. Logout/owner transition purges remain in the existing session layer.
+Actions refresh after authoritative completion, not invented success.
+
+Restored existing Room library pagination and combined metadata database
+regression tests for page order, stale generations, privacy-safe projection
+and separated scopes. Actual Android device interaction still needs the
+final owner-test APK; no rendered UI or frame-rate claim is made here.
+
+Backend follow inbox already contains two independent gated improvements:
+batched requester/avatar projection (avoids N+1) and signed v2 seek cursor.
+Actual PostgreSQL tests compare legacy and batched projection across page
+sizes, check privacy/revocation, and validate cursor ordering, expiry and
+wrong-account behavior. Preserve currently validated flags and database
+authoritative state; do not indiscriminately enable changes on the quota-
+limited live system. Use measured actual host latency and query counts first.
+
+The existing database-backed desired-state/idempotent receipts, scoped
+password Argon2id and MFA/passkey session checks, parameterized SQL, role
+and privacy policies, rate limit branches, secure host-only cookies, durable
+job leases/outboxes and bounded failure/circuit instrumentation remain in
+the verified candidate. Additional code-only release safeguards and the
+private read-scaling lane described above do not weaken these controls.
