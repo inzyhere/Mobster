@@ -254,3 +254,23 @@ Compose/PG18 workflow validates the release overlay. This is a source-ready
 operator tool, not a claim of live production rollback rehearsal: actual
 OCI host, independent backup and same-schema backwards-write compatibility
 must first be proven with the actual deployment.
+
+## P4. Explicit SQL timeout budget
+
+Existing provider calls, search admission, DB checkout, rate-limit SQL,
+moderation and job workers already have bounded timeouts. The remaining
+original read-dominated feed/topics repository path now has an optional
+transaction-local 2.5-second PostgreSQL statement timeout and 500ms lock
+timeout for exact GET /feed and GET /topics requests. The cache-hit path
+still avoids the query. This is not a total HTTP deadline; search gateway
+paths keep their existing tighter independent budgets.
+
+The new compose.read-budget.yaml overlay is opt-in and leaves migrations,
+writes on other routes, worker transactions, file uploads and global
+connection settings unchanged. Timeout cancellation follows the existing
+rollback/fail-closed error path; no blind retry is introduced. Real
+disposable PostgreSQL tests exercise cancellation, advisory-lock contention,
+and reset after transaction rollback. Measure p95/error rate on actual
+workload before enabling; remove the overlay to revert. The code-only
+release guard may explicitly accept this existing overlay using
+--read-budget only if its current configuration hash matches.

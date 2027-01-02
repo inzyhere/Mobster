@@ -110,7 +110,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 class LocalDockerReleaseHost:
-    def __init__(self, project, *, topic_cache=False):
+    def __init__(self, project, *, topic_cache=False, read_budget=False):
         if not PROJECT.fullmatch(project):
             raise ReleaseGuardError("invalid Compose project")
         self.project = project
@@ -119,6 +119,8 @@ class LocalDockerReleaseHost:
                       ROOT / "deploy/selfhost/compose.postgres.yaml"]
         if topic_cache:
             self.files.append(ROOT / "deploy/selfhost/compose.topic-cache.yaml")
+        if read_budget:
+            self.files.append(ROOT / "deploy/selfhost/compose.read-budget.yaml")
         self.release_file = ROOT / "deploy/selfhost/compose.release.yaml"
         self.search_id = None
         self.previous = None
@@ -256,6 +258,7 @@ def main():
     parser.add_argument("--candidate", required=True)
     parser.add_argument("--receipt", required=True)
     parser.add_argument("--topic-cache", action="store_true")
+    parser.add_argument("--read-budget", action="store_true")
     args = parser.parse_args()
     try:
         if not PROJECT.fullmatch(args.project) or not IMAGE.fullmatch(args.previous) or not IMAGE.fullmatch(args.candidate):
@@ -269,7 +272,8 @@ def main():
             if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
                 raise ReleaseGuardError("invalid operator release lock")
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            result = release(LocalDockerReleaseHost(args.project, topic_cache=args.topic_cache),
+            result = release(LocalDockerReleaseHost(args.project, topic_cache=args.topic_cache,
+                                                   read_budget=args.read_budget),
                              args.previous, args.candidate, fingerprint)
             print(result)
             return 0 if result == "candidate_ready" else 2

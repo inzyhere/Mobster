@@ -905,6 +905,8 @@ class FeedHttpApi:
                 if cached_topics is not None:
                     return self._response(start_response, "200 OK", cached_topics)
             connection = self.connection_factory()
+            from .read_query_budget import apply_read_query_budget
+            apply_read_query_budget(connection, path, method)
             repository = self.repository_factory(connection, self.cursor_secret)
 
             if music_creator_route:

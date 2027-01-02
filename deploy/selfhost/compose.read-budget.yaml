@@ -1,0 +1,7 @@
+# Optional after controlled route-latency and timeout parity tests on the host.
+# No change to background workers, migration role or global DB settings.
+services:
+  api:
+    environment:
+      MOBSTER_READ_QUERY_BUDGET_ENABLED: "true"
+      MOBSTER_ROUTE_LATENCY_ENABLED: "true"
