@@ -2,10 +2,7 @@ package com.inzyhere.universalvideoextractor
 
 import android.content.Context
 import android.content.Intent
-import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
@@ -16,15 +13,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.PersonOutline
-import androidx.compose.material.icons.outlined.QueueMusic
 import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.*
-import com.inzyhere.universalvideoextractor.MobsterArtworkIcon as Icon
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -50,33 +42,15 @@ internal fun mobsterLocalAudioIntent(context: Context, item: SavedMediaItem,
         .setData(item.uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         .putExtra(VideoRequest.EXTRA_PLAYER_TITLE, item.name.substringBeforeLast('.'))
         .putExtra(MobsterAudioPlayerActivity.EXTRA_LOCAL_QUEUE, JSONArray().apply {
-            queue.filter { isMobsterAudio(it) }.take(100).forEach {
+            queue.filter { isMobsterAudio(it) && it.uri != item.uri }.take(100).forEach {
                 put(JSONObject().put("uri", it.uri.toString()).put("title", it.name.substringBeforeLast('.')))
             }
         }.toString())
 
-internal data class MusicNavigationSnapshot(
-    val rows:List<PlayerQueueItem>,val anchor:String?,val offset:Int,
-    val cursor:String?=null,val feedback:Map<String,MobsterMusicFeedApi.Feedback> = emptyMap(),
-    val verifiedAt:Long=-1,val marker:String?=null,val publicationRevision:Long=-1,
-    val feedbackRevision:Long=-1,val remoteRevision:Long=-1
-) {
-    fun fresh(now:Long,currentMarker:String?,publication:Long,feedbackVersion:Long,remote:Long)=
-        rows.isNotEmpty() && verifiedAt>=0 && now-verifiedAt in 0..60_000L &&
-            marker!=null && marker==currentMarker && publicationRevision==publication &&
-            feedbackRevision==feedbackVersion && remoteRevision==remote
-}
-internal data class ExternalMusicNavigationSnapshot(val rows:List<PlayerQueueItem>,val page:Int,
-    val continuation:String,val more:Boolean,val emptyPages:Int,val verifiedAt:Long) {
-    fun fresh(now:Long)=rows.isNotEmpty() && verifiedAt>=0 && now-verifiedAt in 0..60_000L
-}
+private data class MusicNavigationSnapshot(val rows: List<PlayerQueueItem>, val anchor: String?, val offset: Int)
 
 @Composable
-internal fun MobsterMusicLibrary(
-    onDownloads: () -> Unit,
-    navigationTailClearance: androidx.compose.ui.unit.Dp = 0.dp,
-    onRootSurfaceChanged: (Boolean) -> Unit = {}
-) {
+internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
     val context = LocalContext.current
     var tracks by remember { mutableStateOf<List<SavedMediaItem>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
@@ -87,10 +61,11 @@ internal fun MobsterMusicLibrary(
             MobsterOfflineAudioIndex.backfill(context.applicationContext, account)
         }
     }
-    var collection by rememberSaveable(owner) { mutableStateOf("feed") }
-    val musicQuery = ""
+    var collection by remember(owner) { mutableStateOf("feed") }
+    var musicQuery by remember(owner) { mutableStateOf("") }
+    var showSearch by remember(owner) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    var openQuery by rememberSaveable(owner) { mutableStateOf("") }
+    var openQuery by remember(owner) { mutableStateOf("") }
     var openSubmitted by remember(owner) { mutableStateOf("") }
     var openRows by remember(owner) { mutableStateOf<List<MobsterMusicFeedApi.OpenTrack>>(emptyList()) }
     var openNext by remember(owner) { mutableStateOf<MobsterProviderFeedApi.Continuation?>(null) }
@@ -121,7 +96,7 @@ internal fun MobsterMusicLibrary(
             android.widget.Toast.makeText(context, "No browser available", android.widget.Toast.LENGTH_SHORT).show()
         }
     }
-    var creatorQuery by rememberSaveable(owner) { mutableStateOf("") }
+    var creatorQuery by remember(owner) { mutableStateOf("") }
     var submittedCreatorQuery by remember(owner) { mutableStateOf("") }
     var creatorRows by remember(owner) { mutableStateOf<List<MobsterMusicFeedApi.Creator>>(emptyList()) }
     var creatorCursor by remember(owner) { mutableStateOf<String?>(null) }
@@ -129,14 +104,6 @@ internal fun MobsterMusicLibrary(
     var creatorError by remember(owner) { mutableStateOf(false) }
     var creatorRefresh by remember(owner) { mutableIntStateOf(0) }
     var creatorTitle by remember(owner) { mutableStateOf("") }
-    val creatorNavigation by MobsterMusicNavigation.creator.collectAsState()
-    LaunchedEffect(owner, creatorNavigation) {
-        val incoming = creatorNavigation ?: return@LaunchedEffect
-        val selected = MobsterMusicNavigation.take(incoming, owner) ?: return@LaunchedEffect
-        creatorTitle = selected.title
-        collection = "creator:" + selected.id
-    }
-
     LaunchedEffect(owner, collection, submittedCreatorQuery, creatorRefresh) {
         if (collection != "creators") return@LaunchedEffect
         creatorBusy = true; creatorError = false; creatorCursor = null; creatorRows = emptyList()
@@ -167,13 +134,7 @@ internal fun MobsterMusicLibrary(
         finally { playlistBusy = false }
     }
     val navigationCache = LocalMobsterFeedNavigation.current
-    val sessionGeneration by MobsterSession.sessionGeneration.collectAsState()
-    val publicationRevision by MobsterHomePublication.revision.collectAsState()
-    val directMusicFeedbackRevision by MobsterMusicFeedApi.feedbackRevision.collectAsState()
-    val nativeReactionRevision by MobsterNativeLibrary.reactionChanges.collectAsState()
-    val musicFeedbackRevision=directMusicFeedbackRevision+nativeReactionRevision
-    val remoteMusicRevision=MobsterRealtimeRevision(owner,"content","relationships")
-    val navigationSnapshot = remember(navigationCache, owner, collection,sessionGeneration) {
+    val navigationSnapshot = remember(navigationCache, owner, collection) {
         if (collection == "feed") {
             navigationCache?.read("music", MusicNavigationSnapshot::class.java)
                 ?: navigationCache?.disk?.read("music")?.let { saved ->
@@ -183,24 +144,14 @@ internal fun MobsterMusicLibrary(
                 }
         } else null
     }
-    fun snapshotFresh()=navigationSnapshot?.fresh(android.os.SystemClock.elapsedRealtime(),
-        MobsterMusicFeedApi.sessionMarker(owner),publicationRevision,musicFeedbackRevision,remoteMusicRevision)==true
-    val warmFresh=snapshotFresh()
-    var cachedPreview by remember(owner,collection,sessionGeneration) { mutableStateOf(navigationSnapshot!=null && !warmFresh) }
-    var recommendations by remember(owner,collection,sessionGeneration) { mutableStateOf(navigationSnapshot?.rows.orEmpty()) }
-    var nextCursor by remember(owner,collection,sessionGeneration) { mutableStateOf(navigationSnapshot?.cursor.takeIf { warmFresh }) }
-    var feedBusy by remember(owner,collection,sessionGeneration) { mutableStateOf(!warmFresh) }
-    var verifiedAt by remember(owner,collection,sessionGeneration) { mutableLongStateOf(navigationSnapshot?.verifiedAt ?: -1) }
-    var verifiedMarker by remember(owner,collection,sessionGeneration) { mutableStateOf(navigationSnapshot?.marker) }
-    var verifiedPublication by remember(owner,collection,sessionGeneration) { mutableLongStateOf(navigationSnapshot?.publicationRevision ?: -1) }
-    var verifiedFeedback by remember(owner,collection,sessionGeneration) { mutableLongStateOf(navigationSnapshot?.feedbackRevision ?: -1) }
-    var verifiedRemote by remember(owner,collection,sessionGeneration) { mutableLongStateOf(navigationSnapshot?.remoteRevision ?: -1) }
+    var cachedPreview by remember(owner, collection) { mutableStateOf(navigationSnapshot != null) }
+    var recommendations by remember(owner, collection) { mutableStateOf(navigationSnapshot?.rows.orEmpty()) }
+    var nextCursor by remember(owner, collection) { mutableStateOf<String?>(null) }
+    var feedBusy by remember(owner, collection) { mutableStateOf(true) }
     var feedError by remember(owner, collection) { mutableStateOf(false) }
     var emptyFeedPages by remember(owner, collection) { mutableIntStateOf(0) }
     var feedRefresh by remember(owner) { mutableIntStateOf(0) }
-    var feedback by remember(owner,collection,sessionGeneration) {
-        mutableStateOf(navigationSnapshot?.feedback.takeIf { warmFresh }.orEmpty())
-    }
+    var feedback by remember(owner, collection) { mutableStateOf<Map<String, MobsterMusicFeedApi.Feedback>>(emptyMap()) }
     var pendingFeedback by remember(owner, collection) { mutableStateOf<Set<String>>(emptySet()) }
     fun updateFeedback(track: PlayerQueueItem, kind: String) {
         val key = track.url
@@ -223,17 +174,7 @@ internal fun MobsterMusicLibrary(
             finally { pendingFeedback = pendingFeedback - key }
         }
     }
-    LaunchedEffect(owner,collection,feedRefresh,sessionGeneration) {
-        if(collection=="feed" && feedRefresh==0 && snapshotFresh()) {
-            feedBusy=false; cachedPreview=false
-            return@LaunchedEffect
-        }
-        val expectedGeneration=sessionGeneration
-        val expectedOwner=owner
-        val expectedCollection=collection
-        val expectedPublication=publicationRevision
-        val expectedFeedback=musicFeedbackRevision
-        val expectedRemote=remoteMusicRevision
+    LaunchedEffect(owner, collection, feedRefresh) {
         feedBusy = true; feedError = false; emptyFeedPages = 0; nextCursor = null
         if (collection in setOf("downloads", "playlists", "creators", "open") ||
             (collection != "feed" && !collection.startsWith("creator:") && !collection.startsWith("search:") && owner == null)) {
@@ -242,13 +183,8 @@ internal fun MobsterMusicLibrary(
         }
         val metricStart = MobsterFeedMetrics.now()
         try {
-            val page = MobsterMusicFeedApi.page(expectedOwner,null,expectedCollection)
-            if(MobsterSession.accountId.value!=expectedOwner || MobsterSession.sessionGeneration.value!=expectedGeneration ||
-                collection!=expectedCollection) return@LaunchedEffect
+            val page = MobsterMusicFeedApi.page(owner, null, collection)
             recommendations = page.tracks; nextCursor = page.cursor; feedback = page.feedback
-            verifiedAt=android.os.SystemClock.elapsedRealtime()
-            verifiedMarker=MobsterMusicFeedApi.sessionMarker(expectedOwner)
-            verifiedPublication=expectedPublication; verifiedFeedback=expectedFeedback; verifiedRemote=expectedRemote
             cachedPreview = false
             MobsterFeedMetrics.page(MobsterFeedMetrics.Surface.MUSIC, false, metricStart, page.tracks.size)
             MobsterFeedMetrics.heap(MobsterFeedMetrics.Surface.MUSIC)
@@ -263,25 +199,19 @@ internal fun MobsterMusicLibrary(
     }
     // External audio is a separate lane: native feedback, cursors and download grants
     // are never applied to third-party tracks.
-    val externalWarm=remember(owner,feedRefresh,navigationCache,sessionGeneration) {
-        navigationCache?.read("music-external",ExternalMusicNavigationSnapshot::class.java)
-            ?.takeIf { feedRefresh==0 && it.fresh(android.os.SystemClock.elapsedRealtime()) }
-    }
-    var externalTracks by remember(owner,feedRefresh,sessionGeneration) { mutableStateOf(externalWarm?.rows.orEmpty()) }
-    var externalPage by remember(owner,feedRefresh,sessionGeneration) { mutableIntStateOf(externalWarm?.page ?: 0) }
-    var externalContinuation by remember(owner,feedRefresh,sessionGeneration) { mutableStateOf(externalWarm?.continuation ?: "{}") }
-    var externalBusy by remember(owner,feedRefresh,sessionGeneration) { mutableStateOf(false) }
-    var externalMore by remember(owner,feedRefresh,sessionGeneration) { mutableStateOf(externalWarm?.more ?: true) }
-    var externalError by remember(owner,feedRefresh,sessionGeneration) { mutableStateOf(false) }
-    var externalEmpty by remember(owner,feedRefresh,sessionGeneration) { mutableIntStateOf(externalWarm?.emptyPages ?: 0) }
-    var externalVerifiedAt by remember(owner,feedRefresh,sessionGeneration) { mutableLongStateOf(externalWarm?.verifiedAt ?: -1) }
+    var externalTracks by remember(owner, feedRefresh) { mutableStateOf<List<PlayerQueueItem>>(emptyList()) }
+    var externalPage by remember(owner, feedRefresh) { mutableIntStateOf(0) }
+    var externalContinuation by remember(owner, feedRefresh) { mutableStateOf("{}") }
+    var externalBusy by remember(owner, feedRefresh) { mutableStateOf(false) }
+    var externalMore by remember(owner, feedRefresh) { mutableStateOf(true) }
+    var externalError by remember(owner, feedRefresh) { mutableStateOf(false) }
+    var externalEmpty by remember(owner, feedRefresh) { mutableIntStateOf(0) }
     suspend fun loadExternalMusic() {
         if (externalBusy || !externalMore || collection != "feed") return
         externalBusy = true
         externalError = false
         val account = owner
         val generation = feedRefresh
-        val accountGeneration=sessionGeneration
         val position = externalPage
         val continuation = externalContinuation
         val existing = externalTracks
@@ -293,8 +223,7 @@ internal fun MobsterMusicLibrary(
                 com.chaquo.python.Python.getInstance().getModule("feed_bridge")
                     .callAttr("search_videos", "", 24, position, profile.toString(), "music", continuation).toString()
             }
-            if (MobsterSession.accountId.value != account || MobsterSession.sessionGeneration.value!=accountGeneration ||
-                collection != "feed" || feedRefresh != generation) return
+            if (MobsterSession.accountId.value != account || collection != "feed" || feedRefresh != generation) return
             val json = JSONObject(raw)
             val rows = json.optJSONArray("videos") ?: JSONArray()
             val found = buildList {
@@ -311,7 +240,6 @@ internal fun MobsterMusicLibrary(
                 }
             }
             externalTracks = (existing + found).distinctBy { MobsterFeedIdentity.key(it.url) }
-            if(position==0) externalVerifiedAt=android.os.SystemClock.elapsedRealtime()
             externalEmpty = if (externalTracks.size == existing.size) externalEmpty + 1 else 0
             externalContinuation = json.optJSONObject("providerContinuation")?.toString() ?: continuation
             externalPage = position + 1
@@ -342,7 +270,7 @@ internal fun MobsterMusicLibrary(
             .putExtra(MobsterAudioPlayerActivity.EXTRA_ARTIST, track.artist)
             .putExtra(MobsterAudioPlayerActivity.EXTRA_ALBUM, track.album)
             .putExtra(VideoRequest.EXTRA_PLAYER_QUEUE_JSON,
-                encodeMusicSourceQueue(externalTracks.drop(index + 1))))
+                encodePlayerQueue(externalTracks.drop(index + 1).take(20))))
     }
     fun playRecommended(index: Int) {
         if (cachedPreview) return
@@ -363,7 +291,9 @@ internal fun MobsterMusicLibrary(
         }
     }
     fun search() {
-        context.startActivity(DiscoverySearchActivity.createIntent(context, musicQuery.trim(), "Music"))
+        context.startActivity(Intent(context, DiscoverySearchActivity::class.java)
+            .putExtra(DiscoverySearchActivity.EXTRA_INITIAL_TAB, "Music")
+            .putExtra(DiscoverySearchActivity.EXTRA_QUERY, musicQuery.trim()))
     }
     fun play(index: Int, list: List<SavedMediaItem> = tracks) {
         val track = list.getOrNull(index) ?: return
@@ -443,20 +373,11 @@ internal fun MobsterMusicLibrary(
                 }?.key as? String
                 val safeRows = MobsterFeedRestore.window(recommendations.filter {
                     MobsterMusicFeedApi.contentId(it.url) != null
-                }, anchor) { it.url }.map { it.copy(thumbnail = "", nativeDownloadAccount=it.nativeDownloadAccount?.takeIf { id -> id==owner }) }
+                }, anchor) { it.url }.map { it.copy(thumbnail = "", nativeDownloadAccount = null) }
                 if (safeRows.isNotEmpty()) navigationCache?.write("music", MusicNavigationSnapshot(
                     safeRows, anchor?.takeIf { value -> safeRows.any { it.url == value } },
                     if (anchor == feedListState.layoutInfo.visibleItemsInfo.firstOrNull()?.key)
-                        feedListState.firstVisibleItemScrollOffset else 0,nextCursor.takeIf { safeRows.size==recommendations.size },feedback.filterKeys { id -> safeRows.any { it.url==id } },
-                    verifiedAt.takeIf { safeRows.size==recommendations.size &&
-                        (owner==null || safeRows.all { feedback.containsKey(it.url) }) } ?: -1,verifiedMarker,verifiedPublication,verifiedFeedback,verifiedRemote))
-            }
-            if(snapshotCollection=="feed" && externalTracks.isNotEmpty() && !externalBusy && !externalError &&
-                externalTracks.size<=MobsterFeedRestore.MAX_ROWS && externalContinuation.length<=65536 && externalTracks.all { MobsterFeedRestore.publicPage(it.url) }) {
-                val safe=externalTracks.map { it.copy(thumbnail=MobsterFeedRestore.publicArtwork(it.thumbnail),
-                    channelUrl="",contentContext=null,nativeDownloadAccount=null) }
-                navigationCache?.write("music-external",ExternalMusicNavigationSnapshot(safe,externalPage,
-                    externalContinuation,externalMore,externalEmpty,externalVerifiedAt))
+                        feedListState.firstVisibleItemScrollOffset else 0))
             }
         }
     }
@@ -595,81 +516,49 @@ internal fun MobsterMusicLibrary(
         candidate = { if (resumed && collection == "open" && !openBusy && !openError) openNext else null }) { cursor ->
         loadOpenContinuation(cursor)
     }
-    val rootCollections = setOf("feed", "saved", "recent", "liked", "playlists")
-    val isRootMusic = collection in rootCollections
-    var lastRootCollection by remember(owner) { mutableStateOf("feed") }
-    val reportRoot by rememberUpdatedState(onRootSurfaceChanged)
-    LaunchedEffect(collection) { if (isRootMusic) lastRootCollection = collection }
-    DisposableEffect(isRootMusic) {
-        reportRoot(isRootMusic)
-        onDispose { reportRoot(true) }
-    }
-    fun closeMusicDetail() {
-        collection = when {
-            collection.startsWith("creator:") -> "creators"
-            collection.startsWith("playlist:") -> "playlists"
-            else -> lastRootCollection
-        }
-    }
-    BackHandler(enabled = !isRootMusic) { closeMusicDetail() }
-
     Box(Modifier.fillMaxSize()) {
-    LazyColumn(Modifier.fillMaxSize(), state = feedListState, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 72.dp + navigationTailClearance),
-        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), state = feedListState, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 100.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
-            if (isRootMusic) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (collection == "feed") "Listen now" else "Mobster Music", Modifier.weight(1f),
+                    style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+                IconButton(onClick = { showSearch = !showSearch }) { Icon(Icons.Outlined.Search, "Search music") }
+                IconButton(onClick = onDownloads) { Icon(Icons.Outlined.Download, "Downloads") }
+            }
+            if (showSearch || collection.startsWith("search:")) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MobsterUnderlineTab("Discover", collection == "feed") { collection = "feed" }
-                        MobsterUnderlineTab("Library", collection in setOf("saved", "recent", "liked")) {
-                            collection = "saved"
-                        }
-                        MobsterUnderlineTab("Playlists", collection == "playlists") { collection = "playlists" }
-                    }
-                    IconButton(onClick = onDownloads) { Icon(Icons.Outlined.Download, "Downloads") }
+                    OutlinedTextField(musicQuery, { musicQuery = it.take(100) }, Modifier.weight(1f),
+                        singleLine = true, label = { Text("Search music") },
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = {
+                            val term = musicQuery.trim()
+                            if (term.length >= 2) search()
+                        }))
+                    TextButton(enabled = musicQuery.trim().length >= 2, onClick = {
+                        search()
+                    }) { Text("Search") }
                 }
-            } else {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = ::closeMusicDetail) { Icon(Icons.Outlined.ArrowBack, "Back") }
-                    Text(when {
-                        collection == "creators" -> "Music creators"
-                        collection == "downloads" -> "Offline music"
-                        collection == "open" -> "Source catalogue"
-                        collection.startsWith("creator:") -> creatorTitle.ifBlank { "Creator tracks" }
-                        collection.startsWith("playlist:") -> activePlaylist?.name ?: "Playlist"
-                        else -> "Search results"
-                    }, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            } else Surface(onClick = { showSearch = true }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.background,
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = .24f))) {
+                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(Icons.Outlined.Search, null)
+                    Text("Search music")
                 }
             }
         }
         item {
-                if (collection == "feed") {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = ::search) { Text("Find music") }
-                        Spacer(Modifier.weight(1f))
-                        var browseMenu by remember { mutableStateOf(false) }
-                        Box {
-                            IconButton(onClick = { browseMenu = true }) { Icon(Icons.Outlined.MoreVert, "Browse music") }
-                            DropdownMenu(expanded = browseMenu, onDismissRequest = { browseMenu = false }) {
-                                DropdownMenuItem(text = { Text("Music creators") }, onClick = { browseMenu = false; collection = "creators" })
-                                DropdownMenuItem(text = { Text("Offline music") }, onClick = { browseMenu = false; collection = "downloads" })
-                                DropdownMenuItem(text = { Text("Source catalogue") }, onClick = { browseMenu = false; collection = "open" })
-                            }
-                        }
-                    }
-                } else if (collection in setOf("saved", "recent", "liked")) {
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        listOf("saved" to "Saved", "recent" to "Recent", "liked" to "Liked",
-                            "downloads" to "Offline").forEach { (key, label) ->
-                            MobsterUnderlineTab(label, collection == key) { collection = key }
-                        }
-                    }
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf("feed" to "For you", "open" to "Source catalogue", "creators" to "Creators", "recent" to "Recent", "saved" to "Saved", "liked" to "Liked", "playlists" to "Playlists", "downloads" to "Offline").forEach { (key, label) ->
+                    MobsterUnderlineTab(label, collection == key) { collection = key }
                 }
+            }
         }
         if (collection == "open") {
             item {
+                Text("Source catalogue", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text("Reference links only. These tracks are not available in the native player until a playable, authorized audio source is verified.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -705,6 +594,7 @@ internal fun MobsterMusicLibrary(
         }
         if (collection == "creators") {
             item {
+                Text("Music creators", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(creatorQuery, { creatorQuery = it.take(100) }, Modifier.weight(1f),
                         singleLine = true, label = { Text("Search creators") })
@@ -721,9 +611,7 @@ internal fun MobsterMusicLibrary(
                     creatorTitle = creator.name; collection = "creator:" + creator.id
                 }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Surface(Modifier.size(44.dp), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant) {
-                        Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.PersonOutline, null) }
-                    }
+                    Icon(Icons.Outlined.MusicNote, null)
                     Text(creator.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                     Text("Tracks", style = MaterialTheme.typography.labelMedium)
                 }
@@ -744,20 +632,12 @@ internal fun MobsterMusicLibrary(
                 else if (!playlistBusy && owner != null && playlists.isEmpty()) Text("No playlists yet")
             }
             itemsIndexed(playlists, key = { _, p -> p.id }) { _, p ->
-                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Row(Modifier.weight(1f).clickable { collection = "playlist:" + p.id }, verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.QueueMusic, null, Modifier.size(22.dp))
-                        Text(p.name, Modifier.weight(1f).padding(horizontal = 12.dp), maxLines = 2,
-                            style = MaterialTheme.typography.bodyLarge)
-                    }
-                    var playlistMenu by remember(p.id) { mutableStateOf(false) }
-                    Box {
-                        IconButton(enabled = !playlistBusy, onClick = { playlistMenu = true }) { Icon(Icons.Outlined.MoreVert, "Playlist actions") }
-                        DropdownMenu(expanded = playlistMenu, onDismissRequest = { playlistMenu = false }) {
-                            DropdownMenuItem(text = { Text("Rename") }, onClick = { playlistMenu = false; editPlaylist = p; playlistName = p.name; naming = true })
-                            DropdownMenuItem(text = { Text("Delete") }, onClick = { playlistMenu = false; deletePlaylist = p })
-                        }
-                    }
+                Row(Modifier.fillMaxWidth().clickable { collection = "playlist:" + p.id }.padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.MusicNote, null)
+                    Text(p.name, Modifier.weight(1f).padding(horizontal = 12.dp), maxLines = 2)
+                    TextButton(enabled = !playlistBusy, onClick = { editPlaylist = p; playlistName = p.name; naming = true }) { Text("Rename") }
+                    TextButton(enabled = !playlistBusy, onClick = { deletePlaylist = p }) { Text("Delete") }
                 }
             }
         }
@@ -765,7 +645,9 @@ internal fun MobsterMusicLibrary(
         item {
             Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(when (collection) { "recent" -> "Recently played"; "saved" -> "Saved tracks"; "liked" -> "Liked tracks"; else -> if (collection.startsWith("playlist:")) activePlaylist?.name ?: "Playlist" else if (collection.startsWith("creator:")) creatorTitle.ifBlank { "Creator tracks" } else if (collection.startsWith("search:")) "Search results" else "For you" }, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                if (collection.startsWith("search:")) TextButton(onClick = { collection = "feed" }) { Text("Clear") }
+                if (collection.startsWith("playlist:")) TextButton(onClick = { collection = "playlists" }) { Text("Back") }
+                if (collection.startsWith("creator:")) TextButton(onClick = { collection = "creators" }) { Text("Back") }
+                if (collection.startsWith("search:")) TextButton(onClick = { collection = "feed"; showSearch = false }) { Text("Clear") }
                 TextButton(onClick = { feedRefresh++ }, enabled = !feedBusy) { Text("Refresh") }
             }
             if (feedBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -787,36 +669,37 @@ internal fun MobsterMusicLibrary(
         }
         if (collection == "feed") {
             item(key = "music-featured") {
-                val featured = MusicSourceDiscovery.quickPicks(
-                    recommendations.mapIndexed { index, track -> Triple(track, true, index) },
-                    externalTracks.mapIndexed { index, track -> Triple(track, false, index) },
-                    limit = 10,
-                    key = { MobsterFeedIdentity.key(it.first.url) }
-                )
+                val featured = (recommendations.mapIndexed { index, track -> Triple(track, true, index) } +
+                    externalTracks.mapIndexed { index, track -> Triple(track, false, index) })
+                    .distinctBy { MobsterFeedIdentity.key(it.first.url) }.take(10)
                 if (featured.isNotEmpty()) {
-                    val (lead, leadNative, leadIndex) = featured.first()
-                    Surface(Modifier.fillMaxWidth().aspectRatio(1.85f).clickable(enabled = !leadNative || !cachedPreview) {
-                        if (leadNative) playRecommended(leadIndex) else playExternal(leadIndex)
-                    }, shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-                        Box {
-                            val coverModel = musicArtworkModel(lead.url, lead.thumbnail)
-                            if (coverModel != null) coil.compose.AsyncImage(coverModel, lead.title,
-                                Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                            else Icon(Icons.Outlined.MusicNote, null, Modifier.align(Alignment.Center).size(60.dp))
-                            Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(
-                                0.70f to androidx.compose.ui.graphics.Color.Transparent,
-                                1f to androidx.compose.ui.graphics.Color.Black.copy(alpha = .22f))))
-
+                    Text("Top picks", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        featured.forEach { (track, native, index) ->
+                            Column(Modifier.width(180.dp).clickable(enabled = !native || !cachedPreview) {
+                                if (native) playRecommended(index) else playExternal(index)
+                            }) {
+                                Surface(Modifier.size(180.dp), shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant) {
+                                    Box {
+                                        if (track.thumbnail.isNotBlank()) coil.compose.AsyncImage(track.thumbnail, track.title,
+                                            Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                                        else Icon(Icons.Outlined.MusicNote, null, Modifier.align(Alignment.Center).size(52.dp))
+                                        FilledIconButton(onClick = { if (native) playRecommended(index) else playExternal(index) },
+                                            enabled = !native || !cachedPreview,
+                                            modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)) {
+                                            Icon(Icons.Filled.PlayArrow, "Play " + track.title)
+                                        }
+                                    }
+                                }
+                                Text(track.title, Modifier.padding(top = 8.dp), maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+                                Text(track.artist.ifBlank { track.uploader }, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                     }
-                    Text(lead.title, Modifier.padding(top = 12.dp), maxLines = 2,
-                        overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold)
-                    Text(lead.artist.ifBlank { lead.uploader }, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    // The actual native/external track rows below retain queue and download actions.
-                    // Do not repeat the same quick-pick tracks in a second list.
-
                 } else if (feedBusy || externalBusy) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         repeat(2) {
@@ -835,11 +718,10 @@ internal fun MobsterMusicLibrary(
         }
         itemsIndexed(recommendations, key = { _, track -> track.url }) { index, track ->
             Column {
-            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(enabled = !cachedPreview) { playRecommended(index) }.padding(vertical = 4.dp),
+            Row(Modifier.fillMaxWidth().clickable(enabled = !cachedPreview) { playRecommended(index) }.padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Surface(Modifier.size(48.dp), shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-                    val coverModel = musicArtworkModel(track.url, track.thumbnail)
-                    if (coverModel != null) coil.compose.AsyncImage(coverModel, null,
+                Surface(Modifier.size(54.dp), shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+                    if (track.thumbnail.isNotBlank()) coil.compose.AsyncImage(track.thumbnail, null,
                         Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                     else Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.MusicNote, null) }
                 }
@@ -854,14 +736,8 @@ internal fun MobsterMusicLibrary(
                 val state = confirmed ?: MobsterMusicFeedApi.Feedback()
                 var menu by remember(track.url) { mutableStateOf(false) }
                 Box {
-                    IconButton(enabled = !cachedPreview && track.url !in pendingFeedback && !feedBusy, onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "Track actions") }
+                    TextButton(enabled = !cachedPreview && track.url !in pendingFeedback && !feedBusy, onClick = { menu = true }) { Text("⋯") }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(text = { Text("Play next") }, onClick = {
-                            menu = false; enqueueMusicFromUi(context, track, owner, true) { playRecommended(index) }
-                        })
-                        DropdownMenuItem(text = { Text("Add to queue") }, onClick = {
-                            menu = false; enqueueMusicFromUi(context, track, owner, false) { playRecommended(index) }
-                        })
                         if (track.channelId.isNotBlank()) DropdownMenuItem(text = { Text("View creator") }, onClick = {
                             menu = false; creatorTitle = track.artist; collection = "creator:" + track.channelId
                         })
@@ -904,6 +780,7 @@ internal fun MobsterMusicLibrary(
                         })
                     }
                 }
+                IconButton(onClick = { playRecommended(index) }) { Icon(Icons.Filled.PlayArrow, "Play track") }
             }
             }
         }
@@ -912,12 +789,11 @@ internal fun MobsterMusicLibrary(
                 Text("Discover music", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             }
             itemsIndexed(externalTracks, key = { _, track -> "external:" + track.url }) { index, track ->
-                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { playExternal(index) }.padding(vertical = 4.dp),
+                Row(Modifier.fillMaxWidth().clickable { playExternal(index) }.padding(vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Surface(Modifier.size(48.dp), shape = RoundedCornerShape(8.dp),
+                    Surface(Modifier.size(54.dp), shape = RoundedCornerShape(8.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant) {
-                        val coverModel = musicArtworkModel(track.url, track.thumbnail)
-                        if (coverModel != null) coil.compose.AsyncImage(coverModel, null,
+                        if (track.thumbnail.isNotBlank()) coil.compose.AsyncImage(track.thumbnail, null,
                             Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                         else Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.MusicNote, null) }
                     }
@@ -927,18 +803,7 @@ internal fun MobsterMusicLibrary(
                         Text(listOf(track.artist, track.platform).filter { it.isNotBlank() }.joinToString(" · "),
                             maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
                     }
-                    var queueMenu by remember(track.url) { mutableStateOf(false) }
-                    Box {
-                        IconButton(onClick = { queueMenu = true }) { Icon(Icons.Outlined.MoreVert, "Queue actions") }
-                        DropdownMenu(expanded = queueMenu, onDismissRequest = { queueMenu = false }) {
-                            DropdownMenuItem(text = { Text("Play next") }, onClick = {
-                                queueMenu = false; enqueueMusicFromUi(context, track, owner, true) { playExternal(index) }
-                            })
-                            DropdownMenuItem(text = { Text("Add to queue") }, onClick = {
-                                queueMenu = false; enqueueMusicFromUi(context, track, owner, false) { playExternal(index) }
-                            })
-                        }
-                    }
+                    IconButton(onClick = { playExternal(index) }) { Icon(Icons.Filled.PlayArrow, "Play track") }
                 }
             }
             if (externalBusy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
@@ -954,7 +819,7 @@ internal fun MobsterMusicLibrary(
         if (collection == "downloads") {
         item {
             Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Downloaded tracks", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text("Downloaded music", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 if (tracks.isNotEmpty()) Text(tracks.size.toString(), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (tracks.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -969,23 +834,18 @@ internal fun MobsterMusicLibrary(
             }
         }
         itemsIndexed(tracks, key = { _, item -> item.uri.toString() }) { index, item ->
-            val localMetadata by produceState<LocalMusicMetadata?>(null, item.uri) {
-                value = withContext(Dispatchers.IO) { readLocalMusicMetadata(context, item.uri) }
-            }
             Row(Modifier.fillMaxWidth().clickable { play(index) }.padding(vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Surface(Modifier.size(48.dp), shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-                    val artwork = localMetadata?.artwork
-                    if (artwork != null) coil.compose.AsyncImage(artwork, null, Modifier.fillMaxSize(),
-                        contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                    else Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.MusicNote, null) }
+                Surface(Modifier.size(54.dp), shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+                    Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.MusicNote, null) }
                 }
                 Column(Modifier.weight(1f)) {
-                    Text(localMetadata?.title?.takeIf { it.isNotBlank() } ?: item.name.substringBeforeLast('.'),
-                        style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(localMetadata?.artist?.takeIf { it.isNotBlank() } ?: item.name.substringAfterLast('.', "").uppercase(),
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(item.name.substringBeforeLast('.'), style = MaterialTheme.typography.titleSmall,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(item.name.substringAfterLast('.', "").uppercase(), style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                IconButton(onClick = { play(index) }) { Icon(Icons.Filled.PlayArrow, "Play track") }
             }
         }
         }

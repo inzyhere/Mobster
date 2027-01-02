@@ -2,7 +2,6 @@
 import io
 import json
 import unittest
-from backend.tests.live_env import isolated_live_environment
 from datetime import datetime, timezone, timedelta
 from unittest.mock import patch
 
@@ -27,7 +26,6 @@ class Connection:
     def rollback(self): pass
     def close(self): pass
 
-@isolated_live_environment
 class EdgeAuthorizationContractTests(unittest.TestCase):
     def request(self,route,purpose,*,edge=EDGE,bearer=None):
         conn=Connection()

@@ -38,15 +38,13 @@ import kotlinx.coroutines.launch
  * All public methods must be called on the player's application looper.
  */
 @OptIn(UnstableApi::class)
-internal class ShortsPlaybackEngine(context: Context) {
+internal class ShortsPlaybackCoordinator(context: Context) {
 
     private data class RegisteredSource(
         val mediaItem: MediaItem,
         val mediaSource: MediaSource,
         val index: Int,
-        val standbyFactory: (() -> MediaSource)?,
-        val quality: Int,
-        val sessionGeneration: Long?
+        val standbyFactory: (() -> MediaSource)?
     )
 
     private class FeedPreloadPolicy(@Volatile var tuning: MobsterInstantPlaybackEngine.Tuning) : TargetPreloadStatusControl<Int> {
@@ -60,7 +58,7 @@ internal class ShortsPlaybackEngine(context: Context) {
         ): TargetPreloadStatusControl.PreloadStatus? {
             val distance = rankingData - currentIndex
             return when {
-                !enabled || MobsterInstantPlaybackEngine.speculationPaused() || currentIndex == C.INDEX_UNSET || rankingData == standbyIndex -> null
+                !enabled || currentIndex == C.INDEX_UNSET || rankingData == standbyIndex -> null
                 distance == 1 -> DefaultPreloadManager.Status(
                     DefaultPreloadManager.Status.STAGE_LOADED_FOR_DURATION_MS,
                     tuning.nextPreloadMs
@@ -76,36 +74,6 @@ internal class ShortsPlaybackEngine(context: Context) {
     }
 
     private val appContext = context.applicationContext
-    private val resumeOwner = runCatching { MobsterFeedOwner.capture() }.getOrNull()
-    private val resumeGeneration = MobsterSession.sessionGeneration.value
-    private var resumeGate = ShortsResumeGate()
-    private var lastCheckpoint: Triple<String, Long, Boolean>? = null
-
-    private fun progressKey(mediaId: String): String? {
-        val owner = resumeOwner ?: return null
-        if (!owner.matchesCurrent() || resumeGeneration != MobsterSession.sessionGeneration.value) return null
-        // Stable public page or account-bound Mobster identity only. Never save
-        // arbitrary direct/signed media transports, headers or grants.
-        if (!MobsterFeedRestore.publicPage(mediaId) && !MobsterCommunityMedia.isReference(mediaId)) return null
-        if (MobsterCommunityMedia.isReference(mediaId) && owner.native == null) return null
-        val partition = owner.native?.let { "native:$it" } ?: owner.legacy?.let { "legacy:$it" } ?: "guest"
-        return LocalPlaybackProgressStore.key("shorts|$partition|$mediaId", null)
-    }
-
-    private fun checkpointActiveShort() {
-        val mediaId = activeMediaId ?: return
-        if (player.currentMediaItem?.mediaId != mediaId ||
-            player.isCurrentMediaItemLive || !player.isCurrentMediaItemSeekable) return
-        val key = progressKey(mediaId) ?: return
-        val pos = player.currentPosition.coerceAtLeast(0L)
-        val ended = player.playbackState == Player.STATE_ENDED
-        // Do not overwrite a real resume point with an uninitialized decoder.
-        if (!ended && pos == 0L && player.playbackState != Player.STATE_READY) return
-        val marker = Triple(key,pos,ended)
-        if (lastCheckpoint == marker) return
-        LocalPlaybackProgressStore.save(appContext,key,pos,player.duration.coerceAtLeast(0L),ended)
-        lastCheckpoint = marker
-    }
     @Volatile private var tuning = MobsterInstantPlaybackEngine.tuning(appContext)
     val preloadDepth: Int get() = tuning.preloadDepth
     private val tuningScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -149,50 +117,27 @@ internal class ShortsPlaybackEngine(context: Context) {
     var player: ExoPlayer by mutableStateOf(primary)
         private set
     private var standby: ExoPlayer? = null
-    private var standbyLoadControl: MobsterDynamicLoadControl? = null
     private var standbyId: String? = null
     private var standbyFailed = false
     private var lastStandbyAttempt: String? = null
     private var released = false
     private var playbackRequested = false
-    var activeQuality: Int by mutableStateOf(0)
-        private set
     private val decoderInstances by lazy { ShortsPoolPolicy.decoderInstances() }
-    private val adaptiveOwner = ShortsAdaptiveOwner<ExoPlayer, MobsterAdaptiveQualityController> {
-        it.release()
-    }.apply {
-        bind(primary) { MobsterAdaptiveQualityController(appContext, primary, "shorts", dynamicLoadControl) }
-    }
-
-    private fun bindActiveAdaptiveController() {
-        val active = player
-        val control = if (active === primary) dynamicLoadControl else checkNotNull(standbyLoadControl)
-        adaptiveOwner.bind(active) {
-            MobsterAdaptiveQualityController(appContext, active, "shorts", control)
-        }.refreshPolicy()
-    }
-
-    private fun selectPlayer(next: ExoPlayer) {
-        if (player === next) return
-        adaptiveOwner.clear()
-        player = next
-    }
+    private val adaptiveQualityController =
+        MobsterAdaptiveQualityController(appContext, primary, "shorts", dynamicLoadControl)
 
     private fun discardStandby() {
         val spare = standby ?: return
         if (spare === player) return
         standby = null
-        standbyLoadControl = null
         standbyId = null
         preloadPolicy.standbyIndex = C.INDEX_UNSET
-        adaptiveOwner.clearIfOwnedBy(spare)
         spare.playWhenReady = false
         spare.release()
         preloadManager.invalidate()
     }
 
-    private fun poolAllowed(): Boolean = !standbyFailed &&
-        !MobsterInstantPlaybackEngine.speculationPaused() && tuning.preloadDepth >= 2 &&
+    private fun poolAllowed(): Boolean = !standbyFailed && tuning.preloadDepth >= 2 &&
         ShortsPoolPolicy.eligible(appContext, tuning.fastNetwork, decoderInstances)
 
     private fun warmNext() {
@@ -217,14 +162,12 @@ internal class ShortsPlaybackEngine(context: Context) {
         discardStandby()
         lastStandbyAttempt = next.key
         try {
-            val spareControl = MobsterDynamicLoadControl(1_000, 3_000, 350, 900,
-                3 * 1024 * 1024, prioritizeTimeOverSize = false)
             val spare = ExoPlayer.Builder(appContext, DefaultRenderersFactory(appContext)
                 .setEnableDecoderFallback(true))
-                .setLoadControl(spareControl)
+                .setLoadControl(MobsterDynamicLoadControl(1_000, 3_000, 350, 900,
+                    3 * 1024 * 1024, prioritizeTimeOverSize = false))
                 .build()
             standby = spare
-            standbyLoadControl = spareControl
             standbyId = next.key
             preloadPolicy.standbyIndex = next.value.index
             preloadManager.invalidate()
@@ -238,7 +181,7 @@ internal class ShortsPlaybackEngine(context: Context) {
                 .setMaxVideoSize(854, 854).setMaxVideoBitrate(1_500_000).build()
             spare.addListener(object : Player.Listener {
                 override fun onPlayerError(error: PlaybackException) {
-                    if (standby !== spare || player === spare) return
+                    if (standby !== spare) return
                     standbyFailed = true
                     Log.w("MobsterPlaybackMetrics", "surface=shorts standby_error code=${error.errorCode}")
                     // Release outside the Media3 listener dispatch. An active
@@ -260,16 +203,6 @@ internal class ShortsPlaybackEngine(context: Context) {
     }
 
     init {
-        val initialSessionGeneration = MobsterSession.sessionGeneration.value
-        tuningScope.launch {
-            var observedGeneration = initialSessionGeneration
-            MobsterSession.sessionGeneration.collect { generation ->
-                if (generation != observedGeneration) {
-                    observedGeneration = generation
-                    resetFeed()
-                }
-            }
-        }
         tuningScope.launch {
             while (true) {
                 delay(1_000)
@@ -281,10 +214,19 @@ internal class ShortsPlaybackEngine(context: Context) {
                 if (updated != tuning) {
                     tuning = updated
                     preloadPolicy.tuning = updated
-                    adaptiveOwner.controller?.refreshPolicy()
+                    dynamicLoadControl.updatePolicy(
+                        updated.minBufferMs,
+                        updated.maxBufferMs,
+                        updated.playbackBufferMs,
+                        updated.rebufferMs,
+                        if (updated.preloadDepth >= 2) 12 * 1024 * 1024 else 8 * 1024 * 1024,
+                        prioritizeTimeOverSize = true
+                    )
                     if (!poolAllowed()) discardStandby()
                     preloadManager.invalidate()
-                    trimToWindow(preloadPolicy.currentIndex)
+                    if (preloadPolicy.currentIndex != C.INDEX_UNSET) {
+                        trimToWindow(preloadPolicy.currentIndex)
+                    }
                     Log.i(
                         "MobsterPlaybackMetrics",
                         "surface=shorts preload_policy_updated depth=${updated.preloadDepth}"
@@ -316,19 +258,10 @@ internal class ShortsPlaybackEngine(context: Context) {
 
     /** Register a fully configured source. Duplicate URLs update their feed ranking. */
     fun register(mediaItem: MediaItem, mediaSource: MediaSource, index: Int,
-                 standbyFactory: (() -> MediaSource)? = null, sessionGeneration: Long? = null) {
-        val quality = if (mediaItem.localConfiguration?.uri?.let(MobsterCommunityMedia::isAdaptiveUri) == true)
-            MobsterCommunityMedia.AUTO_QUALITY else 0
-        registerWithQuality(mediaItem,mediaSource,index,standbyFactory,quality,sessionGeneration)
-    }
-
-    private fun registerWithQuality(mediaItem: MediaItem, mediaSource: MediaSource, index: Int,
-                                    standbyFactory: (() -> MediaSource)?, quality: Int,
-                                    sessionGeneration: Long?) {
+                 standbyFactory: (() -> MediaSource)? = null) {
         if (released) return
         val mediaId = mediaItem.mediaId.ifBlank { mediaItem.localConfiguration?.uri?.toString().orEmpty() }
-        if (mediaId.isBlank() || (MediaPlaybackCache.isAccountScoped(mediaId) &&
-                sessionGeneration != MobsterSession.sessionGeneration.value)) return
+        if (mediaId.isBlank()) return
 
         registered[mediaId]?.let { previous ->
             if (previous.mediaSource === mediaSource && previous.index == index) return
@@ -338,84 +271,30 @@ internal class ShortsPlaybackEngine(context: Context) {
                 player.pause()
                 player.stop()
                 player.clearMediaItems()
-                selectPlayer(primary)
+                player = primary
                 discardStandby()
-                bindActiveAdaptiveController()
                 activeMediaId = null
-                activeQuality = 0
             }
             preloadManager.remove(previous.mediaSource)
         }
-        registered[mediaId] = RegisteredSource(mediaItem, mediaSource, index, standbyFactory, quality, sessionGeneration)
+        registered[mediaId] = RegisteredSource(mediaItem, mediaSource, index, standbyFactory)
         preloadManager.add(mediaSource, index)
-        preloadPolicy.enabled = playbackRequested && !MobsterInstantPlaybackEngine.speculationPaused()
-        // Before the first active page, apply the hard count bound without
-        // treating an out-of-order resolution as the authoritative center.
-        trimToWindow(preloadPolicy.currentIndex)
         preloadManager.invalidate()
+        // Before the first page activates there is no authoritative center index.
+        // Trimming around whichever async resolution finishes last can evict the
+        // actual first-visible source when offscreen pages resolve out of order.
+        // The first activate() establishes the center and applies the bounded window.
+        if (preloadPolicy.currentIndex != C.INDEX_UNSET) {
+            trimToWindow(preloadPolicy.currentIndex)
+        }
         Log.d("MobsterPlaybackMetrics", "shorts_source_registered index=$index sources=${preloadManager.sourceCount}")
     }
 
-    /** Replace only the active native item using an already-authorized fresh grant.
-     * No network work here; retain paused state, position, volume and text selection.
-     */
-    fun switchNativeQuality(mediaId: String, index: Int, raw: String,
-                            recovery: Boolean = false): Boolean {
-        if (released || activeMediaId != mediaId || player.currentMediaItem?.mediaId != mediaId ||
-            !MobsterCommunityMedia.isReference(mediaId) || (!recovery && !player.isCurrentMediaItemSeekable) ||
-            player.isCurrentMediaItemLive) return false
-        val previous = registered[mediaId] ?: return false
-        if (previous.index != index) return false
-        val payload = org.json.JSONObject(raw)
-        val sessionGeneration = payload.optLong("native_session_generation", -1L)
-        if (sessionGeneration != MobsterSession.sessionGeneration.value) return false
-        val quality = payload.optInt("selected_quality", Int.MIN_VALUE)
-        if (!payload.optBoolean("ok") || quality !in setOf(MobsterCommunityMedia.AUTO_QUALITY,0,144,240,360,480,720,1080))
-            return false
-        val uri = android.net.Uri.parse(payload.optString("url"))
-        if (uri.scheme != "https" || uri.host.isNullOrBlank() || uri.userInfo != null ||
-            uri.fragment != null || uri.port !in setOf(-1,443)) return false
-        val mime = payload.optString("mime_type")
-        if (quality == MobsterCommunityMedia.AUTO_QUALITY) {
-            if (mime != MobsterCommunityMedia.HLS_MIME || !MobsterCommunityMedia.isAdaptiveUri(uri)) return false
-        } else if (mime !in setOf(MimeTypes.VIDEO_MP4, MimeTypes.VIDEO_WEBM)) return false
-        val item = MediaItem.Builder().setMediaId(mediaId).setUri(uri).setMimeType(if (quality == MobsterCommunityMedia.AUTO_QUALITY) MimeTypes.APPLICATION_M3U8 else mime)
-            .setSubtitleConfigurations(listOfNotNull(MobsterNativeCaption.configuration(payload,mediaId)))
-            .build()
-        val source = MediaPlaybackCache.mediaSourceFactory(appContext, playbackIdentity = mediaId,
-            sessionGeneration = sessionGeneration,
-            nativeHlsDeadlineMs = payload.optLong("native_hls_deadline_ms", 0L).takeIf { it > 0L }).createMediaSource(item)
-        val position = player.currentPosition.coerceAtLeast(0L)
-        val resume = player.playWhenReady && playbackRequested
-        val volume = player.volume
-        val parameters = player.trackSelectionParameters.buildUpon()
-            .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
-            .setMaxVideoSize(Int.MAX_VALUE,Int.MAX_VALUE)
-            .setMaxVideoBitrate(Int.MAX_VALUE)
-            .build()
-        // Register removes the old source and any matching standby. The new
-        // source is prepared on primary even when the outgoing clip was paused.
-        registerWithQuality(item,source,index,null,quality,sessionGeneration)
-        activate(mediaId,index,resume,volume==0f,preparePaused=true,
-            startPositionMs=position,restoreParameters=parameters,restoreVolume=volume)
-        return activeMediaId == mediaId && activeQuality == quality
-    }
-
     /** Promote only a ready, matching standby; otherwise retain the original Media3 path. */
-    fun activate(mediaId: String, index: Int, playWhenReady: Boolean, muted: Boolean,
-                 preparePaused: Boolean = false, startPositionMs: Long? = null,
-                 restoreParameters: androidx.media3.common.TrackSelectionParameters? = null,
-                 restoreVolume: Float? = null): Boolean {
+    fun activate(mediaId: String, index: Int, playWhenReady: Boolean, muted: Boolean): Boolean {
         if (released) return false
         var sourceChanged = false
-        val entry = registered[mediaId]?.takeIf {
-            !MediaPlaybackCache.isAccountScoped(mediaId) ||
-                it.sessionGeneration == MobsterSession.sessionGeneration.value
-        }
-        if (playWhenReady && !MobsterPlaybackService.permitsNativeShorts()) {
-            pause()
-            return false
-        }
+        val entry = registered[mediaId]
         if (playWhenReady && entry == null) {
             pause()
             // Move the preload window before the newly visible page resolves.
@@ -426,44 +305,35 @@ internal class ShortsPlaybackEngine(context: Context) {
             trimToWindow(index)
             return false
         }
-        if ((playWhenReady || preparePaused) && entry != null && activeMediaId != mediaId) {
-            checkpointActiveShort()
-            val resumePosition = resumeGate.initialPosition(startPositionMs) {
-                progressKey(mediaId)?.let { LocalPlaybackProgressStore.get(appContext,it)?.resumePositionMs() }
-            }
+        if (playWhenReady && entry != null && activeMediaId != mediaId) {
             playbackRequested = false
             player.playWhenReady = false
             player.pause()
             player.stop()
             player.clearMediaItems()
             val spare = standby
-            val promote = resumePosition == null && player === primary && spare != null && standbyId == mediaId &&
+            val promote = player === primary && spare != null && standbyId == mediaId &&
                 spare.playbackState == Player.STATE_READY && poolAllowed()
             if (promote && spare != null) {
-                selectPlayer(spare)
+                player = spare
                 preloadPolicy.standbyIndex = C.INDEX_UNSET
                 spare.setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
                     .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
                 Log.d("MobsterPlaybackMetrics", "surface=shorts standby_promoted index=$index")
             } else {
-                selectPlayer(primary)
+                player = primary
                 discardStandby()
                 val preloaded = preloadManager.getMediaSource(entry.mediaItem)
-                primary.playWhenReady = false
                 primary.setMediaSource(preloaded ?: entry.mediaSource)
-                resumePosition?.let { primary.seekTo(it) }
                 primary.prepare()
                 Log.d("MobsterPlaybackMetrics", "surface=shorts source_handoff_preloaded=${preloaded != null} index=$index")
             }
-            player.setPlaybackSpeed(1f)
             val defaultSubtitle = entry.mediaItem.localConfiguration?.subtitleConfigurations
                 ?.firstOrNull { it.selectionFlags and C.SELECTION_FLAG_DEFAULT != 0 }
             val textSelection = player.trackSelectionParameters.buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, defaultSubtitle == null)
             defaultSubtitle?.language?.takeIf { it.isNotBlank() }?.let { textSelection.setPreferredTextLanguage(it) }
-            player.trackSelectionParameters = restoreParameters ?: textSelection.build()
-            bindActiveAdaptiveController()
-            activeQuality = entry.quality
+            player.trackSelectionParameters = textSelection.build()
             activeMediaId = mediaId
             sourceChanged = true
         }
@@ -473,13 +343,11 @@ internal class ShortsPlaybackEngine(context: Context) {
         preloadManager.setCurrentPlayingIndex(index)
         preloadManager.invalidate()
         if (playWhenReady) {
-            shortsNativeOwnership.claim(this, ::pause)
             playbackRequested = true
-            player.volume = restoreVolume ?: if (muted) 0f else 1f
+            player.volume = if (muted) 0f else 1f
             player.playWhenReady = true
             player.play()
         } else if (activeMediaId == mediaId) {
-            restoreVolume?.let { player.volume = it }
             pause()
         }
         trimToWindow(index)
@@ -497,32 +365,10 @@ internal class ShortsPlaybackEngine(context: Context) {
         preloadManager.invalidate()
     }
 
-    fun hasSource(mediaId: String): Boolean = registered[mediaId]?.let {
-        !MediaPlaybackCache.isAccountScoped(mediaId) ||
-            it.sessionGeneration == MobsterSession.sessionGeneration.value
-    } == true
-
-    /** Memory pressure is not a playback stop. Preserve the active primary or
-     * promoted standby source, and discard only resources not in active use. */
-    fun evictInactiveSources() {
-        if (released) return
-        preloadPolicy.enabled = false
-        discardStandby()
-        lastStandbyAttempt = null
-        val iterator = registered.entries.iterator()
-        while (iterator.hasNext()) {
-            val entry = iterator.next()
-            if (entry.key == activeMediaId) continue
-            preloadManager.remove(entry.value.mediaSource)
-            iterator.remove()
-        }
-        preloadManager.invalidate()
-    }
+    fun hasSource(mediaId: String): Boolean = registered.containsKey(mediaId)
 
     fun deactivate(mediaId: String, retainStandby: Boolean = false) {
         if (released || activeMediaId != mediaId) return
-        shortsNativeOwnership.release(this)
-        checkpointActiveShort()
         playbackRequested = false
         player.playWhenReady = false
         player.pause()
@@ -535,8 +381,6 @@ internal class ShortsPlaybackEngine(context: Context) {
 
     fun pause() {
         if (released) return
-        shortsNativeOwnership.release(this)
-        checkpointActiveShort()
         playbackRequested = false
         player.playWhenReady = false
         player.pause()
@@ -555,52 +399,40 @@ internal class ShortsPlaybackEngine(context: Context) {
         pause()
         player.stop()
         player.clearMediaItems()
-        selectPlayer(primary)
+        player = primary
         discardStandby()
-        bindActiveAdaptiveController()
         registered.values.forEach { preloadManager.remove(it.mediaSource) }
         registered.clear()
         activeMediaId = null
-        activeQuality = 0
         lastStandbyAttempt = null
         preloadPolicy.currentIndex = C.INDEX_UNSET
         preloadManager.invalidate()
     }
 
-    /** Reuse the decoder/preload manager, but discard route-specific transports.
-     * A subsequent logical route can restore only its first stable playhead. */
-    fun resetForRoute() {
-        resetFeed()
-        resumeGate = ShortsResumeGate()
-        lastCheckpoint = null
-    }
-
     private fun trimToWindow(centerIndex: Int) {
-        val evictions = playbackSourceEvictions(
-            registered.mapValues { it.value.index }, activeMediaId,
-            centerIndex.takeUnless { it == C.INDEX_UNSET },
-            minOf(MAX_RETAINED_DISTANCE, preloadDepth)
-        )
-        evictions.forEach { key ->
-            if (standbyId == key) discardStandby()
-            registered.remove(key)?.let { preloadManager.remove(it.mediaSource) }
+        val iterator = registered.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (entry.key != activeMediaId && kotlin.math.abs(entry.value.index - centerIndex) > minOf(MAX_RETAINED_DISTANCE, preloadDepth)) {
+                if (standbyId == entry.key) discardStandby()
+                preloadManager.remove(entry.value.mediaSource)
+                iterator.remove()
+            }
         }
     }
 
     fun release() {
         if (released) return
-        shortsNativeOwnership.release(this)
-        checkpointActiveShort()
         released = true
         tuningScope.cancel()
-        adaptiveOwner.clear()
         playbackRequested = false
         player.playWhenReady = false
         player.pause()
         player.stop()
         player.clearMediaItems()
-        selectPlayer(primary)
+        player = primary
         discardStandby()
+        adaptiveQualityController.release()
         preloadManager.release()
         primary.release()
         registered.clear()

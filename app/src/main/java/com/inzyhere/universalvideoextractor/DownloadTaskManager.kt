@@ -3,16 +3,12 @@ package com.inzyhere.universalvideoextractor
 import android.content.Context
 import androidx.work.Data
 import androidx.work.ExistingWorkPolicy
-import androidx.work.OneTimeWorkRequest
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 
 /**
  * WorkManager owns durable execution state. SharedPreferences stores the
@@ -35,60 +31,6 @@ object DownloadTaskManager {
         prefs.edit().putStringSet(HIDDEN_IDS, hidden).apply()
         context.getSharedPreferences(META_PREFS, Context.MODE_PRIVATE)
             .edit().remove(workId.toString()).apply()
-        notifyControlChanged()
-    }
-
-    private val admissionLock = Any()
-    private val mutableControlRevision = MutableStateFlow(0L)
-    /** WorkInfo alone does not change when a Wi-Fi-blocked job's control marker changes. */
-    internal val controlRevision = mutableControlRevision.asStateFlow()
-    private fun notifyControlChanged() { mutableControlRevision.update { it + 1 } }
-
-    internal fun visibleToAccount(context: Context, work: WorkInfo, account: String?): Boolean =
-        dataFor(work, context).getString(DownloadWorker.KEY_NATIVE_OWNER)?.let { it == account } ?: true
-
-    /** A repeated tap must not create another active transfer. Different formats and
-     * playlist positions remain separate jobs; metadata is persisted before enqueue. */
-    internal fun sameTransfer(a: Data, b: Data): Boolean =
-        !a.getString(DownloadWorker.KEY_URL).isNullOrBlank() &&
-            listOf(DownloadWorker.KEY_URL, DownloadWorker.KEY_FORMAT, DownloadWorker.KEY_AUDIO_CONVERSION,
-                DownloadWorker.KEY_NATIVE_OWNER, DownloadWorker.KEY_OFFLINE_PLAYLIST_ID).all { key ->
-                a.getString(key).orEmpty().trim() == b.getString(key).orEmpty().trim()
-            } && a.getInt(DownloadWorker.KEY_OFFLINE_PLAYLIST_POSITION, 0) ==
-                b.getInt(DownloadWorker.KEY_OFFLINE_PLAYLIST_POSITION, 0) &&
-            a.getBoolean(DownloadWorker.KEY_PLAYLIST_MODE, false) ==
-                b.getBoolean(DownloadWorker.KEY_PLAYLIST_MODE, false)
-
-    /** Called from IO. Keep the original WorkRequest and directory on duplicate taps. */
-    fun enqueue(context: Context, request: OneTimeWorkRequest, data: Data): Boolean = synchronized(admissionLock) {
-        val directory = data.getString(DownloadWorker.KEY_JOB_DIR)
-            ?.let { ownedJobDirectory(context, it) } ?: error("Invalid job directory")
-        val manager = WorkManager.getInstance(context)
-        val duplicate = manager.getWorkInfosByTag(DownloadWorker.TAG).get().any { old ->
-            val existing = dataFor(old, context)
-            sameTransfer(existing, data) && (!old.state.isFinished ||
-                (old.outputData.getString("status") == "paused" &&
-                    !isHidden(context, old.id) &&
-                    existing.getString(DownloadWorker.KEY_JOB_DIR)?.let { path ->
-                        ownedJobDirectory(context, path)?.let { File(it, "control").isFile &&
-                            runCatching { File(it, "control").readText().trim() }.getOrNull() == "pause" }
-                    } == true))
-        }
-        if (duplicate) {
-            cleanupUnqueued(context, request.id, directory)
-            return@synchronized false
-        }
-        try {
-            record(context, request.id, data)
-            manager.enqueueUniqueWork(DownloadWorker.uniqueName(directory.name),
-                ExistingWorkPolicy.KEEP, request).result.get()
-            true
-        } catch (error: Exception) {
-            // Never delete files of an admitted worker after an ambiguous enqueue result.
-            if (runCatching { manager.getWorkInfoById(request.id).get() == null }.getOrDefault(false))
-                cleanupUnqueued(context, request.id, directory)
-            throw error
-        }
     }
 
     fun record(context: Context, workId: java.util.UUID, data: Data) {
@@ -99,11 +41,8 @@ object DownloadTaskManager {
             DownloadWorker.KEY_TITLE,
             DownloadWorker.KEY_JOB_DIR,
             DownloadWorker.KEY_HEADERS_FILE,
-            DownloadWorker.KEY_AUDIO_CONVERSION, DownloadWorker.KEY_NATIVE_OWNER, DownloadWorker.KEY_THUMBNAIL,
-            DownloadWorker.KEY_OFFLINE_PLAYLIST_ID
+            DownloadWorker.KEY_AUDIO_CONVERSION, DownloadWorker.KEY_NATIVE_OWNER
         ).forEach { key -> data.getString(key)?.let { json.put(key, it) } }
-        data.getInt(DownloadWorker.KEY_OFFLINE_PLAYLIST_POSITION, 0).takeIf { it > 0 }
-            ?.let { json.put(DownloadWorker.KEY_OFFLINE_PLAYLIST_POSITION, it) }
         if (data.getBoolean(DownloadWorker.KEY_PLAYLIST_MODE, false)) {
             json.put(DownloadWorker.KEY_PLAYLIST_MODE, true)
         }
@@ -128,61 +67,57 @@ object DownloadTaskManager {
                 DownloadWorker.KEY_TITLE,
                 DownloadWorker.KEY_JOB_DIR,
                 DownloadWorker.KEY_HEADERS_FILE,
-                DownloadWorker.KEY_AUDIO_CONVERSION, DownloadWorker.KEY_NATIVE_OWNER, DownloadWorker.KEY_THUMBNAIL,
-                DownloadWorker.KEY_OFFLINE_PLAYLIST_ID
+                DownloadWorker.KEY_AUDIO_CONVERSION, DownloadWorker.KEY_NATIVE_OWNER
             ).forEach { key ->
                 if (json.has(key)) putString(key, json.optString(key).takeIf(String::isNotEmpty))
             }
-            putInt(DownloadWorker.KEY_OFFLINE_PLAYLIST_POSITION, json.optInt(DownloadWorker.KEY_OFFLINE_PLAYLIST_POSITION, 0))
             putBoolean(DownloadWorker.KEY_PLAYLIST_MODE, json.optBoolean(DownloadWorker.KEY_PLAYLIST_MODE, false))
             putLong(DownloadWorker.KEY_SCHEDULED_AT, json.optLong(DownloadWorker.KEY_SCHEDULED_AT, 0L))
         }.build()
     }
 
-    internal fun isPaused(context: Context, work: WorkInfo): Boolean {
-        if (work.outputData.getString("status") == "paused") return !isHidden(context, work.id)
-        if (work.state in setOf(WorkInfo.State.RUNNING, WorkInfo.State.ENQUEUED,
-                WorkInfo.State.BLOCKED, WorkInfo.State.CANCELLED)) {
-            val directory = dataFor(work, context).getString(DownloadWorker.KEY_JOB_DIR)
-                ?.let { ownedJobDirectory(context, it) } ?: return false
-            return runCatching { File(directory, "control").readText().trim() }.getOrNull() == "pause"
-        }
-        return false
-    }
-
     fun pause(context: Context, work: WorkInfo) {
-        Thread { controlNow(context, work, "pause") }.start()
+        if (work.state != WorkInfo.State.RUNNING &&
+            work.state != WorkInfo.State.ENQUEUED &&
+            work.state != WorkInfo.State.BLOCKED
+        ) return
+        val dir = dataFor(work, context).getString(DownloadWorker.KEY_JOB_DIR)
+            ?.let { ownedJobDirectory(context, it) } ?: return
+        val markerWritten = runCatching {
+            dir.mkdirs()
+            File(dir, "control").writeText("pause")
+            true
+        }.getOrDefault(false)
+        if (!markerWritten) return
+
+        // A delayed or network-blocked WorkRequest may not execute for hours,
+        // so its worker cannot consume the pause marker. Stop only queued work;
+        // running extractors must observe the marker and shut down gracefully.
+        if (work.state == WorkInfo.State.ENQUEUED || work.state == WorkInfo.State.BLOCKED) {
+            WorkManager.getInstance(context).cancelWorkById(work.id)
+        }
     }
 
     fun cancel(context: Context, work: WorkInfo) {
-        Thread { controlNow(context, work, "cancel") }.start()
-    }
-
-    internal fun controlNow(context: Context, old: WorkInfo, command: String) {
-        runCatching { synchronized(admissionLock) {
-            val manager = WorkManager.getInstance(context)
-            val work = manager.getWorkInfoById(old.id).get() ?: return@synchronized
-            if (isHidden(context, work.id) ||
-                !visibleToAccount(context, work, MobsterSession.accountId.value)) return@synchronized
-            if (work.state.isFinished) {
-                if (command == "cancel" && isPaused(context, work)) discardPausedNow(context, work)
-                return@synchronized
-            }
-            val dir = dataFor(work, context).getString(DownloadWorker.KEY_JOB_DIR)
-                ?.let { ownedJobDirectory(context, it) } ?: return@synchronized
-            val control = File(dir, "control")
+        val data = dataFor(work, context)
+        val dir = data.getString(DownloadWorker.KEY_JOB_DIR)
+            ?.let { ownedJobDirectory(context, it) }
+        if (dir != null) runCatching {
             dir.mkdirs()
-            if (command == "pause" && runCatching { control.readText().trim() }.getOrNull() == "cancel")
-                return@synchronized
-            control.writeText(command)
-            notifyControlChanged()
-            // A queued pause remains durable without replacing or racing the OS.
-            // If the worker starts, the marker produces a graceful paused result.
-            if (command == "cancel" && work.state in setOf(WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED)) {
-                manager.cancelWorkById(work.id)
+            File(dir, "control").writeText("cancel")
+        }
+        // Let a running worker observe the marker and stop its extractor/FFmpeg
+        // operation cleanly. Cancelling the CoroutineWorker directly can leave its Python IO thread alive while WorkManager marks the task cancelled.
+        if (work.state == WorkInfo.State.ENQUEUED || work.state == WorkInfo.State.BLOCKED) {
+            dir?.let {
+                if (data.getString(DownloadWorker.KEY_FORMAT) == DownloadWorker.NATIVE_AUDIO_FORMAT)
+                    NativeMusicDownload.clearPartial(it)
+                data.getString(DownloadWorker.KEY_HEADERS_FILE)
+                    ?.let { headerPath -> ownedHeaderFile(it, headerPath) }
+                    ?.let(MediaRequestHeaders::deletePersisted)
             }
-            if (command == "cancel") DownloadActionReceiver.clearNotifications(context, work.id, dir.path)
-        } }.onFailure { android.util.Log.w("MobsterDownload", "Could not control download", it) }
+            WorkManager.getInstance(context).cancelWorkById(work.id)
+        }
     }
 
     /**
@@ -190,7 +125,7 @@ object DownloadTaskManager {
      * Mobster's app-owned job roots. Control-marker writes, worker restarts and
      * recursive cleanup must all enforce the same ownership boundary.
      */
-    internal fun ownedJobDirectory(context: Context, path: String): File? {
+    private fun ownedJobDirectory(context: Context, path: String): File? {
         if (path.isBlank()) return null
         val canonical = runCatching { File(path).canonicalFile }.getOrNull() ?: return null
         val roots = listOfNotNull(
@@ -225,124 +160,105 @@ object DownloadTaskManager {
     }
 
     fun discardPaused(context: Context, work: WorkInfo) {
-        Thread { discardPausedNow(context, work) }.start()
+        if (work.state != WorkInfo.State.SUCCEEDED ||
+            work.outputData.getString("status") != "paused"
+        ) return
+        val data = dataFor(work, context)
+        val path = data.getString(DownloadWorker.KEY_JOB_DIR) ?: return
+        val directory = ownedJobDirectory(context, path) ?: return
+        val headerPath = data.getString(DownloadWorker.KEY_HEADERS_FILE)
+        if (headerPath != null) {
+            val header = ownedHeaderFile(directory, headerPath) ?: return
+            MediaRequestHeaders.deletePersisted(header)
+        }
+        if (!deleteOwnedJobDirectory(context, directory)) return
+        hideFromHistory(context, work.id)
     }
 
-    private fun discardPausedNow(context: Context, old: WorkInfo) {
-        runCatching { synchronized(admissionLock) {
-            val manager = WorkManager.getInstance(context)
-            val work = manager.getWorkInfoById(old.id).get() ?: return@synchronized
-            if (!work.state.isFinished || !isPaused(context, work) || isHidden(context, work.id) ||
-                !visibleToAccount(context, work, MobsterSession.accountId.value))
-                return@synchronized
-            val data = dataFor(work, context)
-            val directory = data.getString(DownloadWorker.KEY_JOB_DIR)
-                ?.let { ownedJobDirectory(context, it) } ?: return@synchronized
-            if (manager.getWorkInfosByTag(DownloadWorker.TAG).get().any { other ->
-                !other.state.isFinished &&
-                    dataFor(other, context).getString(DownloadWorker.KEY_JOB_DIR) == directory.path
-            }) return@synchronized
-            val headerPath = data.getString(DownloadWorker.KEY_HEADERS_FILE)
-            if (headerPath != null) {
-                val header = ownedHeaderFile(directory, headerPath) ?: return@synchronized
-                MediaRequestHeaders.deletePersisted(header)
-            }
-            if (!deleteOwnedJobDirectory(context, directory)) return@synchronized
-            DownloadActionReceiver.clearNotifications(context, work.id, directory.path)
-            hideFromHistory(context, work.id)
-        } }.onFailure { android.util.Log.w("MobsterDownload", "Could not discard paused download", it) }
-    }
-
-    /** Resume only the current terminal attempt. Do not REPLACE a running worker. */
     fun resume(context: Context, work: WorkInfo) {
-        Thread { resumeNow(context, work) }.start()
-    }
-
-    internal fun resumeNow(context: Context, work: WorkInfo) {
-        runCatching { synchronized(admissionLock) {
-                val manager = WorkManager.getInstance(context)
-                val fresh = manager.getWorkInfoById(work.id).get() ?: return@synchronized
-                if (!visibleToAccount(context, fresh, MobsterSession.accountId.value)) return@synchronized
-                val data = dataFor(fresh, context)
-                val dir = data.getString(DownloadWorker.KEY_JOB_DIR)?.let { ownedJobDirectory(context, it) }
-                    ?: return@synchronized
-                val control = File(dir, "control")
-                if (fresh.state == WorkInfo.State.ENQUEUED || fresh.state == WorkInfo.State.RUNNING || fresh.state == WorkInfo.State.BLOCKED) {
-                    if (runCatching { control.readText().trim() }.getOrNull() == "pause" && control.delete()) {
-                        notifyControlChanged()
-                    }
-                    return@synchronized
-                }
-                val paused = fresh.outputData.getString("status") == "paused"
-                val retryable = fresh.state == WorkInfo.State.FAILED || fresh.state == WorkInfo.State.CANCELLED ||
-                    fresh.outputData.getString("status") == "cancelled"
-                if ((!paused && !retryable) || isHidden(context, fresh.id)) return@synchronized
-                val existing = manager.getWorkInfosByTag(DownloadWorker.TAG).get()
-                if (existing.any { other -> !other.state.isFinished &&
-                        dataFor(other, context).getString(DownloadWorker.KEY_JOB_DIR) == dir.path })
-                    return@synchronized
-                val headerPath = data.getString(DownloadWorker.KEY_HEADERS_FILE)
-                if (headerPath != null && ownedHeaderFile(dir, headerPath) == null) return@synchronized
-                val request = requestFor(context, data)
-                // Remove a user pause/cancel only when we've chosen to start a new attempt.
-                val oldCommand = runCatching { control.readText() }.getOrNull()
-                control.delete()
-                notifyControlChanged()
-                try {
-                    record(context, request.id, data)
-                    manager.enqueueUniqueWork(DownloadWorker.uniqueName(dir.name), ExistingWorkPolicy.KEEP, request).result.get()
-                    val admitted = manager.getWorkInfoById(request.id).get() != null
-                    if (admitted) {
-                        hideFromHistory(context, fresh.id)
-                        DownloadActionReceiver.clearNotifications(context, fresh.id, dir.path)
-                    } else if (oldCommand != null) {
-                        control.writeText(oldCommand)
-                        notifyControlChanged()
-                    }
-                } catch (error: Exception) {
-                    if (runCatching { manager.getWorkInfoById(request.id).get() == null }.getOrDefault(false)) {
-                        if (oldCommand != null) {
-                            control.writeText(oldCommand)
-                            notifyControlChanged()
-                        }
-                        context.getSharedPreferences(META_PREFS, Context.MODE_PRIVATE).edit()
-                            .remove(request.id.toString()).apply()
-                    }
-                    throw error
-                }
-            } }.onFailure { android.util.Log.w("MobsterDownload", "Could not resume download", it) }
-    }
-
-    private fun requestFor(context: Context, data: Data, id: java.util.UUID? = null): OneTimeWorkRequest {
-        val remaining = (data.getLong(DownloadWorker.KEY_SCHEDULED_AT, 0L) - System.currentTimeMillis()).coerceAtLeast(0L)
-        return OneTimeWorkRequestBuilder<DownloadWorker>()
+        val data = dataFor(work, context)
+        val dir = data.getString(DownloadWorker.KEY_JOB_DIR)
+            ?.let { ownedJobDirectory(context, it) } ?: return
+        val headerPath = data.getString(DownloadWorker.KEY_HEADERS_FILE)
+        val headerFile = headerPath?.let { ownedHeaderFile(dir, it) }
+        if (headerPath != null && headerFile == null) return
+        val control = File(dir, "control")
+        if (work.state == WorkInfo.State.ENQUEUED) {
+            if (runCatching { control.readText().trim() }.getOrNull() == "pause") control.delete()
+            restartQueued(context, work)
+            return
+        }
+        val paused = work.state == WorkInfo.State.SUCCEEDED &&
+            work.outputData.getString("status") == "paused"
+        val retryable = work.state == WorkInfo.State.FAILED ||
+            work.state == WorkInfo.State.CANCELLED ||
+            work.outputData.getString("status") == "cancelled"
+        if (!paused && !retryable) return
+        control.delete()
+        val requestData = Data.Builder()
+            .putString(DownloadWorker.KEY_URL, data.getString(DownloadWorker.KEY_URL))
+            .putString(DownloadWorker.KEY_FORMAT, data.getString(DownloadWorker.KEY_FORMAT))
+            .putString(DownloadWorker.KEY_NATIVE_OWNER, data.getString(DownloadWorker.KEY_NATIVE_OWNER))
+            .putString(DownloadWorker.KEY_TITLE, data.getString(DownloadWorker.KEY_TITLE))
+            .putString(DownloadWorker.KEY_JOB_DIR, dir.path)
+            .putString(DownloadWorker.KEY_HEADERS_FILE, headerFile?.path)
+            .putString(DownloadWorker.KEY_AUDIO_CONVERSION, data.getString(DownloadWorker.KEY_AUDIO_CONVERSION))
+            .putString(DownloadWorker.KEY_THUMBNAIL, data.getString(DownloadWorker.KEY_THUMBNAIL))
+            .putBoolean(DownloadWorker.KEY_PLAYLIST_MODE, data.getBoolean(DownloadWorker.KEY_PLAYLIST_MODE, false))
+            .putLong(DownloadWorker.KEY_SCHEDULED_AT, data.getLong(DownloadWorker.KEY_SCHEDULED_AT, 0L))
+            .build()
+        val scheduledAt = requestData.getLong(DownloadWorker.KEY_SCHEDULED_AT, 0L)
+        val remainingDelay = (scheduledAt - System.currentTimeMillis()).coerceAtLeast(0L)
+        val request = OneTimeWorkRequestBuilder<DownloadWorker>()
             .setConstraints(DownloadWorker.networkConstraints(context))
-            .setInitialDelay(remaining, TimeUnit.MILLISECONDS)
-            .setInputData(data)
+            .setInitialDelay(remainingDelay, TimeUnit.MILLISECONDS)
+            .setInputData(requestData)
             .addTag(DownloadWorker.TAG)
-            .apply {
-                id?.let { setId(it) }
-                NativeMusicDownload.taskTag(data.getString(DownloadWorker.KEY_NATIVE_OWNER),
-                    data.getString(DownloadWorker.KEY_URL))?.let { addTag(it) }
-            }.build()
+            .apply { NativeMusicDownload.taskTag(requestData.getString(DownloadWorker.KEY_NATIVE_OWNER),
+                requestData.getString(DownloadWorker.KEY_URL))?.let { addTag(it) } }
+            .build()
+        record(context, request.id, requestData)
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            DownloadWorker.uniqueName(dir.name), ExistingWorkPolicy.REPLACE, request
+        )
     }
 
-    /** Update existing constraints in place; replacing a queued request races OS dispatch. */
     fun restartQueued(context: Context, work: WorkInfo) {
-        Thread {
-            runCatching { synchronized(admissionLock) {
-                val manager = WorkManager.getInstance(context)
-                val fresh = manager.getWorkInfoById(work.id).get() ?: return@synchronized
-                if (fresh.state != WorkInfo.State.ENQUEUED || isHidden(context, fresh.id)) return@synchronized
-                if (!visibleToAccount(context, fresh, MobsterSession.accountId.value)) return@synchronized
-                val data = dataFor(fresh, context)
-                val dir = data.getString(DownloadWorker.KEY_JOB_DIR)?.let { ownedJobDirectory(context, it) }
-                    ?: return@synchronized
-                val control = File(dir, "control")
-                if (runCatching { control.readText().trim() }.getOrNull() in setOf("pause", "cancel")) return@synchronized
-                manager.updateWork(requestFor(context, data, fresh.id)).get()
-            } }.onFailure { android.util.Log.w("MobsterDownload", "Could not update queued download", it) }
-        }.start()
+        if (work.state != WorkInfo.State.ENQUEUED) return
+        val data = dataFor(work, context)
+        val dir = data.getString(DownloadWorker.KEY_JOB_DIR)
+            ?.let { ownedJobDirectory(context, it) } ?: return
+        val headerPath = data.getString(DownloadWorker.KEY_HEADERS_FILE)
+        val headerFile = headerPath?.let { ownedHeaderFile(dir, it) }
+        if (headerPath != null && headerFile == null) return
+        val control = File(dir, "control")
+        if (runCatching { control.readText().trim() }.getOrNull() == "pause") control.delete()
+        val requestData = Data.Builder()
+            .putString(DownloadWorker.KEY_URL, data.getString(DownloadWorker.KEY_URL))
+            .putString(DownloadWorker.KEY_FORMAT, data.getString(DownloadWorker.KEY_FORMAT))
+            .putString(DownloadWorker.KEY_NATIVE_OWNER, data.getString(DownloadWorker.KEY_NATIVE_OWNER))
+            .putString(DownloadWorker.KEY_TITLE, data.getString(DownloadWorker.KEY_TITLE))
+            .putString(DownloadWorker.KEY_JOB_DIR, dir.path)
+            .putString(DownloadWorker.KEY_HEADERS_FILE, headerFile?.path)
+            .putString(DownloadWorker.KEY_AUDIO_CONVERSION, data.getString(DownloadWorker.KEY_AUDIO_CONVERSION))
+            .putString(DownloadWorker.KEY_THUMBNAIL, data.getString(DownloadWorker.KEY_THUMBNAIL))
+            .putBoolean(DownloadWorker.KEY_PLAYLIST_MODE, data.getBoolean(DownloadWorker.KEY_PLAYLIST_MODE, false))
+            .putLong(DownloadWorker.KEY_SCHEDULED_AT, data.getLong(DownloadWorker.KEY_SCHEDULED_AT, 0L))
+            .build()
+        val scheduledAt = requestData.getLong(DownloadWorker.KEY_SCHEDULED_AT, 0L)
+        val remainingDelay = (scheduledAt - System.currentTimeMillis()).coerceAtLeast(0L)
+        val request = OneTimeWorkRequestBuilder<DownloadWorker>()
+            .setConstraints(DownloadWorker.networkConstraints(context))
+            .setInitialDelay(remainingDelay, TimeUnit.MILLISECONDS)
+            .setInputData(requestData)
+            .addTag(DownloadWorker.TAG)
+            .apply { NativeMusicDownload.taskTag(requestData.getString(DownloadWorker.KEY_NATIVE_OWNER),
+                requestData.getString(DownloadWorker.KEY_URL))?.let { addTag(it) } }
+            .build()
+        record(context, request.id, requestData)
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            DownloadWorker.uniqueName(dir.name), ExistingWorkPolicy.REPLACE, request
+        )
     }
 
     fun pauseAll(context: Context, works: List<WorkInfo>) =
@@ -353,7 +269,16 @@ object DownloadTaskManager {
         }.forEach { pause(context, it) }
 
     fun resumeAll(context: Context, works: List<WorkInfo>) =
-        works.filter { isPaused(context, it) }.forEach { resume(context, it) }
+        works.filter {
+            (it.state == WorkInfo.State.SUCCEEDED && it.outputData.getString("status") == "paused") ||
+                ((it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.CANCELLED) &&
+                    runCatching {
+                        val path = dataFor(it, context).getString(DownloadWorker.KEY_JOB_DIR)
+                            ?: return@runCatching false
+                        val dir = ownedJobDirectory(context, path) ?: return@runCatching false
+                        File(dir, "control").readText().trim() == "pause"
+                    }.getOrDefault(false))
+        }.forEach { resume(context, it) }
 
     fun cancelAll(context: Context, works: List<WorkInfo>) =
         works.filter {

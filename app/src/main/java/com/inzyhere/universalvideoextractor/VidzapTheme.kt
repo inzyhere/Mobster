@@ -2,8 +2,6 @@ package com.inzyhere.universalvideoextractor
 
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.LocalContentColor
-import androidx.compose.runtime.CompositionLocalProvider
 import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.SideEffect
@@ -24,8 +22,8 @@ import androidx.compose.ui.unit.sp
 
 /**
  * Mobster brand palette — the only approved UI colour source.
- * Light and dark surfaces and foregrounds follow MOBSTER_BRAND.md.
- * Pure black and white remain available for content/contrast overlays.
+ * Light: white canvas/surfaces, black content, Mobster red accent.
+ * Dark: black canvas/surfaces, white content, the same red accent.
  * Neutral contrast colors are centralized here; keep brand red as the only accent.
  */
 internal object MobsterPalette {
@@ -33,41 +31,39 @@ internal object MobsterPalette {
     val Black = Color(0xFF000000)
     val White = Color(0xFFFFFFFF)
     val LightBackground = White
-    val LightForeground = Color(0xFF1E1E1E)
-    val DarkBackground = Color(0xFF0C0F14)
-    val DarkForeground = Color(0xFFF5F5F5)
-    // Dedicated floating glass tint and opaque content from the approved brand kit.
-    val LightGlass = Color(0xFFF1F2F6)
-    val DarkGlass = Color(0xFF2B3036)
+    val LightForeground = Black
+    val DarkBackground = Black
+    val DarkForeground = White
+    // Compatibility tokens used only by the preserved newer callers.
+    val LightGlass = LightBackground
+    val DarkGlass = DarkBackground
     val LightGlassForeground = LightForeground
     val DarkGlassForeground = DarkForeground
     fun glassFill(light: Boolean) = if (light) LightGlass.copy(alpha = .70f) else DarkGlass.copy(alpha = .74f)
-    // Clear V3 shell, with a local contrast backing rather than a nearly opaque
-    // full-width bar. The fallback never blurs or captures private window pixels.
     fun clearGlassFill(light: Boolean) = if (light) LightGlass.copy(alpha = .36f) else DarkGlass.copy(alpha = .42f)
     fun glassControlFill(light: Boolean) = if (light) LightGlass.copy(alpha = .54f) else DarkGlass.copy(alpha = .56f)
-    fun selectedGlassFill(light: Boolean) = if (light) LightGlass.copy(alpha = .90f) else DarkBackground.copy(alpha = .90f)
+    fun selectedGlassFill(light: Boolean) = if (light) LightGlass.copy(alpha = .90f) else DarkGlass.copy(alpha = .90f)
 }
 
 private val MobsterLightColors = lightColorScheme(
     primary = MobsterPalette.BrandRed, onPrimary = MobsterPalette.White,
     primaryContainer = MobsterPalette.BrandRed, onPrimaryContainer = MobsterPalette.White,
     secondary = MobsterPalette.BrandRed, onSecondary = MobsterPalette.White,
-    secondaryContainer = MobsterPalette.LightGlass, onSecondaryContainer = MobsterPalette.LightForeground,
+    secondaryContainer = MobsterPalette.White, onSecondaryContainer = MobsterPalette.Black,
     tertiary = MobsterPalette.BrandRed, onTertiary = MobsterPalette.White,
     background = MobsterPalette.LightBackground, onBackground = MobsterPalette.LightForeground,
-    surface = MobsterPalette.LightBackground, onSurface = MobsterPalette.LightForeground,
-    surfaceVariant = MobsterPalette.LightGlass, onSurfaceVariant = Color(0xFF555555),
+    surface = MobsterPalette.White, onSurface = MobsterPalette.Black,
+    surfaceVariant = Color(0xFFF2F2F2), onSurfaceVariant = Color(0xFF555555),
     outline = MobsterPalette.Black.copy(alpha = .36f),
     outlineVariant = MobsterPalette.Black.copy(alpha = .16f),
-    inverseSurface = MobsterPalette.DarkBackground, inverseOnSurface = MobsterPalette.DarkForeground,
+    inverseSurface = MobsterPalette.Black, inverseOnSurface = MobsterPalette.White,
     inversePrimary = MobsterPalette.BrandRed,
     error = MobsterPalette.BrandRed, onError = MobsterPalette.White,
     errorContainer = MobsterPalette.BrandRed, onErrorContainer = MobsterPalette.White,
     surfaceDim = MobsterPalette.White, surfaceBright = MobsterPalette.White,
     surfaceContainerLowest = MobsterPalette.White, surfaceContainerLow = MobsterPalette.White,
     surfaceContainer = MobsterPalette.White, surfaceContainerHigh = MobsterPalette.White,
-    surfaceContainerHighest = MobsterPalette.LightGlass,
+    surfaceContainerHighest = MobsterPalette.White,
     surfaceTint = MobsterPalette.BrandRed
 )
 
@@ -75,21 +71,21 @@ private val MobsterDarkColors = darkColorScheme(
     primary = MobsterPalette.BrandRed, onPrimary = MobsterPalette.White,
     primaryContainer = MobsterPalette.BrandRed, onPrimaryContainer = MobsterPalette.White,
     secondary = MobsterPalette.BrandRed, onSecondary = MobsterPalette.White,
-    secondaryContainer = MobsterPalette.DarkGlass, onSecondaryContainer = MobsterPalette.DarkForeground,
+    secondaryContainer = MobsterPalette.Black, onSecondaryContainer = MobsterPalette.White,
     tertiary = MobsterPalette.BrandRed, onTertiary = MobsterPalette.White,
     background = MobsterPalette.DarkBackground, onBackground = MobsterPalette.DarkForeground,
-    surface = MobsterPalette.DarkBackground, onSurface = MobsterPalette.DarkForeground,
-    surfaceVariant = MobsterPalette.DarkGlass, onSurfaceVariant = Color(0xFFBDBDBD),
+    surface = MobsterPalette.Black, onSurface = MobsterPalette.White,
+    surfaceVariant = Color(0xFF202020), onSurfaceVariant = Color(0xFFBDBDBD),
     outline = MobsterPalette.White.copy(alpha = .40f),
     outlineVariant = MobsterPalette.White.copy(alpha = .20f),
-    inverseSurface = MobsterPalette.LightBackground, inverseOnSurface = MobsterPalette.LightForeground,
+    inverseSurface = MobsterPalette.White, inverseOnSurface = MobsterPalette.Black,
     inversePrimary = MobsterPalette.BrandRed,
     error = MobsterPalette.BrandRed, onError = MobsterPalette.White,
     errorContainer = MobsterPalette.BrandRed, onErrorContainer = MobsterPalette.White,
-    surfaceDim = MobsterPalette.DarkBackground, surfaceBright = MobsterPalette.DarkBackground,
-    surfaceContainerLowest = MobsterPalette.DarkBackground, surfaceContainerLow = MobsterPalette.DarkBackground,
-    surfaceContainer = MobsterPalette.DarkBackground, surfaceContainerHigh = MobsterPalette.DarkBackground,
-    surfaceContainerHighest = MobsterPalette.DarkGlass,
+    surfaceDim = MobsterPalette.Black, surfaceBright = MobsterPalette.Black,
+    surfaceContainerLowest = MobsterPalette.Black, surfaceContainerLow = MobsterPalette.Black,
+    surfaceContainer = MobsterPalette.Black, surfaceContainerHigh = MobsterPalette.Black,
+    surfaceContainerHighest = MobsterPalette.Black,
     surfaceTint = MobsterPalette.BrandRed
 )
 
@@ -119,10 +115,12 @@ private val MobsterShapes = Shapes(
 
 @Composable
 fun VidzapTheme(darkMode: Boolean, content: @Composable () -> Unit) {
-    val colors = if (darkMode) MobsterDarkColors else MobsterLightColors
-    MaterialTheme(colorScheme = colors, typography = MobsterTypography, shapes = MobsterShapes) {
-        CompositionLocalProvider(LocalContentColor provides colors.onBackground, content = content)
-    }
+    MaterialTheme(
+        colorScheme = if (darkMode) MobsterDarkColors else MobsterLightColors,
+        typography = MobsterTypography,
+        shapes = MobsterShapes,
+        content = content
+    )
 }
 
 

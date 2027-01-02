@@ -24,8 +24,6 @@ import com.arthenica.ffmpegkit.ReturnCode
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
-import androidx.core.app.NotificationManagerCompat
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
@@ -42,8 +40,6 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     override suspend fun doWork(): Result {
         val url = inputData.getString(KEY_URL) ?: return Result.failure()
         val format = inputData.getString(KEY_FORMAT) ?: return Result.failure()
-        val nativeAsset = format == NATIVE_ASSET_FORMAT
-        val nativeTransfer = nativeAsset || format == NATIVE_AUDIO_FORMAT
         val title = inputData.getString(KEY_TITLE) ?: "Mobster download"
         val downloadRoot = applicationContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
             ?: applicationContext.filesDir
@@ -79,10 +75,6 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         var removeHeadersAfterFinish = false
         val progressFile = File(jobDir, "progress.json")
         val controlFile = File(jobDir, "control")
-        // OS interruption is a resumable checkpoint, not the user's Pause.
-        val systemCheckpoint = File(jobDir, "system-checkpoint")
-        systemCheckpoint.delete()
-        DownloadActionReceiver.clearNotifications(applicationContext, id, jobDir.path)
         // Preserve commands written while this work item is waiting in WorkManager's queue.
         suspend fun terminalControlResult(): Result? {
             val command = runCatching {
@@ -96,7 +88,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                     Result.success(jobResult("paused", percent).build())
                 }
                 "cancel" -> {
-                    if (nativeTransfer) NativeMusicDownload.clearPartial(jobDir)
+                    if (format == NATIVE_AUDIO_FORMAT) NativeMusicDownload.clearPartial(jobDir)
                     removeHeadersAfterFinish = true
                     Result.success(jobResult("cancelled", percent).build())
                 }
@@ -139,13 +131,12 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 }
                 if (foregroundStartBlocked || foregroundPublished) updateNotification(title, percent, message)
             }
-            val initialPercent = readProgress(progressFile).optInt("percent", 0).coerceIn(0, 99)
-            publishDownloadStatus(initialPercent, "Preparing download")
-            setProgress(jobProgress(initialPercent, "Preparing download"))
+            publishDownloadStatus(0, "Preparing download")
+            setProgress(jobProgress(0, "Preparing download"))
             // Honour a command sent while this job was waiting for a free slot.
             val queuedCommand = runCatching { controlFile.takeIf { it.exists() }?.readText()?.trim()?.lowercase() }.getOrNull()
             if (queuedCommand == "cancel") {
-                if (nativeTransfer) NativeMusicDownload.clearPartial(jobDir)
+                if (format == NATIVE_AUDIO_FORMAT) NativeMusicDownload.clearPartial(jobDir)
                 removeHeadersAfterFinish = true
                 return Result.success(jobResult("cancelled", 0).build())
             }
@@ -163,22 +154,20 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 setProgress(jobProgress(0, "Waiting for Wi-Fi"))
                 return Result.retry()
             }
-            if (nativeTransfer || url.startsWith("mobster-audio:") || MobsterCommunityMedia.isReference(url)) {
+            if (format == NATIVE_AUDIO_FORMAT || url.startsWith("mobster-audio:")) {
                 val owner = inputData.getString(KEY_NATIVE_OWNER)
-                val validSource = if (nativeAsset) MobsterCommunityMedia.isReference(url)
-                    else format == NATIVE_AUDIO_FORMAT && MobsterMusicFeedApi.contentId(url) != null
-                val mediaLabel = if (nativeAsset) "media" else "audio"
-                if (!validSource || owner == null || MobsterSession.accountId.value != owner) {
+                if (format != NATIVE_AUDIO_FORMAT || owner == null ||
+                    MobsterMusicFeedApi.contentId(url) == null || MobsterSession.accountId.value != owner) {
                     NativeMusicDownload.clearPartial(jobDir)
-                    postFailureNotification(title, "Download requires the original account")
+                    postFailureNotification(title, "Native music download requires the original account")
                     return Result.failure(jobResult("failed", 0).putString("error", "Original account required").build())
                 }
                 val source = try {
                     withContext(Dispatchers.IO) {
                         NativeMusicDownload.transfer(url, owner, title, jobDir, controlFile) { percent ->
                             progressFile.writeText(JSONObject().put("percent", percent).toString())
-                            setProgress(jobProgress(percent, "Downloading $mediaLabel"))
-                            publishDownloadStatus(percent, "Downloading $mediaLabel")
+                            setProgress(jobProgress(percent, "Downloading audio"))
+                            publishDownloadStatus(percent, "Downloading audio")
                         }
                     }
                 } catch (e: kotlinx.coroutines.CancellationException) { throw e }
@@ -188,22 +177,22 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 }
                 catch (e: NativeMusicDownload.Temporary) {
                     terminalControlResult()?.let { return it }
-                    updateNotification(title, readProgress(progressFile).optInt("percent", 0), "Waiting to resume $mediaLabel")
+                    updateNotification(title, readProgress(progressFile).optInt("percent", 0), "Waiting to resume audio")
                     return Result.retry()
                 }
                 catch (e: NativeMusicDownload.Denied) {
                     terminalControlResult()?.let { return it }
-                    postFailureNotification(title, "Native $mediaLabel download unavailable")
-                    return Result.failure(jobResult("failed", 0).putString("error", "Native $mediaLabel download unavailable").build())
+                    postFailureNotification(title, "Native music download unavailable")
+                    return Result.failure(jobResult("failed", 0).putString("error", "Native music download unavailable").build())
                 }
                 var published = false
                 try {
                     terminalControlResult()?.let { return it }
                     check(MobsterSession.accountId.value == owner) { "Original account required" }
                     val uri = withContext(Dispatchers.IO) { publish(source, controlFile, owner) }
-                        ?: error("Could not save downloaded $mediaLabel")
+                        ?: error("Could not save downloaded audio")
                     published = true
-                    if (!nativeAsset) withContext(Dispatchers.IO) {
+                    withContext(Dispatchers.IO) {
                         runCatching { MobsterOfflineAudioIndex.record(applicationContext, url, uri, owner) }
                     }
                     setProgress(jobProgress(100, "Completed"))
@@ -219,7 +208,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                     source.delete()
                 }
             }
-            ensureVidzapPython(applicationContext)
+            if (!Python.isStarted()) Python.start(AndroidPlatform(applicationContext))
             val playlistMode = inputData.getBoolean(KEY_PLAYLIST_MODE, false)
             val downloader = kotlinx.coroutines.CoroutineScope(currentCoroutineContext()).async(Dispatchers.IO) {
                 val module = Python.getInstance().getModule("ytdlp_bridge")
@@ -232,10 +221,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                         progressFile.absolutePath, controlFile.absolutePath, qjsPath, headersJson).toString()
                 }
             }
-            try {
-              while (!downloader.isCompleted) {
+            while (!downloader.isCompleted) {
                 val progress = readProgress(progressFile)
-                val percent = progress.optInt("percent", 0).coerceIn(0, 99)
+                val percent = progress.optInt("percent", 0).coerceIn(0, 100)
                 val speed = progress.optString("speed", "")
                 val status = progress.optString("status", "")
                 val downloadedBytes = progress.optLong("downloaded_bytes", 0L)
@@ -249,15 +237,6 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 setProgress(jobProgress(percent, line))
                 publishDownloadStatus(percent, line)
                 delay(800)
-              }
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                // Signal before joining the blocking Python request. A later retry
-                // clears only this marker and retains any explicit user command.
-                withContext(NonCancellable + Dispatchers.IO) {
-                    systemCheckpoint.writeText("pause")
-                    downloader.join()
-                }
-                throw cancelled
             }
             val json = JSONObject(downloader.await())
             if (json.optBoolean("paused", false)) {
@@ -358,16 +337,10 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             // or conversion has completed and optional sidecars are being resolved.
             terminalControlResult()?.let { return it }
             // Subtitles are never fetched automatically. Users can add captions later from the player.
-            val offlineGroup = inputData.getString(KEY_OFFLINE_PLAYLIST_ID)
-            val offlinePosition = inputData.getInt(KEY_OFFLINE_PLAYLIST_POSITION, 0)
             val uri = withContext(Dispatchers.IO) { publish(source, controlFile) }
             if (uri == null) throw IllegalStateException("Download completed but could not be saved to the selected folder.")
             if (!playlistMode) withContext(Dispatchers.IO) {
                 runCatching { MobsterOfflineAudioIndex.record(applicationContext, url, uri) }
-                if (offlineGroup != null && offlinePosition > 0) {
-                    runCatching { MobsterOfflinePlaylistIndex.complete(applicationContext, offlineGroup, offlinePosition, uri) }
-                        .onFailure { android.util.Log.w("MobsterDownload", "Could not save offline playlist membership", it) }
-                }
             }
             setProgress(jobProgress(100, "Completed"))
             postCompletionNotification(title, uri)
@@ -386,14 +359,26 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             val result = jobResult("completed", 100).putString("uri", uri.toString())
             return Result.success(result.build())
         } catch (e: kotlinx.coroutines.CancellationException) {
-            // Do not persist a user pause on an OS stop. WorkManager may retry
-            // the same UUID automatically; Python and FFmpeg retain partial bytes.
-            NotificationManagerCompat.from(applicationContext).cancel(notificationId)
+            // WorkManager can cancel a worker because the OS is reclaiming its
+            // execution window, even when the user did not request deletion.
+            // Signal the Python/yt-dlp progress hooks to stop as a pause so they
+            // retain resumable fragments and range manifests. Never translate
+            // coroutine cancellation into a destructive cancel command.
+            runCatching {
+                controlFile.parentFile?.mkdirs()
+                if (format != NATIVE_AUDIO_FORMAT && controlFile.takeIf { it.exists() }?.readText()?.trim() != "cancel") {
+                    controlFile.writeText("pause")
+                }
+            }.onFailure {
+                android.util.Log.w("MobsterDownload", "Could not signal the extractor to checkpoint before worker cancellation.", it)
+            }
+            // Keep request headers and partial transfer files so a later
+            // WorkManager retry/requeue can continue from the saved state.
             throw e
         } catch (e: Exception) {
             val controlCommand = runCatching { controlFile.takeIf { it.exists() }?.readText()?.trim() }.getOrNull()
             if (controlCommand == "cancel") {
-                if (nativeTransfer) NativeMusicDownload.clearPartial(jobDir)
+                if (format == NATIVE_AUDIO_FORMAT) NativeMusicDownload.clearPartial(jobDir)
                 removeHeadersAfterFinish = true
                 return Result.success(jobResult("cancelled", readProgress(progressFile).optInt("percent", 0)).build())
             }
@@ -431,12 +416,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             removeHeadersAfterFinish = true
             return Result.failure(jobResult("failed", lastPercent).putString("error", reason).build())
         } finally {
-            // Regular (non-foreground) WorkManager notifications are not removed by
-            // the OS. Terminal paths explicitly clear progress before posting.
-            if (removeHeadersAfterFinish) {
-                NotificationManagerCompat.from(applicationContext).cancel(notificationId)
-                MediaRequestHeaders.deletePersisted(headersFile)
-            }
+            if (removeHeadersAfterFinish) MediaRequestHeaders.deletePersisted(headersFile)
         }
     }
 
@@ -484,8 +464,6 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         .putString(KEY_HEADERS_FILE, inputData.getString(KEY_HEADERS_FILE))
         .putString(KEY_AUDIO_CONVERSION, inputData.getString(KEY_AUDIO_CONVERSION))
         .putString(KEY_THUMBNAIL, inputData.getString(KEY_THUMBNAIL))
-        .putString(KEY_OFFLINE_PLAYLIST_ID, inputData.getString(KEY_OFFLINE_PLAYLIST_ID))
-        .putInt(KEY_OFFLINE_PLAYLIST_POSITION, inputData.getInt(KEY_OFFLINE_PLAYLIST_POSITION, 0))
         .putBoolean(KEY_PLAYLIST_MODE, inputData.getBoolean(KEY_PLAYLIST_MODE, false))
         .putLong(KEY_SCHEDULED_AT, inputData.getLong(KEY_SCHEDULED_AT, 0L))
         .build()
@@ -500,8 +478,6 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         .putString(KEY_HEADERS_FILE, inputData.getString(KEY_HEADERS_FILE))
         .putString(KEY_AUDIO_CONVERSION, inputData.getString(KEY_AUDIO_CONVERSION))
         .putString(KEY_THUMBNAIL, inputData.getString(KEY_THUMBNAIL))
-        .putString(KEY_OFFLINE_PLAYLIST_ID, inputData.getString(KEY_OFFLINE_PLAYLIST_ID))
-        .putInt(KEY_OFFLINE_PLAYLIST_POSITION, inputData.getInt(KEY_OFFLINE_PLAYLIST_POSITION, 0))
         .putBoolean(KEY_PLAYLIST_MODE, inputData.getBoolean(KEY_PLAYLIST_MODE, false))
         .putLong(KEY_SCHEDULED_AT, inputData.getLong(KEY_SCHEDULED_AT, 0L))
 
@@ -526,7 +502,6 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         // WorkManager removes its foreground progress notification when the
         // worker returns success, so the terminal state uses a non-ongoing
         // notification ID. Only this completed notification remains visible.
-        clearProgressNotifications()
         val completedId = notificationId xor Int.MIN_VALUE
         val mimeType = applicationContext.contentResolver.getType(mediaUri)
             ?: when (mediaUri.lastPathSegment.orEmpty().substringAfterLast('.', "").lowercase()) {
@@ -542,7 +517,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             clipData = android.content.ClipData.newRawUri(title, mediaUri)
         }
-        val chooserIntent = Intent.createChooser(viewIntent, "Open download with").apply {
+        val chooserIntent = Intent.createChooser(viewIntent, "Open video with").apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         val openPendingIntent = PendingIntent.getActivity(
@@ -561,10 +536,10 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             }
         }.getOrNull()
         val completedBuilder = NotificationCompat.Builder(applicationContext, completedChannelId)
-            .setContentIntent(downloadScreenIntent())
+            .setContentIntent(openPendingIntent)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentTitle(title.ifBlank { "Download completed" })
-            .setContentText("Saved · View in Downloads")
+            .setContentText("Saved · Tap Open video to choose an app")
             .setLargeIcon(thumbnail)
             .setAutoCancel(true)
             .setOngoing(false)
@@ -572,30 +547,29 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             .setProgress(0, 0, false)
             .addAction(
                 android.R.drawable.ic_media_play,
-                "Open file",
+                "Open video",
                 openPendingIntent
             )
         if (thumbnail != null) {
             completedBuilder.setStyle(
                 NotificationCompat.BigPictureStyle()
                     .bigPicture(thumbnail)
-                    .setSummaryText("Download completed · Open file with another app")
+                    .setSummaryText("Download completed · Open video with another app")
             )
         } else {
             completedBuilder.setStyle(
                 NotificationCompat.BigTextStyle()
-                    .bigText("Download completed. Tap Open file to choose an installed app.")
+                    .bigText("Download completed. Tap Open video to choose an installed media app.")
             )
         }
-        postMobsterNotification(applicationContext, completedId, completedBuilder.build())
+        applicationContext.getSystemService(NotificationManager::class.java)
+            .notify(completedId, completedBuilder.build())
     }
 
     private fun postFailureNotification(title: String, reason: String) {
         // Keep terminal failures separate from WorkManager's foreground ID.
-        clearProgressNotifications()
         val failedId = notificationId xor 0x40000000
         val failed = NotificationCompat.Builder(applicationContext, failedChannelId)
-            .setContentIntent(downloadScreenIntent())
             .setSmallIcon(android.R.drawable.stat_notify_error)
             .setContentTitle("$title · Download failed")
             .setContentText(reason)
@@ -605,20 +579,12 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             .setOngoing(false)
             .setProgress(0, 0, false)
             .build()
-        postMobsterNotification(applicationContext, failedId, failed)
+        applicationContext.getSystemService(NotificationManager::class.java)
+            .notify(failedId, failed)
     }
-
-    private fun clearProgressNotifications() {
-        DownloadActionReceiver.clearNotifications(applicationContext, id,
-            inputData.getString(KEY_JOB_DIR) ?: id.toString())
-    }
-
-    private fun downloadScreenIntent(): PendingIntent =
-        DownloadActionReceiver.downloadScreenIntent(applicationContext, id)
 
     private fun notification(title: String, percent: Int, message: String) =
         NotificationCompat.Builder(applicationContext, channelId)
-            .setContentIntent(downloadScreenIntent())
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle(title)
             .setContentText(message)
@@ -646,7 +612,6 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     private fun actionPendingIntent(action: String): PendingIntent {
         val intent = Intent(applicationContext, DownloadActionReceiver::class.java).apply {
             this.action = action
-            putExtra(DownloadActionReceiver.EXTRA_WORK_ID, id.toString())
             putExtra(KEY_URL, inputData.getString(KEY_URL))
             putExtra(KEY_FORMAT, inputData.getString(KEY_FORMAT))
             putExtra(KEY_NATIVE_OWNER, inputData.getString(KEY_NATIVE_OWNER))
@@ -667,12 +632,10 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     }
 
     private fun postPausedNotification(title: String, percent: Int) {
-        clearProgressNotifications()
         val pausedId = DownloadActionReceiver.pausedNotificationId(
             inputData.getString(KEY_JOB_DIR) ?: id.toString()
         )
         val notification = NotificationCompat.Builder(applicationContext, channelId)
-            .setContentIntent(downloadScreenIntent())
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle(title)
             .setContentText("Paused · $percent% downloaded")
@@ -684,11 +647,12 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancel",
                 actionPendingIntent(DownloadActionReceiver.ACTION_CANCEL))
             .build()
-        postMobsterNotification(applicationContext, pausedId, notification)
+        applicationContext.getSystemService(NotificationManager::class.java).notify(pausedId, notification)
     }
 
     private fun updateNotification(title: String, percent: Int, message: String) {
-        postMobsterNotification(applicationContext, notificationId, notification(title, percent, message))
+        applicationContext.getSystemService(NotificationManager::class.java)
+            .notify(notificationId, notification(title, percent, message))
     }
 
     private suspend fun publish(source: File, controlFile: File, nativeOwner: String? = null): android.net.Uri? {
@@ -699,10 +663,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val prefs = applicationContext.getSharedPreferences("vidzap_settings", 0)
         val customTree = prefs.getString("download_tree_uri", null)
         val movies = (prefs.getString("download_location", "Downloads/Mobster") ?: "").startsWith("Movies/")
-        val basePath = if (movies) Environment.DIRECTORY_MOVIES + "/Mobster" else Environment.DIRECTORY_DOWNLOADS + "/Mobster"
-        val offlineGroup = inputData.getString(KEY_OFFLINE_PLAYLIST_ID)
-        val path = offlineGroup?.let { basePath + "/Playlists/" + MobsterOfflinePlaylistIndex.folderName(applicationContext, it) }
-            ?: basePath
+        val path = if (movies) Environment.DIRECTORY_MOVIES + "/Mobster" else Environment.DIRECTORY_DOWNLOADS + "/Mobster"
         suspend fun copyWithControl(output: java.io.OutputStream): Long {
             var copied = 0L
             source.inputStream().buffered().use { input ->
@@ -729,22 +690,15 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val mime = when (source.extension.lowercase()) {
             "mp4", "m4v" -> "video/mp4"; "webm" -> "video/webm"; "mp3" -> "audio/mpeg"
             "m4a", "aac" -> "audio/mp4"; "flac" -> "audio/flac"; "ogg" -> "audio/ogg"; "mkv" -> "application/x-matroska"
-            "jpg", "jpeg" -> "image/jpeg"; "png" -> "image/png"; "gif" -> "image/gif"
-            "webp" -> "image/webp"; "bmp" -> "image/bmp"
             "vtt" -> "text/vtt"; "srt" -> "application/x-subrip"
             "ass", "ssa" -> "text/x-ssa"; "ttml" -> "application/ttml+xml"
             else -> "application/octet-stream"
         }
-        val position = inputData.getInt(KEY_OFFLINE_PLAYLIST_POSITION, 0)
-        val displayName = if (inputData.getString(KEY_OFFLINE_PLAYLIST_ID) != null && position > 0)
-            "%05d - %s".format(java.util.Locale.ROOT, position, source.name) else source.name
         if (!customTree.isNullOrBlank()) {
             val tree = DocumentFile.fromTreeUri(applicationContext, android.net.Uri.parse(customTree))
                 ?: throw IllegalStateException("The selected download folder is no longer available.")
             if (!tree.canWrite()) throw IllegalStateException("Mobster cannot write to the selected folder. Choose it again in Settings.")
-            val destination = offlineGroup?.let { MobsterOfflinePlaylistIndex.playlistFolder(applicationContext, tree, it) }
-                ?: tree
-            val target = destination.createFile(mime, displayName)
+            val target = tree.createFile(mime, source.name)
                 ?: throw IllegalStateException("Could not create the download file in the selected folder.")
             try {
                 val expectedBytes = source.length()
@@ -767,7 +721,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             }
         }
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+            put(MediaStore.MediaColumns.DISPLAY_NAME, source.name)
             put(MediaStore.MediaColumns.MIME_TYPE, mime)
             put(MediaStore.MediaColumns.RELATIVE_PATH, path)
             put(MediaStore.MediaColumns.IS_PENDING, 1)
@@ -816,8 +770,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val command = "-y -i '${source.absolutePath}' -map 0:a:0 -map_metadata 0 -vn $encoder '${output.absolutePath}'"
         val completed = AtomicReference<com.arthenica.ffmpegkit.FFmpegSession?>(null)
         val session = FFmpegKit.executeAsync(command, { finished -> completed.set(finished) }, null, null)
-        try {
-          while (completed.get() == null) {
+        while (completed.get() == null) {
             val control = runCatching { controlFile.takeIf { it.exists() }?.readText()?.trim()?.lowercase() }.getOrNull()
             if (control == "pause" || control == "cancel") {
                 FFmpegKit.cancel(session.sessionId)
@@ -826,14 +779,6 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 throw IllegalStateException(if (control == "pause") "MOBSTER_PAUSE_REQUESTED" else "MOBSTER_CANCEL_REQUESTED")
             }
             kotlinx.coroutines.delay(250)
-          }
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            withContext(NonCancellable) {
-                FFmpegKit.cancel(session.sessionId)
-                while (completed.get() == null) delay(100)
-                output.delete()
-            }
-            throw cancelled
         }
         val finished = completed.get() ?: session
         if (!ReturnCode.isSuccess(finished.returnCode) || !output.exists() || output.length() == 0L) {
@@ -877,11 +822,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 delay(250)
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            withContext(NonCancellable) {
-                FFmpegKit.cancel(session.sessionId)
-                while (completed.get() == null) delay(100)
-                output.delete()
-            }
+            FFmpegKit.cancel(session.sessionId)
+            while (completed.get() == null) delay(100)
+            output.delete()
             throw cancelled
         }
         val finished = completed.get() ?: session
@@ -916,11 +859,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 delay(250)
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            withContext(NonCancellable) {
-                FFmpegKit.cancel(session.sessionId)
-                while (completed.get() == null) delay(100)
-                output.delete()
-            }
+            FFmpegKit.cancel(session.sessionId)
+            while (completed.get() == null) delay(100)
+            output.delete()
             throw cancelled
         }
         val finished = completed.get() ?: session
@@ -942,8 +883,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             "-map 0:v:0 -map 1:a:0 -c copy '${output.absolutePath}'"
         val completed = AtomicReference<com.arthenica.ffmpegkit.FFmpegSession?>(null)
         val session = FFmpegKit.executeAsync(command, { finished -> completed.set(finished) }, null, null)
-        try {
-          while (completed.get() == null) {
+        while (completed.get() == null) {
             val control = runCatching { controlFile.takeIf { it.exists() }?.readText()?.trim()?.lowercase() }.getOrNull()
             if (control == "pause" || control == "cancel") {
                 FFmpegKit.cancel(session.sessionId)
@@ -952,14 +892,6 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 throw IllegalStateException(if (control == "pause") "MOBSTER_PAUSE_REQUESTED" else "MOBSTER_CANCEL_REQUESTED")
             }
             kotlinx.coroutines.delay(250)
-          }
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            withContext(NonCancellable) {
-                FFmpegKit.cancel(session.sessionId)
-                while (completed.get() == null) delay(100)
-                output.delete()
-            }
-            throw cancelled
         }
         val finished = completed.get() ?: session
         if (!ReturnCode.isSuccess(finished.returnCode)) {
@@ -977,9 +909,6 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     companion object {
         const val KEY_NATIVE_OWNER = "native_owner"
         const val NATIVE_AUDIO_FORMAT = "native-audio"
-        const val NATIVE_ASSET_FORMAT = "native-asset"
-        const val KEY_OFFLINE_PLAYLIST_ID = "offline_playlist_id"
-        const val KEY_OFFLINE_PLAYLIST_POSITION = "offline_playlist_position"
         const val KEY_URL = "url"; const val KEY_FORMAT = "format"; const val KEY_TITLE = "title"; const val KEY_JOB_DIR = "job_dir"; const val KEY_HEADERS_FILE = "headers_file"; const val KEY_AUDIO_CONVERSION = "audio_conversion"; const val KEY_THUMBNAIL = "thumbnail"; const val KEY_PLAYLIST_MODE = "playlist_mode"; const val KEY_SCHEDULED_AT = "scheduled_at"
         const val TAG = "mobster-download"
         private const val completedChannelId = "mobster_downloads_completed"

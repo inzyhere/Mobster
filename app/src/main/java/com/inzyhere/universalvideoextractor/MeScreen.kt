@@ -39,9 +39,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
-import com.inzyhere.universalvideoextractor.MobsterArtworkIcon as Icon
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -71,11 +69,7 @@ import com.google.firebase.auth.MultiFactorResolver
 import com.google.firebase.auth.FirebaseAuthMultiFactorException
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.compose.currentStateAsState
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.CancellationException
+import androidx.media3.exoplayer.ExoPlayer
 
 @Composable
 fun MeScreen(
@@ -87,18 +81,13 @@ fun MeScreen(
     notification: MobsterNotification? = null,
     onNotificationHandled: () -> Unit = {},
     startInCommunity: Boolean = false,
-    onExitCommunity: () -> Unit = {},
-    navigationTailClearance: androidx.compose.ui.unit.Dp = 0.dp,
-    onRootSurfaceChanged: (Boolean) -> Unit = {},
-    openUploads: Boolean = false,
-    onUploadsOpened: () -> Unit = {}
+    onExitCommunity: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val nativeAccount by MobsterSession.accountId.collectAsState()
     nativeAccount?.let { accountId ->
         key(accountId) {
-            MobsterNativeMeScreen(accountId, onOpenHistory, onOpenDownloads, onOpenSettings,
-                navigationTailClearance, onRootSurfaceChanged, openUploads, onUploadsOpened)
+            MobsterNativeMeScreen(accountId, onOpenHistory, onOpenDownloads, onOpenSettings)
         }
         return
     }
@@ -124,10 +113,10 @@ fun MeScreen(
     var notificationPostSequence by remember { mutableIntStateOf(0) }
     // Keep the opened inbox item highlighted after the parent clears its one-shot payload.
     var activeNotificationId by remember { mutableStateOf(notificationId) }
-    var showLibrary by rememberSaveable { mutableStateOf(false) }
-    var showSavedMusic by rememberSaveable(signedInUid) { mutableStateOf(false) }
-    var showOwnProfile by rememberSaveable { mutableStateOf(false) }
-    var libraryTab by rememberSaveable { mutableStateOf("Watch later") }
+    var showLibrary by remember { mutableStateOf(false) }
+    var showSavedMusic by remember(signedInUid) { mutableStateOf(false) }
+    var showOwnProfile by remember { mutableStateOf(false) }
+    var libraryTab by remember { mutableStateOf("Watch later") }
     val scope = rememberCoroutineScope()
     var profilePhoto by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     var profileUsername by remember { mutableStateOf("") }
@@ -239,10 +228,6 @@ fun MeScreen(
             }
             onNotificationHandled()
         }
-    }
-
-    LaunchedEffect(showSavedMusic, showCommunity, showDiscoverUsers, showLibrary, showAccountPrivacy, showOwnProfile) {
-        onRootSurfaceChanged(!(showSavedMusic || showCommunity || showDiscoverUsers || showLibrary || showAccountPrivacy || showOwnProfile))
     }
 
     // Android system Back should unwind nested Me destinations before leaving
@@ -362,14 +347,6 @@ fun MeScreen(
                     ) }
                     item { YouTubeAccountSection() }
                     item { FeedPersonalizationCard() }
-                    item {
-                        Text(
-                            "Submitted video searches may share eligible public search terms with external search providers. Autocomplete uses Mobster’s index only. Your account and history stay private.",
-                            modifier = Modifier.padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
                 }
             }
         }
@@ -452,8 +429,7 @@ fun MeScreen(
                                 shape = RoundedCornerShape(MobsterCorners.card),
                                 color = MaterialTheme.colorScheme.background,
                                 onClick = {
-                                    if (!launchHistoryShortIfKnown(context, entry))
-                                        launchMobsterAudioOrActivity(context, Intent(VideoRequest.ACTION).apply {
+                                    launchMobsterAudioOrActivity(context, Intent(VideoRequest.ACTION).apply {
                                         putExtra(VideoRequest.EXTRA_PLAYER_URL, entry.url)
                                         putExtra(VideoRequest.EXTRA_PLAYER_TITLE, entry.title)
                                         putExtra(VideoRequest.EXTRA_PLAYER_THUMBNAIL, entry.thumbnail)
@@ -527,8 +503,7 @@ fun MeScreen(
             Column(
                 Modifier.fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.md)
-                    .padding(bottom = navigationTailClearance),
+                    .padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.md),
                 verticalArrangement = Arrangement.spacedBy(MobsterSpacing.md)
             ) {
                 if (signedInUid == null) {
@@ -548,8 +523,11 @@ fun MeScreen(
                                 }
                             }
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text("Me", style = MaterialTheme.typography.titleMedium,
+                                Text("Your Mobster account", style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold)
+                                Text(if (nativeAccount != null) "Signed in" else "Sign in to your account.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Button(onClick = {
                                 context.startActivity(Intent(context, MobsterAuthenticationActivity::class.java))
@@ -627,7 +605,8 @@ fun MeScreen(
                     }
                 }
 
-                Column(Modifier.fillMaxWidth()) {
+                MobsterSectionCard(Modifier.fillMaxWidth()) {
+                Column {
                     if (signedInUid != null) {
                         MeQuickAction(Icons.Outlined.BookmarkBorder, "Watch later", onClick = { libraryTab = "Watch later"; showLibrary = true })
                         MeQuickAction(Icons.Outlined.ThumbUp, "Liked videos", onClick = { libraryTab = "Liked videos"; showLibrary = true })
@@ -646,7 +625,8 @@ fun MeScreen(
                             onClick = onOpenSettings)
                     }
                     MeQuickAction(Icons.Outlined.MusicNote, "Saved music") { showSavedMusic = true }
-                    if (signedInUid != null) MeQuickAction(Icons.Outlined.Forum, "Posts") { showCommunity = true }
+                    MeQuickAction(Icons.Outlined.Groups, "Community & posts") { showCommunity = true }
+                }
                 }
             }
         }
@@ -2062,7 +2042,7 @@ private fun MobsterSocialSection(
                                         busy = true
                                         try {
                                             MobsterApi.report(profile.username, reportReason, reportDetails)
-                                            if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) status = "Report submitted."
+                                            if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) status = "Report submitted for review."
                                         } catch (e: Exception) {
                                             if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) status = e.localizedMessage
                                         } finally {
@@ -3076,75 +3056,42 @@ private fun MobsterPostComments(postId: String, initialCount: Long = 0L, viewerU
     }
 }
 
-/** The legacy account-authorized post is a foreground-only source. Borrow
- * the existing service engine instead of allocating a decoder per profile card.
- * Its short-lived signed URL must never enter a persisted music queue. */
-@androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
 @Composable
 fun MobsterPostAudioPlayer(postId: String, viewerUid: String?) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val lifecycle by lifecycleOwner.lifecycle.currentStateAsState()
-    val resumed = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
-    var player by remember(postId, viewerUid) { mutableStateOf<Player?>(null) }
-    var source by remember(postId, viewerUid) { mutableStateOf<String?>(null) }
-    val leaseMediaId = remember(postId, viewerUid) { "legacy-post-audio:" + java.util.UUID.randomUUID() }
+    var player by remember(postId, viewerUid) { mutableStateOf<ExoPlayer?>(null) }
     var loading by remember(postId, viewerUid) { mutableStateOf(false) }
     var ready by remember(postId, viewerUid) { mutableStateOf(false) }
     var playing by remember(postId, viewerUid) { mutableStateOf(false) }
     var failed by remember(postId, viewerUid) { mutableStateOf(false) }
-    var request by remember(postId, viewerUid) { mutableStateOf<Job?>(null) }
 
-    fun endPresentation() {
-        source = null
-        player = null
-        loading = false
-        ready = false
-        playing = false
-    }
-
-    DisposableEffect(postId, viewerUid) {
-        onDispose { request?.cancel() }
-    }
-    LaunchedEffect(resumed) {
-        if (!resumed) {
-            request?.cancel()
-            endPresentation()
-        }
-    }
-
-    source?.takeIf { resumed && viewerUid != null }?.let { url ->
-        ForegroundMedia("legacy-post-audio:$viewerUid:$postId", onLost = { endPresentation() }) { borrowed ->
-            DisposableEffect(borrowed, url) {
-                if (FirebaseAuth.getInstance().currentUser?.uid != viewerUid ||
-                    !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-                    endPresentation()
-                    onDispose { }
-                } else {
-                    player = borrowed
-                    val listener = object : Player.Listener {
-                        override fun onPlaybackStateChanged(playbackState: Int) {
-                            ready = playbackState == Player.STATE_READY
-                            loading = playbackState == Player.STATE_BUFFERING
-                            if (playbackState == Player.STATE_ENDED) playing = false
-                        }
-                        override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
-                        override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                            failed = true
-                            endPresentation()
-                        }
-                    }
-                    borrowed.addListener(listener)
-                    borrowed.setMediaItem(MediaItem.Builder().setUri(url).setMediaId(leaseMediaId).build())
-                    borrowed.prepare()
-                    borrowed.play()
-                    onDispose {
-                        borrowed.removeListener(listener)
-                        if (player === borrowed) player = null
-                        // ForegroundMedia owns the lease and clears the source.
-                        // A stale profile card must never release the shared decoder.
-                    }
+    DisposableEffect(player) {
+        val active = player
+        if (active == null) {
+            onDispose { }
+        } else {
+            val listener = object : Player.Listener {
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    ready = playbackState == Player.STATE_READY
+                    loading = playbackState == Player.STATE_BUFFERING
+                    if (playbackState == Player.STATE_ENDED) playing = false
                 }
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    playing = isPlaying
+                }
+                override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                    failed = true
+                    loading = false
+                }
+            }
+            active.addListener(listener)
+            ready = active.playbackState == Player.STATE_READY
+            loading = active.playbackState == Player.STATE_BUFFERING
+            playing = active.isPlaying
+            onDispose {
+                active.removeListener(listener)
+                active.release()
             }
         }
     }
@@ -3155,44 +3102,33 @@ fun MobsterPostAudioPlayer(postId: String, viewerUid: String?) {
             onClick = {
                 val active = player
                 if (active != null) {
-                    // The previous owner may have been replaced before Compose
-                    // delivers the ownership-loss callback. Do not control its item.
-                    if (active.currentMediaItem?.mediaId != leaseMediaId ||
-                        FirebaseAuth.getInstance().currentUser?.uid != viewerUid) {
-                        endPresentation()
-                    } else if (active.isPlaying) active.pause()
+                    if (active.isPlaying) active.pause()
                     else {
                         if (active.playbackState == Player.STATE_ENDED) active.seekTo(0)
                         active.play()
                     }
-                } else if (!loading && source == null && resumed) {
-                    failed = false
-                    loading = true
-                    request = scope.launch {
+                } else if (!loading && !failed) {
+                    scope.launch {
+                        loading = true
                         try {
                             val requestUid = viewerUid ?: throw IllegalStateException("Sign in to listen to this post.")
-                            if (FirebaseAuth.getInstance().currentUser?.uid != requestUid)
-                                throw IllegalStateException("Account changed.")
                             val url = MobsterApi.postAudioUrl(postId, expectedUid = requestUid)
-                            if (FirebaseAuth.getInstance().currentUser?.uid != requestUid ||
-                                !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-                                endPresentation()
-                                return@launch
-                            }
-                            // The signed URL is held only for this visible card.
-                            source = url
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
+                            if (FirebaseAuth.getInstance().currentUser?.uid != requestUid) return@launch
+                            val created = ExoPlayer.Builder(context).build()
+                            player = created
+                            created.setMediaItem(MediaItem.fromUri(url))
+                            created.prepare()
+                            created.playWhenReady = true
                         } catch (_: Exception) {
+                            loading = false
                             failed = true
-                            endPresentation()
                         }
                     }
                 }
             },
-            enabled = resumed && viewerUid != null && (!loading || player != null)
+            enabled = !failed && (!loading || player != null)
         ) {
-            Text(if (playing) "Pause audio" else if (loading) "Loading…" else if (failed) "Retry audio" else "Play audio")
+            Text(if (playing) "Pause audio" else if (loading) "Loading…" else "Play audio")
         }
         Text(
             when {

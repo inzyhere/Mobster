@@ -4,10 +4,6 @@
 **Scope:** Mobster's live-stream viewing experience, including eligible currently-live broadcasts from supported external providers. This does not require the stream to be hosted by Mobster.  
 **Branch:** `feature/mobster-discovery-feed`
 
-## Navigation constraint
-
-Pulse belongs inside the live viewing experience, including eligible live cards in a mixed immersive vertical feed alongside Shorts and image posts. Do not create a dedicated Pulse feed or an extra Live feed simply to expose Pulse. Mount Pulse only for verified live content; never carry it onto image posts or recorded videos. The [hassle-free product rule](MOBSTER_HASSLE_FREE_PRODUCT_RULE.md) governs navigation. Preserve the existing privacy, ephemerality, accessibility and no-ranking boundaries.
-
 ## 1. Product promise
 
 Pulse makes a livestream feel like a shared live event. A viewer should feel that they are *inside the moment with other people*, not alone in front of a video. The audience is part of the experience, in the way a concert crowd is part of a performance.
@@ -210,83 +206,3 @@ Test with small and large audiences, different stream genres, mobile screen size
 ## 12. Explicit exclusions
 
 No live-stream like/dislike buttons, generic emoji reaction bar, applause counter, chat replacement, creator analytics dashboard, audience ranking, artificial crowd activity, streaks, or engagement-pressure mechanics.
-
-
-## Native Pulse v2 migration — first backend slice (074)
-
-The native room API is opt-in behind MOBSTER_NATIVE_PULSE_ENABLED and the
-existing native live control gate. It uses authenticated native accounts and
-the existing room eligibility check (broadcasting, fresh heartbeat, active
-creator/viewer, block checks). No Firebase identity translation or import
-of expired historical emotions.
-
-GET /v1/live/rooms/{roomId}/pulse returns current aggregate moments and only
-the requesting viewer's own participation boolean. POST on the same route
-creates a moment using a client UUID and expression. POST
-/{momentId}/join changes or joins an expression, /{momentId}/leave withdraws
-with an empty JSON object, and /pause accepts a creator-authorized boolean.
-The moment has 30-second activity expiry and a 90-second hard expiry. Counts
-and expression breakdown remain hidden below five active participants.
-Creator pause deletes current moments; resuming does not resurrect them.
-Per-account room mutation throttles and idempotent same-expression updates
-are independent of login sessions.
-
-The native schema stores one private current expression per participant;
-withdrawal clears the expression without extending expiry. No shared
-aggregate row is rewritten on each join. Snapshot reads derive the aggregate
-from private rows and do not expose identities. This is not the final
-high-fan-out design: snapshot recomputation, contention, abuse bounds,
-threshold differencing, and cleanup throughput require load/privacy tests
-and coalesced materialization before large-audience use. Reads consider
-the latest 64 unexpired candidates and return up to eight current moments.
-The opt-in existing worker cleanup (MOBSTER_ENABLE_PULSE_CLEANUP) removes
-expired moments and rate rows in bounded batches. Enable and verify cleanup
-before serving any native Pulse traffic; expiry visibility is immediate,
-physical deletion is asynchronous.
-
-Native rooms only in this increment. External verified YouTube/PeerTube
-identity adapters, Android native overlay migration, the versioned realtime
-subscription contract, room switching and app-wide event gateway remain
-pending. Legacy Firebase Pulse remains unchanged during this compatibility
-period. No Pulse data is used for ranking, recommendations, notifications,
-ads or moderation enforcement. Migration 074 and regression tests require
-execution before activation. No production flags changed.
-
-
-## External scope and Android migration (075)
-
-Native and external broadcasts now share the native Pulse moment/participant
-service. Migration 075 introduces an explicit scope registry: native rooms
-retain their room UUID and foreign-key lifecycle; external stream identities
-use deterministic UUIDs derived from canonical provider-qualified Pulse keys.
-No synthetic native rooms or legacy Firebase counters are imported.
-
-The external API uses POST /v1/live/external/{streamId}/pulse/snapshot,
- /create, /{momentId}/join and /{momentId}/leave with provider and
-providerStreamId in the JSON body. All creation, join and snapshot operations
-require a server-confirmed currently public live broadcast. Withdrawal does
-not depend on provider availability. External creator controls are not granted.
-YouTube requires the existing official data API key on the native backend;
-PeerTube requires exact operator-allowlisted instance hosts. The HTTPS
-verifier rejects non-public addresses, connects to a checked IP while
-validating the original TLS hostname, and follows no redirects. Provider
-responses and status are not exposed to clients. Shared verification status
-expires after 15 seconds; cache misses coalesce with transaction locks.
-A committed upstream verification budget (500 YouTube and 1500 PeerTube
-checks per UTC day initially) prevents unbounded external API use; it is an
-operator resource budget, not a login or account lifetime. DNS/network
-timeouts, pool capacity, quota and live-provider availability need real tests.
-The opt-in MOBSTER_EXTERNAL_PULSE_ENABLED additionally gates external routes.
-
-Android's shared Pulse overlay uses native identity and the new native or
-external API, no longer reads Firestore. It preserves the compact expression
-picker, twist, withdrawal and privacy-filtered visuals. Native-room Pulse
-mounts on active protected playback and exposes creator pause/resume. The
-temporary snapshot transport is foreground-only, five-second refresh and
-longer failure backoff; it is not the final realtime transport. A valid
-native account and enabled backend are required. Existing installed legacy
-clients retain their separate Firebase contract until retirement. No shared
-counter or mixed identity state. The app-wide WSS gateway remains the last
-feature phase. Migration rehearsal, Android compilation, provider credentials,
-actual live testing, privacy/scalability testing and production activation
-are pending.

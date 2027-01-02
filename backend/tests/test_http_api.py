@@ -634,6 +634,51 @@ class FeedHttpApiTests(unittest.TestCase):
         self.assertEqual("200 OK", response["status"])
         self.assertEqual("Gaming", body["items"][0]["label"])
 
+    def test_public_topic_cache_keeps_authentication_and_method_gate(self):
+        from unittest.mock import Mock
+        from backend.mobster.public_topic_cache import PublicTopicCache
+        client = Mock()
+        client.get.return_value = None
+        self.app.public_topic_cache = PublicTopicCache(client, b"x" * 32)
+        response, body = self.request("/topics")
+        self.assertEqual(response["status"], "200 OK")
+        self.assertEqual(response["headers"]["Cache-Control"], "no-store")
+        self.assertEqual(len(self.connections), 1)
+        self.assertEqual(self.connections[0].commits, 1)
+        client.get.return_value = client.set.call_args.args[1]
+        second, second_body = self.request("/topics")
+        self.assertEqual(second_body, body)
+        self.assertEqual(second["headers"], response["headers"])
+        self.assertEqual(len(self.connections), 1)
+        authenticated, authenticated_body = self.request("/topics", headers={"Authorization": "Bearer valid"})
+        self.assertEqual(authenticated["status"], "200 OK")
+        self.assertEqual(authenticated_body, body)
+        self.assertEqual(len(self.connections), 1)
+        calls = client.get.call_count
+        bad, _ = self.request("/topics", headers={"Authorization": "Bearer invalid"})
+        self.assertIn(bad["status"].split()[0], {"401", "403"})
+        method, _ = self.request("/topics", method="POST")
+        self.assertEqual(method["status"], "405 Method Not Allowed")
+        self.assertEqual(client.get.call_count, calls)
+        query, query_body = self.request("/topics", query="unused=1")
+        self.assertEqual(query["status"], "200 OK")
+        self.assertEqual(query_body, body)
+        self.assertEqual(client.get.call_count, calls)
+        self.assertEqual(len(self.connections), 2)
+
+    def test_topic_cache_outage_runs_original_database_query(self):
+        from unittest.mock import Mock
+        from backend.mobster.public_topic_cache import PublicTopicCache
+        client = Mock()
+        client.get.side_effect = TimeoutError("fixture")
+        self.app.public_topic_cache = PublicTopicCache(client, b"x" * 32)
+        response, body = self.request("/topics")
+        self.assertEqual(response["status"], "200 OK")
+        self.assertEqual(body["items"][0]["label"], "Gaming")
+        self.assertEqual(len(self.connections), 1)
+        client.get.assert_called_once()
+        client.set.assert_not_called()
+
     def test_phone_gate_blocks_old_signup_routes_and_preserves_login(self):
         self.app.auth_service = FakeAuthService()
         self.app.passkey_service = FakePasskeyService()

@@ -32,14 +32,13 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
-import com.inzyhere.universalvideoextractor.MobsterArtworkIcon as Icon
+import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -82,10 +81,10 @@ internal fun StremioCatalogueScreen(
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
     val scope = rememberCoroutineScope()
-    var contentType by rememberSaveable {
+    var contentType by remember {
         mutableStateOf(initialType.takeIf { it in setOf("movie", "series", "anime") } ?: "movie")
     }
-    var searchQuery by rememberSaveable { mutableStateOf(initialQuery.trim().take(160)) }
+    var searchQuery by remember { mutableStateOf(initialQuery.trim().take(160)) }
     var catalogues by remember { mutableStateOf(emptyList<StremioAddonManifest.Catalog>()) }
     var selectedCatalog by remember { mutableStateOf<StremioAddonManifest.Catalog?>(null) }
     var catalogItems by remember { mutableStateOf(emptyList<StremioCatalogApi.CatalogItem>()) }
@@ -208,7 +207,7 @@ internal fun StremioCatalogueScreen(
 
     Column(
         Modifier.fillMaxSize().padding(horizontal = MobsterSpacing.md),
-        verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
+        verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
     ) {
         Row(
             Modifier.fillMaxWidth().padding(top = MobsterSpacing.xs),
@@ -224,9 +223,7 @@ internal fun StremioCatalogueScreen(
                 Icon(Icons.Outlined.ArrowBack, contentDescription = "Back")
             }
             Text(
-                if (selectedItem != null) "Catalogue title" else when (contentType) {
-                    "series" -> "Series"; "anime" -> "Anime"; else -> "Movies"
-                },
+                selectedItem?.name ?: "Movies, Series & Anime",
                 modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
@@ -236,10 +233,22 @@ internal fun StremioCatalogueScreen(
         }
 
         if (selectedItem == null) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                MobsterUnderlineTab("Movies", contentType == "movie") { contentType = "movie"; searchQuery = "" }
-                MobsterUnderlineTab("Series", contentType == "series") { contentType = "series"; searchQuery = "" }
-                MobsterUnderlineTab("Anime", contentType == "anime") { contentType = "anime"; searchQuery = "" }
+            Row(horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
+                FilterChip(
+                    selected = contentType == "movie",
+                    onClick = { contentType = "movie"; searchQuery = "" },
+                    label = { Text("Movies") }
+                )
+                FilterChip(
+                    selected = contentType == "series",
+                    onClick = { contentType = "series"; searchQuery = "" },
+                    label = { Text("Series") }
+                )
+                FilterChip(
+                    selected = contentType == "anime",
+                    onClick = { contentType = "anime"; searchQuery = "" },
+                    label = { Text("Anime") }
+                )
             }
 
             val searchAvailable = selectedCatalog?.extra?.contains("search") == true
@@ -318,11 +327,11 @@ internal fun StremioCatalogueScreen(
                 }
                 catalogItems.isEmpty() -> CatalogueEmpty()
                 else -> LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 100.dp),
+                    columns = GridCells.Adaptive(minSize = 112.dp),
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = MobsterSpacing.xl),
-                    horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs),
-                    verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
+                    horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
+                    verticalArrangement = Arrangement.spacedBy(MobsterSpacing.md)
                 ) {
                     gridItems(catalogItems, key = { it.type + ":" + it.id }) { item ->
                         Column(
@@ -364,27 +373,47 @@ internal fun StremioCatalogueScreen(
                         verticalArrangement = Arrangement.spacedBy(MobsterSpacing.md)
                     ) {
                         item {
-                            val heroArtwork = details.background?.takeIf { it.isNotBlank() }
-                                ?: selectedTitle.background?.takeIf { it.isNotBlank() }
-                            if (heroArtwork != null) CatalogueArtwork(imageUrl = heroArtwork,
-                                title = details.name, modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f))
-                            else CatalogueArtwork(imageUrl = details.poster ?: selectedTitle.poster,
-                                title = details.name, modifier = Modifier.width(144.dp).aspectRatio(2f / 3f))
-                            Column(Modifier.fillMaxWidth()
-                                .padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(details.name, style = MaterialTheme.typography.headlineSmall,
-                                    fontWeight = FontWeight.SemiBold)
-                                Text(listOfNotNull(details.releaseInfo, selectedTitle.imdbRating?.let { "★ $it" },
-                                    if (details.type == "series") "Series" else "Movie")
-                                    .filter { it.isNotBlank() }.joinToString(" · "),
-                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.md)
+                            ) {
+                                CatalogueArtwork(
+                                    imageUrl = details.poster ?: selectedTitle.poster,
+                                    title = details.name,
+                                    modifier = Modifier.width(112.dp).aspectRatio(2f / 3f)
+                                )
+                                Column(
+                                    Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
+                                ) {
+                                    Text(details.name, style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        listOfNotNull(details.releaseInfo, selectedTitle.imdbRating?.let { "★ $it" })
+                                            .joinToString(" · "),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        if (details.type == "series") "Series" else "Movie",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                             }
                             details.description?.takeIf { it.isNotBlank() }?.let {
                                 Text(it, style = MaterialTheme.typography.bodyMedium)
                             }
-                            Text("Public sources", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                            Text("Internet Archive · PeerTube · Wikimedia Commons", style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                "Search across public video sources",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                "Mobster checks Internet Archive, PeerTube and Wikimedia Commons together. Source and licence details stay visible.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                             Button(
                                 onClick = {
                                     scope.launch {
@@ -446,8 +475,7 @@ internal fun StremioCatalogueScreen(
                                     }
                                 },
                                 enabled = !unifiedLoading,
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(24.dp)
+                                modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(if (unifiedLoading) "Searching all sources…" else "Search all public sources")
                             }
@@ -514,7 +542,7 @@ internal fun StremioCatalogueScreen(
                             }
                             if (!unifiedLoading && unifiedItems.isEmpty() && unifiedError == null) {
                                 Text(
-                                    "Find a playable public source first.",
+                                    "Search to find matching videos across the available public sources.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

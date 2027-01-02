@@ -5,7 +5,6 @@ trained from local engagement.  A separate reference-distillation API can learn
 surface-specific weights from ordered VidMate feed observations.  The latter is
 black-box imitation: it does not claim to recover VidMate's private server code.
 """
-from .. import external_creator_identity
 import math
 from . import multitask_ranker, temporal_interests, diversity_policy, contextual_exploration, session_sequence
 import re
@@ -151,7 +150,34 @@ def _feature_vector(item, profile=None, surface="home", query="", now=None):
 
     # Social and content-understanding signals are optional and evidence-based.
     # Missing provider or Mobster social metadata contributes exactly zero.
-    features["followed_creator"] = float(external_creator_identity.is_followed(item, profile))
+    followed_names = profile.get("_followed_creator_name_set")
+    if not isinstance(followed_names, set):
+        followed_names = {
+            _normalise_name(value) for value in (profile.get("followed_creators") or [])
+            if str(value or "").strip()
+        }
+    followed_ids = profile.get("_followed_creator_id_set")
+    if not isinstance(followed_ids, set):
+        followed_ids = {
+            str(value).strip() for value in (profile.get("followed_creator_ids") or [])
+            if str(value or "").strip()
+        }
+    followed_keys = profile.get("_followed_creator_key_set")
+    if not isinstance(followed_keys, set):
+        followed_keys = {
+            str(value).strip() for value in (profile.get("followed_creator_keys") or [])
+            if str(value or "").strip()
+        }
+    channel_id = str(item.get("channel_id") or item.get("creator_id") or "").strip()
+    channel_url = str(item.get("channel_url") or "").strip()
+    creator_key = str(item.get("platform") or "Web video") + ":" + (
+        channel_id or channel_url or str(item.get("uploader") or "")
+    )
+    features["followed_creator"] = 1.0 if (
+        (creator and creator in followed_names) or
+        (channel_id and channel_id in followed_ids) or
+        creator_key in followed_keys
+    ) else 0.0
     features["friend_share_signal"] = min(1.0, max(0.0,
         math.log1p(_safe_int(item.get("friend_share_count"))) / math.log(11.0)))
     features["friend_like_signal"] = min(1.0, max(0.0,
@@ -974,8 +1000,6 @@ def rank_candidates(videos, profile=None, surface="home", *, community_boosts=No
     feature_profile["_followed_creator_name_set"] = followed_creator_names
     feature_profile["_followed_creator_id_set"] = followed_creator_ids
     feature_profile["_followed_creator_key_set"] = followed_creator_keys
-    external_subscription_keys = set(profile.get("external_subscription_keys") or [])
-    feature_profile["_external_subscription_set"] = external_subscription_keys
     exposure_state = _recent_exposure_state(profile, surface)
     outcome_stats = multitask_ranker.build_outcomes(profile, surface, _tokens) if personalization_strength > 0 else {}
     temporal = temporal_interests.interest_signals(profile, surface, _tokens, now=now.timestamp()) if personalization_strength > 0 else ({}, {})
@@ -1056,8 +1080,18 @@ def rank_candidates(videos, profile=None, surface="home", *, community_boosts=No
                 positive += 2.0
         positive += max(-5, min(8, _safe_int(creator_affinity.get(creator, 0))))
         positive += max(-5, min(8, _safe_int(topic_affinity.get(topic, 0))))
-        # Use the identical explicit-relationship contract as the learned features.
-        if external_creator_identity.is_followed(item, feature_profile):
+        # Explicit follows are stronger than inferred creator similarity.
+        channel_id = str(item.get("channel_id") or item.get("creator_id") or "")
+        candidate_creator_key = str(item.get("platform") or "Web video") + ":" + (
+            str(item.get("channel_id") or item.get("creator_id") or
+                item.get("channel_url") or creator)
+        )
+        if (
+            (creator and _normalise_name(creator) in followed_creator_names) or
+            (channel_id and channel_id in followed_creator_ids) or
+            candidate_creator_key in followed_creator_keys
+        ):
+            # One follow relationship earns one boost even if name and ID both match.
             positive += 3.5
         positive += sum(max(-3, min(4, _safe_int(weight))) for name, weight in topic_affinity.items()
                         if set(_tokens(name)) & title_tokens)

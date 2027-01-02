@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.util.Size
 import android.widget.Toast
 import android.content.Intent
+import android.content.ComponentName
 import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.background
@@ -13,20 +14,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
-import com.inzyhere.universalvideoextractor.MobsterArtworkIcon as Icon
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.documentfile.provider.DocumentFile
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.work.WorkManager
 import androidx.work.WorkInfo
 import androidx.work.Data
@@ -46,80 +42,18 @@ internal data class SavedMediaItem(
     val mimeType: String?
 )
 
-private data class DownloadUiSnapshot(
-    val account: String? = null,
-    val jobs: List<WorkInfo> = emptyList(),
-    val pausedIds: Set<java.util.UUID> = emptySet()
-)
-
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-fun DownloadsScreen(onBack: (() -> Unit)? = null) {
+fun DownloadsScreen() {
     val context = LocalContext.current
     val workManager = remember { WorkManager.getInstance(context) }
     val torrentDownloads by MobsterTorrentEngine.downloads.collectAsState()
     val hasSavedTorrentTasks by MobsterTorrentEngine.hasSavedTasks.collectAsState()
     var showAddTorrent by remember { mutableStateOf(false) }
-    var selectedDownloadsTab by rememberSaveable { mutableStateOf("All") }
+    var selectedDownloadsTab by remember { mutableStateOf("All") }
     var magnetDraft by remember { mutableStateOf("") }
     var sequentialTorrent by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    var refresh by remember { mutableIntStateOf(0) }
-    var exportingGroupId by remember { mutableStateOf<String?>(null) }
-    var pendingManifest by remember { mutableStateOf<String?>(null) }
-    val exportManifestFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        val manifest = pendingManifest
-        pendingManifest = null
-        exportingGroupId = null
-        if (uri != null && manifest != null) scope.launch {
-            val written = withContext(Dispatchers.IO) {
-                runCatching {
-                    context.contentResolver.openOutputStream(uri, "wt")?.use {
-                        it.write(manifest.toByteArray(Charsets.UTF_8))
-                    } != null
-                }.getOrDefault(false)
-            }
-            Toast.makeText(context, if (written) "Playlist manifest saved" else "Could not save playlist manifest.", Toast.LENGTH_LONG).show()
-        }
-    }
-    var pendingImport by remember { mutableStateOf<String?>(null) }
-    var importingPlaylist by remember { mutableStateOf(false) }
-    val importMediaFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { folderUri ->
-        val manifest = pendingImport
-        pendingImport = null
-        if (folderUri == null || manifest == null) importingPlaylist = false
-        else scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    context.contentResolver.takePersistableUriPermission(folderUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    MobsterOfflinePlaylistIndex.importManifest(context, manifest, folderUri)
-                }
-            }
-            importingPlaylist = false
-            result.onSuccess {
-                refresh++
-                Toast.makeText(context, "${it.restored} entries restored · ${it.unavailable} unavailable.", Toast.LENGTH_LONG).show()
-            }.onFailure {
-                Toast.makeText(context, it.message ?: "Could not restore playlist.", Toast.LENGTH_LONG).show()
-            }
-        }
-    }
-    val importManifestFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) scope.launch {
-            importingPlaylist = true
-            val result = withContext(Dispatchers.IO) {
-                runCatching { MobsterOfflinePlaylistIndex.readManifest(context, uri) }
-            }
-            result.onSuccess { manifest ->
-                pendingImport = manifest
-                Toast.makeText(context, "Choose the folder containing the downloaded videos.", Toast.LENGTH_LONG).show()
-                importMediaFolder.launch(null)
-            }.onFailure {
-                importingPlaylist = false
-                Toast.makeText(context, it.message ?: "Could not read playlist manifest.", Toast.LENGTH_LONG).show()
-            }
-        }
-    }
     val torrentFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             scope.launch {
@@ -138,30 +72,20 @@ fun DownloadsScreen(onBack: (() -> Unit)? = null) {
         }
     }
     LaunchedEffect(Unit) { MobsterTorrentEngine.restoreServiceIfNeeded(context) }
-    val accountId = MobsterSession.accountId.collectAsState().value
-    val controlRevision by DownloadTaskManager.controlRevision.collectAsState()
-    val snapshot by produceState(DownloadUiSnapshot(), workManager, accountId, controlRevision) {
+    val jobs by produceState(initialValue = emptyList<WorkInfo>(), workManager) {
         while (true) {
-            value = withContext(Dispatchers.IO) {
-                val eligible = workManager.getWorkInfosByTag(DownloadWorker.TAG).get()
-                    .filter { DownloadTaskManager.visibleToAccount(context, it, accountId) }
-                DownloadUiSnapshot(accountId, eligible,
-                    eligible.filter { DownloadTaskManager.isPaused(context, it) }.map { it.id }.toSet())
-            }
+            value = withContext(Dispatchers.IO) { workManager.getWorkInfosByTag(DownloadWorker.TAG).get() }
             delay(1500)
         }
     }
-    // produceState retains its previous value while refreshing; never display
-    // a different account's private-native transfer metadata during that gap.
-    val jobs = snapshot.jobs.takeIf { snapshot.account == accountId }.orEmpty()
-    val pausedIds = snapshot.pausedIds.takeIf { snapshot.account == accountId }.orEmpty()
+    var refresh by remember { mutableIntStateOf(0) }
     var hiddenIds by remember {
         mutableStateOf(
             context.getSharedPreferences("mobster_download_history", Context.MODE_PRIVATE)
                 .getStringSet("hidden_work_ids", emptySet()).orEmpty().toSet()
         )
     }
-    val visibleJobs = jobs.filterNot { hiddenIds.contains(it.id.toString()) || DownloadTaskManager.isHidden(context, it.id) }
+    val visibleJobs = jobs.filterNot { hiddenIds.contains(it.id.toString()) }
     var knownDownloadStates by remember { mutableStateOf<Map<String, WorkInfo.State>>(emptyMap()) }
     var downloadStatesInitialized by remember { mutableStateOf(false) }
     LaunchedEffect(jobs) {
@@ -204,40 +128,18 @@ fun DownloadsScreen(onBack: (() -> Unit)? = null) {
         wifiOnlyEnabled && !isWifi -> "Wi-Fi-only is enabled, so downloads are waiting for Wi-Fi. Turn it off to use 5G."
         else -> "Internet is available. Queued downloads are waiting for a free WorkManager worker."
     }
-    // Keep playlist ordering independent of MediaStore DATE_ADDED and WorkManager completion order.
-    val completedIds = jobs.filter {
-        it.state == WorkInfo.State.SUCCEEDED && it.outputData.getString("status") == "completed"
-    }.map { it.id }
-    val offlineLibrary by produceState(initialValue = Pair(emptyList<SavedMediaItem>(), emptyList<MobsterOfflinePlaylistIndex.Group>()),
-        refresh, completedIds) {
+    val items by produceState(initialValue = emptyList<SavedMediaItem>(), refresh) {
         value = withContext(Dispatchers.IO) {
-            MobsterOfflinePlaylistIndex.recoverCompleted(context, jobs)
-            val groups = MobsterOfflinePlaylistIndex.groups(context)
-            val listed = loadMobsterSavedMedia(context)
-            val listedKeys = listed.map { MobsterOfflinePlaylistIndex.mediaKey(it.uri) }.toSet()
-            val explicit = groups.flatMap { it.entries }.mapNotNull { entry ->
-                val uri = entry.uri ?: return@mapNotNull null
-                if (MobsterOfflinePlaylistIndex.mediaKey(uri) in listedKeys ||
-                    !MobsterOfflinePlaylistIndex.readableVideo(context, uri)) return@mapNotNull null
-                SavedMediaItem(uri, entry.title, null, runCatching { context.contentResolver.getType(uri) }.getOrNull())
-            }.distinctBy { MobsterOfflinePlaylistIndex.mediaKey(it.uri) }
-            Pair(listed + explicit, groups)
+            loadMobsterSavedMedia(context)
         }
     }
-    val items = offlineLibrary.first
-    val playlistGroups = offlineLibrary.second
-    val filesByKey = items.associateBy { MobsterOfflinePlaylistIndex.mediaKey(it.uri) }
-    val claimedKeys = playlistGroups.flatMap { group -> group.entries.mapNotNull { it.uri } }
-        .map(MobsterOfflinePlaylistIndex::mediaKey).toSet()
-    val standaloneFiles = items.filterNot { MobsterOfflinePlaylistIndex.mediaKey(it.uri) in claimedKeys }
     val activeCount = visibleJobs.count {
-        it.id !in pausedIds && it.state == WorkInfo.State.RUNNING &&
+        it.state == WorkInfo.State.RUNNING &&
             it.progress.getString("status") != "Waiting for a download slot"
     }
     val queuedCount = visibleJobs.count {
-        it.id !in pausedIds && (it.state == WorkInfo.State.ENQUEUED ||
-            it.state == WorkInfo.State.BLOCKED ||
-            (it.state == WorkInfo.State.RUNNING && it.progress.getString("status") == "Waiting for a download slot"))
+        it.state == WorkInfo.State.ENQUEUED ||
+            (it.state == WorkInfo.State.RUNNING && it.progress.getString("status") == "Waiting for a download slot")
     }
     val completedJobs = visibleJobs.filter {
         it.state == WorkInfo.State.SUCCEEDED && it.outputData.getString("status") == "completed"
@@ -245,35 +147,32 @@ fun DownloadsScreen(onBack: (() -> Unit)? = null) {
     val downloadingJobs = visibleJobs.filter {
         it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED ||
             it.state == WorkInfo.State.BLOCKED ||
-            it.id in pausedIds
+            (it.state == WorkInfo.State.SUCCEEDED && it.outputData.getString("status") == "paused")
     }
     val jobsForTab = when (selectedDownloadsTab) {
         "Downloading" -> downloadingJobs
         "Completed" -> completedJobs
         else -> visibleJobs
     }
-    Column(Modifier.fillMaxSize().padding(horizontal = MobsterSpacing.md)) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            onBack?.let { MobsterBackAction(it) }
-            Text("Downloads", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
-                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
-            var downloadsMenu by remember { mutableStateOf(false) }
-            Box {
-                IconButton(onClick = { downloadsMenu = true }) { Icon(Icons.Outlined.MoreVert, "Download options") }
-                DropdownMenu(expanded = downloadsMenu, onDismissRequest = { downloadsMenu = false }) {
-                    DropdownMenuItem(text = { Text("Add torrent") }, onClick = { downloadsMenu = false; showAddTorrent = true })
-                    DropdownMenuItem(text = { Text(if (importingPlaylist) "Restoring playlist…" else "Import playlist manifest") },
-                        enabled = !importingPlaylist, onClick = {
-                            downloadsMenu = false
-                            importManifestFile.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
-                        })
-                }
+    Column(
+        Modifier.fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = MobsterSpacing.lg, vertical = MobsterSpacing.md),
+        verticalArrangement = Arrangement.spacedBy(MobsterSpacing.md)
+    ) {
+        Column(
+            Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
+        ) {
+            MobsterPageHeading(
+                title = "Downloads",
+                description = if (activeCount + queuedCount == 0) null
+                    else "${activeCount} active · ${queuedCount} queued"
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = { showAddTorrent = true }) { Text("Add torrent") }
             }
         }
-        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
-            .padding(bottom = MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
-        if (activeCount + queuedCount > 0) Text("${activeCount} active · ${queuedCount} queued",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
@@ -310,7 +209,8 @@ fun DownloadsScreen(onBack: (() -> Unit)? = null) {
         }
 
         if (torrentDownloads.isNotEmpty()) {
-            MobsterSectionHeading("Downloading")
+            Text("DOWNLOADING", style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary)
         }
 
         torrentDownloads.forEach { torrent ->
@@ -318,10 +218,11 @@ fun DownloadsScreen(onBack: (() -> Unit)? = null) {
             Surface(
                 Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(MobsterCorners.card),
-                color = MaterialTheme.colorScheme.background
+                color = MaterialTheme.colorScheme.background,
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = .24f))
             ) {
                 Column(
-                    Modifier.fillMaxWidth().padding(vertical = MobsterSpacing.xs),
+                    Modifier.fillMaxWidth().padding(MobsterSpacing.md),
                     verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
                 ) {
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
@@ -374,12 +275,12 @@ fun DownloadsScreen(onBack: (() -> Unit)? = null) {
     if (jobsForTab.isNotEmpty()) {
         Text(
             when (selectedDownloadsTab) {
-                "Downloading" -> "Downloading"
-                "Completed" -> "Completed"
-                else -> "Download activity"
+                "Downloading" -> "DOWNLOADING"
+                "Completed" -> "COMPLETED"
+                else -> "DOWNLOAD ACTIVITY"
             },
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary
         )
     }
         jobsForTab.sortedByDescending { it.runAttemptCount }.forEach { work ->
@@ -389,20 +290,19 @@ fun DownloadsScreen(onBack: (() -> Unit)? = null) {
             val scheduledLabel = if (scheduledAt > System.currentTimeMillis()) {
                 java.text.DateFormat.getDateTimeInstance().format(java.util.Date(scheduledAt))
             } else null
-            val paused = work.id in pausedIds
+            val paused = work.state == WorkInfo.State.SUCCEEDED && work.outputData.getString("status") == "paused"
             val percent = when {
                 paused || work.state == WorkInfo.State.FAILED || work.state == WorkInfo.State.SUCCEEDED ->
                     work.outputData.getInt("percent", work.progress.getInt("percent", 0))
                 else -> work.progress.getInt("percent", 0)
             }.coerceIn(0, 100)
             val failed = work.state == WorkInfo.State.FAILED
-            val running = !paused && (work.state == WorkInfo.State.RUNNING || work.state == WorkInfo.State.ENQUEUED || work.state == WorkInfo.State.BLOCKED)
+            val running = work.state == WorkInfo.State.RUNNING || work.state == WorkInfo.State.ENQUEUED
             val terminal = work.state == WorkInfo.State.SUCCEEDED ||
                 work.state == WorkInfo.State.FAILED || work.state == WorkInfo.State.CANCELLED
             val status = when {
                 paused -> "Paused"
                 failed -> "Couldn't finish"
-                work.state == WorkInfo.State.SUCCEEDED && work.outputData.getString("status") == "cancelled" -> "Cancelled"
                 work.state == WorkInfo.State.SUCCEEDED -> "Completed"
                 work.state == WorkInfo.State.CANCELLED -> "Cancelled"
                 scheduledLabel != null -> "Scheduled · ${scheduledLabel}"
@@ -415,10 +315,11 @@ fun DownloadsScreen(onBack: (() -> Unit)? = null) {
             Surface(
                 Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(MobsterCorners.card),
-                color = MaterialTheme.colorScheme.background
+                color = MaterialTheme.colorScheme.background,
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = .24f))
             ) {
                 Column(
-                    Modifier.fillMaxWidth().padding(vertical = MobsterSpacing.xs),
+                    Modifier.fillMaxWidth().padding(MobsterSpacing.md),
                     verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
                 ) {
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
@@ -429,13 +330,13 @@ fun DownloadsScreen(onBack: (() -> Unit)? = null) {
                         }
                         IconButton(onClick = { menuExpanded = true }) { Icon(Icons.Outlined.MoreVert, "More options", tint = MaterialTheme.colorScheme.onBackground) }
                         DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                            if (running || (paused && !work.state.isFinished)) {
+                            if (running) {
                                 DropdownMenuItem(text = { Text("Cancel") }, onClick = {
                                     menuExpanded = false
                                     DownloadTaskManager.cancel(context, work)
                                 })
                             }
-                            if (paused && work.state.isFinished) {
+                            if (paused) {
                                 DropdownMenuItem(text = { Text("Cancel and delete partial files") }, onClick = {
                                     menuExpanded = false
                                     DownloadTaskManager.discardPaused(context, work)
@@ -448,7 +349,7 @@ fun DownloadsScreen(onBack: (() -> Unit)? = null) {
                                     DownloadTaskManager.resume(context, work)
                                 })
                             }
-                            if (!paused && work.state == WorkInfo.State.ENQUEUED) {
+                            if (work.state == WorkInfo.State.ENQUEUED) {
                                 DropdownMenuItem(text = { Text("Restart") }, onClick = {
                                     menuExpanded = false
                                     DownloadTaskManager.restartQueued(context, work)
@@ -463,8 +364,8 @@ fun DownloadsScreen(onBack: (() -> Unit)? = null) {
                             }
                         }
                     }
-                    if (!paused && (work.state == WorkInfo.State.ENQUEUED || work.state == WorkInfo.State.BLOCKED ||
-                        (work.state == WorkInfo.State.RUNNING && percent == 0))) {
+                    if (work.state == WorkInfo.State.ENQUEUED || work.state == WorkInfo.State.BLOCKED ||
+                        (work.state == WorkInfo.State.RUNNING && percent == 0)) {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     } else {
                         LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
@@ -473,7 +374,6 @@ fun DownloadsScreen(onBack: (() -> Unit)? = null) {
                         Text(
                             when {
                                 work.state == WorkInfo.State.SUCCEEDED && work.outputData.getString("status") == "completed" -> "Complete"
-                                work.outputData.getString("status") == "cancelled" -> "Cancelled"
                                 paused -> "${percent}% · Paused"
                                 failed -> "${percent}% · Failed"
                                 else -> "${percent}%"
@@ -497,108 +397,31 @@ fun DownloadsScreen(onBack: (() -> Unit)? = null) {
             verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text("Completed files", style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("COMPLETED FILES", style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary)
             TextButton(onClick = { refresh++ }) { Text("Refresh") }
         }
-        if (playlistGroups.isNotEmpty()) {
-            MobsterSectionHeading("Offline playlists")
-            playlistGroups.forEach { group ->
-                var expanded by remember(group.id) { mutableStateOf(false) }
-                val available = group.entries.mapNotNull { entry ->
-                    entry.position.takeIf { entry.uri?.let { uri ->
-                        filesByKey[MobsterOfflinePlaylistIndex.mediaKey(uri)]?.mimeType?.let { mime ->
-                            mime.startsWith("video/", true) || mime == "application/x-matroska"
-                        } == true
-                    } == true }
-                }.toSet()
-                val downloaded = available.size
-                fun openOccurrence(entry: MobsterOfflinePlaylistIndex.Entry) {
-                    val file = entry.uri?.let { filesByKey[MobsterOfflinePlaylistIndex.mediaKey(it)] } ?: return
-                    val intent = Intent(VideoRequest.ACTION)
-                        .putExtra(VideoRequest.EXTRA_PLAYER_URL, file.uri.toString())
-                        .putExtra(VideoRequest.EXTRA_PLAYER_TITLE, entry.title)
-                        .putExtra(VideoRequest.EXTRA_PLAYER_SURFACE, "downloads")
-                        .putExtra(VideoRequest.EXTRA_RETURN_TO_PLAYLIST, true)
-                        .putExtra(VideoRequest.EXTRA_OFFLINE_PLAYLIST_ID, group.id)
-                        .putExtra(VideoRequest.EXTRA_OFFLINE_PLAYLIST_POSITION, entry.position)
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    runCatching { launchMobsterAudioOrActivity(context, intent) }
-                        .onFailure { Toast.makeText(context, "Can't open this downloaded file.", Toast.LENGTH_SHORT).show() }
-                }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(group.title, style = MaterialTheme.typography.titleMedium, maxLines = 2)
-                        Text("$downloaded of ${group.expectedCount} saved", style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    TextButton(enabled = available.isNotEmpty(), onClick = {
-                        MobsterOfflinePlaylistIndex.resumeEntry(context, group, available)?.let(::openOccurrence)
-                    }) { Text("Play / resume") }
-                    TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Hide" else "Open") }
-                }
-                if (expanded) {
-                    TextButton(enabled = available.isNotEmpty() && exportingGroupId == null, onClick = {
-                        exportingGroupId = group.id
-                        scope.launch {
-                            val result = withContext(Dispatchers.IO) {
-                                runCatching { MobsterOfflinePlaylistIndex.exportManifest(context, group.id) }
-                            }
-                            result.onSuccess { manifest ->
-                                pendingManifest = manifest
-                                exportManifestFile.launch("mobster-playlist-${group.id.take(8)}.json")
-                            }.onFailure {
-                                exportingGroupId = null
-                                Toast.makeText(context, it.message ?: "Couldn't export playlist.", Toast.LENGTH_LONG).show()
-                            }
-                        }
-                    }) { Text(if (exportingGroupId == group.id) "Verifying files…" else "Export playlist manifest") }
-                    group.entries.forEach { entry ->
-                        var menu by remember(group.id, entry.position) { mutableStateOf(false) }
-                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        TextButton(enabled = entry.position in available, modifier = Modifier.weight(1f), onClick = { openOccurrence(entry) }) {
-                            Text("${entry.position}. ${entry.title}" + if (entry.position !in available) " · Not available offline" else "")
-                        }
-                        if (entry.uri != null) Box {
-                            IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "More options") }
-                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                                DropdownMenuItem(text = { Text("Remove from playlist (keep file)") }, onClick = {
-                                    menu = false
-                                    scope.launch {
-                                        val removed = withContext(Dispatchers.IO) {
-                                            runCatching { MobsterOfflinePlaylistIndex.remove(context, group.id, entry.position, entry.uri) }
-                                                .getOrDefault(false)
-                                        }
-                                        if (removed) refresh++
-                                        else Toast.makeText(context, "Couldn't remove this playlist entry.", Toast.LENGTH_SHORT).show()
-                                    }
-                                })
-                            }
-                        }
-                        }
-                    }
-                }
-            }
-            MobsterSectionHeading("Standalone downloads")
-        }
-        if (standaloneFiles.isEmpty()) {
-            if (playlistGroups.isEmpty()) MbIllustration(MbScene.DOWNLOADS, modifier = Modifier.width(160.dp).align(androidx.compose.ui.Alignment.CenterHorizontally))
-            Text(if (playlistGroups.isNotEmpty()) "No standalone downloads." else "Completed downloads will appear here.",
+        if (items.isEmpty()) {
+            Text("Completed downloads will appear here.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
-            Column(
+            androidx.compose.foundation.layout.FlowRow(
                 modifier = Modifier.fillMaxWidth(),
+                maxItemsInEachRow = 2,
+                horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
                 verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
             ) {
-                standaloneFiles.forEach { item ->
+                items.forEach { item ->
                     var menuExpanded by remember(item.uri) { mutableStateOf(false) }
                     Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        color = MaterialTheme.colorScheme.background
+                        modifier = Modifier.fillMaxWidth(.48f),
+                        shape = RoundedCornerShape(MobsterCorners.control),
+                        color = MaterialTheme.colorScheme.background,
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = .24f))
                     ) {
-                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
-                            Box(Modifier.width(112.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
+                            Box(Modifier.fillMaxWidth()) {
                                 Surface(
                                     onClick = {
                                         val isVideo = item.mimeType?.startsWith("video/", true) == true
@@ -636,8 +459,9 @@ fun DownloadsScreen(onBack: (() -> Unit)? = null) {
                                                 .background(MaterialTheme.colorScheme.surfaceVariant),
                                             contentAlignment = androidx.compose.ui.Alignment.Center
                                         ) {
-                                            Icon(if (item.mimeType?.startsWith("audio/", true) == true) Icons.Outlined.MusicNote else Icons.Outlined.PlayArrow,
-                                                contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Text(if (item.mimeType?.startsWith("audio/", true) == true) "♫" else "▶",
+                                                style = MaterialTheme.typography.headlineMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                     }
                                 }
@@ -692,8 +516,8 @@ fun DownloadsScreen(onBack: (() -> Unit)? = null) {
                             }
                             Text(
                                 item.name,
-                                Modifier.weight(1f),
-                                style = MaterialTheme.typography.bodyMedium,
+                                Modifier.padding(horizontal = MobsterSpacing.sm, vertical = MobsterSpacing.xs),
+                                style = MaterialTheme.typography.bodySmall,
                                 maxLines = 2,
                                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                             )
@@ -704,16 +528,13 @@ fun DownloadsScreen(onBack: (() -> Unit)? = null) {
         }
         }
     }
-    }
 
     if (showAddTorrent) {
-        ModalBottomSheet(onDismissRequest = { showAddTorrent = false },
-            containerColor = MaterialTheme.colorScheme.background.copy(alpha = .98f),
-            contentColor = MaterialTheme.colorScheme.onBackground,
-            shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md).imePadding().verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
-                    Text("Add torrent", style = MaterialTheme.typography.titleLarge)
+        AlertDialog(
+            onDismissRequest = { showAddTorrent = false },
+            title = { Text("Add torrent") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
                     OutlinedTextField(
                         value = magnetDraft,
                         onValueChange = { magnetDraft = it },
@@ -730,10 +551,10 @@ fun DownloadsScreen(onBack: (() -> Unit)? = null) {
                         onClick = { torrentFilePicker.launch(arrayOf("*/*")) },
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("Choose torrent file") }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
-                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    TextButton(onClick = { showAddTorrent = false }) { Text("Cancel") }
-                    Button(
+                }
+            },
+            confirmButton = {
+                Button(
                     enabled = magnetDraft.trim().startsWith("magnet:?"),
                     onClick = {
                         runCatching {
@@ -746,14 +567,33 @@ fun DownloadsScreen(onBack: (() -> Unit)? = null) {
                             Toast.makeText(context, it.message ?: "Invalid magnet link", Toast.LENGTH_LONG).show()
                         }
                     }
-                ) { Text("Add torrent") }
-                    }
-                    Spacer(Modifier.height(MobsterSpacing.sm))
-                }
-        }
+                ) { Text("Start") }
+            },
+            dismissButton = { TextButton(onClick = { showAddTorrent = false }) { Text("Cancel") } }
+        )
     }
 }
 
+
+private fun isMediaAccessibilityEnabled(context: android.content.Context): Boolean {
+    val expected = ComponentName(context, MediaAccessibilityService::class.java).flattenToString()
+    val enabled = Settings.Secure.getString(
+        context.contentResolver,
+        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+    ).orEmpty()
+    return enabled.split(':').any { it.equals(expected, ignoreCase = true) }
+}
+
+private fun isMediaSessionAccessEnabled(context: android.content.Context): Boolean {
+    val expected = ComponentName(context, MediaSessionCaptureService::class.java).flattenToString()
+    val enabled = Settings.Secure.getString(
+        context.contentResolver,
+        "enabled_notification_listeners"
+    ).orEmpty()
+    return enabled.split(':').any {
+        ComponentName.unflattenFromString(it)?.flattenToString()?.equals(expected, ignoreCase = true) == true
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -766,8 +606,6 @@ fun SettingsScreen(
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("vidzap_settings", 0) }
     val accountScope = rememberCoroutineScope()
-    val lifecycleOwner = LocalLifecycleOwner.current
-    var notificationsEnabled by remember { mutableStateOf(MobsterPermissionPolicy.hasNotifications(context)) }
     var quality by remember { mutableStateOf(prefs.getString("default_quality", "Best available") ?: "Best available") }
     var location by remember { mutableStateOf(prefs.getString("download_location", "Downloads/Mobster") ?: "Downloads/Mobster") }
     var wifiOnlyDownloads by remember { mutableStateOf(prefs.getBoolean("downloads_wifi_only", false)) }
@@ -780,8 +618,7 @@ fun SettingsScreen(
     val downloadRecommendationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        val canNotify = granted && MobsterPermissionPolicy.hasNotifications(context)
-        notificationsEnabled = MobsterPermissionPolicy.hasNotifications(context)
+        val canNotify = granted && androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()
         downloadRecommendations = canNotify
         prefs.edit().putBoolean(DownloadRecommendationWorker.KEY_ENABLED, canNotify).apply()
         if (canNotify) DownloadRecommendationWorker.scheduleCheck(context)
@@ -791,21 +628,19 @@ fun SettingsScreen(
             Toast.LENGTH_SHORT
         ).show()
     }
-    val appNotificationPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) {
-        notificationsEnabled = MobsterPermissionPolicy.hasNotifications(context)
-        downloadRecommendations = notificationsEnabled && prefs.getBoolean(DownloadRecommendationWorker.KEY_ENABLED, true)
-    }
     fun updateDownloadRecommendations(enabled: Boolean) {
         if (!enabled) {
             downloadRecommendations = false
             prefs.edit().putBoolean(DownloadRecommendationWorker.KEY_ENABLED, false).apply()
-        } else if (MobsterPermissionPolicy.notificationRequiresRuntimePrompt(context)) {
-            MobsterPermissionPolicy.recordNotificationPrompt(context)
-            downloadRecommendationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-        } else if (!MobsterPermissionPolicy.hasNotifications(context)) {
-            MobsterPermissionPolicy.openSettings(context, MobsterPermissionPolicy.notificationSettings(context))
+        } else if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            downloadRecommendationPermissionLauncher.launch("android.permission.POST_NOTIFICATIONS")
+        } else if (!androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+            context.startActivity(
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            )
         } else {
             downloadRecommendations = true
             prefs.edit().putBoolean(DownloadRecommendationWorker.KEY_ENABLED, true).apply()
@@ -838,11 +673,8 @@ fun SettingsScreen(
     }
     var autoDetect by remember {
         mutableStateOf(
-            MobsterPermissionPolicy.automaticDetectionEnabled(
-                MobsterPermissionPolicy.hasAccessibility(context),
-                prefs.getBoolean("accessibility_disclosure_accepted", false),
-                prefs.getBoolean("auto_detect", false)
-            )
+            prefs.getBoolean("auto_detect", false) &&
+                prefs.getBoolean("accessibility_disclosure_accepted", false)
         )
     }
     var showAccessibilityDisclosure by remember { mutableStateOf(false) }
@@ -851,26 +683,8 @@ fun SettingsScreen(
     var customFolderName by remember { mutableStateOf(customTree?.let {
         DocumentFile.fromTreeUri(context, Uri.parse(it))?.name
     } ?: "") }
-    var accessibilityEnabled by remember { mutableStateOf(MobsterPermissionPolicy.hasAccessibility(context)) }
-    var mediaSessionAccessEnabled by remember { mutableStateOf(MobsterPermissionPolicy.hasMediaSessionAccess(context)) }
-    fun updatePermissionState() {
-        accessibilityEnabled = MobsterPermissionPolicy.hasAccessibility(context)
-        mediaSessionAccessEnabled = MobsterPermissionPolicy.hasMediaSessionAccess(context)
-        notificationsEnabled = MobsterPermissionPolicy.hasNotifications(context)
-        autoDetect = MobsterPermissionPolicy.automaticDetectionEnabled(
-            accessibilityEnabled, prefs.getBoolean("accessibility_disclosure_accepted", false),
-            prefs.getBoolean("auto_detect", false)
-        )
-        if (!autoDetect) prefs.edit().putBoolean("auto_detect", false).apply()
-        downloadRecommendations = notificationsEnabled && prefs.getBoolean(DownloadRecommendationWorker.KEY_ENABLED, true)
-    }
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) updatePermissionState()
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
+    var accessibilityEnabled by remember { mutableStateOf(isMediaAccessibilityEnabled(context)) }
+    var mediaSessionAccessEnabled by remember { mutableStateOf(isMediaSessionAccessEnabled(context)) }
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
             try {
@@ -882,37 +696,21 @@ fun SettingsScreen(
             } catch (_: Exception) { }
         }
     }
-    // A system Settings screen does not return a permission result; re-read real access.
-    // Only an explicit request to turn detection on may change the local preference.
-    var enableDetectionOnReturn by rememberSaveable { mutableStateOf(false) }
     val accessibilitySettingsLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
-        accessibilityEnabled = MobsterPermissionPolicy.hasAccessibility(context)
-        if (enableDetectionOnReturn) {
-            prefs.edit().putBoolean("auto_detect", MobsterPermissionPolicy.allowAfterSettings(
-                accessibilityEnabled, prefs.getBoolean("accessibility_disclosure_accepted", false), true
-            )).apply()
+        accessibilityEnabled = isMediaAccessibilityEnabled(context)
+        if (!accessibilityEnabled) {
+            autoDetect = false
+            prefs.edit().putBoolean("auto_detect", false).apply()
         }
-        enableDetectionOnReturn = false
-        updatePermissionState()
-    }
-    fun openAccessibilitySettings(enableOnReturn: Boolean) {
-        enableDetectionOnReturn = enableOnReturn
-        val launched = MobsterPermissionPolicy.openSettings(context, Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) {
-            accessibilitySettingsLauncher.launch(it)
-        }
-        if (!launched) enableDetectionOnReturn = false
     }
     val requestAccessibilitySetup = {
         if (prefs.getBoolean("accessibility_disclosure_accepted", false)) {
-            if (accessibilityEnabled) {
-                autoDetect = true
-                prefs.edit().putBoolean("auto_detect", true).apply()
-            } else {
-                autoDetect = false
-                prefs.edit().putBoolean("auto_detect", false).apply()
-                openAccessibilitySettings(true)
+            autoDetect = true
+            prefs.edit().putBoolean("auto_detect", true).apply()
+            if (!accessibilityEnabled) {
+                accessibilitySettingsLauncher.launch(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             }
         } else {
             showAccessibilityDisclosure = true
@@ -920,17 +718,14 @@ fun SettingsScreen(
     }
     val mediaSessionSettingsLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
-    ) { updatePermissionState() }
+    ) { mediaSessionAccessEnabled = isMediaSessionAccessEnabled(context) }
     val qualities = listOf("Best available", "1080p", "720p", "480p", "360p", "Audio only")
     Column(
-        Modifier.fillMaxSize().padding(horizontal = MobsterSpacing.md)
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = MobsterSpacing.lg, vertical = MobsterSpacing.md),
+        verticalArrangement = Arrangement.spacedBy(MobsterSpacing.lg)
     ) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            MobsterBackAction(onBack)
-            Text("Settings", style = MaterialTheme.typography.titleLarge, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
-        }
-        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(bottom = MobsterSpacing.md),
-            verticalArrangement = Arrangement.spacedBy(MobsterSpacing.md)) {
+        MobsterBackAction(onBack)
+        MobsterPageHeading(title = "Settings")
 
         SettingsGroup("APPEARANCE") {
             Column(verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
@@ -940,16 +735,16 @@ fun SettingsScreen(
                 ) {
                     listOf("system" to "System", "light" to "Light", "dark" to "Dark").forEach { (value, label) ->
                         FilterChip(
-                            modifier = Modifier.heightIn(min = MobsterTouchTarget.minimum),
+                            modifier = Modifier.weight(1f).heightIn(min = MobsterTouchTarget.minimum),
                             selected = themeMode == value,
                             onClick = { onThemeModeChange(value) },
-                            border = null,
-                            colors = FilterChipDefaults.filterChipColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = .14f),
-                                selectedLabelColor = MaterialTheme.colorScheme.primary),
-                            label = { Text(label, maxLines = 1,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
+                            label = {
+                                Text(
+                                    label,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                )
+                            }
                         )
                     }
                 }
@@ -967,27 +762,22 @@ fun SettingsScreen(
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
             SettingsPreferenceRow(
-                "App notifications",
-                summary = if (notificationsEnabled) "Enabled · Manage in Android Settings" else "Disabled · Allow notifications"
+                "App notifications"
             ) {
-                if (MobsterPermissionPolicy.notificationRequiresRuntimePrompt(context)) {
-                    MobsterPermissionPolicy.recordNotificationPrompt(context)
-                    appNotificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-                } else {
-                    MobsterPermissionPolicy.openSettings(context, MobsterPermissionPolicy.notificationSettings(context))
-                }
+                context.startActivity(
+                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                )
             }
         }
 
         SettingsGroup("PLAYBACK & DATA") {
             SettingsPreferenceRow(
                 "Media session access",
-                if (mediaSessionAccessEnabled) "Enabled · Reads media metadata from other apps" else "Optional · Android may restrict this access for downloaded apps",
+                if (mediaSessionAccessEnabled) "Enabled · Reads media metadata from other apps" else "Disabled · Reads media metadata from other apps when enabled",
                 trailing = { Text("Manage", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary) },
                 onClick = {
-                    MobsterPermissionPolicy.openMediaSessionSettings(context) {
-                        mediaSessionSettingsLauncher.launch(it)
-                    }
+                    mediaSessionSettingsLauncher.launch(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                 }
             )
         }
@@ -1001,9 +791,20 @@ fun SettingsScreen(
                 },
                 onClick = { updateWifiOnlyDownloads(!wifiOnlyDownloads) }
             )
-            Box(Modifier.fillMaxWidth()) {
-                SettingsPreferenceRow("Default quality", summary = quality, onClick = { qualityOpen = true })
-                DropdownMenu(expanded = qualityOpen, onDismissRequest = { qualityOpen = false }) {
+            ExposedDropdownMenuBox(expanded = qualityOpen, onExpandedChange = { qualityOpen = !qualityOpen }) {
+                TextField(
+                    value = quality, onValueChange = {}, readOnly = true,
+                    label = { Text("Default quality") },
+                    modifier = Modifier.fillMaxWidth().menuAnchor(),
+                    shape = RoundedCornerShape(MobsterCorners.control),
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surface,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                        focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
+                        unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent
+                    )
+                )
+                ExposedDropdownMenu(expanded = qualityOpen, onDismissRequest = { qualityOpen = false }) {
                     qualities.forEach { item ->
                         DropdownMenuItem(text = { Text(item) }, onClick = {
                             quality = item
@@ -1013,14 +814,24 @@ fun SettingsScreen(
                     }
                 }
             }
-            SettingsPreferenceRow("Storage path",
-                summary = if (customFolderName.isNotBlank()) customFolderName else location,
-                onClick = { folderPicker.launch(null) })
-            if (customFolderName.isNotBlank()) TextButton(onClick = {
-                prefs.edit().remove("download_tree_uri").putString("download_location", "Downloads/Mobster").apply()
-                customFolderName = ""
-                location = "Downloads/Mobster"
-            }) { Text("Reset storage path") }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Storage path", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    if (customFolderName.isNotBlank()) customFolderName else location,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { folderPicker.launch(null) }) { Text("Choose folder") }
+                    if (customFolderName.isNotBlank()) {
+                        TextButton(onClick = {
+                            prefs.edit().remove("download_tree_uri").putString("download_location", "Downloads/Mobster").apply()
+                            customFolderName = ""
+                            location = "Downloads/Mobster"
+                        }) { Text("Reset") }
+                    }
+                }
+            }
         }
 
         SettingsGroup("ACCESSIBILITY & AUTOMATIC DETECTION") {
@@ -1038,40 +849,16 @@ fun SettingsScreen(
                     })
                 }
             )
-            SettingsPreferenceRow(
-                if (accessibilityEnabled) "Review accessibility access" else "Review optional accessibility access",
-                if (accessibilityEnabled) "Android Settings" else MobsterPermissionPolicy.restrictedAccessNote(android.os.Build.VERSION.SDK_INT),
-                onClick = {
-                    if (accessibilityEnabled) openAccessibilitySettings(false) else requestAccessibilitySetup()
-                }
-            )
-            Text(MobsterPermissionPolicy.SHARE_FALLBACK,
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+            Text(
+                if (accessibilityEnabled) "Accessibility service is enabled." else "Accessibility service needs to be enabled in Android Settings.",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = MobsterSpacing.sm))
-        }
-
-        val recommendationOwner by MobsterSession.accountId.collectAsState()
-        recommendationOwner?.let { owner ->
-            SettingsGroup("PRIVACY") {
-                // Privacy deletion and prior account choices remain available;
-                // these are not recommendation setup requirements.
-                SettingsPreferenceRow("Clear recommendation cache") {
-                    accountScope.launch {
-                        try {
-                            val state = MobsterEngagementSync.read(owner)
-                            if (state.revision > 0 || state.enabled) MobsterEngagementSync.action(owner, "clear")
-                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                MobsterNativeEngagement.clearLocalSignals(owner)
-                            }
-                            Toast.makeText(context, "Recommendation cache cleared. Library history is managed separately.", Toast.LENGTH_SHORT).show()
-                        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                        catch (_: Exception) {
-                            Toast.makeText(context, "Could not clear recommendation data.", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                }
-            }
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            androidx.compose.material3.Button(
+                onClick = { requestAccessibilitySetup() },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text(if (accessibilityEnabled) "Review accessibility access" else "Enable accessibility detection") }
         }
 
         SettingsGroup("HELP & SUPPORT") {
@@ -1080,30 +867,25 @@ fun SettingsScreen(
             ) { onOpenAbout() }
         }
     }
-    }
     // Preserve the actual permission disclosure rather than decorative copy.
     if (showAccessibilityDisclosure) {
         AlertDialog(onDismissRequest = { showAccessibilityDisclosure = false },
             title = { Text("Accessibility access") },
-            text = { Text("Mobster reads text, content descriptions and URLs exposed by other apps through Android Accessibility to detect media. Detection is optional, processed locally, and may not work in every app. " +
-                MobsterPermissionPolicy.restrictedAccessNote(android.os.Build.VERSION.SDK_INT) + " " +
-                MobsterPermissionPolicy.SHARE_FALLBACK) },
+            text = { Text("Mobster reads text, content descriptions and URLs exposed by other apps through Android Accessibility to detect media. Detection is optional, processed locally, and may not work in every app. You can turn it off in Settings.") },
             confirmButton = { TextButton(onClick = {
-                prefs.edit().putBoolean("accessibility_disclosure_accepted", true).apply()
+                prefs.edit().putBoolean("accessibility_disclosure_accepted", true)
+                    .putBoolean("auto_detect", true).apply()
+                autoDetect = true
                 showAccessibilityDisclosure = false
-                requestAccessibilitySetup()
-            }) { Text("Review Android Settings") } },
+                if (!accessibilityEnabled) accessibilitySettingsLauncher.launch(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }) { Text("Agree and continue") } },
             dismissButton = { TextButton(onClick = { showAccessibilityDisclosure = false }) { Text("Cancel") } })
     }
 }
 
 @Composable
 private fun SettingsGroup(title: String, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
-        MobsterSectionHeading(title.lowercase().replaceFirstChar { it.uppercase() })
-        content()
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .45f))
-    }
+    MobsterSettingsPanel(title = title, content = content)
 }
 
 @Composable
@@ -1118,14 +900,11 @@ private fun SettingsPreferenceRow(
         "App notifications" -> Icons.Outlined.Notifications
         "Media session access" -> Icons.Outlined.MusicNote
         "Download on Wi-Fi only" -> Icons.Outlined.Wifi
-        "Default quality" -> Icons.Outlined.SmartDisplay
-        "Storage path" -> Icons.Outlined.Folder
         "Detect media in other apps" -> Icons.Outlined.Search
         "About Mobster" -> Icons.Outlined.Info
         else -> Icons.Outlined.Settings
     }
-    MobsterListRow(icon, title, subtitle = summary, onClick = onClick, trailing = trailing,
-        horizontalPadding = 0.dp)
+    MobsterListRow(icon, title, subtitle = summary, onClick = onClick, trailing = trailing)
 }
 
 @Composable
@@ -1139,22 +918,19 @@ fun AboutScreen(onBack: () -> Unit) {
     fun open(url: String) {
         try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) { }
     }
-    Column(Modifier.fillMaxSize().padding(horizontal = MobsterSpacing.md)) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            MobsterBackAction(onBack)
-            Text("About Mobster", style = MaterialTheme.typography.titleLarge, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        TextButton(onClick = onBack) { Text("Back") }
+        MobsterPageHeading(title = "About Mobster")
+        MobsterSectionCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Text("Developer", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                Text("inzyhere", style = MaterialTheme.typography.titleLarge)
+                Text("Independent developer")
+            }
         }
-        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(bottom = MobsterSpacing.md),
-            verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
-            Text("Mobster", style = MaterialTheme.typography.headlineMedium,
-                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-            Text("Version $versionName · Android app", style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(MobsterSpacing.md))
-            MobsterListRow(Icons.Outlined.Info, "Project information", subtitle = "Source repository · inzyhere", onClick = { open("https://github.com/inzyhere/Mobster") })
-            MobsterListRow(Icons.Outlined.Person, "Developer", subtitle = "@inzyhere", onClick = { open("https://github.com/inzyhere") })
-            MobsterListRow(Icons.Outlined.Description, "License", onClick = { open("https://github.com/inzyhere/Mobster/blob/feature/mobster-discovery-feed/LICENSE") })
-        }
+        TextButton(onClick = { open("https://github.com/inzyhere") }, modifier = Modifier.fillMaxWidth()) { Text("GitHub profile · @inzyhere") }
+        Button(onClick = { open("https://github.com/inzyhere/UniversalVideoExtractor") }, modifier = Modifier.fillMaxWidth()) { Text("Mobster source repository") }
+        Text("Version $versionName · Android", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

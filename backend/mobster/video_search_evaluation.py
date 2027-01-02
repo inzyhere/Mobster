@@ -67,7 +67,6 @@ def score(query, results, judgments, k=10):
     top = results[:k]
     seen = set()
     domains = set()
-    top5_domains = set()
     grades = []
     duplicate = document = invalid = wrong_episode = 0
     first_relevant = None
@@ -82,10 +81,7 @@ def score(query, results, judgments, k=10):
             duplicate += 1
             continue
         seen.add(key)
-        host = urlsplit(url).hostname.removeprefix("www.")
-        domains.add(host)
-        if position <= 5:
-            top5_domains.add(host)
+        domains.add(urlsplit(url).hostname)
         if document_page(url) or item.get("content_type") != "video":
             document += 1
         title = item.get("title")
@@ -108,7 +104,6 @@ def score(query, results, judgments, k=10):
         "duplicate_count": duplicate, "document_count": document,
         "invalid_count": invalid, "wrong_episode_count": wrong_episode,
         "distinct_domains": len(domains),
-        "distinct_domains_at_5": len(top5_domains),
         "judgment_coverage": len(grades) / len(top) if top else None,
         "condensed_ndcg": dcg(grades) / ideal if ideal else None,
         "mrr": mrr,
@@ -142,8 +137,6 @@ def evaluate(cases, fetch, k=10):
         "errors": len(records) - len(ok),
         "zero_result_rate": mean("zero_result"),
         "mean_distinct_domains": mean("distinct_domains"),
-        "mean_distinct_domains_at_5": mean("distinct_domains_at_5"),
-        "median_ms": statistics.median(latencies) if latencies else None,
         "judgment_coverage": mean("judgment_coverage"),
         "condensed_ndcg": mean("condensed_ndcg"),
         "ndcg_queries": sum(r["condensed_ndcg"] is not None for r in ok),

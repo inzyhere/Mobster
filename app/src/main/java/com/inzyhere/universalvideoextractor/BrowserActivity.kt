@@ -31,10 +31,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -44,17 +40,20 @@ import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.SmallFloatingActionButton
-import com.inzyhere.universalvideoextractor.MobsterArtworkIcon as Icon
+import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
@@ -105,7 +104,6 @@ class BrowserActivity : ComponentActivity() {
 }
 
 @SuppressLint("SetJavaScriptEnabled")
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MobsterBrowser(
     startUrl: String,
@@ -128,10 +126,10 @@ private fun MobsterBrowser(
     }
     var history by remember { mutableStateOf(readBrowserUrls("history")) }
     var bookmarks by remember { mutableStateOf(readBrowserUrls("bookmarks")) }
-    var showHistory by rememberSaveable { mutableStateOf(false) }
-    var showBookmarks by rememberSaveable { mutableStateOf(false) }
+    var showHistory by remember { mutableStateOf(false) }
+    var showBookmarks by remember { mutableStateOf(false) }
     val currentUrl = remember { mutableStateOf(startUrl) }
-    val address = remember { mutableStateOf(startUrl.takeUnless { it == "about:blank" }.orEmpty()) }
+    val address = remember { mutableStateOf(startUrl) }
     val detectedMedia = remember { mutableStateOf("") }
     val detectedHeaders = remember { mutableStateOf("") }
     val progress = remember { mutableStateOf(0) }
@@ -176,7 +174,10 @@ private fun MobsterBrowser(
             value.startsWith("https://") || value.startsWith("http://") -> value
             value.contains(".") && !value.contains(" ") -> "https://$value"
             else -> {
-                context.startActivity(DiscoverySearchActivity.createIntent(context, value, "Web"))
+                context.startActivity(Intent(context, DiscoverySearchActivity::class.java).apply {
+                    putExtra(DiscoverySearchActivity.EXTRA_QUERY, value)
+                    putExtra(DiscoverySearchActivity.EXTRA_INITIAL_TAB, "Web")
+                })
                 return
             }
         }
@@ -188,35 +189,31 @@ private fun MobsterBrowser(
         webViewState.value?.goBack()
     }
 
-    val blankPage = currentUrl.value.isBlank() || currentUrl.value == "about:blank"
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.xs, vertical = MobsterSpacing.xs).heightIn(min = MobsterTouchTarget.minimum),
             verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { if (webViewState.value?.canGoBack() == true) webViewState.value?.goBack() else (context as? Activity)?.finish() }) {
+            IconButton(onClick = { if (webViewState.value?.canGoBack() == true) webViewState.value?.goBack() }) {
                 Icon(Icons.Outlined.ArrowBack, contentDescription = "Back")
             }
+            IconButton(onClick = { if (webViewState.value?.canGoForward() == true) webViewState.value?.goForward() }) {
+                Icon(Icons.Outlined.ArrowForward, contentDescription = "Forward")
+            }
             TextField(
-                value = address.value, onValueChange = { address.value = it.takeUnless { v -> v == "about:blank" }.orEmpty() },
+                value = address.value, onValueChange = { address.value = it },
                 modifier = Modifier.weight(1f), singleLine = true,
                 shape = RoundedCornerShape(MobsterCorners.control),
                 colors = TextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.background,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.background,
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
                     focusedIndicatorColor = Color.Transparent,
                     unfocusedIndicatorColor = Color.Transparent
                 ),
-                placeholder = { Text("Open a web address") },
+                placeholder = { Text("Search or enter address") },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                 keyboardActions = KeyboardActions(onGo = { navigate(address.value) })
             )
             IconButton(onClick = { navigate(address.value) }) {
-                Icon(Icons.Outlined.ArrowForward, contentDescription = "Open address")
-            }
-        }
-        if (!blankPage) Row(Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.xs),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
-            IconButton(onClick = { if (webViewState.value?.canGoForward() == true) webViewState.value?.goForward() }) {
-                Icon(Icons.Outlined.ArrowForward, contentDescription = "Forward")
+                Icon(Icons.Outlined.Search, contentDescription = "Go")
             }
             IconButton(onClick = {
                 val page = currentUrl.value
@@ -307,7 +304,7 @@ private fun MobsterBrowser(
 
                         override fun onProgressChanged(view: WebView?, newProgress: Int) {
                             progress.value = newProgress
-                            view?.url?.let { currentUrl.value = it; address.value = it.takeUnless { v -> v == "about:blank" }.orEmpty() }
+                            view?.url?.let { currentUrl.value = it; address.value = it }
                         }
                     }
                     webViewClient = object : WebViewClient() {
@@ -351,12 +348,12 @@ private fun MobsterBrowser(
                         override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                             detectedMedia.value = ""
                             detectedHeaders.value = ""
-                            url?.let { currentUrl.value = it; address.value = it.takeUnless { v -> v == "about:blank" }.orEmpty() }
+                            url?.let { currentUrl.value = it; address.value = it }
                         }
                         override fun onPageFinished(view: WebView?, url: String?) {
                             url?.let {
                                 currentUrl.value = it
-                                address.value = it.takeUnless { v -> v == "about:blank" }.orEmpty()
+                                address.value = it
                                 if (it.startsWith("https://") || it.startsWith("http://")) {
                                     history = (listOf(it) + history.filterNot { saved -> saved == it }).take(100)
                                     writeBrowserUrls("history", history)
@@ -444,13 +441,6 @@ private fun MobsterBrowser(
             update = { if (it.url.isNullOrBlank()) it.loadUrl(currentUrl.value.ifBlank { startUrl }) }
         )
         }
-        if (blankPage) Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md),
-                verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
-                MobsterListRow(Icons.Outlined.History, "History", onClick = { showHistory = true })
-                MobsterListRow(Icons.Outlined.BookmarkBorder, "Bookmarks", onClick = { showBookmarks = true })
-            }
-        }
         if (detectedMedia.value.isNotBlank() || isProbablePlaylistUrl(currentUrl.value)) {
             Column(
                 modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
@@ -491,35 +481,47 @@ private fun MobsterBrowser(
             }
         }
         }
-        if (showHistory || showBookmarks) {
-            val browsingHistory = showHistory
-            val urls = if (browsingHistory) history else bookmarks
-            fun dismissBrowserSheet() { showHistory = false; showBookmarks = false }
-            ModalBottomSheet(onDismissRequest = { dismissBrowserSheet() },
-                containerColor = MaterialTheme.colorScheme.background.copy(alpha = .98f),
-                contentColor = MaterialTheme.colorScheme.onBackground,
-                shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)) {
-                Column(Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState())
-                    .padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xs)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (browsingHistory) "History" else "Bookmarks", Modifier.weight(1f),
-                            style = MaterialTheme.typography.titleLarge)
-                        if (browsingHistory && history.isNotEmpty()) TextButton(onClick = {
-                            history = emptyList(); writeBrowserUrls("history", history)
-                        }) { Text("Clear") }
+        if (showHistory) {
+            AlertDialog(
+                onDismissRequest = { showHistory = false },
+                title = { Text("History") },
+                text = {
+                    Column {
+                        if (history.isEmpty()) Text("No browsing history yet.")
+                        history.take(12).forEach { item ->
+                            TextButton(onClick = { showHistory = false; navigate(item) }) {
+                                Text(item, maxLines = 1)
+                            }
+                        }
                     }
-                    if (urls.isEmpty()) Text(if (browsingHistory) "No browsing history yet." else "No bookmarks saved yet.",
-                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    urls.take(12).forEach { item ->
-                        MobsterListRow(if (browsingHistory) Icons.Outlined.History else Icons.Outlined.BookmarkBorder,
-                            runCatching { android.net.Uri.parse(item).host }.getOrNull()?.takeIf { it.isNotBlank() } ?: item,
-                            subtitle = item, horizontalPadding = 0.dp, onClick = { dismissBrowserSheet(); navigate(item) })
+                },
+                confirmButton = {
+                    Row {
+                        TextButton(onClick = { history = emptyList(); writeBrowserUrls("history", history) }) { Text("Clear") }
+                        TextButton(onClick = { showHistory = false }) { Text("Close") }
                     }
                 }
-            }
+            )
         }
-        if (!blankPage) Surface(color = MaterialTheme.colorScheme.background) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp),
+        if (showBookmarks) {
+            AlertDialog(
+                onDismissRequest = { showBookmarks = false },
+                title = { Text("Bookmarks") },
+                text = {
+                    Column {
+                        if (bookmarks.isEmpty()) Text("No bookmarks saved yet.")
+                        bookmarks.take(12).forEach { item ->
+                            TextButton(onClick = { showBookmarks = false; navigate(item) }) {
+                                Text(item, maxLines = 1)
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { showBookmarks = false }) { Text("Close") } }
+            )
+        }
+        Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(if (detectedMedia.value.isBlank()) "Browse the web" else "Media candidate detected",
                     modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelMedium,

@@ -1,0 +1,110 @@
+name: Recovery isolated PostgreSQL 18 rehearsal
+on:
+  push:
+    branches: [recovery/dec14-plus-72h]
+permissions:
+  contents: read
+jobs:
+  postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare disposable PostgreSQL 18 and separate fixture credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          root=$(mktemp -d "$RUNNER_TEMP/mobster-portable.XXXXXX")
+          chmod 700 "$root"
+          umask 077
+          for name in admin migrator runtime; do
+            openssl rand -hex 32 > "$root/$name"
+          done
+          touch "$root/api.env"
+          mkdir "$root/search"
+          {
+            echo "MOBSTER_PG_ADMIN_PASSWORD_FILE=$root/admin"
+            echo "MOBSTER_PG_MIGRATOR_PASSWORD_FILE=$root/migrator"
+            echo "MOBSTER_PG_RUNTIME_PASSWORD_FILE=$root/runtime"
+            echo "MOBSTER_API_ENV_FILE=$root/api.env"
+            echo "MOBSTER_SEARCH_DATA_DIR=$root/search"
+            echo "MOBSTER_LOCAL_UID=$(id -u)"
+            echo "MOBSTER_LOCAL_GID=$(id -g)"
+            echo "PORTABLE_FIXTURE_ROOT=$root"
+          } >> "$GITHUB_ENV"
+      - name: Validate private-network packaging and migrate an empty fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          compose=(docker compose -p mobster-pg18-ci -f deploy/selfhost/compose.yaml -f deploy/selfhost/compose.postgres.yaml)
+          "${compose[@]}" config --quiet
+          MOBSTER_RELEASE_API_IMAGE=mobster-api:ci-fixture MOBSTER_RELEASE_SEARCH_IMAGE=mobster-search:ci-fixture \
+            "${compose[@]}" -f deploy/selfhost/compose.release.yaml config --format json > "$PORTABLE_FIXTURE_ROOT/release-compose.json"
+          python - "$PORTABLE_FIXTURE_ROOT/release-compose.json" <<'PYCONFIG'
+          import json, sys
+          with open(sys.argv[1]) as stream:
+              cfg=json.load(stream)["services"]
+          for name in ("api", "search"):
+              assert cfg[name]["pull_policy"] == "never"
+              assert not cfg[name].get("build")
+          assert cfg["api"]["environment"]["MOBSTER_APPLY_MIGRATIONS"] == "false"
+          assert cfg["api"]["environment"]["MOBSTER_REQUIRE_RESTRICTED_RUNTIME"] == "true"
+          assert cfg["search"]["network_mode"] == "service:api"
+          assert cfg["postgres"]["image"].startswith("pgvector/")
+          print("Code-only release overlay validated; database configuration retained.")
+          PYCONFIG
+          "${compose[@]}" up -d --wait postgres
+          "${compose[@]}" build db-admin
+          "${compose[@]}" run --rm -T db-admin bootstrap
+          "${compose[@]}" run --rm -T -e MOBSTER_PORTABLE_REHEARSAL=synthetic-ci-only db-admin migrate
+          "${compose[@]}" run --rm -T -e MOBSTER_PORTABLE_REHEARSAL=synthetic-ci-only db-admin verify
+          "${compose[@]}" run --rm -T -e MOBSTER_PORTABLE_REHEARSAL=synthetic-ci-only --entrypoint python db-admin - seed < deploy/selfhost/tests/portable_db_rehearsal.py
+      - name: Dump, encrypt and restore synthetic data using PostgreSQL 18 tooling
+        shell: bash
+        run: |
+          set -euo pipefail
+          compose=(docker compose -p mobster-pg18-ci -f deploy/selfhost/compose.yaml -f deploy/selfhost/compose.postgres.yaml)
+          sudo apt-get update -o Acquire::Retries=2
+          sudo apt-get install -y --no-install-recommends age
+          umask 077
+          mkdir "$PORTABLE_FIXTURE_ROOT/backup-source" "$PORTABLE_FIXTURE_ROOT/backup-mount"
+          sudo mount --bind "$PORTABLE_FIXTURE_ROOT/backup-source" "$PORTABLE_FIXTURE_ROOT/backup-mount"
+          age-keygen -o "$PORTABLE_FIXTURE_ROOT/fixture.agekey"
+          recipient=$(age-keygen -y "$PORTABLE_FIXTURE_ROOT/fixture.agekey")
+          backup="$PORTABLE_FIXTURE_ROOT/backup-mount"
+          # A failed dump must not leave a completed backup or staging directory.
+          if bash deploy/selfhost/backup-postgres.sh mobster-pg18-absent "$backup" "$recipient"; then exit 1; fi
+          test -z "$(find "$backup" -mindepth 1 -maxdepth 1 -print -quit)"
+          if bash deploy/selfhost/backup-postgres.sh mobster-pg18-ci "$PORTABLE_FIXTURE_ROOT/backup-source" "$recipient"; then exit 1; fi
+          bash deploy/selfhost/backup-postgres.sh mobster-pg18-ci "$backup" "$recipient"
+          bundles=("$backup"/mobster-*)
+          test "${#bundles[@]}" = 1
+          (cd "${bundles[0]}" && sha256sum -c SHA256SUMS)
+          bash deploy/selfhost/backup-health.sh "$backup" 30
+          if bash deploy/selfhost/backup-health.sh "$PORTABLE_FIXTURE_ROOT/backup-source" 30; then exit 1; fi
+          if bash deploy/selfhost/backup-from-config.sh; then exit 1; fi
+          touch -d '48 hours ago' "${bundles[0]}/database.pgdump.age"
+          if bash deploy/selfhost/backup-health.sh "$backup" 30; then exit 1; fi
+          touch "${bundles[0]}/database.pgdump.age"
+          cp "${bundles[0]}/SHA256SUMS" "$PORTABLE_FIXTURE_ROOT/checksum"
+          printf '%064d  database.pgdump.age\n' 0 > "${bundles[0]}/SHA256SUMS"
+          if bash deploy/selfhost/backup-health.sh "$backup" 30; then exit 1; fi
+          cp "$PORTABLE_FIXTURE_ROOT/checksum" "${bundles[0]}/SHA256SUMS"
+          bash deploy/selfhost/backup-health.sh "$backup" 30
+          test "$(find "${bundles[0]}" -maxdepth 1 -type f | wc -l)" = 2
+          "${compose[@]}" exec -T postgres createdb -U postgres -O mobster_migrator mobster_rehearsal_restore
+          age --decrypt --identity "$PORTABLE_FIXTURE_ROOT/fixture.agekey" "${bundles[0]}/database.pgdump.age" |
+            "${compose[@]}" exec -T postgres pg_restore -U postgres --role=mobster_migrator --no-owner --no-privileges --exit-on-error --single-transaction -d mobster_rehearsal_restore
+          "${compose[@]}" run --rm -T -e MOBSTER_PORTABLE_REHEARSAL=synthetic-ci-only db-admin migrate --database mobster_rehearsal_restore
+          "${compose[@]}" run --rm -T -e MOBSTER_PORTABLE_REHEARSAL=synthetic-ci-only db-admin verify --database mobster_rehearsal_restore
+          "${compose[@]}" run --rm -T -e MOBSTER_PORTABLE_REHEARSAL=synthetic-ci-only --entrypoint python db-admin - restore < deploy/selfhost/tests/portable_db_rehearsal.py
+      - name: Remove disposable CI containers and generated fixture only
+        if: always()
+        run: |
+          if [ -n "${PORTABLE_FIXTURE_ROOT:-}" ]; then
+            docker compose -p mobster-pg18-ci -f deploy/selfhost/compose.yaml -f deploy/selfhost/compose.postgres.yaml down -v
+            if mountpoint -q "$PORTABLE_FIXTURE_ROOT/backup-mount"; then sudo umount "$PORTABLE_FIXTURE_ROOT/backup-mount" || exit 1; fi
+            rm -rf -- "$PORTABLE_FIXTURE_ROOT"
+          fi

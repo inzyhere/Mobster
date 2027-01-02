@@ -16,7 +16,6 @@ import yt_dlp
 from yt_dlp import YoutubeDL
 from download_format_selection import dedupe_download_formats
 from download_range_policy import is_retryable_range_status, select_range_validator, parse_content_range
-from public_domain_video import is_commons_file_page, youtube_source_family, resolve_public_domain_source, PublicDomainVideoUnavailable
 
 
 _EXTRACTOR_CLASSES = None
@@ -692,21 +691,6 @@ def analyze(url, qjs_path=None, source_package=None, source_kind=None, headers_j
     logger = DiagnosticLogger()
     try:
         request_headers = _parse_http_headers(headers_json)
-        if is_commons_file_page(url) or youtube_source_family(url):
-            try:
-                resolved = resolve_public_domain_source(url)
-            except PublicDomainVideoUnavailable as exc:
-                return json.dumps({"ok": False, "error": str(exc), "access_state": "unavailable",
-                                   "platform_profile": platform_profile, "source_locator": source_locator})
-            extension = os.path.splitext(urlsplit(resolved["url"]).path)[1].lstrip(".").lower()
-            return json.dumps({"ok": True, "title": resolved["title"], "duration": resolved["duration"],
-                               "extractor": "WikimediaCommonsPublicDomain", "license": resolved["license"],
-                               "license_url": resolved["license_url"], "source_url": resolved["source_url"],
-                               "formats": [{"format_id": "best", "ext": extension, "height": resolved["height"],
-                                            "filesize": resolved["content_length"], "resolution": "Verified video",
-                                            "format_note": resolved["license"], "separate": False}],
-                               "default_format_id": "best", "platform_profile": platform_profile,
-                               "source_locator": source_locator, "yt_dlp_version": yt_dlp.version.__version__})
         direct = _probe_direct_media(url, request_headers)
         if direct:
             direct["yt_dlp_version"] = yt_dlp.version.__version__
@@ -833,17 +817,6 @@ def analyze(url, qjs_path=None, source_package=None, source_kind=None, headers_j
         # resolution. The selector keeps the best valid rendition internally,
         # preferring higher bitrate/size and a compatible output container.
         formats = dedupe_download_formats(formats)
-        if not formats:
-            return json.dumps({
-                "ok": False,
-                "error": "This source did not expose a downloadable audio or video format. Use an authorized media file or the original provider.",
-                "access_state": "unknown",
-                "diagnostics": "No eligible downloadable formats were returned; no download was started.",
-                "host": urlsplit(url).hostname or "unknown host",
-                "yt_dlp_version": yt_dlp.version.__version__,
-                "platform_profile": platform_profile,
-                "source_locator": source_locator,
-            })
         formats.sort(key=lambda f: (f["height"], f["filesize"]), reverse=True)
         # Prefer a native progressive file (audio + video in one download)
         # whenever the source offers one. Only require a separate-stream merge
@@ -998,23 +971,8 @@ def analyze_playlist(url, qjs_path=None, headers_json=None, limit=30, start=1):
         raw_entries = list(raw_entries)
         raw_page_count = len(raw_entries)
         entries = []
-        missing_indices = []
-        used_indices = set()
-        for offset, entry in enumerate(raw_entries):
-            fallback_index = start + offset
-            source_index = fallback_index
-            if isinstance(entry, dict):
-                try:
-                    supplied_index = int(entry.get("playlist_index") or 0)
-                except (ValueError, TypeError):
-                    supplied_index = 0
-                if supplied_index >= start:
-                    source_index = supplied_index
-            if source_index in used_indices:
-                raise RuntimeError("Playlist source positions are ambiguous.")
-            used_indices.add(source_index)
+        for entry in raw_entries:
             if not isinstance(entry, dict):
-                missing_indices.append(source_index)
                 continue
             video_id = str(entry.get("id") or "")
             extractor = str(entry.get("ie_key") or entry.get("extractor_key") or
@@ -1027,18 +985,15 @@ def analyze_playlist(url, qjs_path=None, headers_json=None, limit=30, start=1):
                 elif "youtube" in extractor and candidate:
                     candidate = "https://www.youtube.com/watch?v=" + str(candidate)
                 else:
-                    missing_indices.append(source_index)
                     continue
             parsed = urlsplit(str(candidate))
             if parsed.scheme not in ("http", "https") or not parsed.hostname:
-                missing_indices.append(source_index)
                 continue
             thumbnails = entry.get("thumbnails") or []
             thumbnail = entry.get("thumbnail") or ""
             if not thumbnail and thumbnails:
                 thumbnail = thumbnails[-1].get("url") or thumbnails[0].get("url") or ""
             entries.append({
-                "source_index": source_index,
                 "id": video_id or str(candidate),
                 "url": str(candidate),
                 "title": str(entry.get("title") or "Untitled video"),
@@ -1049,7 +1004,7 @@ def analyze_playlist(url, qjs_path=None, headers_json=None, limit=30, start=1):
             if len(entries) >= limit:
                 break
 
-        if not raw_entries and not entries:
+        if not entries:
             return json.dumps({"ok": True, "is_playlist": False, "entries": []})
         try:
             playlist_count = int((info or {}).get("playlist_count") or 0)
@@ -1059,7 +1014,7 @@ def analyze_playlist(url, qjs_path=None, headers_json=None, limit=30, start=1):
             playlist_count = 0
         # Keep unknown total counts unknown. Guessing the total from the current
         # page would disable pagination after the first 30 entries.
-        next_start = max(start + raw_page_count, max(used_indices, default=start - 1) + 1)
+        next_start = start + raw_page_count
         has_more = (next_start <= playlist_count) if playlist_count > 0 else (raw_page_count >= limit)
         return json.dumps({
             "ok": True,
@@ -1068,7 +1023,6 @@ def analyze_playlist(url, qjs_path=None, headers_json=None, limit=30, start=1):
             "playlist_id": str((info or {}).get("id") or ""),
             "playlist_count": playlist_count,
             "playlist_start": start,
-            "missing_indices": missing_indices,
             "next_start": next_start,
             "has_more": has_more,
             "entries": entries,
@@ -1082,28 +1036,18 @@ def analyze_playlist(url, qjs_path=None, headers_json=None, limit=30, start=1):
         })
 
 
-def _download_control_command(control_path):
-    """OS checkpoint stops work without recording an explicit user Pause."""
-    if not control_path:
-        return ""
-    try:
-        with open(control_path, "r", encoding="utf-8") as control:
-            command = control.read().strip().lower()
-            if command in ("pause", "cancel"):
-                return command
-    except OSError:
-        pass
-    return "pause" if os.path.isfile(os.path.join(os.path.dirname(control_path),
-                                              "system-checkpoint")) else ""
-
-
 def _progress_hook(progress_path, control_path, stream_name=None, shared_state=None, shared_lock=None):
     def hook(data):
-        command = _download_control_command(control_path)
-        if command == 'pause':
-            raise yt_dlp.utils.DownloadError('VIDZAP_PAUSE_REQUESTED')
-        if command == 'cancel':
-            raise yt_dlp.utils.DownloadError('VIDZAP_CANCEL_REQUESTED')
+        if os.path.isfile(control_path):
+            try:
+                with open(control_path, 'r', encoding='utf-8') as control:
+                    command = control.read().strip().lower()
+                    if command == 'pause':
+                        raise yt_dlp.utils.DownloadError('VIDZAP_PAUSE_REQUESTED')
+                    if command == 'cancel':
+                        raise yt_dlp.utils.DownloadError('VIDZAP_CANCEL_REQUESTED')
+            except OSError:
+                pass
         if data.get('status') in ('downloading', 'finished'):
             total = data.get('total_bytes') or data.get('total_bytes_estimate') or 0
             downloaded = data.get('downloaded_bytes') or 0
@@ -1192,7 +1136,7 @@ def _clear_segmented_http_state(output_dir):
         os.remove(manifest)
 
 
-def _try_segmented_http_download(url, output_dir, progress_path, control_path, http_headers=None, verified_video_mime=None):
+def _try_segmented_http_download(url, output_dir, progress_path, control_path, http_headers=None):
     """Resumable adaptive multi-connection downloader for ordinary direct media files."""
     parsed = urlsplit(url)
     ext = os.path.splitext(parsed.path)[1].lower()
@@ -1205,7 +1149,7 @@ def _try_segmented_http_download(url, output_dir, progress_path, control_path, h
     # transparently gzip-encodes a range can otherwise produce corrupt output.
     headers["Accept-Encoding"] = "identity"
     try:
-        probe = requests.get(url, headers={**headers, "Range": "bytes=0-0"}, stream=True, allow_redirects=verified_video_mime is None, timeout=(12, 20))
+        probe = requests.get(url, headers={**headers, "Range": "bytes=0-0"}, stream=True, allow_redirects=True, timeout=(12, 20))
     except requests.RequestException as exc:
         # A temporary outage is not evidence that the origin lacks range support.
         # Keep the existing manifest/fragments and let WorkManager retry this
@@ -1220,8 +1164,6 @@ def _try_segmented_http_download(url, output_dir, progress_path, control_path, h
                     "Temporary HTTP %d while checking download ranges. Existing partial data was retained for resume."
                     % probe.status_code
                 )
-            return None
-        if verified_video_mime and (probe.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != verified_video_mime):
             return None
         match = re.match(r"bytes\s+0-0/(\d+)$", probe.headers.get("Content-Range", ""), re.I)
         if not match:
@@ -1336,7 +1278,7 @@ def _try_segmented_http_download(url, output_dir, progress_path, control_path, h
             try:
                 with requests.get(
                     url, headers=request_headers, stream=True,
-                    allow_redirects=verified_video_mime is None, timeout=(12, 30)
+                    allow_redirects=True, timeout=(12, 30)
                 ) as response:
                     if response.status_code != 206:
                         if is_retryable_range_status(response.status_code):
@@ -1347,8 +1289,6 @@ def _try_segmented_http_download(url, output_dir, progress_path, control_path, h
                         raise _RangeUnsupported(
                             "Server does not support stable byte ranges; use the standard downloader."
                         )
-                    if verified_video_mime and response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != verified_video_mime:
-                        raise _RangeUnsupported("Publisher did not return the verified video type.")
                     content_encoding = response.headers.get("Content-Encoding", "identity").lower()
                     if content_encoding not in ("", "identity"):
                         raise _RangeUnsupported(
@@ -1382,11 +1322,13 @@ def _try_segmented_http_download(url, output_dir, progress_path, control_path, h
                                     continue
                                 if received_bytes + len(data) > response_bytes_expected:
                                     raise _RangeUnsupported("A range response contained more bytes than declared.")
-                                command = _download_control_command(control_path)
-                                if command == "pause":
-                                    raise RuntimeError("VIDZAP_PAUSE_REQUESTED")
-                                if command == "cancel":
-                                    raise RuntimeError("VIDZAP_CANCEL_REQUESTED")
+                                if os.path.isfile(control_path):
+                                    with open(control_path, "r", encoding="utf-8") as control:
+                                        command = control.read().strip().lower()
+                                    if command == "pause":
+                                        raise RuntimeError("VIDZAP_PAUSE_REQUESTED")
+                                    if command == "cancel":
+                                        raise RuntimeError("VIDZAP_CANCEL_REQUESTED")
                                 output.write(data)
                                 received_bytes += len(data)
                                 with lock:
@@ -1458,29 +1400,6 @@ def download(url, format_id, output_dir, progress_path=None, control_path=None, 
     os.makedirs(output_dir, exist_ok=True)
     selected = str(format_id)
     request_headers = _parse_http_headers(headers_json)
-
-    if is_commons_file_page(url) or youtube_source_family(url):
-        # Re-authorize the exact file each time, including after a paused retry.
-        # Never let the generic downloader follow a file-page or a CDN redirect.
-        if selected != "best" or not progress_path or not control_path:
-            raise RuntimeError("Use the verified video download option for this file.")
-        try:
-            resolved = resolve_public_domain_source(url)
-            path = _try_segmented_http_download(resolved["url"], output_dir, progress_path, control_path,
-                                                resolved["http_headers"], resolved["mime_type"])
-        except _RangeUnsupported as exc:
-            _clear_segmented_http_state(output_dir)
-            raise RuntimeError("The publisher did not provide a stable verified video transfer.") from exc
-        except RuntimeError as exc:
-            if "VIDZAP_PAUSE_REQUESTED" in str(exc):
-                return json.dumps({"ok": True, "paused": True})
-            if "VIDZAP_CANCEL_REQUESTED" in str(exc):
-                return json.dumps({"ok": True, "cancelled": True})
-            raise
-        if not path:
-            raise RuntimeError("The publisher did not provide stable ranges for this verified video.")
-        return json.dumps({"path": path, "title": resolved["title"], "license": resolved["license"],
-                           "license_url": resolved["license_url"], "source_url": resolved["source_url"]})
 
     # Segment only ordinary direct media files; keep extractor/adaptive URLs on yt-dlp.
     if "::" not in selected and progress_path and control_path:
@@ -1613,7 +1532,14 @@ def _playlist_entry_fingerprint(entry):
 
 
 def _playlist_control_command(control_path):
-    return _download_control_command(control_path)
+    if not control_path or not os.path.isfile(control_path):
+        return ""
+    try:
+        with open(control_path, "r", encoding="utf-8") as stream:
+            command = stream.read().strip().lower()
+        return command if command in ("pause", "cancel") else ""
+    except OSError:
+        return ""
 
 
 def _write_playlist_manifest(output_dir, manifest):
@@ -1740,8 +1666,6 @@ def download_playlist(url, quality, output_dir, progress_path=None, control_path
         if expected_count > 1000:
             raise RuntimeError("Single-file playlist downloads are limited to 1,000 videos.")
 
-        if page.get("missing_indices"):
-            raise RuntimeError("A playlist entry could not be resolved; Mobster stopped rather than creating an incomplete video.")
         page_entries = page.get("entries") or []
         if not isinstance(page_entries, list):
             raise RuntimeError("Playlist analysis returned an invalid entry list.")

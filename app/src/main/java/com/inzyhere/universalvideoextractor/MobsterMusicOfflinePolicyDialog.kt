@@ -1,8 +1,6 @@
 package com.inzyhere.universalvideoextractor
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -13,7 +11,6 @@ import org.json.JSONObject
 import java.util.UUID
 
 /** Owner-only policy control, shown from My uploads. No automatic rights declaration. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun MobsterMusicOfflinePolicyDialog(owner: String, asset: String, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
@@ -66,15 +63,10 @@ internal fun MobsterMusicOfflinePolicyDialog(owner: String, asset: String, onDis
     val state = status?.optString("state").orEmpty()
     val canRequest = state in setOf("not_requested","rejected","revoked")
     val canRevoke = state in setOf("pending","approved")
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true,
-        confirmValueChange = { next -> !busy || next != SheetValue.Hidden })
-    ModalBottomSheet(onDismissRequest = { if (!busy) onDismiss() }, sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.background.copy(alpha = .97f),
-        contentColor = MaterialTheme.colorScheme.onBackground) {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Listener downloads", style = MaterialTheme.typography.titleLarge)
+    AlertDialog(onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text("Listener downloads") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (error.isNotBlank()) Text(error,color = MaterialTheme.colorScheme.error)
                 if (status != null) Text(when (state) {
@@ -94,9 +86,11 @@ internal fun MobsterMusicOfflinePolicyDialog(owner: String, asset: String, onDis
                     }
                 }
                 if (confirmRevoke) Text("Stop issuing new download grants? Existing links may remain valid briefly, and saved files cannot be remotely deleted.")
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            }
+        },
+        confirmButton = {
             when {
-                canRequest -> Button(enabled = !busy && attested && evidence.isNotBlank(),onClick = {
+                canRequest -> TextButton(enabled = !busy && attested && evidence.isNotBlank(),onClick = {
                     val detail = evidence.trim()
                     val id = requestIds.getOrPut(detail) { UUID.randomUUID().toString() }
                     execute(JSONObject().put("action","request").put("permissionId",id)
@@ -108,8 +102,6 @@ internal fun MobsterMusicOfflinePolicyDialog(owner: String, asset: String, onDis
                 }) { Text(if (confirmRevoke) "Confirm revoke" else "Revoke") }
                 else -> TextButton(enabled = !busy,onClick = { execute(null) }) { Text("Refresh") }
             }
-            TextButton(enabled = !busy,onClick = onDismiss) { Text("Close") }
-                }
-            }
-    }
+        },
+        dismissButton = { TextButton(enabled = !busy,onClick = onDismiss) { Text("Close") } })
 }

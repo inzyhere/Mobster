@@ -10,7 +10,7 @@ from bisect import bisect_left
 
 # Exact, static paths only. Do not add a dynamic ID, query or media route.
 ROUTES = frozenset({
-    "/v1/feed", "/v1/search", "/v1/community/posts", "/v1/community/comments",
+    "/v1/feed", "/v1/search", "/v1/topics", "/v1/community/posts", "/v1/community/comments",
     "/v1/community/likes", "/v1/me/follow", "/v1/me/follow-requests",
     "/v1/me/profile", "/v1/me/library/saved", "/v1/me/library/liked",
     "/v1/me/library/disliked", "/v1/me/library/history", "/v1/me/library/state",

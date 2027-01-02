@@ -196,6 +196,13 @@ class SearchGateway:
                                 type(error).__name__)
 
     def __call__(self, environ, start_response):
+        if environ.get("PATH_INFO") == "/search":
+            from .privacy_tracing import trace_stage
+            with trace_stage("search.dispatch"):
+                return self._dispatch(environ, start_response)
+        return self._dispatch(environ, start_response)
+
+    def _dispatch(self, environ, start_response):
         if (self.enabled and self.discovery is not None
                 and environ.get("PATH_INFO") == "/feed" and environ.get("REQUEST_METHOD") == "GET"):
             query = parse_qs(environ.get("QUERY_STRING", ""), keep_blank_values=True)

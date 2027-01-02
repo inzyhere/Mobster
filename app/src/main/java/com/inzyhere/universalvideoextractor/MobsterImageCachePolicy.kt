@@ -12,6 +12,18 @@ import java.util.Locale
 internal object MobsterImageCachePolicy {
     data class Policy(val memoryAllowed:Boolean,val diskAllowed:Boolean)
     private val signedParameter=Regex("(?i)(?:^|&)(?:x-amz-[^=]+|x-goog-[^=]+|signature|sig|token|access_token|authorization|auth|credential|key|policy|expires|expiry|jwt|sastoken)=")
+    fun ownedPublicThumbnail(raw: String, origin: String): Boolean {
+        val uri = runCatching { URI(raw) }.getOrNull() ?: return false
+        val base = runCatching { URI(origin) }.getOrNull() ?: return false
+        if (uri.scheme != "https" || base.scheme != "https" || uri.host.isNullOrBlank() ||
+            !uri.host.equals(base.host, ignoreCase = true) ||
+            uri.port !in setOf(-1, 443) || base.port !in setOf(-1, 443) ||
+            uri.rawUserInfo != null || base.rawUserInfo != null ||
+            uri.rawQuery != null || uri.rawFragment != null ||
+            !base.rawPath.orEmpty().trim('/').isEmpty() || base.rawQuery != null || base.rawFragment != null) return false
+        return Regex("/v1/media/custom-thumbnail/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+            .matches(uri.rawPath.orEmpty())
+    }
     fun network(raw:String,hasHeaders:Boolean,scopedKey:String?):Policy? {
         val uri=runCatching { URI(raw) }.getOrNull() ?: return null
         val scheme=uri.scheme?.lowercase(Locale.ROOT)
@@ -39,6 +51,17 @@ internal class MobsterImageCacheInterceptor:Interceptor {
             return chain.proceed(request.newBuilder().addHeader("Authorization",authorization)
                 .diskCachePolicy(CachePolicy.DISABLED).memoryCachePolicy(CachePolicy.DISABLED)
                 .networkCachePolicy(CachePolicy.DISABLED).build())
+        }
+        if (MobsterImageCachePolicy.ownedPublicThumbnail(request.data.toString(), BuildConfig.MOBSTER_ACCOUNT_API_URL)) {
+            // This endpoint rechecks public eligibility and uses no-store.
+            // Request the smaller representation, never cache a revocable URL
+            // locally or alter headers sent to unrelated/signed origins.
+            val builder = request.newBuilder()
+                .diskCachePolicy(CachePolicy.DISABLED).memoryCachePolicy(CachePolicy.DISABLED)
+                .networkCachePolicy(CachePolicy.DISABLED)
+            if (request.headers["Accept"] == null)
+                builder.addHeader("Accept", "image/webp,image/jpeg;q=0.9")
+            return chain.proceed(builder.build())
         }
         val policy=MobsterImageCachePolicy.network(request.data.toString(),request.headers.size>0,
             request.memoryCacheKey?.key) ?: return chain.proceed(request)

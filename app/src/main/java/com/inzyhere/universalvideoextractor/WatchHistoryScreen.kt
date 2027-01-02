@@ -13,9 +13,7 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.*
-import com.inzyhere.universalvideoextractor.MobsterArtworkIcon as Icon
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -25,6 +23,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.google.firebase.auth.FirebaseAuth
 import org.json.JSONArray
 import org.json.JSONObject
@@ -60,10 +59,10 @@ object WatchHistoryStore {
 }
 
 @Composable
-fun WatchHistoryScreen(modifier: Modifier = Modifier, onBack: (() -> Unit)? = null) {
+fun WatchHistoryScreen(modifier: Modifier = Modifier) {
     val nativeOwner by MobsterSession.accountId.collectAsState()
     nativeOwner?.let { id ->
-        key(id) { MobsterNativeLibraryScreen(id, "history", modifier = modifier, onBack = onBack) }
+        key(id) { MobsterNativeLibraryScreen(id, "history", modifier = modifier) }
         return
     }
     val context = LocalContext.current
@@ -75,8 +74,7 @@ fun WatchHistoryScreen(modifier: Modifier = Modifier, onBack: (() -> Unit)? = nu
         onDispose { auth.removeAuthStateListener(listener) }
     }
     val entries by MobsterCloudInteractions.historyFlow.collectAsState()
-    var query by rememberSaveable { mutableStateOf("") }
-    var showFilter by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
     var menu by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
     val filtered = entries.filter {
@@ -84,18 +82,15 @@ fun WatchHistoryScreen(modifier: Modifier = Modifier, onBack: (() -> Unit)? = nu
     }
     Column(modifier.fillMaxSize().padding(horizontal = MobsterSpacing.md)) {
         Row(Modifier.fillMaxWidth().padding(top = MobsterSpacing.lg, bottom = MobsterSpacing.xs).heightIn(min = MobsterTouchTarget.minimum), verticalAlignment = Alignment.CenterVertically) {
-            if (onBack != null) MobsterBackAction(onBack)
-            Text("History", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("History", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+            }
             if (entries.isNotEmpty()) {
                 Box {
                     IconButton(onClick = { menu = true }) {
                         Icon(Icons.Outlined.MoreVert, contentDescription = "History options")
                     }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(text = { Text(if (showFilter) "Close history filter" else "Filter history") },
-                            leadingIcon = { Icon(Icons.Outlined.Search, null) }, onClick = {
-                                showFilter = !showFilter; if (!showFilter) query = ""; menu = false
-                            })
                         DropdownMenuItem(text = { Text("Clear all watch history") },
                             leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null) },
                             onClick = { confirmClear = true; menu = false })
@@ -103,7 +98,7 @@ fun WatchHistoryScreen(modifier: Modifier = Modifier, onBack: (() -> Unit)? = nu
                 }
             }
         }
-        if (signedIn && entries.isNotEmpty() && showFilter) {
+        if (signedIn && entries.isNotEmpty()) {
             TextField(value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth(),
                 singleLine = true, shape = RoundedCornerShape(MobsterCorners.control),
                 colors = TextFieldDefaults.colors(
@@ -147,8 +142,7 @@ fun WatchHistoryScreen(modifier: Modifier = Modifier, onBack: (() -> Unit)? = nu
                     items(dayEntries, key = { it.url }) { entry ->
                         HistoryRow(entry,
                             onPlay = {
-                                if (!launchHistoryShortIfKnown(context, entry))
-                                    launchMobsterAudioOrActivity(context, Intent(VideoRequest.ACTION).apply {
+                                launchMobsterAudioOrActivity(context, Intent(VideoRequest.ACTION).apply {
                                     putExtra(VideoRequest.EXTRA_PLAYER_URL, entry.url)
                                     putExtra(VideoRequest.EXTRA_PLAYER_TITLE, entry.title)
                                     putExtra(VideoRequest.EXTRA_PLAYER_THUMBNAIL, entry.thumbnail)
@@ -183,27 +177,25 @@ fun WatchHistoryScreen(modifier: Modifier = Modifier, onBack: (() -> Unit)? = nu
 @Composable
 internal fun HistoryRow(entry: WatchHistoryEntry, onPlay: () -> Unit, onRemove: () -> Unit, removeLabel: String) {
     var expanded by remember(entry.url) { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
         Surface(
             onClick = onPlay,
-            modifier = Modifier.size(width = 106.dp, height = 60.dp).clip(RoundedCornerShape(8.dp)),
+            modifier = Modifier.size(width = 124.dp, height = 76.dp).clip(RoundedCornerShape(MobsterCorners.control)),
             color = MaterialTheme.colorScheme.surfaceVariant
         ) {
-            MobsterVideoPoster(entry.url, entry.thumbnail, contentDescription = entry.title,
-                modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop) {
-                Icon(Icons.Outlined.History, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            if (entry.thumbnail.isNotBlank()) AsyncImage(entry.thumbnail, entry.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            else Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.History, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
-        Column(Modifier.weight(1f).heightIn(min = 60.dp).clickable(onClick = onPlay),
-            verticalArrangement = Arrangement.Center) {
+        Column(Modifier.weight(1f).clickable(onClick = onPlay), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(entry.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
-            val metadata = listOf(entry.uploader.ifBlank { entry.platform },
-                SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(entry.watchedAt)))
-                .filter { it.isNotBlank() }.joinToString(" · ")
-            Text(metadata, style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-
+            if (entry.uploader.isNotBlank()) {
+                Text(entry.uploader,
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Text(SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(entry.watchedAt)),
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Box {
             IconButton(onClick = { expanded = true }) { Icon(Icons.Outlined.MoreVert, "History item options") }

@@ -1,0 +1,62 @@
+# Optional after a real same-host capacity/compatibility rehearsal. No new paid
+# service, database, search worker, sharding or public port. Existing primary
+# and its search sidecar remain unchanged. Ingress switch is separate.
+services:
+  api-read-replica:
+    image: ${MOBSTER_READ_SCALE_API_IMAGE:?Set locally verified identical primary API image tag}
+    pull_policy: never
+    env_file:
+      - ${MOBSTER_API_ENV_FILE:?Set existing private API environment file}
+    environment:
+      MOBSTER_READ_REPLICA_MODE: "true"
+      MOBSTER_READ_SCALE_ADMITTED: ${MOBSTER_READ_SCALE_ADMITTED:?Explicitly admit measured free host capacity}
+      MOBSTER_APPLY_MIGRATIONS: "false"
+      MOBSTER_REQUIRE_RESTRICTED_RUNTIME: "true"
+      MOBSTER_DB_POOL_ENABLED: "true"
+      MOBSTER_DB_POOL_MAX_SIZE: "3"
+      MOBSTER_SEARCH_GATEWAY_ENABLED: "false"
+      MOBSTER_PUBLIC_TOPIC_CACHE_ENABLED: "false"
+      MOBSTER_NATIVE_PUSH_DELIVERY_ENABLED: "false"
+      MOBSTER_ROUTE_LATENCY_ENABLED: "true"
+    networks:
+      - default
+      - postgres_private
+    command: ["sh","-ec","python -m mobster.portable_db check-api && exec gunicorn --bind 0.0.0.0:8080 --workers 1 --threads 2 --timeout 30 wsgi:app"]
+    mem_limit: 768m
+    cpus: 0.75
+    init: true
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: ["ALL"]
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health',timeout=3).close()"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+  api-balancer:
+    image: haproxy:3.2.31
+    networks:
+      - default
+    ports:
+      - "127.0.0.1:8081:8080"
+    volumes:
+      - type: bind
+        source: ./read-scale-haproxy.cfg
+        target: /usr/local/etc/haproxy/haproxy.cfg
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      api:
+        condition: service_healthy
+      api-read-replica:
+        condition: service_healthy
+    read_only: true
+    mem_limit: 64m
+    cpus: 0.25
+    pids_limit: 64
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: ["ALL"]

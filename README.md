@@ -1,128 +1,160 @@
 <div align="center">
 
-<img src="web/public/assets/logo.svg" width="88" height="88" alt="Mobster logo">
-
 # Mobster
 
-### Find something worth sharing.
+**Discover media. Connect with people. Create together.**
 
-Discover videos, get lost in a good playlist, share a moment with friends and find people who are into the same things.
+Android-first · Source-available · Actively developed
 
-<a href="https://github.com/inzyhere/Mobster/releases/download/v0.6.0-beta.20261229.52378902765/Mobster-owner-signed.apk"><img src="docs/showcase/download-beta.svg" width="248" height="52" alt="Download the signed Android beta APK"></a>
-
-[![Beta](https://img.shields.io/badge/release-0.6.0%20beta-e60032?style=flat-square)](https://github.com/inzyhere/Mobster/releases/tag/v0.6.0-beta.20261229.52378902765)
-[![Android](https://img.shields.io/badge/Android-10%2B-3ddc84?style=flat-square&logo=android&logoColor=white)](#get-the-beta)
-[![Kotlin](https://img.shields.io/badge/Kotlin-native-7f52ff?style=flat-square&logo=kotlin&logoColor=white)](#for-developers)
-[![Downloads](https://img.shields.io/github/downloads/inzyhere/Mobster/total?style=flat-square&color=e60032)](https://github.com/inzyhere/Mobster/releases)
-[![Source available](https://img.shields.io/badge/license-source%20available-525862?style=flat-square)](LICENSE)
-
-[Website](https://mobster.online/) · [See the app](#meet-mobster) · [Download](#get-the-beta) · [Give feedback](#help-shape-mobster)
-
-<img src="docs/showcase/mobster-together.jpg" width="100%" alt="Illustrative lifestyle scene of three friends smiling and sharing a moment on a phone">
-
-<sub>Illustrative AI-generated lifestyle photography, not a photograph of actual Mobster users.</sub>
+[Download APK](https://github.com/inzyhere/UniversalVideoExtractor/releases) · [Vision](#the-vision) · [Features](#what-mobster-does) · [Showcase](#showcase) · [Architecture](#architecture) · [Contribute](#build-with-us)
 
 </div>
 
-## Meet Mobster
+> **Development preview:** Android 0.6.0. The source is public, but this is not a production-ready app. Public testing builds, when available, are listed in GitHub Releases. Provider support, playback, offline availability and cross-device synchronization vary. Web and iOS are planned.
 
-A native Android space for the things you love. One feed for discovery, dedicated experiences for video, Shorts and music, and room for the conversations around them.
+## The vision
 
-<div align="center">
+Mobster began as a universal media downloader. The goal is bigger: a relationship- and collaboration-first platform where discovery helps people find shared interests, build meaningful connections, and create together.
 
-<a href="docs/showcase/reels-public.jpg"><img src="docs/showcase/reels-public.jpg" width="30%" alt="Actual Mobster beta Shorts feed"></a>
-<a href="docs/showcase/music-public.jpg"><img src="docs/showcase/music-public.jpg" width="30%" alt="Actual Mobster beta music player"></a>
-<a href="docs/showcase/profile-public.jpg"><img src="docs/showcase/profile-public.jpg" width="30%" alt="Actual Mobster beta creator profile"></a>
+From independent artists, filmmakers, actors, musicians, writers and developers to educators and everyday users, Mobster aims to help people connect through what they care about, not just how many followers they have. Media is a starting point for relationships and creative work, not the entire product.
 
-**Watch** · **Listen** · **Connect**
+Our pillars are identity, relationships, communities, collaboration, and media & conversation. We want one coherent experience across Android, web and iOS, backed by a shared API rather than three disconnected products.
 
-<sub>Actual screenshots supplied by the developer from the beta. Media and creator names shown belong to their respective owners; no endorsement is implied.</sub>
+Read the [product vision](docs/MOBSTER_PRODUCT_VISION.md) and [universal media platform design](docs/MOBSTER_UNIVERSAL_MEDIA_PLATFORM.md).
 
-</div>
+## What Mobster does
 
-## What you can do
+| Area | Development capabilities |
+| --- | --- |
+| Discovery | Mixed-source Home, Shorts, Live and Music surfaces; search, ranking, deduplication, cache-first and automatic pagination work in progress. |
+| Playback | Native Media3 player, supported official embedded players, shared playback lifecycle, captions and quality controls where available. |
+| Offline media | URL analysis, available video/audio format selection, scheduled downloads, background queue, playlist workflows and supported torrent transfers. |
+| Contextual capture | Android Share, clipboard link detection, optional accessibility/media-session access and companion Firefox extension. |
+| Accounts | Passkey-first native accounts, username identity, profile and private library; guest access and legacy migration paths. |
+| Community | Profiles, follows, people discovery, text/audio posts, blocking and moderation foundations; not all flows are production-verified. |
+| Personalization | Interest-based ranking, explicit feedback, local recommendation controls and optional account synchronization. |
+| Search directory | Shared general-web directory API, provider adapters and experimental Rust search infrastructure; limited upstream quotas. |
 
-- **Discover something new.** Explore a mixed feed and search for videos across supported sources.
-- **Stay in the moment.** Watch long videos, swipe through Shorts, and move between a full player and a compact player.
-- **Make it your space.** Share photos, videos, audio and posts; browse creator profiles and follow people.
-- **Keep the conversation going.** Like, comment, reply and share. Expressive media is being tested.
-- **Find your next favourite track.** A dedicated music experience with queue and glass mini-player.
-- **Come back anytime.** Keep history, playlists and downloads of supported, authorized media in your library.
+Live audience expression is designed around **Pulse**: shared, voluntary feelings during a live moment, not a separate reaction counter. Full live and collaboration experiences remain evolving work.
 
-Light and dark themes, native Android navigation and a floating glass bottom bar.
+## What makes Mobster different
 
-## See reactions in action
+- **Entire playlist as one video:** combine compatible, authorized playlist videos into one MP4, or download selected entries individually.
+- **Media detection outside Mobster:** receive shared links, detect clipboard links and optionally surface contextual media actions from Android-exposed information in supported apps and browsers. User permission is required.
+- **One media hub:** discover, stream and save supported public media from multiple providers, without switching between separate download and playback apps.
+- **Download your way:** choose available video/audio formats and quality, schedule downloads, manage the background queue and play offline files.
+- **Persistent playback:** native video mini-player and a dedicated artwork-led music player with queue controls; provider-controlled playback where required.
+- **Personalized discovery:** interest-ranked Home, Shorts, Live and Music feeds with predictive pagination and continuous video recommendations.
+- **Playlist library:** open videos by artwork or title, browse an ordered queue, and save playlists locally for later.
 
-Explore the 47-second Mobster expressive media demo: search, select and share a reaction.
+These are development capabilities, not a guarantee that every provider or file is supported. Download only authorized media; protected streams and access controls are not bypassed.
 
-https://github.com/user-attachments/assets/e42a5306-bee9-4585-9cba-7ba72364dc67
+## Showcase
 
-[Download the demo (MP4)](https://github.com/inzyhere/Mobster/releases/download/v0.6.0-beta.20261229.52378902765/Mobster-KLIPY.mp4) · This silent development verification clip does not indicate KLIPY production approval.
+Development-build illustrations based on actual app screenshots. Tap an image for a larger view.
 
-## Get the beta
+<p align="center">
+  <a href="docs/showcase/01-download-formats.jpg"><img src="docs/showcase/01-download-formats.jpg" width="30%" alt="Video and audio format selection"></a>
+  <a href="docs/showcase/02-offline-options.jpg"><img src="docs/showcase/02-offline-options.jpg" width="30%" alt="Offline quality selection and scheduling"></a>
+  <a href="docs/showcase/03-link-detection.jpg"><img src="docs/showcase/03-link-detection.jpg" width="30%" alt="Detected link preview"></a>
+</p>
+<p align="center">
+  <a href="docs/showcase/04-clipboard.jpg"><img src="docs/showcase/04-clipboard.jpg" width="30%" alt="Clipboard link detection"></a>
+  <a href="docs/showcase/05-instagram.jpg"><img src="docs/showcase/05-instagram.jpg" width="30%" alt="Contextual floating action on Instagram web"></a>
+  <a href="docs/showcase/06-youtube.jpg"><img src="docs/showcase/06-youtube.jpg" width="30%" alt="Contextual floating action on YouTube web"></a>
+</p>
+<p align="center">
+  <a href="docs/showcase/07-whatsapp.jpg"><img src="docs/showcase/07-whatsapp.jpg" width="30%" alt="Contextual action in WhatsApp with private details obscured"></a>
+  <a href="docs/showcase/09-settings.jpg"><img src="docs/showcase/09-settings.jpg" width="30%" alt="User-controlled permissions and settings"></a>
+  <a href="docs/showcase/10-community.jpg"><img src="docs/showcase/10-community.jpg" width="30%" alt="Community and personalization controls"></a>
+</p>
+<p align="center">
+  <a href="docs/showcase/08-about.jpg"><img src="docs/showcase/08-about.jpg" width="30%" alt="About Mobster and source repository"></a>
+</p>
 
-### [Download Mobster 0.6.0 Beta for Android ↓](https://github.com/inzyhere/Mobster/releases/download/v0.6.0-beta.20261229.52378902765/Mobster-owner-signed.apk)
+Detection is conditional on permissions and supported inputs. A floating action does not guarantee download availability. Third-party media and marks are illustrative and remain subject to their respective rights; no affiliation or endorsement is implied.
 
-**Android 10 or later · ARM64-v8a · 121 MiB · Signed APK**
+## Architecture
 
-1. Download the APK, then open it.
-2. Follow the Android installation prompt. If needed, allow installation from the app you downloaded it with.
-3. Open Mobster, explore and tell us what you think.
+| Layer | Technology / direction |
+| --- | --- |
+| Android | Kotlin, Jetpack Compose, Material 3, Coroutines, Media3, WorkManager |
+| Extraction and processing | Python via Chaquopy, yt-dlp, FFmpegKit; optional Firefox WebExtension |
+| Shared backend | Python HTTPS API, WebAuthn/passkeys, opaque sessions, PostgreSQL migrations |
+| Data and storage | PostgreSQL (Neon), S3-compatible object storage, legacy Firebase integrations during migration |
+| Discovery | Provider adapters, ranking, signed continuation cursors where implemented, Rust search/directory components |
+| Hosting | Render backend services; isolated development configuration required |
 
-[Release notes and demo](https://github.com/inzyhere/Mobster/releases/tag/v0.6.0-beta.20261229.52378902765) · [All releases](https://github.com/inzyhere/Mobster/releases)
+Architecture is designed for incremental scaling, not claimed to have proven mass-market capacity. Keep provider metadata, playback permissions and download rights separate. Keep credentials and production data on the server.
 
-<details>
-<summary>Verify the build</summary>
+## Roadmap
 
-- Exact APK [source commit](https://github.com/inzyhere/Mobster/commit/5d64937bb71c89f68dc0ac8fca4bdf286868ba3d)
-- SHA-256: `dc4d4d7edeae029c809b623cebe7a03232a77273767649df654443692856bde8`
-- Signing certificate SHA-256: `44edc9ce858a7700a52f06dc7ec17cc8395fb733a37fc85f8637efab9a981eb2`
-- [Build and test run](https://github.com/inzyhere/Mobster/actions/runs/52378902765): 463 Android JVM tests and 1,249 backend tests passed (122 optional backend skips); release lint, signature and delivered APK integrity verified.
+1. Backend foundation, identity and account security.
+2. Profiles and reliable private account data.
+3. Discovery, search, feeds, Shorts, music, playback, downloads and live.
+4. Individual personalization and measurable performance.
+5. Social graph, communities, collaboration, web and iOS clients.
+6. Community-wide intelligence only after privacy and safety foundations are dependable.
 
-</details>
+Advertising and creator monetization are future possibilities, not current features. See [platform extensibility](docs/MOBSTER_PLATFORM_EXTENSIBILITY.md) and the [completion tracker](docs/MOBSTER_COMPLETION_TRACKER.md). Source changes are not automatically device-verified.
 
-> **Early beta.** Search coverage and provider playback vary. YouTube video uses the official visible embedded player in this build. Real-device validation of download/notification, rotation and profile changes continues. GIFs, stickers, clips and memes depend on provider production approval; the development key is limited to authorized testing. Live-streaming and other backend features may vary in availability. Download only media you're authorized to save.
+## Downloads and release status
 
-Try [Mobster Video Search](https://search.mobster.online/) in your browser.
+[**Download Mobster for Android**](https://github.com/inzyhere/UniversalVideoExtractor/releases)
 
-## Help shape Mobster
+Android 10+ · ARM64-v8a. The one-time maintainer-authorized CI build publishes a debug-signed 0.6.0 testing pre-release only if compilation and APK signature verification succeed. The release includes an APK and SHA-256 checksum. It is not a stable or device-verified release. A different signing certificate may prevent updating an existing installation; back up data before changing installations.
 
-The best way to improve Mobster is to use it. Tell us what you loved, what got in the way, and what should feel better.
+Recent development: artwork-led native Music, continuous recommendations using Home ranking, native-account notification routing, public audio-track discovery improvements, and publish-on-submit for new community posts with eligible attachments. Actual provider playback and passkey creation still depend on real-device verification. Uploaded media must pass storage, safety and rights checks before becoming publicly accessible; legacy drafts are not automatically exposed.
 
-- [Report a bug or request a feature](https://github.com/inzyhere/Mobster/issues). Include your device, Android version and steps to reproduce.
-- [Follow development on GitHub](https://github.com/inzyhere/Mobster) by starring or watching the repository.
-- [Visit Mobster](https://mobster.online/) for the latest beta download.
+Playlist browsing now includes a device-local saved playlist library, playback from track titles/artwork and a bounded next-video queue. Returning from the player keeps the playlist screen on the activity stack. Native Music discovery uses the shared provider continuation and lookahead machinery; Shorts embeds preserve official controls and forward vertical swipe gestures to the pager. These are development changes pending compilation and device verification.
 
-## For developers
+## Development
 
-The Android client uses Kotlin, Jetpack Compose, Material 3 and Media3. The platform uses Python and PostgreSQL; discovery includes Rust indexing components.
+Canonical branch: `feature/mobster-discovery-feed`.
 
 ```sh
-git clone --branch feature/mobster-discovery-feed https://github.com/inzyhere/Mobster.git
-cd Mobster
+git clone --branch feature/mobster-discovery-feed https://github.com/inzyhere/UniversalVideoExtractor.git
+cd UniversalVideoExtractor
 ```
 
-The development branch may differ from the exact public APK source linked above.
+Android baseline: Android 10 (API 29) or later, target SDK 36, ARM64-v8a. Inspect [app build configuration](app/build.gradle.kts) for exact toolchain versions and local overrides. Configure your own development endpoints, signing and Firebase resources; never use production credentials.
 
-<details>
-<summary>Project docs and local development</summary>
+- [Native authentication](docs/MOBSTER_NATIVE_AUTH.md)
+- [Local Firebase configuration](docs/MOBSTER_LOCAL_FIREBASE_CONFIG.md)
+- [Backend architecture](docs/backend-architecture.md)
+- [Endless feed implementation](docs/MOBSTER_ENDLESS_FEED.md)
+- [Music API](docs/MOBSTER_MUSIC_API.md)
+- [Global web search](docs/MOBSTER_GLOBAL_WEB_SEARCH.md)
+- [Platform extraction](docs/platform-extraction.md)
 
-- [Android build configuration](app/build.gradle.kts) and [local Firebase setup](docs/MOBSTER_LOCAL_FIREBASE_CONFIG.md)
-- [Product vision](docs/MOBSTER_PRODUCT_VISION.md) and [media platform design](docs/MOBSTER_UNIVERSAL_MEDIA_PLATFORM.md)
-- [Design system](MOBSTER_BRAND.md)
-- [Backend architecture](docs/backend-architecture.md) and [authentication](docs/MOBSTER_NATIVE_AUTH.md)
-- [Video discovery roadmap](docs/MOBSTER_GLOBAL_SEARCH_ROADMAP.md), [search architecture](docs/MOBSTER_VIDEO_SEARCH_REPLACEMENT.md) and [music API](docs/MOBSTER_MUSIC_API.md)
-- [Contribution guide](CONTRIBUTING.md) and [CLA](CLA.md): formal external code contribution intake is not yet open.
-- [Private security reporting](SECURITY.md)
+GitHub Actions APK publishing is restricted to the explicit one-time maintainer release trigger; ordinary pushes and contributions do not build APKs. Local development/testing is permitted under the license. No production deployment is authorized by a contribution.
 
-Use your own local development endpoints, credentials and signing configuration.
+## Build with us
 
-</details>
+**Developers, designers, researchers and curious builders: we'd like to hear from you.**
 
-## Credits & license
+Whether you're learning your first Kotlin screen or experienced in distributed systems, there's meaningful work here. Help us make media discovery faster, playback more reliable, interfaces more accessible, account boundaries safer, and collaboration more useful.
 
-Built with thanks to the maintainers of Kotlin, Jetpack Compose, Media3, PostgreSQL and other [third-party projects](docs/THIRD_PARTY_LICENSE_AUDIT.md).
+Explore the code, study the architecture, and discuss ideas or reproducible bugs with [@inzyhere](https://github.com/inzyhere). Start small: a clear bug report, focused design improvement, documentation correction or thoughtful architecture proposal matters more than a giant rewrite.
 
-Source-available under the [Mobster Development License v1.0](LICENSE), not an OSI-approved open-source license. Third-party components retain their respective licenses.
+[Browse issues](https://github.com/inzyhere/UniversalVideoExtractor/issues) · [Contribution guide](CONTRIBUTING.md) · [Contributor License Agreement](CLA.md)
 
-Copyright © 2026 SHAIKH IJMAM SHAIKH MUKHTAR · Maintained by [@inzyhere](https://github.com/inzyhere)
+The source is public; formal external code acceptance remains gated until the maintainer establishes the private CLA assent process and opens intake. Do not submit private legal identity or credentials in public issues. Accepted contributions require affirmative CLA assent and maintainer review. No payment or revenue share is implied.
+
+## Privacy, safety and responsible media access
+
+- Download or import only media you own or are authorized to save, consistent with applicable law and provider terms.
+- No DRM, paywall, login or access-control bypass; no cross-app cookie extraction or private app-storage scraping.
+- Optional detection uses Android-exposed information with user consent. WhatsApp examples do not imply access to private messages, statuses or files.
+- Keep private account data and secrets out of public reports. Test security changes in isolated environments; see [SECURITY.md](SECURITY.md).
+- Provider support depends on current interfaces, permissions and formats. Android manages scheduling and background execution.
+
+## License
+
+Copyright © 2026 SHAIKH IJMAM SHAIKH MUKHTAR.
+
+Mobster's original covered work is licensed under the [Mobster Development License v1.0](LICENSE), a **source-available** license, not an OSI open-source license. Learning, local development and preparing contributions are permitted under its terms. Commercial exploitation and independent distribution are reserved, subject to applicable law, GitHub's terms and separate permissions. Third-party rights remain governed by their own licenses; see [third-party notices](app/src/main/assets/licenses/) and the [license audit](docs/THIRD_PARTY_LICENSE_AUDIT.md). Review these before redistribution.
+
+Maintained by [inzyhere](https://github.com/inzyhere).
+
+**Let's build something worth using.**

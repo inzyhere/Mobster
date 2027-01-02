@@ -117,6 +117,11 @@ class DatabaseConnector:
         self._lock = Lock()
 
     def __call__(self):
+        from .privacy_tracing import trace_stage
+        with trace_stage("db.checkout"):
+            return self._checkout()
+
+    def _checkout(self):
         if not self._enabled:
             return self._direct_connect(self._dsn, connect_timeout=10)
         pid = os.getpid()

@@ -1,52 +1,9 @@
 # Mobster — canonical cross-chat handover
 
-## Video search handover, December 27, 2026
-
-The API at `322cfea8` reuses relevant alternatives when nominated URLs
-cannot be scheduled. See [production results](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#production-results-on-december-27)
-for the repeat-search check, source concentration, slow startup and
-remaining misses. Keep the same publisher waits and public evidence rules.
-
-The API at `dc6b48be` includes [tutorial matching and live checks](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#tutorial-search-on-december-27).
-The Hindi Python tutorial search now finds verified full courses. The
-first submission returned one result and a later read returned two.
-SRK interview still returned zero. Keep tracking missed searches
-separately from the number of publishers in the index.
-
-The [API release at 7be2e996](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#freeserp-response-time-on-december-27)
-gives FreeSerp up to twelve seconds in the background. The guest
-disclosure shipped from `efb474e0`.
-[FreeSerp Global](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#public-web-search-on-december-27)
-is live alongside Internet Archive and Sepia Search. Preserve the API grant
-`MOBSTER_FREE_URL_DISCOVERY=freeserp` and check the live provider budget
-after a new submission. Count verified results separately from discoveries.
-The [Home recovery release](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#home-feed-recovery-on-december-27)
-at `9811fdc5` includes the
-[queue release](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#publisher-queue-release-on-december-27).
-Check the current revision before deploying. Separate shutdown warnings
-from active-worker deferrals. Compare useful new results with withdrawals
-and track the time to the first relevant video.
-
-The [web beta](https://search.mobster.online/) is live. Start with the
-[deployment layout and checks](../web/search/README.md) and the
-[current index checkpoint](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#current-checkpoint-december-27-2026).
-Preserve the existing main and mobile websites. The earlier interview
-control is now withdrawn. Use a current verified video for a positive
-identity check and keep the withdrawn record excluded.
-
-Release stable beta increments and improve search in parallel. Follow the
-[owner decision](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#release-policy) and
-[deployment record](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#beta-deployment-on-december-26).
-Check the live component and the latest branch before editing. Preserve
-concurrent work and keep quality misses visible. An open discovery
-milestone alone does not postpone production.
-
-## Earlier project handover
-
 Updated 2026-12-11. Read this first when continuing Mobster in a new chat. Verify the current branch HEAD before editing; this document describes the checkpoint based on 1182a409ec4f646b5ded4657471413c3e1f7adca plus the artwork-prefetch commit that introduces this file. Git history, source and test results supersede old chat claims.
 
 ## Project and rules
-- Repository: inzyhere/Mobster. Working branch: feature/mobster-discovery-feed. App: Mobster (Android Kotlin/Compose, Media3, Python discovery bridge; shared Python backend, Rust search/directory, Neon PostgreSQL). Future web and iOS must reuse platform-neutral APIs and canonical identity, ranking and catalogue logic.
+- Repository: inzyhere/UniversalVideoExtractor. Working branch: feature/mobster-discovery-feed. App: Mobster (Android Kotlin/Compose, Media3, Python discovery bridge; shared Python backend, Rust search/directory, Neon PostgreSQL). Future web and iOS must reuse platform-neutral APIs and canonical identity, ranking and catalogue logic.
 - User wants actual source commits, not concept images or long speculative reports; continue with meaningful implementation, preserve existing features, reuse suitable existing/open-source code and respect licences. Keep updates concise with verified commit, actual changes, blockers and next step.
 - No extra paid infrastructure, no assistant APK build/compile, no GitHub Actions or storage workflows, no personal device as a search node; commits use [skip ci]. User performs Termux APK builds/device testing. Do not fabricate test results, catalogue, search results, engagement, features or availability. Provider rights and official-player limitations remain in force. No production DB change without authorized and approved administration.
 - On 2026-12-12 the database owner completed production migration. Independent Neon read-only checks confirmed production and rehearsal both at 039, all 39 recorded checksums identical, no unchecked entries, three account records and three password credential records retained. Pre-migration backup remains at 019. No further migration required for current source. Never store secrets or database connection strings in handover.

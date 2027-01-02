@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily Mobster encrypted database backup
+
+[Timer]
+OnCalendar=*-*-* 20:30:00 UTC
+RandomizedDelaySec=15m
+Persistent=true
+Unit=mobster-db-backup.service
+
+[Install]
+WantedBy=timers.target

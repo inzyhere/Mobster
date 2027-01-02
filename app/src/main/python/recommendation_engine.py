@@ -6,7 +6,6 @@ surface-specific weights from ordered VidMate feed observations.  The latter is
 black-box imitation: it does not claim to recover VidMate's private server code.
 """
 import json
-import external_creator_identity
 import math
 import re
 import time
@@ -177,7 +176,34 @@ def _feature_vector(item, profile=None, surface="home", query="", now=None):
 
     # Social and content-understanding signals are optional and evidence-based.
     # Missing provider or Mobster social metadata contributes exactly zero.
-    features["followed_creator"] = float(external_creator_identity.is_followed(item, profile))
+    followed_names = profile.get("_followed_creator_name_set")
+    if not isinstance(followed_names, set):
+        followed_names = {
+            _normalise_name(value) for value in (profile.get("followed_creators") or [])
+            if str(value or "").strip()
+        }
+    followed_ids = profile.get("_followed_creator_id_set")
+    if not isinstance(followed_ids, set):
+        followed_ids = {
+            str(value).strip() for value in (profile.get("followed_creator_ids") or [])
+            if str(value or "").strip()
+        }
+    followed_keys = profile.get("_followed_creator_key_set")
+    if not isinstance(followed_keys, set):
+        followed_keys = {
+            str(value).strip() for value in (profile.get("followed_creator_keys") or [])
+            if str(value or "").strip()
+        }
+    channel_id = str(item.get("channel_id") or item.get("creator_id") or "").strip()
+    channel_url = str(item.get("channel_url") or "").strip()
+    creator_key = str(item.get("platform") or "Web video") + ":" + (
+        channel_id or channel_url or str(item.get("uploader") or "")
+    )
+    features["followed_creator"] = 1.0 if (
+        (creator and creator in followed_names) or
+        (channel_id and channel_id in followed_ids) or
+        creator_key in followed_keys
+    ) else 0.0
     features["friend_share_signal"] = min(1.0, max(0.0,
         math.log1p(_safe_int(item.get("friend_share_count"))) / math.log(11.0)))
     features["friend_like_signal"] = min(1.0, max(0.0,
@@ -271,14 +297,10 @@ def _event_examples(profile, surface, now_ms=None):
                 "uploader": str(event.get("creator") or ""),
                 "platform": str(event.get("platform") or "Web video"),
                 "duration": max(0, _safe_int(event.get("duration"))),
-                "media_type": str(event.get("media_type") or "video").strip().lower(),
                 "topic": str(event.get("query") or event.get("topic") or ""),
                 "context_query": str(event.get("query") or event.get("topic") or ""),
             },
             "positive": 0.0, "negative": 0.0, "max_watch": 0,
-            "image_active_seconds": 0, "image_opened": False,
-            "image_zoomed": False, "image_closed": False,
-            "text_opened": False, "text_expanded": False, "text_active_seconds": 0,
             "duration": 0, "at": 0, "position": -1,
             "reaction": None, "saved": False, "not_interested": False, "satisfaction": None,
         })
@@ -289,8 +311,6 @@ def _event_examples(profile, surface, now_ms=None):
             item["uploader"] = str(event["creator"])
         if event.get("platform"):
             item["platform"] = str(event["platform"])
-        if event.get("media_type"):
-            item["media_type"] = str(event["media_type"]).strip().lower()
         row["duration"] = max(row["duration"], max(0, _safe_int(event.get("duration"))))
         row["max_watch"] = max(row["max_watch"], max(0, _safe_int(event.get("value")))
                                if event.get("type") == "watch_duration" else 0)
@@ -337,24 +357,6 @@ def _event_examples(profile, surface, now_ms=None):
             # The player emits periodic seconds; the maximum is interpreted after
             # all events have been collapsed, not counted as hundreds of labels.
             pass
-        elif kind == "image_open":
-            row["image_opened"] = True
-        elif kind == "image_view_duration":
-            row["image_active_seconds"] = max(
-                row["image_active_seconds"], max(0, _safe_int(event.get("value")))
-            )
-        elif kind == "image_zoom":
-            row["image_zoomed"] = True
-        elif kind == "image_close":
-            row["image_closed"] = True
-        elif kind == "text_open":
-            row["text_opened"] = True
-        elif kind == "text_view_duration":
-            row["text_active_seconds"] = max(
-                row["text_active_seconds"], max(0, _safe_int(event.get("value")))
-            )
-        elif kind == "text_expand":
-            row["text_expanded"] = True
 
     examples = []
     # The pairwise trainer uses a chronological holdout. Sort collapsed
@@ -374,38 +376,6 @@ def _event_examples(profile, surface, now_ms=None):
             row["positive"] += 3.5
         elif row["satisfaction"] == "negative":
             row["negative"] += 3.5
-        if row["item"].get("media_type") == "text":
-            # Reading/expansion are distinct from media playback duration.
-            active_seconds = row["text_active_seconds"]
-            if row["text_opened"]:
-                row["positive"] += 0.05
-            if active_seconds >= 20:
-                row["positive"] += 0.75
-            elif active_seconds >= 10:
-                row["positive"] += 0.50
-            elif active_seconds >= 5:
-                row["positive"] += 0.25
-            if row["text_expanded"]:
-                row["positive"] += 0.50
-        if row["item"].get("media_type") == "image":
-            # Image engagement is evaluated independently of video watch time.
-            # A visible, active view is stronger than merely opening the viewer;
-            # zoom is a modest high-intent signal, not proof of satisfaction.
-            active_seconds = row["image_active_seconds"]
-            if row["image_opened"]:
-                row["positive"] += 0.12
-            if active_seconds >= 20:
-                row["positive"] += 1.0
-            elif active_seconds >= 10:
-                row["positive"] += 0.65
-            elif active_seconds >= 5:
-                row["positive"] += 0.35
-            elif active_seconds >= 2:
-                row["positive"] += 0.15
-            if row["image_zoomed"]:
-                row["positive"] += 0.65
-            if row["image_closed"] and active_seconds < 2 and not row["image_zoomed"]:
-                row["negative"] += 0.25
         duration = row["duration"]
         watched = row["max_watch"]
         ratio = min(1.0, watched / float(duration)) if duration > 0 else 0.0
@@ -973,26 +943,6 @@ def _creator_filter_key(item):
     return ":".join(str(item.get(field) or "").strip().lower() for field in ("platform", "uploader"))
 
 
-def _stable_creator_filter_key(item):
-    provider = str(item.get("platform") or "").strip().lower()
-    creator = str(item.get("channel_id") or item.get("creator_id") or "").strip()
-    if not provider or len(provider) > 80 or not creator or any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in creator):
-        return None
-    try:
-        encoded = creator.encode("utf-8")
-    except UnicodeError:
-        return None
-    if len(encoded) > 98:
-        return None
-    if provider in {"youtube.com", "www.youtube.com", "youtu.be"}:
-        provider = "youtube"
-    return provider + ":@id:" + encoded.hex()
-
-
-def _creator_suppressed(item, hidden):
-    return _creator_filter_key(item) in hidden or _stable_creator_filter_key(item) in hidden
-
-
 def rank_candidates(videos, profile=None, surface="home", *, use_neural=True, offline_neural=False):
     """Rank candidates using local feedback plus optional VidMate reference weights.
 
@@ -1058,8 +1008,6 @@ def rank_candidates(videos, profile=None, surface="home", *, use_neural=True, of
     feature_profile["_followed_creator_name_set"] = followed_creator_names
     feature_profile["_followed_creator_id_set"] = followed_creator_ids
     feature_profile["_followed_creator_key_set"] = followed_creator_keys
-    external_subscription_keys = set(profile.get("external_subscription_keys") or [])
-    feature_profile["_external_subscription_set"] = external_subscription_keys
     exposure_state = _recent_exposure_state(profile, surface)
     outcome_stats = multitask_ranker.build_outcomes(profile, surface, _tokens) if personalization_strength > 0 else {}
     temporal = temporal_interests.interest_signals(profile, surface, _tokens, now=now.timestamp()) if personalization_strength > 0 else ({}, {})
@@ -1120,7 +1068,7 @@ def rank_candidates(videos, profile=None, surface="home", *, use_neural=True, of
     scored = []
     for index, item in enumerate(videos):
         url = str(item.get("url") or "")
-        if url in blocked_urls or _creator_suppressed(item, hidden):
+        if url in blocked_urls or _creator_filter_key(item) in hidden:
             continue
         title_tokens = set(_tokens(item.get("title", "")))
         creator_tokens = set(_tokens(item.get("uploader", "")))
@@ -1139,8 +1087,18 @@ def rank_candidates(videos, profile=None, surface="home", *, use_neural=True, of
                 positive += 2.0
         positive += max(-5, min(8, _safe_int(creator_affinity.get(creator, 0))))
         positive += max(-5, min(8, _safe_int(topic_affinity.get(topic, 0))))
-        # Use the identical explicit-relationship contract as the learned features.
-        if external_creator_identity.is_followed(item, feature_profile):
+        # Explicit follows are stronger than inferred creator similarity.
+        channel_id = str(item.get("channel_id") or item.get("creator_id") or "")
+        candidate_creator_key = str(item.get("platform") or "Web video") + ":" + (
+            str(item.get("channel_id") or item.get("creator_id") or
+                item.get("channel_url") or creator)
+        )
+        if (
+            (creator and _normalise_name(creator) in followed_creator_names) or
+            (channel_id and channel_id in followed_creator_ids) or
+            candidate_creator_key in followed_creator_keys
+        ):
+            # One follow relationship earns one boost even if name and ID both match.
             positive += 3.5
         positive += sum(weight for terms, weight in topic_weights if terms & title_tokens)
         negative = sum(disliked[t] * 2.8 + skipped[t] * 1.1
@@ -1276,7 +1234,7 @@ def rank_candidates_json(candidates_json, profile_json="{}", surface="home", exc
         if not isinstance(item, dict):
             continue
         url = str(item.get("url") or "")
-        if url in blocked or url in seen or _creator_suppressed(item, hidden):
+        if url in blocked or url in seen or _creator_filter_key(item) in hidden:
             continue
         seen.add(url)
         eligible.append(item)

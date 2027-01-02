@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily Mobster database backup recovery-point check
+
+[Timer]
+OnCalendar=*-*-* 01:30:00 UTC
+RandomizedDelaySec=10m
+Persistent=true
+Unit=mobster-db-backup-health.service
+
+[Install]
+WantedBy=timers.target

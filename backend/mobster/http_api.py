@@ -94,7 +94,8 @@ class FeedHttpApi:
                  auth_service=None, passkey_service=None, recovery_service=None, verify_migration=None,
                  creator_multipart_service=None, creator_publication_service=None,
                  phone_signup_required=False, phone_signup_service=None,
-                 email_signup_required=False, email_signup_service=None, factor_login=None, factor_management=None):
+                 email_signup_required=False, email_signup_service=None, factor_login=None, factor_management=None,
+                 public_topic_cache=None):
         if not callable(connection_factory):
             raise ValueError("connection_factory is required")
         if not isinstance(cursor_secret, (bytes, bytearray)) or len(cursor_secret) < 32:
@@ -121,6 +122,7 @@ class FeedHttpApi:
         self.phone_signup_service = phone_signup_service
         self.email_signup_required = bool(email_signup_required)
         self.email_signup_service = email_signup_service
+        self.public_topic_cache = public_topic_cache
 
     def _annotate_music_downloads(self, connection, result, account_id):
         rows = result.get("items", [])
@@ -893,7 +895,18 @@ class FeedHttpApi:
                 next_cursor = codec.issue(scope, following) if type(following) is int and page < following <= 5 else None
                 result.update(nextCursor=next_cursor, hasMore=next_cursor is not None)
                 return self._response(start_response, "200 OK", result)
+            topic_cache = self.public_topic_cache if path == "/topics" and not environ.get("QUERY_STRING") else None
+            # The existing bearer validation above remains authoritative. A hit
+            # can avoid the taxonomy query, never the authentication checks.
+            if topic_cache is not None:
+                from .privacy_tracing import trace_stage
+                with trace_stage("public_topics.cache_read"):
+                    cached_topics = topic_cache.read()
+                if cached_topics is not None:
+                    return self._response(start_response, "200 OK", cached_topics)
             connection = self.connection_factory()
+            from .read_query_budget import apply_read_query_budget
+            apply_read_query_budget(connection, path, method)
             repository = self.repository_factory(connection, self.cursor_secret)
 
             if music_creator_route:
@@ -1863,7 +1876,9 @@ class FeedHttpApi:
                 return self._response(start_response, "200 OK", result)
 
             if path == "/topics":
-                result = repository.list_public_topics()
+                from .privacy_tracing import trace_stage
+                with trace_stage("public_topics.query"):
+                    result = repository.list_public_topics()
             elif path == "/feed":
                 query = parse_qs(environ.get("QUERY_STRING", ""), keep_blank_values=True)
                 if set(query) - {"cursor", "topicId", "creatorId", "surface", "limit", "q"}:
@@ -2288,6 +2303,9 @@ class FeedHttpApi:
                 )
 
             connection.commit()
+            if path == "/topics" and topic_cache is not None:
+                with trace_stage("public_topics.cache_write"):
+                    topic_cache.write(result)
             if asset_rights_submit_route and result.get("replayed"):
                 status = "200 OK"
             else:
@@ -2446,7 +2464,8 @@ def create_feed_app(connection_factory, cursor_secret, authenticate_bearer, *,
                     media_delivery=None, auth_service=None, passkey_service=None,
                     recovery_service=None, verify_migration=None, creator_multipart_service=None,
                     creator_publication_service=None, phone_signup_required=False,
-                    phone_signup_service=None, email_signup_required=False, email_signup_service=None, factor_login=None, factor_management=None):
+                    phone_signup_service=None, email_signup_required=False, email_signup_service=None, factor_login=None, factor_management=None,
+                    public_topic_cache=None):
     """Return a WSGI app; mount it behind TLS, rate limits and request logging."""
     return FeedHttpApi(
         connection_factory, cursor_secret, authenticate_bearer,
@@ -2464,4 +2483,5 @@ def create_feed_app(connection_factory, cursor_secret, authenticate_bearer, *,
         email_signup_service=email_signup_service,
         factor_login=factor_login,
         factor_management=factor_management,
+        public_topic_cache=public_topic_cache,
     )

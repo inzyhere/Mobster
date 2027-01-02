@@ -1,0 +1,265 @@
+name: Mobster final owner-signed recovery and performance APK
+
+# Owner-approved one-time candidate from the exact verified source commit.
+
+on:
+  push:
+    branches: [recovery/dec14-plus-72h]
+    paths: ['.github/workflows/final-recovery-owner-apk.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobster-final-recovery-owner-20270102
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: ${{ github.event.repository.id == 1462986075 && github.ref == 'refs/heads/recovery/dec14-plus-72h' && startsWith(github.event.head_commit.message, '[final-recovery-owner-once-20270102]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: d01f3170c16f60e006afc88205b294e690fe568e
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.9.3'
+          cache-disabled: true
+      - name: Verify registered Firebase client and live passkey association
+        env:
+          MOBSTER_FIREBASE_API_KEY: ${{ secrets.MOBSTER_FIREBASE_API_KEY }}
+          MOBSTER_FIREBASE_ANDROID_APP_ID: ${{ vars.MOBSTER_FIREBASE_ANDROID_APP_ID }}
+        run: |
+          set -euo pipefail
+          test "$MOBSTER_FIREBASE_ANDROID_APP_ID" = '1:481768527782:android:5cb19315cea362ae4de167'
+          python scripts/prepare-firebase-config.py
+          python - <<'PY'
+          import importlib.util
+          import json
+          spec = importlib.util.spec_from_file_location('verify_passkey', 'scripts/verify-passkey-apk.py')
+          mod = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(mod)
+          cfg = json.load(open('app/google-services.json'))
+          assert cfg['project_info']['project_id'] == 'mobster-cac5b'
+          assert any(x['client_info']['mobilesdk_app_id'] == '1:481768527782:android:5cb19315cea362ae4de167' and x['client_info']['android_client_info']['package_name'] == 'online.mobster' for x in cfg['client'])
+          owner = '44:ED:C9:CE:85:8A:77:00:A5:2F:06:DC:7E:C1:7C:C8:39:5F:B7:33:A3:7F:C8:5F:86:37:EF:AB:9A:98:1E:B2'
+          assert mod.association_matches(mod.fetch_association('mobster-platform-api-3kk4.onrender.com'), 'online.mobster', {owner})
+          print('Firebase client ID and owner certificate association verified.')
+          PY
+      - name: Set up Android command-line tools
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3, verified by MetroList build
+        with:
+          packages: platform-tools
+          cmdline-tools-version: '12266719'
+          log-accepted-android-sdk-licenses: false
+      - name: Provision Android SDK 37
+        run: |
+          set -euo pipefail
+          command -v sdkmanager
+          sdkmanager --list > "$RUNNER_TEMP/sdk-list.txt"
+          platform="$(awk -F '|' '{gsub(/^[ \t]+|[ \t]+$/, "", $1); if ($1 ~ /^platforms;android-37(\.0)?$/) print $1}' "$RUNNER_TEMP/sdk-list.txt" | sort -u | head -n 1)"
+          test -n "$platform" || { echo "Android SDK 37 platform unavailable"; grep 'platforms;android-37' "$RUNNER_TEMP/sdk-list.txt" || true; exit 1; }
+          sdkmanager "$platform"
+      - name: Bundle pinned QuickJS runtime
+        run: |
+          set -euo pipefail
+          mkdir -p app/src/main/jniLibs/arm64-v8a
+          curl --fail --location --retry 3 'https://raw.githubusercontent.com/yausername/youtubedl-android/d725d5c9a18c3a99a13ee0308bf78275dc310760/library/src/main/jniLibs/arm64-v8a/libqjs.so' -o app/src/main/jniLibs/arm64-v8a/libqjs.so
+          readelf -h app/src/main/jniLibs/arm64-v8a/libqjs.so | grep -q AArch64
+      - name: Run complete debug-variant regression tests
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = d01f3170c16f60e006afc88205b294e690fe568e
+          gradle --no-daemon --stacktrace :app:testDebugUnitTest -PMOBSTER_BUILD_PYTHON="$(command -v python)"
+          python - <<'PY'
+          import glob, os, xml.etree.ElementTree as ET
+          suites = [ET.parse(p).getroot() for p in glob.glob('app/build/test-results/testDebugUnitTest/TEST-*.xml')]
+          totals = {key: sum(int(s.attrib.get(key, '0')) for s in suites) for key in ('tests', 'failures', 'errors', 'skipped')}
+          assert totals['tests'] == 169 and totals['skipped'] == 0 and not any(totals[k] for k in ('failures', 'errors')), totals
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
+              out.write(f"\nDebug regressions: {totals['tests']} discovered, {totals['skipped']} skipped, no failures.\n")
+          PY
+      - name: Release lint gate
+        id: release_lint
+        run: gradle --no-daemon --stacktrace :app:lintRelease -PMOBSTER_BUILD_PYTHON="$(command -v python)"
+      - name: Report all release lint findings on failure
+        if: ${{ failure() && steps.release_lint.outcome == 'failure' }}
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          report = Path('app/build/reports/lint-results-release.xml')
+          if not report.is_file():
+              print('Release lint XML unavailable; inspect lint task failure above.')
+              raise SystemExit(0)
+          for issue in ET.parse(report).getroot().findall('issue'):
+              if issue.get('severity') not in {'Error', 'Fatal'}:
+                  continue
+              loc = issue.find('location')
+              path = loc.get('file', '') if loc is not None else ''
+              line = loc.get('line', '') if loc is not None else ''
+              print(f"{issue.get('id', '')} {path}:{line} {issue.get('message', '')}")
+          PY
+      - name: Compile and assemble single unsigned APK
+        id: assemble
+        run: gradle --no-daemon --stacktrace :app:assembleRelease -PMOBSTER_BUILD_PYTHON="$(command -v python)"
+      - name: Validate unsigned APK and prepare owner signing
+        id: package
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          test -s "$apk"
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          aapt2="$(find "$sdk" -path '*/build-tools/*/aapt2' -type f | sort -V | tail -n 1)"
+          signer="$(find "$sdk" -path '*/build-tools/*/apksigner' -type f | sort -V | tail -n 1)"
+          align="$(find "$sdk" -path '*/build-tools/*/zipalign' -type f | sort -V | tail -n 1)"
+          test -x "$aapt2" && test -x "$signer" && test -x "$align"
+          unzip -tq "$apk"
+          "$aapt2" dump badging "$apk" > "$RUNNER_TEMP/apk-badging.txt"
+          grep -q "^package: name='online.mobster'" "$RUNNER_TEMP/apk-badging.txt"
+          grep -q "^native-code: 'arm64-v8a'" "$RUNNER_TEMP/apk-badging.txt"
+          if "$signer" verify "$apk" >/dev/null 2>&1; then
+            echo "Refusing to ship a CI-signed APK"; exit 1
+          fi
+          python - <<'PY'
+          import importlib.util
+          from pathlib import Path
+          s = importlib.util.spec_from_file_location('verify_passkey', 'scripts/verify-passkey-apk.py')
+          m = importlib.util.module_from_spec(s)
+          s.loader.exec_module(m)
+          build_config = Path('app/build/generated/source/buildConfig/release/com/inzyhere/universalvideoextractor/BuildConfig.java')
+          assert m.compiled_config(build_config) == ('https://mobster-platform-api-3kk4.onrender.com', 'mobster-platform-api-3kk4.onrender.com')
+          PY
+          mkdir -p dist
+          final=dist/Mobster-combined-owner-unsigned.apk
+          if "$align" -c -P 16 4 "$apk"; then cp "$apk" "$final"; else "$align" -f -P 16 4 "$apk" "$final"; fi
+          "$align" -c -P 16 4 "$final"
+          unzip -tq "$final"
+          "$aapt2" dump badging "$final" > "$RUNNER_TEMP/final-apk-badging.txt"
+          grep -q "^package: name='online.mobster'" "$RUNNER_TEMP/final-apk-badging.txt"
+          grep -q "^native-code: 'arm64-v8a'" "$RUNNER_TEMP/final-apk-badging.txt"
+          (cd dist && sha256sum Mobster-combined-owner-unsigned.apk > SHA256SUMS.txt)
+          git rev-parse HEAD > dist/SOURCE_COMMIT.txt
+          echo "Unsigned input verified; signing is next."
+      - name: Sign compiled APK with owner key and verify exact certificate
+        env:
+          MOBSTER_SIGNING_KEY_BASE64: ${{ secrets.MOBSTER_SIGNING_KEY_BASE64 }}
+          MOBSTER_SIGNING_KEY_PASSWORD: ${{ secrets.MOBSTER_SIGNING_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+          test -n "$MOBSTER_SIGNING_KEY_BASE64" && test -n "$MOBSTER_SIGNING_KEY_PASSWORD"
+          key="$(mktemp "$RUNNER_TEMP/mobster-owner.XXXXXX.p12")"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$MOBSTER_SIGNING_KEY_BASE64" | base64 --decode > "$key"
+          unset MOBSTER_SIGNING_KEY_BASE64
+          test -s "$key"
+          actual="$(keytool -exportcert -alias mobster -keystore "$key" -storetype PKCS12 -storepass:env MOBSTER_SIGNING_KEY_PASSWORD | sha256sum | awk '{print $1}')"
+          echo "Keystore certificate SHA256: $actual"
+          if [ "$actual" != '44edc9ce858a7700a52f06dc7ec17cc8395fb733a37fc85f8637efab9a981eb2' ]; then echo "::error::Keystore certificate does not match Mobster's registered owner certificate."; exit 1; fi
+          echo 'Owner certificate preflight passed.'
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          signer="$(find "$sdk" -path '*/build-tools/*/apksigner' -type f | sort -V | tail -n 1)"
+          align="$(find "$sdk" -path '*/build-tools/*/zipalign' -type f | sort -V | tail -n 1)"
+          aapt2="$(find "$sdk" -path '*/build-tools/*/aapt2' -type f | sort -V | tail -n 1)"
+          test -x "$signer" && test -x "$align" && test -x "$aapt2"
+          mkdir -p signed-dist
+          input=dist/Mobster-combined-owner-unsigned.apk
+          out=signed-dist/Mobster-owner-signed.apk
+          # Exact source hash already verifies the previously aligned input bytes.
+          echo "Validated input APK; signing."
+          "$signer" sign --ks "$key" --ks-type PKCS12 --ks-key-alias mobster --ks-pass env:MOBSTER_SIGNING_KEY_PASSWORD --key-pass env:MOBSTER_SIGNING_KEY_PASSWORD --v4-signing-enabled false --out "$out" "$input"
+          unset MOBSTER_SIGNING_KEY_PASSWORD
+          echo "Signing completed; verifying signature."
+          if ! "$signer" verify --verbose --print-certs "$out" > "$RUNNER_TEMP/owner-signature.txt" 2>&1; then
+            grep -Ei 'DOES NOT VERIFY|ERROR|WARNING|Verified using' "$RUNNER_TEMP/owner-signature.txt" || true
+            echo "::error::APK signature verification failed"; exit 1
+          fi
+          grep -Ei '^(Verifies|Verified using|Number of signers|Signer #[0-9]+ certificate SHA-256 digest)' "$RUNNER_TEMP/owner-signature.txt" || true
+          # Do not parse CLI labels: Android build-tools releases change certificate labels.
+          # Verify the actual X.509 signer certificate from the signed APK using apksig.
+          apkjar="$(find "$sdk" -path '*/build-tools/*/lib/apksigner.jar' -type f | sort -V | tail -n 1)"
+          test -s "$apkjar"
+          cat > "$RUNNER_TEMP/VerifyOwner.java" <<'JAVA'
+          import com.android.apksig.ApkVerifier;
+          import java.io.File;
+          import java.security.MessageDigest;
+          import java.util.HexFormat;
+          class VerifyOwner {
+              public static void main(String[] args) throws Exception {
+                  var result = new ApkVerifier.Builder(new File(args[0])).build().verify();
+                  var certs = result.getSignerCertificates();
+                  if (!result.isVerified() || certs.size() != 1) throw new IllegalStateException("Expected exactly one verified APK signer");
+                  String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(certs.get(0).getEncoded()));
+                  System.out.println("Actual APK signer SHA256: " + digest);
+                  if (!digest.equals(args[1])) throw new IllegalStateException("Actual APK signer differs from registered owner");
+              }
+          }
+          JAVA
+          java -cp "$apkjar" "$RUNNER_TEMP/VerifyOwner.java" "$out" "$actual"
+          echo "Signature and certificate verified."
+          "$align" -c -P 16 4 "$out" || { echo "::error::Signed APK alignment failed"; exit 1; }
+          echo "Signed APK alignment verified."
+          unzip -tq "$out"
+          "$aapt2" dump badging "$out" > "$RUNNER_TEMP/signed-badging.txt"
+          grep -q "^package: name='online.mobster' versionCode='8'" "$RUNNER_TEMP/signed-badging.txt"
+          grep -q "^native-code: 'arm64-v8a'" "$RUNNER_TEMP/signed-badging.txt"
+          (cd signed-dist && sha256sum Mobster-owner-signed.apk > SHA256SUMS.txt)
+          cp dist/SOURCE_COMMIT.txt signed-dist/
+          echo 'Compiled APK successfully signed and verified with registered owner certificate.'
+      - name: Seal candidate for private owner delivery
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p transport
+          cat > "$RUNNER_TEMP/transport-cert.pem" <<'PEM'
+          -----BEGIN CERTIFICATE-----
+          MIIEWTCCAsGgAwIBAgIUL2FrgWnBzVFDlyyp2sU3ynINc5gwDQYJKoZIhvcNAQEL
+          BQAwPDE6MDgGA1UEAwwxTW9ic3RlciBwcml2YXRlIGZpbmFsIHJlY292ZXJ5IHRy
+          YW5zcG9ydCAyMDI3MDEwMjAeFw0yNzAxMDIxNTMyMTJaFw0yNzAxMDkxNTMyMTJa
+          MDwxOjA4BgNVBAMMMU1vYnN0ZXIgcHJpdmF0ZSBmaW5hbCByZWNvdmVyeSB0cmFu
+          c3BvcnQgMjAyNzAxMDIwggGiMA0GCSqGSIb3DQEBAQUAA4IBjwAwggGKAoIBgQDj
+          3O3x9JiwZGRQSg04FZUWSyWEeCxCoG5bmfmIbdcq65jfimSdyK6Wki9Vi44T2Nnm
+          NMUxdySEcWtCISyk2SSui4slUkYCQnoxN2QWQVuCE4Q3j6KzG/qbtRWLd1eWC+lO
+          COIPIAVKi5ezuF5NpFLzc/PC/y1kWj+554/AdCH5hcZobgZndkV510+hDfoKTXAv
+          iJpI8OSAXuNK+FGZBnYBoqDOhOFGIclDWZU7FiPAYopP8CCG+mSizvZ6Likd2Yxm
+          BlyxD0QKCdaIHoviW0ng/qNQvELbFK3AlSsoheorCDWBDayIYNaeD0tFJ9VWySNm
+          SYdRkCCdd+EPYJQaVl+NB8uOEu5JaoV79/uHsPb8GqWu+YjjZ7rVeEPn0Dxamtwa
+          ehb/fedXUsmycHQrgzbAZ8xTvKJgOydYzbawbVOKmEsg0SrWuVGhS/odUhejuvUt
+          hb42Z6+LsxY8FTBZRgRWpkizLELxXTkPN+Thl+ddldw5qwbaYai9f8DJTIYuYH8C
+          AwEAAaNTMFEwHQYDVR0OBBYEFIntk6ZDLChZ5DanlFgQ9SnYl+IIMB8GA1UdIwQY
+          MBaAFIntk6ZDLChZ5DanlFgQ9SnYl+IIMA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZI
+          hvcNAQELBQADggGBALA/d2sHOyYSnnCkgMZ2VViZCIUwzlexk+IlVhTIKB443exo
+          /kzuXjJhlybBfPGPuyI/uongQRoYMNPbNiQtUxgqsYttGdcKH2y2CiYC0R5rnguA
+          furTbx9xpt5WZBbiygq2p4qBaTTewyj+3+uw9gFUMHiWa7BdDX3qjm5Dn3ihZmSu
+          aNLY+tygT8AHwOqouEEUTm6VWY5s4GYjpXkIyq8/KLEatZ24XFBuXJA46XwdPH49
+          tBQu21ZaNoRTdr6Q/wx6CveZylx8DAbHsfjlv2XXthJ7seFTBYylCr5eIrimt4Vn
+          aK9pK2NcatPs/o7BoQwmLX0Y7W2nGkSK3aHxX7IAC3WhA3NWkkvmafRbU59GHye1
+          f/mJcj0Qxt1geo1lyIa6Kk5KarI4/FhRNXYKagEud7Flept/lkQ2l7pptv+HdQj4
+          I2ceFE50dHVdKby3WyR4bfgwzyFP6fMNNzlVbgg4VyWlCAX/QtslTCdc2OGr7ueY
+          ehcqPfl/sk+auy61Wg==
+          -----END CERTIFICATE-----
+          PEM
+          (cd signed-dist && zip -0 "$RUNNER_TEMP/private-candidate.zip" Mobster-owner-signed.apk SHA256SUMS.txt SOURCE_COMMIT.txt)
+          openssl cms -encrypt -binary -aes-256-gcm -in "$RUNNER_TEMP/private-candidate.zip" -out transport/Mobster-private-candidate.cms -outform DER "$RUNNER_TEMP/transport-cert.pem"
+          rm -f "$RUNNER_TEMP/private-candidate.zip"
+          test -s transport/Mobster-private-candidate.cms
+      - name: Upload encrypted private candidate transport
+        uses: actions/upload-artifact@v4
+        with:
+          name: Mobster-final-recovery-owner-signed
+          path: transport/Mobster-private-candidate.cms
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3

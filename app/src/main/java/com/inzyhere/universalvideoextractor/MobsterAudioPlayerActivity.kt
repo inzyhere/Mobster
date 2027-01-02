@@ -106,12 +106,7 @@ internal fun MobsterAudioContent(service: MobsterPlaybackService.LocalBinder, in
     val owner by MobsterSession.accountId.collectAsState()
     val player = service.player
     val session by service.audioState.collectAsState()
-    LaunchedEffect(service) {
-        if (startSession) {
-            if (!attach) VideoPresentation.close()
-            service.startAudio(initial, initialQueue, local, attach)
-        }
-    }
+    LaunchedEffect(service) { if (startSession) service.startAudio(initial, initialQueue, local, attach) }
     var position by remember { mutableLongStateOf(0L) }
     var duration by remember { mutableLongStateOf(0L) }
     var playing by remember { mutableStateOf(false) }
@@ -119,14 +114,14 @@ internal fun MobsterAudioContent(service: MobsterPlaybackService.LocalBinder, in
     var playbackError by remember { mutableStateOf("") }
     var volume by remember(service) { mutableFloatStateOf(player.volume) }
     var downloadTrack by remember { mutableStateOf<PlayerQueueItem?>(null) }
-    LaunchedEffect(service, session?.timeline?.current?.id, session?.loading) {
+    LaunchedEffect(service, session?.playbackKey, session?.loading) {
         playbackError = ""
-        val current = session
-        position = current?.recoveryPositionMs ?: 0L
+        position = 0L
         duration = 0L
         playing = false
-        buffering = current?.loading == true
-        if (current == null || current.loading || current.error.isNotBlank()) return@LaunchedEffect
+        buffering = true
+        val current = session ?: return@LaunchedEffect
+        if (current.loading || current.error.isNotBlank()) return@LaunchedEffect
         while (true) {
             if (service.currentPlaybackKey == current.playbackKey && service.isAudioOnlyPlayback) {
                 position = player.currentPosition.coerceAtLeast(0L)
@@ -141,31 +136,6 @@ internal fun MobsterAudioContent(service: MobsterPlaybackService.LocalBinder, in
     }
     val current = session
     val track = current?.track ?: initial
-    val deleteTarget = remember(owner, track.url, track.channelId, current?.localUri) {
-        if (owner != null && owner == track.channelId && current?.localUri == null)
-            MobsterMusicFeedApi.contentId(track.url)?.let { MobsterOwnerDeleteTarget(it,true) }
-                ?: MobsterOwnerDeleteTarget.fromReference(owner,track.channelId,track.url)
-        else null
-    }
-    var deletingTrack by remember(owner,track.url) { mutableStateOf(false) }
-    val deletingOwner = owner
-    if (deletingTrack && deletingOwner != null && deleteTarget != null)
-        MobsterOwnerDeleteDialog(deletingOwner,deleteTarget,onDismiss = { deletingTrack = false },onDeleted = {
-            if (service.audioState.value?.track?.url == track.url) {
-                service.stopPlayback()
-                onMinimize()
-            }
-        })
-    val sleepDeadline by service.sleepTimerDeadline.collectAsState()
-    var sleepRemaining by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(sleepDeadline) {
-        val deadline = sleepDeadline
-        if (deadline == null) { sleepRemaining = 0L; return@LaunchedEffect }
-        do {
-            sleepRemaining = (deadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L)
-            if (sleepRemaining > 0L) delay(1000L)
-        } while (sleepRemaining > 0L)
-    }
     val downloadAccount by produceState<String?>(null, owner, track.url, current?.localUri, current?.loading) {
         value = null
         val account = owner ?: return@produceState
@@ -183,8 +153,6 @@ internal fun MobsterAudioContent(service: MobsterPlaybackService.LocalBinder, in
             readLocalMusicMetadata(context, uri)
         }
     }
-    val coverModel = if (current == null || current.feedOwner == owner)
-        musicArtworkModel(track.url, track.thumbnail) else null
     val savedOwner = rememberMusicLibraryOwner()
     val revision by MobsterSavedMusic.changes.collectAsState()
     val libraryTrack = track.copy(
@@ -193,51 +161,9 @@ internal fun MobsterAudioContent(service: MobsterPlaybackService.LocalBinder, in
     val feedback = remember(savedOwner, revision, libraryTrack.url) {
         MobsterSavedMusic.feedback(context, savedOwner, libraryTrack.url)
     }
-    val engagementUrl = if(current!=null && current.localUri==null && current.feedOwner==owner) {
-        MobsterMusicFeedApi.contentId(track.url)?.let { MobsterCommunityMedia.reference(it,asset=true) }
-            ?: track.url.takeIf { it.startsWith("https://") && MobsterSavedMusic.canStore(it) }
-    } else null
-    val externalReactionUrl=engagementUrl?.takeUnless { MobsterCommunityMedia.isReference(it) }
-    val socialRevision=MobsterRealtimeRevision(owner,"library","comments","content")
-    val libraryRevision by MobsterNativeLibrary.reactionChanges.collectAsState()
-    val reactionTick=MobsterVisibleSocialRefresh(owner,externalReactionUrl!=null)
-    val reactionGeneration by MobsterSession.sessionGeneration.collectAsState()
-    var externalReaction by remember(owner,reactionGeneration,externalReactionUrl) { mutableStateOf<MobsterNativeLibrary.ReactionState?>(null) }
-    LaunchedEffect(owner,externalReactionUrl,socialRevision,libraryRevision,reactionTick,reactionGeneration) {
-        val account=owner ?: return@LaunchedEffect
-        val url=externalReactionUrl ?: return@LaunchedEffect
-        val stamp=reactionGeneration
-        try {
-            val result=MobsterNativeLibrary.reactionState(account,url)
-            if(MobsterSession.accountId.value==account && MobsterSession.sessionGeneration.value==stamp)
-                externalReaction=result
-        } catch(cancelled:kotlinx.coroutines.CancellationException) { throw cancelled }
-        catch(_:Exception) { /* keep last server confirmation on network errors */ }
-    }
-    var discussionOpen by remember(owner,engagementUrl) { mutableStateOf(false) }
-    val liveCounts=rememberVideoEngagementCounts(engagementUrl.orEmpty(),engagementUrl!=null,discussionOpen)
-    var sheetCount by remember(owner,engagementUrl) { mutableStateOf<Long?>(null) }
-    LaunchedEffect(liveCounts?.comments) { liveCounts?.comments?.let { sheetCount=it } }
-    if(discussionOpen && engagementUrl!=null)
-        MobsterDiscussionSheet(engagementUrl,onCount={sheetCount=it},onDismiss={discussionOpen=false})
-    val confirmedLiked=if(externalReactionUrl!=null) externalReaction?.liked else liveCounts?.liked
-    val confirmedDisliked=if(externalReactionUrl!=null) externalReaction?.disliked else liveCounts?.disliked
     fun feedbackAction(action: String) {
         if (current == null || current.feedOwner != MobsterSession.accountId.value ||
             !MobsterSavedMusic.canStore(libraryTrack.url)) return
-        // Public music uses the same durable canonical reaction as videos;
-        // local/guest audio and the existing music save flow stay separate.
-        val reactionOwner=owner
-        if(reactionOwner!=null && engagementUrl!=null && action in setOf("like","dislike")) {
-            val selected=if(action=="like") confirmedLiked else confirmedDisliked
-            if(selected==null) return
-            val kind=if(action=="like") "liked" else "disliked"
-            MobsterNativeLibrary.requestReaction(context,reactionOwner,kind,
-                WatchHistoryEntry(engagementUrl,libraryTrack.title,libraryTrack.thumbnail,
-                    libraryTrack.artist.ifBlank { libraryTrack.uploader },libraryTrack.platform),
-                selected = !selected)
-            return
-        }
         val next = MobsterSavedMusic.toggle(context, savedOwner, libraryTrack, action)
         if (MobsterMusicFeedApi.contentId(libraryTrack.url) != null) scope.launch {
             val events = when (action) {
@@ -261,62 +187,35 @@ internal fun MobsterAudioContent(service: MobsterPlaybackService.LocalBinder, in
     }
     val error = current?.error.orEmpty().ifBlank { playbackError }
     val ready = current != null && !current.loading && error.isBlank()
-    val attached = current != null && service.currentPlaybackKey == current.playbackKey && service.isAudioOnlyPlayback
     MusicNowPlayingScreen(
         modifier = modifier, onMinimize = onMinimize, headerDrag = headerDrag, title = localMetadata?.title?.takeIf { it.isNotBlank() } ?: track.title,
-        artist = localMetadata?.artist?.takeIf { it.isNotBlank() } ?: track.artist.ifBlank { track.uploader.ifBlank { "Mobster Music" } }, artworkUrl = coverModel as? String ?: "",
-        localArtwork = (coverModel as? android.graphics.Bitmap) ?: localMetadata?.artwork,
-        creatorAction = if (current != null && current.localUri == null && current.feedOwner == owner) ({
-            MobsterCreatorFollowAction(track.platform,track.channelId,track.channelUrl,
-                track.uploader.ifBlank { track.artist },allowNative=MobsterMusicFeedApi.contentId(track.url)!=null)
-        }) else null,
+        artist = localMetadata?.artist?.takeIf { it.isNotBlank() } ?: track.artist.ifBlank { track.uploader.ifBlank { "Mobster Music" } }, artworkUrl = track.thumbnail,
+        localArtwork = localMetadata?.artwork,
         positionMs = position, durationMs = duration, isPlaying = ready && playing, isBuffering = current == null || current.loading || (ready && buffering),
-        canGoPrevious = attached || current?.history?.isNotEmpty() == true,
-        canGoNext = current?.queue?.isNotEmpty() == true || (current?.repeatMode == 2 && current.history.isNotEmpty()),
-        onPlayPause = { service.toggleAudioPlayback() },
+        canGoPrevious = current?.history?.isNotEmpty() == true, canGoNext = current?.queue?.isNotEmpty() == true,
+        onPlayPause = { if (!ready) Unit else if (player.playWhenReady && player.playbackState != Player.STATE_ENDED) player.pause()
+            else { if (player.playbackState == Player.STATE_ENDED) player.seekTo(0L); player.play() } },
         onPrevious = { service.previousAudio() }, onNext = { service.nextAudio() },
         shuffleEnabled = current?.shuffle ?: false, repeatMode = current?.repeatMode ?: 0,
         onShuffleToggle = { service.toggleAudioShuffle() }, onRepeatCycle = { service.cycleAudioRepeat() },
-        queuePast = current?.timeline?.past.orEmpty(), queueItems = current?.timeline?.upcoming.orEmpty(), queueCurrentId = current?.timeline?.current?.id.orEmpty(),
-        queueSessionId = current?.timeline?.sessionId.orEmpty(),
-        onQueueItemClick = service::selectAudioOccurrence, onQueueMove = service::moveAudioOccurrence,
-        onQueueRemove = service::removeAudioOccurrence, onQueueUndo = service::undoAudioRemoval,
-        onSeek = { if (ready && attached) player.seekTo(it) },
+        queueItems = current?.queue.orEmpty(), onQueueItemClick = { index ->
+            current?.timeline?.upcoming?.getOrNull(index)?.id?.let(service::selectAudioOccurrence)
+        }, onSeek = { if (ready) player.seekTo(it) },
         volume = volume, onVolumeChange = { volume = it; player.volume = it },
         album = localMetadata?.album?.takeIf { it.isNotBlank() } ?: track.album,
-        sourceLabel = if (current?.localUri != null) "Offline music" else track.platform,
         playbackReady = ready, playbackError = error,
-        sleepRemainingMs = sleepRemaining, onSetSleepTimer = service::setSleepTimer, onClearSleepTimer = service::clearSleepTimer,
-        onOpenCreator = if (current != null && current.feedOwner == owner &&
-            MobsterMusicFeedApi.contentId(track.url) != null && track.channelId.isNotBlank()) ({
-                onMinimize()
-                MobsterMusicNavigation.openCreator(context, owner, track.channelId, track.artist.ifBlank { track.uploader })
-            }) else null,
-        onShare = if (current != null && current.feedOwner == owner && track.url.startsWith("https://") &&
-            MobsterSavedMusic.canStore(track.url) &&
-            MobsterPlaybackRouter.route(track.url) is MobsterPlaybackRouter.Route.ResolveProvider) ({
-            val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, track.url)
-            runCatching { context.startActivity(Intent.createChooser(send, "Share track source")) }
-        }) else null,
-        onRetry = if (error == NativePlaybackAccess.MESSAGE) null else ({ service.retryAudio() }),
-        liked = if(owner!=null && engagementUrl!=null) confirmedLiked==true else feedback.liked,
-        disliked = if(owner!=null && engagementUrl!=null) confirmedDisliked==true else feedback.disliked,
-        saved = feedback.saved,
-        likeCount = liveCounts?.likes, commentCount = sheetCount,
-        onDiscussion = if(engagementUrl!=null) ({ discussionOpen=true }) else null,
-        onLike = if (current != null && MobsterSavedMusic.canStore(libraryTrack.url) &&
-            (owner==null || engagementUrl==null || confirmedLiked!=null)) ({ feedbackAction("like") }) else null,
-        onDislike = if (current != null && MobsterSavedMusic.canStore(libraryTrack.url) &&
-            (owner==null || engagementUrl==null || confirmedDisliked!=null)) ({ feedbackAction("dislike") }) else null,
+        onRetry = { service.retryAudio() },
+        liked = feedback.liked, disliked = feedback.disliked, saved = feedback.saved,
+        onLike = if (current != null && MobsterSavedMusic.canStore(libraryTrack.url)) ({ feedbackAction("like") }) else null,
+        onDislike = if (current != null && MobsterSavedMusic.canStore(libraryTrack.url)) ({ feedbackAction("dislike") }) else null,
         onSave = if (current != null && MobsterSavedMusic.canStore(libraryTrack.url)) ({ feedbackAction("save") }) else null,
-        onDelete = if (deleteTarget != null && current != null) ({ deletingTrack = true }) else null,
         onDownload = if (ready && current?.localUri == null && owner != null &&
             downloadAccount == owner && MobsterMusicFeedApi.contentId(track.url) != null) {
             { downloadAccount?.let { account ->
                 scope.launch { NativeMusicDownload.enqueueWithFeedback(context, track, account) }
             } }
         } else if (ready && current?.localUri == null &&
-            !NativePlaybackAccess.requiresAuthorizedStream(track.url) &&
+            MobsterPlaybackRouter.youtubeVideoId(track.url) == null &&
             (track.url.startsWith("https://") || track.url.startsWith("http://"))) {
             { downloadTrack = track }
         } else null,

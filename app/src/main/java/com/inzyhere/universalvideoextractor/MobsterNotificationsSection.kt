@@ -19,7 +19,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import com.inzyhere.universalvideoextractor.MobsterArtworkIcon as Icon
+import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
@@ -236,7 +236,8 @@ internal fun MobsterNotificationsSection(
                             color = MaterialTheme.colorScheme.primary)
                     }
                     if (items.isEmpty()) {
-                        MobsterStateMessage("You're all caught up.", scene = MbScene.NOTIFICATIONS)
+                        Text("You're all caught up.", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     items.forEach { notification ->
                         Column(

@@ -6,8 +6,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.sync.Semaphore
@@ -105,7 +103,6 @@ internal object MobsterExtractionEngine {
         private val extensions = setOf("mp4", "m4v", "webm", "mov", "mkv", "m3u8", "mpd")
 
         override fun canHandle(uri: Uri): Boolean =
-            !MobsterPlaybackRouter.isCommonsFilePage(uri) &&
             uri.lastPathSegment?.substringAfterLast('.', "")?.lowercase() in extensions
 
         override suspend fun extract(request: Request): Attempt {
@@ -700,7 +697,7 @@ internal object MobsterExtractionEngine {
 
         override fun canHandle(uri: Uri): Boolean {
             val host = uri.host?.lowercase()?.removePrefix("www.").orEmpty()
-            if (host.isBlank() || MobsterPlaybackRouter.isCommonsFilePage(uri)) return false
+            if (host.isBlank()) return false
             if (knownProviderHosts.any { host == it || host.endsWith(".$it") }) return false
             // PeerTube is federated: instances use arbitrary hostnames.
             if (Regex("/videos/watch/[A-Za-z0-9_-]{16,64}").containsMatchIn(uri.path.orEmpty())) {
@@ -974,11 +971,7 @@ internal object MobsterExtractionEngine {
                     "invalid_url",
                     "Only public HTTP(S) media pages and direct media URLs are supported"
                 )
-            val candidates = registry.adaptersFor(uri).filter {
-                // The Commons filename is not a generic media page. Only the
-                // shared publisher-metadata bridge may resolve this identity.
-                !MobsterPlaybackRouter.isCommonsFilePage(uri) || it is YtDlpFallbackAdapter
-            }
+            val candidates = registry.adaptersFor(uri)
             if (candidates.isEmpty()) return Attempt.Unsupported("No adapter registered")
 
             val fallback = candidates.filterIsInstance<YtDlpFallbackAdapter>().firstOrNull()
@@ -1068,9 +1061,8 @@ internal object MobsterExtractionEngine {
                     is Attempt.Unsupported -> providerFailures.remove(failureKey(adapter, request))
                     is Attempt.Failure -> {
                         lastFailure = result
-                        if (result.retryable) {
-                            if (result.code != "provider_queue_timeout") recordFailure(adapter, request)
-                        } else terminalFailure = result
+                        if (result.retryable && result.code != "provider_queue_timeout") recordFailure(adapter, request)
+                        else terminalFailure = result
                     }
                 }
             }
@@ -1089,18 +1081,16 @@ internal object MobsterExtractionEngine {
             val result = try {
                 // Bound queue admission separately from provider execution. This
                 // keeps local contention from consuming the provider's full timeout.
-                withTimeout(adapterQueueTimeoutMs) {
-                    permits.acquire()
-                    // Record ownership inside the timeout scope so a timeout at
-                    // scope exit cannot strand a successfully acquired permit.
-                    permitAcquiredAt = System.nanoTime()
+                withTimeout(adapterQueueTimeoutMs) { permits.acquire() }
+                permitAcquiredAt = System.nanoTime()
+                try {
+                    withTimeout(adapterTimeoutMs) { adapter.extract(request) }
+                        .also { adapterFinishedAt = System.nanoTime() }
+                } finally {
+                    permits.release()
                 }
-                withTimeout(adapterTimeoutMs) { adapter.extract(request) }
-                    .also { adapterFinishedAt = System.nanoTime() }
             } catch (cancelled: CancellationException) {
                 if (cancelled !is TimeoutCancellationException) throw cancelled
-                // A caller's timeout is cancellation, not a provider failure.
-                currentCoroutineContext().ensureActive()
                 adapterFinishedAt = System.nanoTime()
                 if (permitAcquiredAt == 0L) {
                     Attempt.Failure("provider_queue_timeout", adapter.id + " queue wait timed out", true)
@@ -1114,8 +1104,6 @@ internal object MobsterExtractionEngine {
                     "Provider extraction failed (" + error.javaClass.simpleName + ")",
                     true
                 )
-            } finally {
-                if (permitAcquiredAt != 0L) permits.release()
             }
             val outcome = when (result) {
                 is Attempt.Success -> if (result.descriptor.isPlayable()) "playable" else "invalid_result"
