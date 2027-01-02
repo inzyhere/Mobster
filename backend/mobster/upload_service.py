@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 
 from .storage_provider import UploadStorageProvider
 from .storage_lifecycle import quota_limits, reserve_capacity
+from .upload_policy import MAX_UPLOAD_FILE_BYTES, processing_limit
 
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
@@ -87,7 +88,7 @@ class PostgresUploadCoordinator:
     not echo values supplied by the client.
     """
 
-    def __init__(self, connection, storage: UploadStorageProvider, *, max_size_bytes=5 * 1024**3,
+    def __init__(self, connection, storage: UploadStorageProvider, *, max_size_bytes=MAX_UPLOAD_FILE_BYTES,
                  session_ttl=timedelta(hours=24)):
         if storage is None:
             raise UploadStorageUnavailable("a configured storage adapter is required")
@@ -99,7 +100,7 @@ class PostgresUploadCoordinator:
             raise ValueError("storage adapter must issue resumable transfer instructions")
         self.connection = connection
         self.storage = storage
-        self.max_size_bytes = int(max_size_bytes)
+        self.max_size_bytes = min(int(max_size_bytes), MAX_UPLOAD_FILE_BYTES)
         if self.max_size_bytes < 1:
             raise ValueError("max_size_bytes must be positive")
         if not isinstance(session_ttl, timedelta) or session_ttl <= timedelta(0):
@@ -122,7 +123,7 @@ class PostgresUploadCoordinator:
         declared_mime_type = declared_mime_type.strip().lower()
         if not isinstance(size_bytes, int) or isinstance(size_bytes, bool) or size_bytes < 1:
             raise ValueError("sizeBytes must be a positive integer")
-        if size_bytes > self.max_size_bytes:
+        if size_bytes > min(self.max_size_bytes, processing_limit()):
             raise UploadTooLarge("sizeBytes exceeds the configured upload limit")
         if visibility not in {"private", "unlisted", "public"}:
             raise ValueError("unsupported content visibility")
@@ -234,7 +235,17 @@ class PostgresUploadCoordinator:
         }
 
     def finalize(self, creator_account_id, upload_id, *, idempotency_key, sha256,
-                 immediate=None, attestation=None, repository=None):
+                 immediate=None, attestation=None, repository=None, video_hints=None, custom_thumbnail=None, post_job=None, profile_avatar=False, automatic_thumbnail=None):
+        if automatic_thumbnail is not None and (profile_avatar or post_job is not None or
+                custom_thumbnail is not None or immediate is None):
+            raise ValueError("invalid automatic video thumbnail")
+        if profile_avatar and (immediate is None or attestation is not True or
+                post_job is not None or custom_thumbnail is not None or video_hints is not None):
+            raise ValueError("invalid profile photo publication")
+        if post_job is not None:
+            post_job = _canonical_uuid(post_job, "post job")
+            if immediate is None or custom_thumbnail is not None:
+                raise ValueError("invalid post transfer")
         creator_id = _canonical_uuid(creator_account_id, "creator account ID")
         upload_id = _canonical_uuid(upload_id, "upload ID")
         if not isinstance(idempotency_key, str) or not 16 <= len(idempotency_key) <= 128:
@@ -258,6 +269,14 @@ class PostgresUploadCoordinator:
                 raise UploadNotFound("upload session was not found")
             (display_name, declared_mime, expected_size, visibility, storage_upload_id,
              object_key, row_provider, state, prior_key, content_id, expires_at, failure_code) = row
+            if profile_avatar and (visibility != "private" or declared_mime != "image/jpeg" or
+                    not 1 <= expected_size <= 45 * 1024):
+                raise ValueError("profile photo requires a private bounded JPEG upload")
+            if custom_thumbnail is not None:
+                if immediate is None or not declared_mime.startswith(("video/", "audio/")):
+                    raise ValueError("custom artwork requires public audio or video")
+                from .custom_video_thumbnail import validate_shape
+                validate_shape(custom_thumbnail, declared_mime)
             if state in {"verified", "rejected"}:
                 if prior_key != idempotency_key:
                     raise UploadIdempotencyConflict("upload was already finalized with another key")
@@ -345,18 +364,45 @@ class PostgresUploadCoordinator:
             if immediate is not None:
                 from .public_media_policy import MEDIA
                 from .direct_publication import promote_direct
-                from .upload_policy import processing_limit
                 def reject(reason):
                     cur.execute("""UPDATE fluxhub_upload_session SET state='rejected',
                         finalize_idempotency_key=%s, failure_code=%s, finalized_at=now(),
                         updated_at=now() WHERE upload_id=%s""", (idempotency_key, reason, upload_id))
                     return {"uploadId": upload_id, "state": "rejected", "reason": reason,
                             "publicationState": "removed", "replayed": False}
-                if (visibility != "public" or actual_size > min(self.max_size_bytes, processing_limit()) or
+                if (visibility != ("private" if profile_avatar else "public") or actual_size > min(self.max_size_bytes, processing_limit()) or
                         detected_mime.lower() not in MEDIA or media_type not in {"image","video","audio"}):
                     return reject("unsupported_public_media")
+                if detected_mime.lower() != ("audio/mpeg" if declared_mime == "audio/mp3" else declared_mime):
+                    return reject("declared_media_mismatch")
                 if attestation is not True or repository is None:
                     return reject("rights_attestation_required")
+                # Check the separate metadata capacity before writing the immutable video.
+                if custom_thumbnail is not None:
+                    from .custom_video_thumbnail import reserve_capacity
+                    reserve_capacity(cur, creator_id, custom_thumbnail)
+                if automatic_thumbnail is not None and media_type == "video":
+                    from .custom_video_thumbnail import validate_shape, reserve_capacity
+                    try:
+                        validate_shape(automatic_thumbnail, declared_mime)
+                        reserve_capacity(cur, creator_id, automatic_thumbnail)
+                    except ValueError:
+                        # Automatic artwork is best-effort. A full poster ledger
+                        # cannot block user media publication; explicit custom
+                        # covers retain their existing request semantics.
+                        pass
+                    else:
+                        custom_thumbnail = automatic_thumbnail
+                if profile_avatar:
+                    verify_avatar = getattr(self.storage, "verify_profile_avatar", None)
+                    if not callable(verify_avatar):
+                        raise UploadStorageUnavailable("profile photo verification unavailable")
+                    try:
+                        valid_avatar = verify_avatar(object_key, actual_hash.lower(), actual_size, object_version)
+                    except Exception:
+                        raise UploadStorageUnavailable("profile photo verification unavailable") from None
+                    if valid_avatar is not True:
+                        return reject("invalid_profile_photo")
                 try:
                     immutable, version = promote_direct(
                         self.storage, object_key, content_id, actual_hash.lower(),
@@ -367,9 +413,15 @@ class PostgresUploadCoordinator:
                     (content_id,creator_account_id,source_type,media_type,mime_type,title,
                      visibility,publication_state,rights_state,moderation_state,safety_state,
                      availability_state,duration_ms)
-                    VALUES (%s,%s,'catalogue_asset',%s,%s,%s,'public','draft',
+                    VALUES (%s,%s,'catalogue_asset',%s,%s,%s,%s,'draft',
                             'pending','pending','unscanned','available',0)""",
-                    (content_id,creator_id,media_type,detected_mime.lower(),display_name))
+                    (content_id,creator_id,media_type,detected_mime.lower(),display_name,visibility))
+                if video_hints and media_type == "video":
+                    cur.execute("UPDATE content_item SET duration_ms=%s,is_short=%s WHERE content_id=%s",
+                                (*video_hints, content_id))
+                if custom_thumbnail is not None:
+                    from .custom_video_thumbnail import store
+                    store(cur, content_id, creator_id, custom_thumbnail)
                 cur.execute("""UPDATE fluxhub_upload_session SET state='verified',
                     expected_sha256=%s, verified_sha256=%s, detected_mime_type=%s,
                     actual_size_bytes=%s, object_version=%s, storage_object_key=%s,
@@ -380,10 +432,10 @@ class PostgresUploadCoordinator:
                 from .storage_location_service import register_verified_upload_origin
                 register_verified_upload_origin(self.connection,upload_id,content_id,immutable,actual_hash.lower(),
                                                 allow_unscanned=True)
-                from .public_media_policy import STATEMENT
+                from .public_media_policy import STATEMENT, AVATAR_STATEMENT
                 declaration = repository.submit_asset_rights_declaration(
                     creator_id,content_id,idempotency_key="self:" + upload_id,
-                    rights_basis="authorized",statement_version=STATEMENT,attested=True)
+                    rights_basis="authorized",statement_version=AVATAR_STATEMENT if profile_avatar else STATEMENT,attested=True)
                 # Explicit product policy, not a fabricated human review.
                 cur.execute("""UPDATE content_asset_rights_declaration
                     SET review_state='self_attested'
@@ -395,6 +447,13 @@ class PostgresUploadCoordinator:
                     moderation_state='approved',updated_at=now()
                     WHERE content_id=%s AND publication_state='draft' AND safety_state='unscanned'""",
                     (content_id,))
+                if post_job is not None:
+                    cur.execute("""UPDATE content_item SET post_job=%s, visibility='private', is_short=false
+                                   WHERE content_id=%s AND publication_state='draft'""", (post_job,content_id))
+                    if cur.rowcount != 1:
+                        raise RuntimeError("post attachment staging failed")
+                    return {"uploadId":upload_id, "state":"verified", "contentId":content_id,
+                            "publicationState":"draft", "replayed":False}
                 current = repository.get_catalogue_asset_status(creator_id,content_id)
                 if current["publicationState"] != "published":
                     repository.publish_catalogue_asset(creator_id,content_id,

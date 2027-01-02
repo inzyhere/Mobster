@@ -1,6 +1,10 @@
 package com.inzyhere.universalvideoextractor
 
 import android.app.Application
+import coil.ImageLoader
+import coil.ImageLoaderFactory
+import coil.memory.MemoryCache
+import coil.disk.DiskCache
 import androidx.work.Configuration
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
@@ -10,10 +14,31 @@ import android.util.Log
 import com.google.android.gms.net.CronetProviderInstaller
 import java.util.concurrent.TimeUnit
 
-class VidzapApplication : Application(), Configuration.Provider {
+class VidzapApplication : Application(), Configuration.Provider, ImageLoaderFactory {
+    @Volatile private var sharedImages:ImageLoader?=null
+    override fun newImageLoader():ImageLoader=sharedImages ?: synchronized(this) {
+        sharedImages ?: ImageLoader.Builder(this)
+            .memoryCache { MemoryCache.Builder(this).maxSizePercent(0.18).build() }
+            .diskCache { DiskCache.Builder().directory(cacheDir.resolve("mobster_public_images"))
+                .maxSizeBytes(128L*1024*1024).build() }
+            .components {
+                add(MobsterImageCacheInterceptor())
+                add(coil.decode.ImageDecoderDecoder.Factory())
+            }
+            .build().also { sharedImages=it }
+    }
+    override fun onTrimMemory(level:Int) {
+        super.onTrimMemory(level)
+        sharedImages?.memoryCache?.trimMemory(level)
+    }
     override fun onCreate() {
         super.onCreate()
+        MediaPlaybackCache.retireLegacyCaches(this)
         MobsterSession.initialize(this)
+        // Resume durable submissions for the restored account, independent of any editor.
+        MobsterBackgroundUploads.start(this)
+        MobsterExternalSubscriptions.start()
+        MobsterAccountRecommendationSignals.start()
         MobsterCloudInteractions.start(this)
         // The recommendation worker uses account-scoped interaction signals and
         // local model caches to suggest downloads; it never downloads media automatically.
@@ -58,15 +83,23 @@ class VidzapApplication : Application(), Configuration.Provider {
                 WindowCompat.setDecorFitsSystemWindows(activity.window, true)
             }
             override fun onActivityStarted(activity: android.app.Activity) {
-                if (startedActivities == 0) MobsterPlaybackService.restoreVideoSession()
+                if (startedActivities == 0) {
+                    MobsterPlaybackService.restoreVideoSession()
+                    MobsterNativePush.schedule()
+                    MobsterExternalSubscriptions.refreshAsync()
+                }
                 startedActivities++
+                MobsterNativePush.setForeground(true)
                 mainHandler.removeCallbacks(pauseBackgroundPlayback)
             }
             override fun onActivityResumed(activity: android.app.Activity) = Unit
             override fun onActivityPaused(activity: android.app.Activity) = Unit
             override fun onActivityStopped(activity: android.app.Activity) {
                 startedActivities = (startedActivities - 1).coerceAtLeast(0)
-                if (startedActivities == 0) mainHandler.postDelayed(pauseBackgroundPlayback, 350L)
+                if (startedActivities == 0) {
+                    MobsterNativePush.setForeground(false)
+                    mainHandler.postDelayed(pauseBackgroundPlayback, 350L)
+                }
             }
             override fun onActivitySaveInstanceState(activity: android.app.Activity, outState: android.os.Bundle) = Unit
             override fun onActivityDestroyed(activity: android.app.Activity) = Unit

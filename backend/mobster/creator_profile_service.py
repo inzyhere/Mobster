@@ -6,9 +6,11 @@ import secrets
 import uuid
 
 from .auth_service import UsernameUnavailable
+from .community_service import native_catalogue_filter
+from .profile_media import PROFILE_PUBLIC_COUNT_SQL, profile_public_params
 
 
-def get_account_profile(connection, account_id):
+def get_account_profile(connection, account_id, *, header_only=False):
     try:
         account_id = str(uuid.UUID(str(account_id)))
     except (ValueError, TypeError, AttributeError):
@@ -18,56 +20,69 @@ def get_account_profile(connection, account_id):
             """SELECT a.account_id, a.username, a.display_name, a.bio, a.avatar_url,
                       a.created_at,
                       (SELECT count(*) FROM account_follow f
-                       WHERE f.followed_account_id = a.account_id) AS follower_count,
+                       JOIN fluxhub_account member ON member.account_id=f.follower_account_id
+                       WHERE f.followed_account_id = a.account_id
+                         AND member.account_status='active'
+                         AND NOT EXISTS (SELECT 1 FROM account_block b
+                           WHERE (b.blocker_account_id=a.account_id AND b.blocked_account_id=member.account_id)
+                              OR (b.blocked_account_id=a.account_id AND b.blocker_account_id=member.account_id))) AS follower_count,
                       (SELECT count(*) FROM account_follow f
-                       WHERE f.follower_account_id = a.account_id) AS following_count,
-                      (SELECT count(*) FROM content_item c
-                       WHERE c.creator_account_id = a.account_id
-                         AND c.publication_state = 'published'
-                         AND c.visibility = 'public'
-                         AND (c.rights_state = 'cleared'
-                              OR (c.source_type = 'social_post' AND c.rights_state = 'pending'))
-                         AND c.moderation_state = 'approved'
-                         AND c.safety_state IN ('clean','unscanned')
-                         AND c.availability_state = 'available'
-                         AND c.deleted_at IS NULL) AS published_count
+                       JOIN fluxhub_account member ON member.account_id=f.followed_account_id
+                       WHERE f.follower_account_id = a.account_id
+                         AND member.account_status='active'
+                         AND NOT EXISTS (SELECT 1 FROM account_block b
+                           WHERE (b.blocker_account_id=a.account_id AND b.blocked_account_id=member.account_id)
+                              OR (b.blocked_account_id=a.account_id AND b.blocker_account_id=member.account_id))) AS following_count,
+                      (""" + PROFILE_PUBLIC_COUNT_SQL + """) AS published_count
                FROM fluxhub_account a
                WHERE a.account_id = %s AND a.account_status = 'active'""",
-            (account_id,),
+            profile_public_params(account_id,account_id) + (account_id,),
         )
         row = cur.fetchone()
         if not row:
             raise ValueError("account not found")
-        cur.execute(
-            """SELECT content_id, title, media_type, mime_type, duration_ms,
-                      published_at, view_count, is_short
-               FROM content_item
-               WHERE creator_account_id = %s
-                 AND publication_state = 'published'
-                 AND visibility = 'public'
-                 AND (rights_state = 'cleared'
-                      OR (source_type = 'social_post' AND rights_state = 'pending'))
-                 AND moderation_state = 'approved'
-                 AND safety_state IN ('clean','unscanned')
-                 AND availability_state = 'available'
-                 AND deleted_at IS NULL
-               ORDER BY published_at DESC, content_id DESC
-               LIMIT 30""",
-            (account_id,),
-        )
-        posts = cur.fetchall()
+        posts = []
+        if not header_only:
+            cur.execute(
+                """SELECT c.content_id, c.title, c.media_type, c.mime_type, c.duration_ms,
+                          c.published_at, c.view_count, c.is_short
+                   FROM content_item c LEFT JOIN social_post sp ON sp.post_id=c.content_id
+                   WHERE c.creator_account_id = %s
+                     AND c.post_job IS NULL AND c.publication_state = 'published'
+                     AND c.source_type IN ('social_post','catalogue_asset')
+                     AND c.media_type IN ('text','image','video','audio')
+                     AND NOT EXISTS (SELECT 1 FROM mobster_profile_avatar av
+                         WHERE av.account_id=c.creator_account_id AND av.asset_id=c.content_id)
+                     AND c.visibility = 'public'
+                     AND (c.rights_state = 'cleared'
+                          OR (c.source_type = 'social_post' AND c.rights_state = 'pending'))
+                     AND c.moderation_state = 'approved'
+                     AND c.safety_state IN ('clean','unscanned')
+                     AND c.availability_state = 'available'
+                     AND c.deleted_at IS NULL
+                     AND mobster_gallery_ready(sp.creator_account_id,sp.extra_image_ids)
+                     """ + native_catalogue_filter + """
+                   ORDER BY c.published_at DESC, c.content_id DESC
+                   LIMIT 30""",
+                (account_id,),
+            )
+            posts = cur.fetchall()
     from .creator_assets import avatar_id
-    return {
+    result = {
         "accountId": str(row[0]),
         "avatarAssetId": avatar_id(connection, account_id),
         "username": "" if row[1].startswith("m_") else row[1],
         "displayName": row[2] or ("" if row[1].startswith("m_") else row[1]) or "Mobster member",
         "bio": row[3] or "",
-        "avatarUrl": row[4],
-        "createdAt": row[5].isoformat() if row[5] else None,
         "followerCount": int(row[6]),
         "followingCount": int(row[7]),
         "publishedCount": int(row[8]),
+    }
+    if header_only:
+        return result
+    result.update({
+        "avatarUrl": row[4],
+        "createdAt": row[5].isoformat() if row[5] else None,
         "posts": [{
             "contentId": str(post[0]),
             "title": post[1],
@@ -78,7 +93,8 @@ def get_account_profile(connection, account_id):
             "viewCount": int(post[6]),
             "isShort": bool(post[7]),
         } for post in posts],
-    }
+    })
+    return result
 
 
 def update_account_profile(connection, account_id, *, display_name, bio):

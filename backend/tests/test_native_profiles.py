@@ -25,8 +25,21 @@ class NativeProfileTests(unittest.TestCase):
         self.assertEqual(args,(OWNER,TARGET))
 
     def test_profile_hides_temporary_username(self):
-        self.cur.fetchone.side_effect = [(TARGET,"m_temp","","Bio",False), None]
-        self.assertEqual(public_profile(self.conn,OWNER,TARGET)["username"],"")
+        self.cur.fetchone.side_effect = [(TARGET,"m_temp","","Bio",False), (2,), (3,), (4,), None]
+        result = public_profile(self.conn,OWNER,TARGET)
+        self.assertEqual(result["username"],"")
+        self.assertEqual((result["followerCount"], result["followingCount"], result["publishedCount"]), (2,3,4))
+        from backend.mobster.community_service import PUBLIC_POST_VISIBILITY
+        self.assertIn(PUBLIC_POST_VISIBILITY,self.cur.execute.call_args_list[3].args[0])
+        from backend.mobster.creator_assets import ASSET_GATE
+        from backend.mobster.community_service import native_catalogue_filter
+        count_sql, count_args = self.cur.execute.call_args_list[3].args
+        self.assertIn("UNION ALL",count_sql)
+        self.assertIn(ASSET_GATE,count_sql)
+        self.assertIn(native_catalogue_filter,count_sql)
+        self.assertIn("mobster_profile_avatar",count_sql)
+        self.assertIn("sp.publication_state='published'",count_sql)
+        self.assertEqual(count_args,(TARGET,OWNER,OWNER,TARGET,OWNER,OWNER))
         self.assertIn("account_block",self.cur.execute.call_args_list[0].args[0])
 
     def test_blocked_profiles_unavailable(self):
