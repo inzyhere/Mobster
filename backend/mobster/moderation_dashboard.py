@@ -58,12 +58,12 @@ def preview_asset(connection, account_id, asset_id, storage):
                    ORDER BY s.scanned_at DESC,s.assessment_id DESC LIMIT 1) = 'clean'""",
             (asset, reviewer))
         row = cur.fetchone()
-    if not row or storage is None:
+    from .private_media_gateway import protected_asset
+    if not row or storage is None or protected_asset(connection,asset):
         return None
     key, version, digest, mime, kind = row
-    allowed = {"image": {"image/jpeg","image/png","image/webp","image/gif"},
-               "video": {"video/mp4","video/webm"},
-               "audio": {"audio/mpeg","audio/mp3","audio/ogg","audio/flac","audio/mp4"}}
+    from .public_media_policy import MEDIA, AUDIO, VIDEO
+    allowed = {"image": MEDIA - AUDIO - VIDEO, "video": VIDEO, "audio": AUDIO}
     if mime not in allowed.get(kind, set()):
         return None
     if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):

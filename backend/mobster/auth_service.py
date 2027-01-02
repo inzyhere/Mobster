@@ -97,17 +97,38 @@ class PasswordAuthService:
         )
 
     @classmethod
-    def _issue_session(cls, cursor, account_id, device_label=None):
+    def _issue_session(cls, cursor, account_id, device_label=None, *, factor_receipt=None):
+        from .factor_login import FactorRequired, active_consumer_factor
+        # Central issuance guard covers signup, migration, password and passkey.
+        # Only a consumed, as-yet-unused login proof can satisfy an active factor.
+        cls.lock_account(cursor, account_id)
+        factor_id = active_consumer_factor(cursor, account_id)
+        if factor_id is not None:
+            if factor_receipt is None:
+                raise FactorRequired("authenticator proof required")
+            challenge_digest, binding_digest = factor_receipt
+            cursor.execute("""UPDATE mobster_factor_challenge
+                SET session_issued_at=clock_timestamp()
+                WHERE challenge_sha256=%s AND binding_sha256=%s
+                  AND account_id=%s AND factor_id=%s AND purpose='consumer' AND kind='login'
+                  AND consumed_at IS NOT NULL AND proof_verified_at IS NOT NULL AND session_issued_at IS NULL
+                  AND expires_at>clock_timestamp()
+                RETURNING factor_id""",
+                (challenge_digest,binding_digest,account_id,factor_id))
+            if not cursor.fetchone():
+                raise FactorRequired("fresh authenticator proof required")
+        elif factor_receipt is not None:
+            raise FactorRequired("fresh sign-in required")
         session_id = uuid.uuid4()
         family_id = uuid.uuid4()
         access_token = cls._new_token()
         refresh_token = cls._new_token()
         cursor.execute(
             """INSERT INTO fluxhub_auth_session
-               (session_id, account_id, access_token_sha256, access_expires_at, device_label)
-               VALUES (%s, %s, %s, now() + (%s * interval '1 minute'), %s)""",
+               (session_id, account_id, access_token_sha256, access_expires_at, device_label, consumer_factor_id)
+               VALUES (%s, %s, %s, now() + (%s * interval '1 minute'), %s, %s)""",
             (session_id, account_id, cls._digest(access_token), _ACCESS_MINUTES,
-             device_label[:120] if isinstance(device_label, str) else None),
+             device_label[:120] if isinstance(device_label, str) else None, factor_id),
         )
         cursor.execute(
             """INSERT INTO fluxhub_auth_refresh_token
@@ -133,8 +154,13 @@ class PasswordAuthService:
             "refreshExpiresAt": refresh_expires_at.isoformat(),
         }, session_id
 
-    def create_password_account(self, connection, username, password, device_label=None):
+    def create_password_account(self, connection, username, password, device_label=None, *,
+                                signup_service=None, signup_ticket=None, account_mode="public"):
+        from .signup_privacy import validate_signup_mode, write_signup_privacy
         account_id = uuid.uuid4()
+        if signup_service is not None:
+            from .phone_signup import normalize_signup_username
+            username = normalize_signup_username(username)
         if username is None:
             username = "m_" + account_id.hex[:24]
         else:
@@ -142,14 +168,20 @@ class PasswordAuthService:
             if username.startswith("m_"):
                 raise InvalidAuthInput("this username prefix is reserved")
         password = self.validate_password(password)
-        password_hash = self.password_hasher.hash(password)
         try:
             with connection.cursor() as cursor:
+                validate_signup_mode(cursor, account_mode)
+                if signup_service is not None:
+                    signup_service.require_ticket(cursor, signup_ticket)
+                password_hash = self.password_hasher.hash(password)
                 cursor.execute(
                     """INSERT INTO fluxhub_account
                        (account_id, username) VALUES (%s, %s)""",
                     (account_id, username),
                 )
+                write_signup_privacy(cursor, account_id, account_mode)
+                if signup_service is not None:
+                    signup_service.bind_account(cursor, account_id, signup_ticket)
                 cursor.execute(
                     "INSERT INTO mobster_password_credential(account_id, password_hash) VALUES (%s, %s)",
                     (account_id, password_hash),
@@ -157,7 +189,7 @@ class PasswordAuthService:
                 session, session_id = self._issue_session(cursor, account_id, device_label)
                 self._audit(cursor, account_id, session_id, "account_created", "success",
                             {"credential": "password"})
-            return session
+            return {**session, "accountMode": account_mode}
         except Exception as exc:
             # PostgreSQL unique violation; do not reveal whether username exists
             # through a database-specific error body.
@@ -166,7 +198,8 @@ class PasswordAuthService:
             raise
 
 
-    def create_username_session(self, connection, username, password, device_label=None):
+    def create_username_session(self, connection, username, password, device_label=None, *,
+                                factor_login=None, factor_capable=False):
         username = self.normalize_username(username)
         if not isinstance(password, str):
             raise InvalidCredentials("invalid username or password")
@@ -202,9 +235,12 @@ class PasswordAuthService:
                     "UPDATE mobster_password_credential SET password_hash = %s, updated_at = now() WHERE account_id = %s",
                     (self.password_hasher.hash(password), account_id),
                 )
-            session, session_id = self._issue_session(cursor, account_id, device_label)
-            self._audit(cursor, account_id, session_id,
-                        "password_login_succeeded", "success")
+            from .factor_login import issue_primary_or_challenge
+            session, session_id = issue_primary_or_challenge(connection,cursor,account_id,device_label,
+                                                              factor_login,factor_capable)
+            if session_id is not None:
+                self._audit(cursor, account_id, session_id,
+                            "password_login_succeeded", "success")
             return session
 
     @staticmethod
@@ -223,6 +259,11 @@ class PasswordAuthService:
             "UPDATE fluxhub_auth_session SET revoked_at = now() WHERE account_id = %s AND revoked_at IS NULL",
             (account_id,),
         )
+        # Password/passkey changes invalidate already verified primary
+        # continuations as well as issued sessions.
+        cursor.execute("""UPDATE mobster_factor_challenge SET consumed_at=clock_timestamp()
+            WHERE account_id=%s AND purpose='consumer' AND consumed_at IS NULL""", (account_id,))
+        cursor.execute("DELETE FROM mobster_factor_reset_ticket WHERE account_id=%s", (account_id,))
 
     @classmethod
     def confirm_session(cls, connection, account_id, access_token, proof_token):
@@ -241,6 +282,8 @@ class PasswordAuthService:
                      AND proof.created_at >= current_session.created_at
                      AND proof.created_at > now() - interval '5 minutes'
                      AND proof.revoked_at IS NULL AND proof.access_expires_at > now()
+                     AND mobster_consumer_session_assured(current_session.account_id,current_session.consumer_factor_id)
+                     AND mobster_consumer_session_assured(proof.account_id,proof.consumer_factor_id)
                    RETURNING proof.session_id""",
                 (account_id, cls._digest(access_token), cls._digest(proof_token)),
             )
@@ -256,7 +299,8 @@ class PasswordAuthService:
         cursor.execute(
             """SELECT 1 FROM fluxhub_auth_session
                WHERE account_id = %s AND access_token_sha256 = %s AND revoked_at IS NULL
-                 AND access_expires_at > now() AND step_up_at > now() - interval '5 minutes'""",
+                 AND access_expires_at > now() AND step_up_at > now() - interval '5 minutes'
+                 AND mobster_consumer_session_assured(account_id,consumer_factor_id)""",
             (account_id, cls._digest(access_token)),
         )
         if not cursor.fetchone():
@@ -298,6 +342,7 @@ class PasswordAuthService:
                    FROM fluxhub_auth_refresh_token r
                    JOIN fluxhub_auth_session s ON s.session_id = r.session_id
                    WHERE r.token_sha256 = %s
+                     AND mobster_consumer_session_assured(s.account_id,s.consumer_factor_id)
                    FOR UPDATE OF r, s""",
                 (digest,),
             )
@@ -377,25 +422,51 @@ class PasswordAuthService:
             digest = hashlib.sha256(access_token.encode("ascii")).digest()
         except UnicodeEncodeError:
             return None
-        with connection.cursor() as cursor:
-            cursor.execute(
-                """SELECT s.account_id
+        # last_used_at is activity metadata, not a credential lifetime or
+        # an authorization cache. Always validate the current digest, expiry,
+        # revocation and owner status directly in PostgreSQL.
+        lookup = """SELECT s.account_id,
+                          (s.last_used_at IS NULL OR
+                           s.last_used_at <= now() - interval '60 seconds') AS touch_due
                    FROM fluxhub_auth_session s
                    JOIN fluxhub_account a ON a.account_id = s.account_id
                    WHERE s.access_token_sha256 = %s
                      AND s.revoked_at IS NULL
                      AND s.access_expires_at > now()
-                     AND a.account_status = 'active'""",
-                (digest,),
-            )
+                     AND a.account_status = 'active'
+                     AND mobster_consumer_session_assured(s.account_id,s.consumer_factor_id)"""
+        with connection.cursor() as cursor:
+            cursor.execute(lookup, (digest,))
             row = cursor.fetchone()
             if not row:
                 return None
+            if not row[1]:
+                return str(row[0])
+            # Recheck every gate and the touch boundary under the UPDATE.
+            # Concurrent requests cannot repeatedly write the same session.
             cursor.execute(
-                "UPDATE fluxhub_auth_session SET last_used_at = now() WHERE access_token_sha256 = %s",
+                """UPDATE fluxhub_auth_session s SET last_used_at = now()
+                   FROM fluxhub_account a
+                   WHERE a.account_id = s.account_id
+                     AND s.access_token_sha256 = %s
+                     AND s.revoked_at IS NULL
+                     AND s.access_expires_at > now()
+                     AND a.account_status = 'active'
+                     AND mobster_consumer_session_assured(s.account_id,s.consumer_factor_id)
+                     AND (s.last_used_at IS NULL OR
+                          s.last_used_at <= now() - interval '60 seconds')
+                   RETURNING s.account_id""",
                 (digest,),
             )
-            return str(row[0])
+            touched = cursor.fetchone()
+            if touched:
+                return str(touched[0])
+            # Either another request already touched the session, or the
+            # credential/owner changed between statements. Do not return the
+            # earlier authorization in that race; validate once more.
+            cursor.execute(lookup, (digest,))
+            current = cursor.fetchone()
+            return str(current[0]) if current else None
 
     @staticmethod
     def revoke_session(connection, access_token):

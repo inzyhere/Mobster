@@ -47,7 +47,12 @@ class CreatorCatalogueDelivery:
                     return None
                 return self.existing.resolve_published_asset(connection,content_id,purpose=purpose,
                     expires_in_seconds=expires_in_seconds,feed_item=feed_item,account_id=account_id)
-            if purpose!="media" or not isinstance(feed_item,dict):
+            from .private_media_gateway import protected_asset
+            if protected_asset(connection, asset):
+                # Creator-provided mutable/TeraBox/B2 origins are not yet
+                # supported by the authenticated original byte gateway.
+                return None
+            if purpose not in {"media","thumbnail"} or not isinstance(feed_item,dict):
                 return None
             source = feed_item.get("sourceType")
             if source == "catalogue_asset":
@@ -58,13 +63,14 @@ class CreatorCatalogueDelivery:
                 with connection.cursor() as cur:
                     cur.execute("""SELECT 1 FROM social_post sp
                         JOIN content_item p ON p.content_id=sp.post_id
-                        JOIN content_item c ON c.content_id=sp.attachment_content_id
+                        JOIN content_item c ON c.content_id=sp.attachment_content_id OR c.content_id=ANY(sp.extra_image_ids)
                         JOIN fluxhub_account a ON a.account_id=p.creator_account_id
-                        WHERE sp.post_id=%s AND sp.attachment_content_id=%s
+                        WHERE sp.post_id=%s AND c.content_id=%s
+                          AND mobster_gallery_ready(sp.creator_account_id,sp.extra_image_ids)
                           AND sp.creator_account_id=c.creator_account_id
                           AND p.creator_account_id=sp.creator_account_id
-                          AND p.source_type='social_post' AND p.media_type=c.media_type
-                          AND sp.post_type=c.media_type
+                          AND p.source_type='social_post' AND p.media_type=sp.post_type
+                          AND (sp.attachment_content_id<>c.content_id OR sp.post_type=c.media_type)
                           AND p.publication_state='published' AND sp.publication_state='published'
                           AND p.rights_state='cleared' AND p.moderation_state='approved'
                           AND p.safety_state IN ('clean','unscanned')
@@ -112,6 +118,12 @@ class CreatorCatalogueDelivery:
             target,subject,state,_,bucket_id = load_multipart_target(connection,owner,upload)
             if state!="completed":
                 return None
+            if purpose == "thumbnail":
+                if row[4] not in {"video", "audio"}:
+                    return None
+                # Issue a custom poster only after the same public catalogue and viewer checks.
+                from .custom_video_thumbnail import url
+                return url(connection, asset)
             if target.provider == "terabox":
                 from .terabox_delivery import grant
                 cloud = self.multipart.terabox

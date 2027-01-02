@@ -132,6 +132,16 @@ class FirebaseAccountMappingTests(unittest.TestCase):
         self.assertNotIn("UPDATE fluxhub_account", sql)
         self.assertIn(generated_username, str(connection.calls))
 
+    def test_phone_gate_denies_new_legacy_mapping_but_allows_existing(self):
+        from mobster.firebase_identity import resolve_mobster_account_id, FirebaseTokenError
+        absent = _MappingConnection()
+        with self.assertRaises(FirebaseTokenError):
+            resolve_mobster_account_id(absent, "firebase-user-1", allow_create=False)
+        self.assertFalse(any("INSERT INTO fluxhub_account" in query for query, _ in absent.calls))
+        existing_id = firebase_account_identity("firebase-user-1")[0]
+        existing = _MappingConnection(existing_identity=(existing_id,))
+        self.assertEqual(resolve_mobster_account_id(existing, "firebase-user-1", allow_create=False), str(existing_id))
+
     def test_existing_firebase_identity_does_not_overwrite_mobster_profile(self):
         from mobster.firebase_identity import resolve_mobster_account_id
         existing_id = firebase_account_identity("firebase-user-1")[0]

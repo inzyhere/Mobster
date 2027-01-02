@@ -22,12 +22,12 @@ def list_owner_uploads(connection, creator_account_id, *, limit=50):
                           FROM content_asset_rights_declaration d
                           WHERE d.content_id = c.content_id
                           ORDER BY d.declaration_version DESC LIMIT 1
-                      ), 'not_submitted') AS rights_review_state
+                      ), 'not_submitted') AS rights_review_state, c.duration_ms, c.is_short
                FROM fluxhub_upload_session u
                LEFT JOIN content_item c
                  ON c.content_id = u.content_id
                 AND c.creator_account_id = u.creator_account_id
-               WHERE u.creator_account_id = %s
+               WHERE u.creator_account_id = %s AND c.post_job IS NULL AND c.deleted_at IS NULL
                ORDER BY u.created_at DESC, u.upload_id DESC
                LIMIT %s""",
             (creator_id, limit),
@@ -37,7 +37,7 @@ def list_owner_uploads(connection, creator_account_id, *, limit=50):
     for row in rows:
         (upload_id, content_id, name, mime, size, upload_state, created_at,
          finalized_at, failure_code, media_type, publication, rights, moderation,
-         safety, availability, visibility, rights_review) = row
+         safety, availability, visibility, rights_review, duration, is_short) = row
         items.append({
             "uploadId": str(upload_id),
             "contentId": str(content_id) if content_id else None,
@@ -46,6 +46,8 @@ def list_owner_uploads(connection, creator_account_id, *, limit=50):
             "sizeBytes": int(size),
             "uploadState": upload_state,
             "mediaType": media_type,
+            "durationMs": int(duration or 0),
+            "isShort": media_type == "video" and bool(is_short),
             "publicationState": publication,
             "rightsState": rights,
             "rightsReviewState": rights_review,
