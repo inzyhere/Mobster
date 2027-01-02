@@ -1,6 +1,0 @@
-[
- {"id":"H01","query":"bicycle rear wheel wobble only when brake applied after rain why","intent":"Bicycle rear wheel wobble under braking after rain; explanation or repair"},
- {"id":"H02","query":"महाराष्ट्र के गांव में पुराने रेडियो का एंटीना कैसे ठीक करते हैं","intent":"Hindi: old radio antenna repair in a Maharashtra village setting"},
- {"id":"H03","query":"old india bus conductor punches paper ticket very close shot","intent":"Older Indian bus ticket punching by conductor, close shot"},
- {"id":"H04","query":"react useeffect twice strict mode cleanup websocket wierd reconnect","intent":"React Strict Mode effect cleanup and duplicate WebSocket reconnect; typo"}
-]

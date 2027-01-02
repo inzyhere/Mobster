@@ -6,11 +6,8 @@ services:
     region: ohio
     branch: feature/mobster-discovery-feed
     autoDeploy: true
-    # Build tests must not inherit live service credentials or feature switches.
-    buildCommand: pip install -r backend/requirements.txt && env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 TZ=UTC PYTHONPATH="$PWD:$PWD/backend" python -m unittest discover -s backend/tests -v
-    # Keep a single process on the free tier; health and light requests can
-    # proceed while a bounded search waits on network/DB work.
-    startCommand: cd backend && gunicorn --workers 1 --worker-class gthread --threads 4 --bind 0.0.0.0:$PORT wsgi:app
+    buildCommand: pip install -r backend/requirements.txt && PYTHONPATH=backend python -m unittest discover -s backend/tests -v
+    startCommand: cd backend && gunicorn --bind 0.0.0.0:$PORT wsgi:app
     healthCheckPath: /health
     envVars:
       - key: DATABASE_URL
@@ -30,15 +27,6 @@ services:
       - key: MOBSTER_STORAGE_BUCKET
         value: fluxhub-private
       - key: MOBSTER_APPLY_MIGRATIONS
-        value: "false"
-      # Keyless web discovery for submitted video searches. Keep paid keys separate.
-      - key: MOBSTER_FREE_URL_DISCOVERY
-        value: "freeserp,searxng,firecrawl"
-      # Optional public Commons catalogue metadata, independent provider budget.
-      - key: MOBSTER_WIKIMEDIA_DISCOVERY_ENABLED
-        value: "true"
-      # Activate only after disclosure and verified free-plan guard; no keyless fallback.
-      - key: MOBSTER_TAVILY_FREE_DISCOVERY_ENABLED
         value: "false"
 
   - type: web

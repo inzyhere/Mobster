@@ -73,8 +73,7 @@ class RecoveryEmailService:
             """SELECT 1 FROM fluxhub_auth_session
                WHERE account_id = %s AND access_token_sha256 = %s
                  AND revoked_at IS NULL AND access_expires_at > now()
-                 AND created_at > now() - interval '10 minutes'
-                 AND mobster_consumer_session_assured(account_id,consumer_factor_id)""",
+                 AND created_at > now() - interval '10 minutes'""",
             (account_id, digest),
         )
         if not cursor.fetchone():

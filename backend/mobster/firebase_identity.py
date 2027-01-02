@@ -65,8 +65,7 @@ class FirebaseIdentityVerifier:
         return firebase_uid, display_name
 
 
-def resolve_mobster_account_id(connection, firebase_uid: str, display_name: str | None = None, *,
-                                allow_create: bool = True) -> str:
+def resolve_mobster_account_id(connection, firebase_uid: str, display_name: str | None = None) -> str:
     """Map only a verified Firebase UID; never auto-link legacy accounts by username."""
     if connection is None:
         raise ValueError("database connection is required")
@@ -88,8 +87,6 @@ def resolve_mobster_account_id(connection, firebase_uid: str, display_name: str 
         if row:
             resolved_id = row[0]
         else:
-            if not allow_create:
-                raise FirebaseTokenError("existing Mobster account mapping required")
             cur.execute(
                 """INSERT INTO fluxhub_account
                    (account_id, username, display_name, bio)

@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.messaging.FirebaseMessagingService
@@ -46,20 +47,18 @@ internal object MobsterPushRegistration {
 }
 
 class MobsterMessagingService : FirebaseMessagingService() {
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onNewToken(token: String) {
         super.onNewToken(token)
-        MobsterNativePush.schedule(followUp = true)
+        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
+        serviceScope.launch {
+            runCatching { MobsterPushRegistration.registerToken(applicationContext, token, uid) }
+        }
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
         super.onMessageReceived(message)
-        if (message.data.containsKey("schema")) {
-            NativePushEnvelope.parse(message.data)?.let { MobsterNativePush.receive(it) }
-            return
-        }
-        if (MobsterSession.accountId.value != null) return
-        if (FirebaseAuth.getInstance().currentUser == null) return
         ensureNotificationChannel()
         val notificationId = message.data["notificationId"].orEmpty()
         val title = message.notification?.title?.takeIf(String::isNotBlank) ?: "Mobster"
@@ -83,12 +82,9 @@ class MobsterMessagingService : FirebaseMessagingService() {
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .build()
-        postMobsterNotification(this, notificationId.hashCode(), notification)
-    }
-
-    override fun onDeletedMessages() {
-        super.onDeletedMessages()
-        MobsterSession.accountId.value?.let { MobsterRealtime.pushHint(it) }
+        runCatching {
+            NotificationManagerCompat.from(this).notify(notificationId.hashCode(), notification)
+        }
     }
 
     private fun ensureNotificationChannel() {

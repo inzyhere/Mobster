@@ -1,7 +1,5 @@
 package com.inzyhere.universalvideoextractor
 
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
 import android.app.Activity
 import android.content.ContentValues
 import android.content.Intent
@@ -18,23 +16,16 @@ import android.os.Environment
 import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.repeatOnLifecycle
 import androidx.activity.compose.setContent
-import androidx.lifecycle.ViewModelProvider
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.material.icons.outlined.*
 
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.activity.compose.BackHandler
 import androidx.core.view.WindowCompat
@@ -47,7 +38,6 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -103,11 +93,8 @@ internal fun ensureVidzapPython(context: android.content.Context) {
 }
 
 class MainActivity : ComponentActivity() {
-    private val feedNavigationModel by lazy { ViewModelProvider(this)[MobsterFeedNavigationViewModel::class.java] }
     private var incomingAnalyzeUrl by mutableStateOf<String?>(null)
     private var incomingNotificationId by mutableStateOf<String?>(null)
-    private var incomingModerationNotice by mutableStateOf(false)
-    private var incomingRightsClaimNotice by mutableStateOf(false)
     private var notificationLaunchSequence by mutableIntStateOf(0)
     private var requestedTab by mutableIntStateOf(-1)
     private var navigationSequence by mutableIntStateOf(0)
@@ -208,10 +195,6 @@ class MainActivity : ComponentActivity() {
         candidate?.let { MediaDetectionCoordinator.submit(this, it, "clipboard") }
     }
 
-    private val notificationPermission = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) {
-        MobsterNativePush.schedule(followUp = true)
-    }
-
     override fun onResume() {
         super.onResume()
         clipboardManager = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -233,15 +216,9 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         requestedTab = intent.getIntExtra(EXTRA_OPEN_TAB, -1)
-            .takeIf { it in setOf(0, 2, 3, 5, 6, 7, 12, 14) } ?: -1
-        val nativeTap = MobsterNativePush.tapAllowed(intent)
-        val schema=intent.getStringExtra("native_notification_schema")
-        val statusDestination=intent.getStringExtra("native_status_destination")
-        incomingModerationNotice=nativeTap&&(schema==NativePushEnvelope.MODERATION_SCHEMA||(schema==NativePushEnvelope.STATUS_SCHEMA&&statusDestination=="account_status"))
-        incomingRightsClaimNotice=nativeTap&&schema==NativePushEnvelope.STATUS_SCHEMA&&statusDestination=="rights_claims"
-        if (nativeTap) requestedTab = 7
+            .takeIf { it in setOf(0, 2, 3, 5, 6, 7, 12) } ?: -1
         if (requestedTab >= 0) navigationSequence++
-        incomingNotificationId = (if (nativeTap) intent.getStringExtra("native_notification_id") else intent.getStringExtra("mobster_notification_id"))
+        incomingNotificationId = intent.getStringExtra("mobster_notification_id")
             ?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{16,80}")) }
         if (incomingNotificationId != null) notificationLaunchSequence++
         val payload = SharePayloadInspector.inspect(this, intent, referrer)
@@ -258,42 +235,15 @@ class MainActivity : ComponentActivity() {
         importSharedMedia(payload)
         incomingAnalyzeUrl = null
         requestedTab = intent.getIntExtra(EXTRA_OPEN_TAB, -1)
-            .takeIf { it in setOf(0, 2, 3, 5, 6, 7, 12, 14) } ?: -1
-        val nativeTap = MobsterNativePush.tapAllowed(intent)
-        val schema=intent.getStringExtra("native_notification_schema")
-        val statusDestination=intent.getStringExtra("native_status_destination")
-        incomingModerationNotice=nativeTap&&(schema==NativePushEnvelope.MODERATION_SCHEMA||(schema==NativePushEnvelope.STATUS_SCHEMA&&statusDestination=="account_status"))
-        incomingRightsClaimNotice=nativeTap&&schema==NativePushEnvelope.STATUS_SCHEMA&&statusDestination=="rights_claims"
-        if (nativeTap) requestedTab = 7
+            .takeIf { it in setOf(0, 2, 3, 5, 6, 7, 12) } ?: -1
         if (requestedTab >= 0) navigationSequence++
-        incomingNotificationId = (if (nativeTap) intent.getStringExtra("native_notification_id") else intent.getStringExtra("mobster_notification_id"))
+        incomingNotificationId = intent.getStringExtra("mobster_notification_id")
             ?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{16,80}")) }
         if (incomingNotificationId != null) notificationLaunchSequence++
-        // Native session changes while this activity is already resumed must
-        // also request the system permission once and reconcile registration.
-        lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                MobsterSession.accountId.collect { owner ->
-                    if (owner != null) {
-                        val prefs = getSharedPreferences("mobster_notification_permission", MODE_PRIVATE)
-                        if (shouldPromptForNativePush(android.os.Build.VERSION.SDK_INT,
-                                checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
-                                    android.content.pm.PackageManager.PERMISSION_GRANTED,
-                                prefs.getBoolean("requested", false))) {
-                            MobsterPermissionPolicy.recordNotificationPrompt(this@MainActivity)
-                            notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-                        }
-                        // Also reconcile when the OS permission has been revoked;
-                        // the worker never registers a token without permission.
-                        MobsterNativePush.schedule()
-                    }
-                }
-            }
-        }
         setContent {
             ExtractorApp(
                 incomingAnalyzeUrl, clipboardLink, incomingNotificationId, notificationLaunchSequence,
-                requestedTab, navigationSequence, feedNavigationModel, incomingModerationNotice,incomingRightsClaimNotice
+                requestedTab, navigationSequence
             )
         }
         sharedLinkIntent?.let(::startActivity)
@@ -327,10 +277,7 @@ private fun ExtractorApp(
     initialNotificationId: String? = null,
     notificationLaunchSequence: Int = 0,
     requestedTab: Int = -1,
-    navigationSequence: Int = 0,
-    feedNavigationModel:MobsterFeedNavigationViewModel,
-    initialModerationNotice:Boolean=false,
-    initialRightsClaimNotice:Boolean=false
+    navigationSequence: Int = 0
 ) {
     val context = LocalContext.current
     val themePreferences = remember { context.getSharedPreferences("vidzap_settings", 0) }
@@ -385,10 +332,7 @@ private fun ExtractorApp(
                 initialNotificationId = initialNotificationId,
                 notificationLaunchSequence = notificationLaunchSequence,
                 requestedTab = requestedTab,
-                navigationSequence = navigationSequence,
-                feedNavigationModel = feedNavigationModel,
-                initialModerationNotice=initialModerationNotice,
-                initialRightsClaimNotice=initialRightsClaimNotice
+                navigationSequence = navigationSequence
             )
             if (showPermissionSetup) {
                 PermissionSetupWizard(
@@ -411,23 +355,11 @@ private fun ExtractorScreen(
     initialNotificationId: String? = null,
     notificationLaunchSequence: Int = 0,
     requestedTab: Int = -1,
-    navigationSequence: Int = 0,
-    feedNavigationModel:MobsterFeedNavigationViewModel,
-    initialModerationNotice:Boolean=false,
-    initialRightsClaimNotice:Boolean=false
+    navigationSequence: Int = 0
 ) {
     val context = LocalContext.current
     val downloadScope = rememberCoroutineScope()
     val nativeFeedOwner by MobsterSession.accountId.collectAsState()
-    val socialFailure by MobsterSocialOutbox.failures.collectAsState()
-    LaunchedEffect(nativeFeedOwner,socialFailure) {
-        if(nativeFeedOwner!=null && socialFailure!=null) {
-            Toast.makeText(context,socialFailure,Toast.LENGTH_LONG).show()
-            MobsterSocialOutbox.clearStatus()
-        }
-    }
-    MobsterRealtimeLease(nativeFeedOwner)
-    MobsterSocialHost(nativeFeedOwner)
     val legacyAuth = remember { com.google.firebase.auth.FirebaseAuth.getInstance() }
     var legacyFeedOwner by remember(legacyAuth) { mutableStateOf(legacyAuth.currentUser?.uid) }
     DisposableEffect(legacyAuth) {
@@ -435,64 +367,26 @@ private fun ExtractorScreen(
         legacyAuth.addAuthStateListener(listener)
         onDispose { legacyAuth.removeAuthStateListener(listener) }
     }
-    val feedSessionGeneration by MobsterSession.sessionGeneration.collectAsState()
-    val feedNavigation = remember(feedNavigationModel,nativeFeedOwner,legacyFeedOwner,feedSessionGeneration) {
+    val feedNavigation = remember(nativeFeedOwner, legacyFeedOwner) {
         val native = nativeFeedOwner
         val legacy = legacyFeedOwner
-        val generation = feedSessionGeneration
-        val current = { MobsterSession.accountId.value == native && legacyAuth.currentUser?.uid == legacy &&
-            MobsterSession.sessionGeneration.value == generation }
-        feedNavigationModel.bind(MobsterFeedNavigationViewModel.Identity(native,legacy,generation)) {
-            MobsterFeedNavigationCache(disk=MobsterNormalizedFeedStore(context.applicationContext,native,legacy,stillCurrent=current),
-                stillCurrent=current)
-        }
+        MobsterFeedNavigationCache(disk = MobsterFeedDiskStore(context, native, legacy) {
+            MobsterSession.accountId.value == native && legacyAuth.currentUser?.uid == legacy
+        })
     }
-    val feedCacheReady by key(feedNavigation) {
-        produceState(feedNavigation.prepared) {
-            feedNavigation.prepare()
-            value = true
-        }
-    }
-    var activeTab by rememberSaveable {
+    var activeTab by remember {
         mutableIntStateOf(
-            requestedTab.takeIf { it in setOf(0, 2, 3, 5, 6, 7, 12, 14) }?.let { if(it==6) 2 else if(it==14) 5 else it }
+            requestedTab.takeIf { it in setOf(0, 2, 3, 5, 6, 7, 12) }
                 ?: if (initialNotificationId != null) 5 else 0
         )
     }
-    var showCreate by remember { mutableStateOf(false) }
-    var createMode by rememberSaveable { mutableStateOf<MobsterCreateMode?>(null) }
-    var createOwner by rememberSaveable { mutableStateOf<String?>(null) }
-    var createReturnTab by rememberSaveable { mutableIntStateOf(0) }
-    LaunchedEffect(nativeFeedOwner, activeTab) {
-        if (activeTab == 13 && (createOwner == null || nativeFeedOwner != createOwner)) {
-            createMode = null
-            createOwner = null
-            activeTab = createReturnTab
-        }
-    }
-    var lastVideoNavigationTab by remember { mutableIntStateOf(activeTab) }
-    LaunchedEffect(activeTab) {
-        if (lastVideoNavigationTab != activeTab) {
-            VideoPresentation.cancelPendingSourceLookup()
-            // A watched video remains available while browsing ordinary app tabs.
-            // Shorts, Music and creation own separate media surfaces.
-            if (!VideoPresentation.active || activeTab in setOf(2, 12, 13)) {
-                VideoPresentation.close()
-                MobsterPlaybackService.stopForSurfaceChange()
-                if (activeTab == 12) MobsterPlaybackService.restoreSuspendedMusicIfIdle()
-            }
-            lastVideoNavigationTab = activeTab
-        }
-    }
     var selectedNotification by remember { mutableStateOf<MobsterNotification?>(null) }
     var selectedNotificationSequence by remember { mutableIntStateOf(0) }
-    var historyReturnTab by rememberSaveable { mutableIntStateOf(if (initialNotificationId != null) 5 else 0) }
-    var downloadsReturnTab by rememberSaveable { mutableIntStateOf(0) }
-    var handledUploadNoticeSequence by rememberSaveable { mutableIntStateOf(-1) }
-    var handledNativeNoticeSequence by rememberSaveable { mutableIntStateOf(-1) }
-    var notificationsReturnTab by rememberSaveable { mutableIntStateOf(0) }
-    var aboutReturnTab by rememberSaveable { mutableIntStateOf(5) }
-    var homeReselectKey by rememberSaveable { mutableIntStateOf(0) }
+    var historyReturnTab by remember { mutableIntStateOf(if (initialNotificationId != null) 5 else 0) }
+    var downloadsReturnTab by remember { mutableIntStateOf(0) }
+    var notificationsReturnTab by remember { mutableIntStateOf(0) }
+    var aboutReturnTab by remember { mutableIntStateOf(5) }
+    var homeReselectKey by remember { mutableIntStateOf(0) }
     var url by remember { mutableStateOf("") }
     var title by remember { mutableStateOf("") }
     var formats by remember { mutableStateOf(emptyList<VideoFormat>()) }
@@ -507,19 +401,13 @@ private fun ExtractorScreen(
         if (clipboardUrl.isNullOrBlank()) dismissedClipboardUrl = null
     }
     LaunchedEffect(initialNotificationId, notificationLaunchSequence) {
-        if (!initialNotificationId.isNullOrBlank()) activeTab = if (MobsterSession.accountId.value != null) 7 else 5
+        if (!initialNotificationId.isNullOrBlank()) activeTab = 5
     }
     LaunchedEffect(requestedTab, navigationSequence) {
-        if (requestedTab in setOf(0, 2, 3, 5, 6, 7, 12, 14)) activeTab = if(requestedTab==6) 2 else if(requestedTab==14) 5 else requestedTab
+        if (requestedTab in setOf(0, 2, 3, 5, 6, 7, 12)) activeTab = requestedTab
     }
     BackHandler(enabled = true) {
-        if (showCreate) {
-            showCreate = false
-        } else if (activeTab == 13) {
-            createMode = null
-            createOwner = null
-            activeTab = createReturnTab
-        } else if (activeTab == 7) {
+        if (activeTab == 7) {
             activeTab = notificationsReturnTab
         } else if (activeTab == 1) {
             // Return to the surface that opened History (Home or Me).
@@ -636,7 +524,10 @@ private fun ExtractorScreen(
         downloadScope.launch {
             val queued = runCatching {
                 withContext(Dispatchers.IO) {
-                    DownloadTaskManager.enqueue(context, request, requestData)
+                    DownloadTaskManager.record(context, request.id, requestData)
+                    WorkManager.getInstance(context).enqueueUniqueWork(
+                        DownloadWorker.uniqueName(jobDir.name), ExistingWorkPolicy.REPLACE, request
+                    ).result.get()
                 }
             }
             if (queued.isSuccess) {
@@ -655,32 +546,22 @@ private fun ExtractorScreen(
         }
     }
 
-    var musicMiniVisible by remember { mutableStateOf(false) }
-    var musicExpanded by remember { mutableStateOf(false) }
-    var meRootSurface by remember { mutableStateOf(true) }
-    var musicRootSurface by remember { mutableStateOf(true) }
-    val showBottomNavigation = !musicExpanded && (activeTab == 0 || activeTab == 2 ||
-        (activeTab == 5 && meRootSurface) || (activeTab == 12 && musicRootSurface))
-    val layoutDirection = LocalLayoutDirection.current
-    LaunchedEffect(activeTab) {
-        if (activeTab != 5) meRootSurface = true
-        if (activeTab != 12) musicRootSurface = true
-    }
-    val destinationState = key(nativeFeedOwner, legacyFeedOwner) { rememberSaveableStateHolder() }
-    val backdrop = rememberHazeState()
-    CompositionLocalProvider(LocalMobsterBackdrop provides backdrop) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing,
         bottomBar = {
             Column {
-                if (showBottomNavigation) {
+                if (activeTab !in setOf(2, 4, 8, 11)) {
                     MobsterBottomBar(
-                        selectedTab = if (showCreate) 13 else activeTab,
-                        immersive = activeTab == 2
+                        selectedTab = when (activeTab) {
+                            1 -> historyReturnTab
+                            3 -> downloadsReturnTab
+                            7 -> notificationsReturnTab
+                            9 -> 5
+                            else -> activeTab
+                        }
                     ) { destination ->
-                        if (destination == 13) showCreate = true
-                        else if (destination == 0 && activeTab == 0) homeReselectKey++
+                        if (destination == 0 && activeTab == 0) homeReselectKey++
                         else {
                             if (destination == 3) downloadsReturnTab = activeTab
                             activeTab = destination
@@ -690,72 +571,33 @@ private fun ExtractorScreen(
             }
         }
     ) { padding ->
-        val navigationTailClearance = if (showBottomNavigation) padding.calculateBottomPadding() else 0.dp
-        val scrollPadding = if (showBottomNavigation) PaddingValues(
-            start = padding.calculateStartPadding(layoutDirection),
-            top = padding.calculateTopPadding(),
-            end = padding.calculateEndPadding(layoutDirection)
-        ) else padding
         Box(Modifier.fillMaxSize()) {
-        // Home and Music lists scroll behind the floating capsules. Other destinations
-        // retain their existing safe layout clearance for fixed or unaudited content.
-        Box(Modifier.fillMaxSize().then(if (showBottomNavigation || musicMiniVisible) Modifier.hazeSource(backdrop) else Modifier).padding(bottom = if (musicMiniVisible && activeTab !in setOf(0, 2, 12, 13) && !(activeTab == 5 && meRootSurface))
-            MobsterMusicMiniPlayerHeight else 0.dp)) {
         CompositionLocalProvider(LocalMobsterFeedNavigation provides feedNavigation) {
         key(feedNavigation) {
-        val stateKey = if (activeTab == 13) "create" else activeTab.toString()
-        LaunchedEffect(activeTab) { if (activeTab != 13) destinationState.removeState("create") }
-        destinationState.SaveableStateProvider(stateKey) {
-        if (!feedCacheReady && activeTab in setOf(0, 2, 12)) {
-            // Load the local checkpoint before starting network work. Keep
-            // navigation available, with a content-shaped cold-start placeholder.
-            Column(Modifier.fillMaxSize().padding(MobsterSpacing.md),
-                verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
-                repeat(3) {
-                    Surface(Modifier.fillMaxWidth().aspectRatio(16f / 9f),
-                        shape = androidx.compose.foundation.shape.RoundedCornerShape(MobsterCorners.card),
-                        color = MaterialTheme.colorScheme.surfaceVariant) {}
-                }
-            }
-        } else when (activeTab) {
-            0 -> Box(Modifier.fillMaxSize().padding(scrollPadding)) {
+        when (activeTab) {
+            0 -> Box(Modifier.fillMaxSize().padding(padding)) {
                 HomeDashboard(
-                    onSearch = {
-                        if (!VideoPresentation.releaseForNavigation()) MobsterPlaybackService.stopForSurfaceChange()
-                        context.startActivity(DiscoverySearchActivity.createIntent(context))
-                    },
+                    onSearch = { context.startActivity(android.content.Intent(context, DiscoverySearchActivity::class.java).putExtra(DiscoverySearchActivity.EXTRA_QUERY, "")) },
                     onOpenNotifications = { notificationsReturnTab = 0; activeTab = 7 },
                     onOpenMovies = { activeTab = 11 },
                     onOpenMusic = { activeTab = 12 },
                     homeReselectKey = homeReselectKey,
-                    musicTailClearance = navigationTailClearance + (if (musicMiniVisible) MobsterMusicMiniPlayerHeight else 0.dp),
                 )
             }
-            1 -> Box(Modifier.fillMaxSize().padding(padding)) { WatchHistoryScreen(onBack = { activeTab = historyReturnTab }) }
-            2 -> Box(Modifier.fillMaxSize()) {
-                ShortsFeedScreen(modifier = Modifier.fillMaxSize(),
-                    navTailClearance = padding.calculateBottomPadding() +
-                        (if (musicMiniVisible) MobsterMusicMiniPlayerHeight else 0.dp))
+            1 -> Box(Modifier.fillMaxSize().padding(padding)) { WatchHistoryScreen() }
+            2 -> Box(Modifier.fillMaxSize()) { ShortsFeedScreen(modifier = Modifier.fillMaxSize()) }
+            6 -> Box(Modifier.fillMaxSize().padding(padding)) {
+                VideoDiscoverySection(
+                    modifier = Modifier.fillMaxSize(),
+                    initialFeedQuery = "Live videos",
+                    onSearch = { context.startActivity(android.content.Intent(context, DiscoverySearchActivity::class.java).putExtra(DiscoverySearchActivity.EXTRA_QUERY, "")) },
+                    onOpenNotifications = { notificationsReturnTab = 6; activeTab = 7 },
+                )
             }
-            13 -> Box(Modifier.fillMaxSize().padding(padding)) {
-                val owner = createOwner
-                val mode = createMode
-                if (owner != null && owner == nativeFeedOwner && mode != null) {
-                    key(owner, mode) {
-                        MobsterCreateScreen(owner, mode, onBack = {
-                            createMode = null
-                            createOwner = null
-                            activeTab = createReturnTab
-                        })
-                    }
-                }
+            12 -> Box(Modifier.fillMaxSize().padding(padding)) {
+                MobsterMusicLibrary(onDownloads = { downloadsReturnTab = 12; activeTab = 3 })
             }
-            12 -> Box(Modifier.fillMaxSize().padding(scrollPadding)) {
-                MobsterMusicLibrary(onDownloads = { downloadsReturnTab = 12; activeTab = 3 },
-                    navigationTailClearance = navigationTailClearance,
-                    onRootSurfaceChanged = { musicRootSurface = it })
-            }
-            3 -> Box(Modifier.fillMaxSize().padding(padding)) { DownloadsScreen(onBack = { activeTab = downloadsReturnTab }) }
+            3 -> Box(Modifier.fillMaxSize().padding(padding)) { DownloadsScreen() }
             4 -> Box(Modifier.fillMaxSize().padding(padding)) {
                 SettingsScreen(
                     themeMode = themeMode,
@@ -768,9 +610,7 @@ private fun ExtractorScreen(
                 val nativeOwner = nativeFeedOwner
                 if (nativeOwner != null) {
                     androidx.compose.runtime.key(nativeOwner) {
-                        MobsterNativeNotificationScreen(nativeOwner, launchId=initialNotificationId,launchModeration=initialModerationNotice,launchRightsClaim=initialRightsClaimNotice,
-                            launchSequence=notificationLaunchSequence, launchHandled=handledNativeNoticeSequence,
-                            onLaunchHandled={ handledNativeNoticeSequence=it }, onBack = { activeTab = notificationsReturnTab })
+                        MobsterNativeNotificationScreen(nativeOwner, onBack = { activeTab = notificationsReturnTab })
                     }
                 } else {
                     MobsterNotificationsSection(
@@ -784,7 +624,7 @@ private fun ExtractorScreen(
                     )
                 }
             }
-            5 -> Box(Modifier.fillMaxSize().padding(if (meRootSurface) scrollPadding else padding)) {
+            5 -> Box(Modifier.fillMaxSize().padding(padding)) {
                 MeScreen(
                     onOpenHistory = {
                         if (MobsterSession.accountId.value == null && MobsterBackend.currentUser == null) context.startActivity(android.content.Intent(context, MobsterAuthenticationActivity::class.java))
@@ -795,12 +635,7 @@ private fun ExtractorScreen(
                     notificationId = selectedNotification?.id ?: initialNotificationId,
                     notificationLaunchSequence = notificationLaunchSequence + selectedNotificationSequence,
                     notification = selectedNotification,
-                    onNotificationHandled = { selectedNotification = null },
-                    openUploads = requestedTab==14 && navigationSequence!=handledUploadNoticeSequence,
-                    onUploadsOpened = { handledUploadNoticeSequence=navigationSequence },
-                    navigationTailClearance = navigationTailClearance +
-                        (if (musicMiniVisible && meRootSurface) MobsterMusicMiniPlayerHeight else 0.dp),
-                    onRootSurfaceChanged = { meRootSurface = it }
+                    onNotificationHandled = { selectedNotification = null }
                 )
             }
             8 -> Box(Modifier.fillMaxSize().padding(padding)) {
@@ -835,13 +670,9 @@ private fun ExtractorScreen(
         }
         }
         }
-        }
-        }
-        if (activeTab != 13) {
+        run {
             MobsterPlaybackMiniPlayer(
                 audioOnlySurface = activeTab == 2,
-                onMusicVisibleChanged = { musicMiniVisible = it },
-                onMusicExpandedChanged = { musicExpanded = it },
                 modifier = Modifier.align(Alignment.BottomEnd).padding(padding),
                 onOpen = { mediaUrl, title, artwork, _ ->
                     launchMobsterAudioOrActivity(context, Intent(VideoRequest.ACTION).apply {
@@ -853,21 +684,7 @@ private fun ExtractorScreen(
                 }
             )
         }
-        if (showCreate) {
-            MobsterCreateSheet(onDismiss = { showCreate = false }) { mode ->
-                showCreate = false
-                val owner = MobsterSession.accountId.value
-                if (owner == null) {
-                    context.startActivity(Intent(context, MobsterAuthenticationActivity::class.java))
-                } else {
-                    createReturnTab = activeTab
-                    createOwner = owner
-                    createMode = mode
-                    activeTab = 13
-                }
-            }
-        }
-        if (activeTab == 0 && !VideoPresentation.active && clipboardUrl?.isNotBlank() == true &&
+        if (activeTab == 0 && clipboardUrl?.isNotBlank() == true &&
             clipboardUrl != dismissedClipboardUrl
         ) {
             ClipboardDownloadPrompt(
@@ -876,7 +693,6 @@ private fun ExtractorScreen(
             )
         }
         }
-    }
     }
 }
 
@@ -988,8 +804,7 @@ private fun mergeSeparateStreams(videoFile: File, audioFile: File): File {
                 buffer.clear()
                 val sampleSize = extractor.readSampleData(buffer, 0)
                 if (sampleSize < 0) break
-                val codecFlags = codecFlagsForExtractorSample(extractor.sampleFlags)
-                info.set(0, sampleSize, extractor.sampleTime, codecFlags)
+                info.set(0, sampleSize, extractor.sampleTime, extractor.sampleFlags)
                 muxer!!.writeSampleData(outputTrack, buffer, info)
                 if (!extractor.advance()) break
             }

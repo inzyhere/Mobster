@@ -28,12 +28,11 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.CircularProgressIndicator
-import com.inzyhere.universalvideoextractor.MobsterArtworkIcon as Icon
+import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -233,8 +232,7 @@ fun MobsterOwnProfileScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack) { Icon(Icons.Outlined.ArrowBack, contentDescription = "Back") }
-            Text(profile?.optString("username")?.takeIf { it.isNotBlank() }?.let { "@$it" }.orEmpty(),
-                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Text("Profile", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
         }
         if (loading) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
@@ -290,11 +288,9 @@ fun MobsterOwnProfileScreen(
                         Modifier.fillMaxWidth().padding(top = MobsterSpacing.sm),
                         style = MaterialTheme.typography.bodyMedium)
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(onClick = onEditProfile) { Text("Edit profile") }
-                    FilledTonalButton(onClick = { showCreatorUpload = true }, enabled = !creatorUploadBusy) {
-                        Text(if (creatorUploadBusy) "Uploading…" else "Upload video")
-                    }
+                TextButton(onClick = onEditProfile, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Outlined.Edit, contentDescription = null)
+                    Text("  Edit profile")
                 }
                 Text(
                     "Creator videos · ${creatorMedia.size}",
@@ -302,6 +298,13 @@ fun MobsterOwnProfileScreen(
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(top = MobsterSpacing.sm, bottom = MobsterSpacing.xs)
                 )
+                Button(
+                    onClick = { showCreatorUpload = true },
+                    enabled = !creatorUploadBusy,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (creatorUploadBusy) "Uploading…" else "Upload video")
+                }
                 creatorUploadStatus?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

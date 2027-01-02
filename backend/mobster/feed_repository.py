@@ -56,82 +56,6 @@ def _iso(value):
     return str(value)
 
 
-def recent_ranking_events_query(account_id, session_id, surface):
-    """Use the existing ordered account/session indexes for bounded recall.
-
-    Account and anonymous-session rows are disjoint. Keep the latest 500
-    across both lanes, including the original chronological tie-break.
-    Music uses its existing partial indexes; other surfaces retain all events.
-    """
-    fields = ("event_id, content_id, event_type, occurred_at, "
-              "watched_duration_ms, active_duration_ms, position, surface")
-    columns = fields + ", event_row_id"
-    order = " ORDER BY occurred_at DESC, event_row_id DESC LIMIT 500"
-    music = " AND surface = 'music'" if surface == "music" else ""
-    lanes, params = [], []
-    if account_id is not None:
-        lanes.append("SELECT " + columns + " FROM feed_event WHERE account_id = %s" + music + order)
-        params.append(account_id)
-    if session_id is not None:
-        lanes.append("SELECT " + columns + " FROM feed_event WHERE account_id IS NULL"
-                     " AND feed_session_id = %s" + music + order)
-        params.append(session_id)
-    if not lanes:
-        return None, ()
-    if len(lanes) == 1:
-        recent = lanes[0]
-    else:
-        recent = "SELECT " + columns + " FROM (" + " UNION ALL ".join(
-            "(" + lane + ")" for lane in lanes) + ") AS combined" + order
-    return ("SELECT " + fields + " FROM (" + recent + ") AS recent"
-            " ORDER BY occurred_at ASC, event_row_id ASC"), tuple(params)
-
-
-def bounded_candidate_topics_query(query, *, music_search=False):
-    """Hydrate topics only for the already selected, bounded candidate window.
-
-    Content, account and social-post joins are unique by primary key. Topic
-    eligibility/search predicates stay inside selection; only output aggregation
-    moves outside LIMIT. Preserve positional row and relevance-cursor contracts.
-    """
-    projection = """COALESCE(array_agg(DISTINCT t.canonical_keyword)
-                                   FILTER (WHERE t.topic_id IS NOT NULL), ARRAY[]::text[]) AS topics,
-                          COALESCE(array_agg(DISTINCT cit.topic_id)
-                                   FILTER (WHERE cit.topic_id IS NOT NULL), ARRAY[]::uuid[]) AS topic_ids,
-                          """
-    group = "GROUP BY c.content_id, a.username, sp.attachment_content_id"
-    if music_search:
-        group += ", search_rank.tier"
-    replacements = (
-        (projection, ""),
-        ("LEFT JOIN content_item_topic cit ON cit.content_id = c.content_id\n                   LEFT JOIN content_topic t ON t.topic_id = cit.topic_id\n                   ", ""),
-        (group, ""),
-    )
-    for old, new in replacements:
-        if query.count(old) != 1:
-            raise RuntimeError("bounded candidate query contract changed")
-        query = query.replace(old, new)
-    tier_column = ", selected.tier" if music_search else ""
-    order = "selected.tier DESC, " if music_search else ""
-    return """WITH selected AS MATERIALIZED (""" + query + """)
-        SELECT selected.content_id, selected.creator_account_id, selected.username,
-               selected.source_type, selected.media_type, selected.mime_type, selected.title,
-               selected.body_text, selected.language, selected.duration_ms, selected.has_thumbnail,
-               selected.view_count, selected.content_quality_score, selected.playability_score,
-               selected.is_short, selected.published_at, topics.names, topics.ids,
-               selected.attachment_content_id""" + tier_column + """
-        FROM selected
-        CROSS JOIN LATERAL (
-            SELECT COALESCE(array_agg(DISTINCT t.canonical_keyword)
-                       FILTER (WHERE t.topic_id IS NOT NULL), ARRAY[]::text[]) AS names,
-                   COALESCE(array_agg(DISTINCT cit.topic_id), ARRAY[]::uuid[]) AS ids
-            FROM content_item_topic cit
-            LEFT JOIN content_topic t ON t.topic_id = cit.topic_id
-            WHERE cit.content_id = selected.content_id
-        ) topics
-        ORDER BY """ + order + "selected.published_at DESC, selected.content_id DESC"
-
-
 class PostgresFeedRepository:
     """Persistence adapter. The caller owns commit/rollback and connection lifetime."""
 
@@ -150,25 +74,12 @@ class PostgresFeedRepository:
         session_id = str(uuid.uuid4())
         digest = hashlib.sha256(token.encode("utf-8")).digest()
         with self.connection.cursor() as cur:
-            if account_id is None:
-                cur.execute(
-                    """INSERT INTO feed_session
-                       (feed_session_id, account_id, token_sha256, expires_at)
-                       VALUES (%s, %s, %s, now() + (%s * interval '1 second'))""",
-                    (session_id, account_id, digest, int(ttl_seconds)),
-                )
-            else:
-                # Account-bound feed credentials are not an alternative to an
-                # active native account. Keep anonymous issuance unchanged.
-                cur.execute(
-                    """INSERT INTO feed_session
-                       (feed_session_id, account_id, token_sha256, expires_at)
-                       SELECT %s, a.account_id, %s, now() + (%s * interval '1 second')
-                       FROM fluxhub_account a WHERE a.account_id=%s AND a.account_status='active'""",
-                    (session_id, digest, int(ttl_seconds), account_id),
-                )
-                if cur.rowcount != 1:
-                    raise InvalidFeedSession("account unavailable")
+            cur.execute(
+                """INSERT INTO feed_session
+                   (feed_session_id, account_id, token_sha256, expires_at)
+                   VALUES (%s, %s, %s, now() + (%s * interval '1 second'))""",
+                (session_id, account_id, digest, int(ttl_seconds)),
+            )
         return {"feedSessionId": session_id, "feedSessionToken": token,
                 "expiresInSeconds": int(ttl_seconds)}
 
@@ -178,11 +89,9 @@ class PostgresFeedRepository:
         digest = hashlib.sha256(token.encode("utf-8")).digest()
         with self.connection.cursor() as cur:
             cur.execute(
-                """SELECT f.feed_session_id, f.account_id
-                   FROM feed_session f
-                   WHERE f.token_sha256 = %s AND f.revoked_at IS NULL AND f.expires_at > now()
-                   AND (f.account_id IS NULL OR EXISTS (
-                       SELECT 1 FROM fluxhub_account a WHERE a.account_id=f.account_id AND a.account_status='active'))""",
+                """SELECT feed_session_id, account_id
+                   FROM feed_session
+                   WHERE token_sha256 = %s AND revoked_at IS NULL AND expires_at > now()""",
                 (digest,),
             )
             row = cur.fetchone()
@@ -368,7 +277,7 @@ class PostgresFeedRepository:
                 states[key][state_field] = bool(is_active)
         return {"items": list(states.values())}
 
-    def create_social_post(self, creator_account_id, *, idempotency_key, post_type, body="", attachment_content_id=None, visibility="public", attachment_content_ids=None):
+    def create_social_post(self, creator_account_id, *, idempotency_key, post_type, body="", attachment_content_id=None, visibility="public"):
         """Publish new posts immediately; uploaded attachments must already be eligible.
 
         New text and captions are accepted under the publish-on-submit policy.
@@ -388,15 +297,6 @@ class PostgresFeedRepository:
         if not isinstance(body, str) or len(body) > 10000:
             raise ValueError("post body must be at most 10000 characters")
         body = body.strip()
-        extras = []
-        if attachment_content_ids is not None:
-            if (post_type not in {"image","video"} or visibility != "public" or attachment_content_id is not None
-                    or not isinstance(attachment_content_ids, list) or not 1 <= len(attachment_content_ids) <= 10):
-                raise ValueError("expected one to ten public photo or video IDs")
-            ids = [str(uuid.UUID(str(value))) for value in attachment_content_ids]
-            if len(set(ids)) != len(ids):
-                raise ValueError("duplicate attachment")
-            attachment_content_id, *extras = ids
         if post_type == "text":
             if not body or attachment_content_id is not None:
                 raise ValueError("text posts require body text and no attachment")
@@ -410,7 +310,6 @@ class PostgresFeedRepository:
 
         request_digest = hashlib.sha256(json.dumps({
             "postType": post_type,
-            **({"attachmentContentIds": ids} if extras else {}),
             "body": body,
             "attachmentContentId": attachment_content_id,
             "visibility": visibility,
@@ -437,7 +336,6 @@ class PostgresFeedRepository:
                 return {
                     "postId": str(prior[1]), "creatorId": creator_id, "authorId": creator_id,
                     "postType": prior[2], "body": prior[3],
-                    **({"attachmentContentIds": ids} if extras else {}),
                     "attachmentContentId": str(prior[4]) if prior[4] else None,
                     "visibility": prior[5], "publicationState": prior[6],
                     "rightsState": prior[7], "moderationState": prior[8],
@@ -454,47 +352,33 @@ class PostgresFeedRepository:
         }[visibility]
         with self.connection.cursor() as cur:
             if attachment_content_id is not None:
-                # Lock the complete set before any visible write. Stable lock order
-                # avoids deadlocks when concurrent requests reuse the same assets.
-                ordered = [attachment_content_id, *extras]
-                cur.execute("""SELECT media_type, mime_type, duration_ms, safety_state, is_short,
-                                      content_id, post_job
+                cur.execute(
+                    """SELECT media_type, mime_type, duration_ms, safety_state
                        FROM content_item
-                       WHERE content_id = ANY(%s::uuid[]) AND creator_account_id = %s
+                       WHERE content_id = %s
+                         AND creator_account_id = %s
                          AND source_type = 'catalogue_asset'
-                         AND rights_state = 'cleared' AND moderation_state = 'approved'
+                         AND publication_state = 'published'
+                         AND rights_state = 'cleared'
+                         AND moderation_state = 'approved'
                          AND safety_state IN ('clean','unscanned')
-                         AND availability_state = 'available' AND deleted_at IS NULL
-                         AND NOT EXISTS (
-                              SELECT 1 FROM content_asset_rights_declaration d
-                              WHERE d.content_id=content_item.content_id
-                              AND d.statement_version='2026-12-27-profile-avatar-self-attested'
-                              AND d.review_state='self_attested')
-                         AND ((post_job IS NULL AND publication_state='published'
-                              AND (%s <> 'public' OR visibility = 'public'))
-                           OR (post_job::text=%s AND publication_state='draft' AND %s='public'))
-                       ORDER BY content_id FOR UPDATE""",
-                    (ordered, creator_id, visibility, idempotency_key, visibility))
-                assets = {str(row[5]): row for row in cur.fetchall()}
-                if len(assets) != len(ordered) or any(assets[key][0] not in {"image", "video"} for key in extras):
-                    raise ValueError("attachment unavailable")
-                asset = assets[attachment_content_id]
+                         AND availability_state = 'available'
+                         AND deleted_at IS NULL
+                         AND (%s <> 'public' OR visibility = 'public')""",
+                    (attachment_content_id, creator_id, visibility),
+                )
+                asset = cur.fetchone()
+                if not asset:
+                    raise ValueError("attachment is not an eligible asset owned by this account")
                 expected = "audio" if post_type == "audio" else post_type
                 if asset[0] != expected:
                     raise ValueError("attachment media type does not match post type")
-                from .public_media_policy import AUDIO
-                if post_type == "audio" and (asset[1] or "").lower() not in AUDIO:
-                    raise ValueError("unsupported social audio format")
+                if post_type == "audio" and (asset[1] or "").lower() not in {
+                    "audio/mpeg", "audio/mp3"
+                }:
+                    raise ValueError("social audio posts currently accept MP3 assets only")
                 mime_type, duration_ms = asset[1], int(asset[2] or 0)
-                post_safety = "unscanned" if any(a[3]=="unscanned" for a in assets.values()) else asset[3]
-                staged = [key for key, value in assets.items() if value[6]]
-                if staged:
-                    cur.execute("""UPDATE content_item SET visibility='public', publication_state='published',
-                            published_at=now(), updated_at=now()
-                        WHERE content_id=ANY(%s::uuid[]) AND post_job::text=%s AND creator_account_id=%s
-                          AND publication_state='draft'""", (staged, idempotency_key, creator_id))
-                    if cur.rowcount != len(staged):
-                        raise ValueError("post transfer changed")
+                post_safety = asset[3]
             else:
                 mime_type, duration_ms = None, 0
                 post_safety = 'clean'
@@ -514,14 +398,12 @@ class PostgresFeedRepository:
             cur.execute(
                 """INSERT INTO social_post
                    (post_id, creator_account_id, post_type, body_text,
-                    attachment_content_id, visibility, extra_image_ids)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s::uuid[])
+                    attachment_content_id, visibility)
+                   VALUES (%s, %s, %s, %s, %s, %s)
                    RETURNING created_at, updated_at""",
-                (post_id, creator_id, post_type, body, attachment_content_id, visibility, extras),
+                (post_id, creator_id, post_type, body, attachment_content_id, visibility),
             )
             timestamps = cur.fetchone()
-            if post_type == "video" and not extras and len(asset) > 4 and asset[4]:
-                cur.execute("UPDATE content_item SET is_short=true WHERE content_id=%s", (post_id,))
             cur.execute(
                 """INSERT INTO social_post_idempotency
                    (creator_account_id, idempotency_key, request_sha256, post_id)
@@ -535,7 +417,6 @@ class PostgresFeedRepository:
             "creatorId": creator_id,
             "authorId": creator_id,
             "postType": post_type,
-            **({"attachmentContentIds": ids} if extras else {}),
             "body": body,
             "attachmentContentId": attachment_content_id,
             "visibility": visibility,
@@ -1144,7 +1025,7 @@ class PostgresFeedRepository:
                 """SELECT publication_state,visibility,rights_state,moderation_state,
                           safety_state,availability_state,deleted_at,media_type,title,published_at
                    FROM content_item WHERE content_id=%s AND creator_account_id=%s
-                     AND source_type='catalogue_asset' AND post_job IS NULL FOR UPDATE""",
+                     AND source_type='catalogue_asset' FOR UPDATE""",
                 (content_id,creator_id))
             row = cur.fetchone()
             if not row:
@@ -1188,7 +1069,7 @@ class PostgresFeedRepository:
             cur.execute(
                 """SELECT media_type,mime_type,title,visibility,publication_state,
                           rights_state,moderation_state,safety_state,availability_state,
-                          created_at,published_at,post_job
+                          created_at,published_at
                    FROM content_item
                    WHERE content_id=%s AND creator_account_id=%s
                      AND source_type='catalogue_asset' AND deleted_at IS NULL""",
@@ -1203,20 +1084,16 @@ class PostgresFeedRepository:
             "availabilityState":row[8],"createdAt":_iso(row[9]),
             "publishedAt":_iso(row[10]) if row[10] else None,
             "publishable": row[4] == "draft" and row[5] == "cleared"
-                and row[6] == "approved" and row[7] == "clean"
-                and row[8] == "available" and row[11] is None,
+                and row[6] == "approved" and row[7] in {"clean","unscanned"}
+                and row[8] == "available",
         }
 
     def _encode_cursor(self, surface, published_at, content_id, topic_id, creator_id,
-                       *, pending=None, older=False, injected=None, relevance_tier=None):
+                       *, pending=None, older=False, injected=None):
         data = {
             "s": surface, "p": _iso(published_at), "i": str(content_id),
             "t": str(topic_id or ""), "c": str(creator_id or ""),
         }
-        if relevance_tier is not None:
-            if type(relevance_tier) is not int or not 1 <= relevance_tier <= 6:
-                raise ValueError("invalid relevance boundary")
-            data["r"] = relevance_tier
         if pending:
             # Pack UUIDs to keep the opaque cursor under the HTTP 4096-byte cap.
             if len(pending) > 80:
@@ -1246,8 +1123,6 @@ class PostgresFeedRepository:
             if (data.get("s") != surface or data.get("t") != str(topic_id or "")
                     or data.get("c") != str(creator_id or "")):
                 raise ValueError("cursor scope mismatch")
-            if "r" in data and (type(data["r"]) is not int or not 1 <= data["r"] <= 6):
-                raise ValueError("invalid relevance boundary")
             if "w" in data:
                 packed = base64.b64decode(data["w"], altchars=b"-_", validate=True)
                 if not packed or len(packed) % 16 or len(packed) > 80 * 16 or type(data.get("o")) is not bool:
@@ -1304,7 +1179,7 @@ class PostgresFeedRepository:
                   AND (%s = '' OR strpos(lower(a.username), %s) > 0)
                   AND EXISTS (SELECT 1 FROM content_item c
                     WHERE c.creator_account_id = a.account_id
-                      AND c.media_type = 'audio' AND c.source_type = 'catalogue_asset' AND c.post_job IS NULL
+                      AND c.media_type = 'audio' AND c.source_type = 'catalogue_asset'
                       AND c.visibility = 'public' AND c.publication_state = 'published'
                       AND c.rights_state = 'cleared' AND c.moderation_state = 'approved'
                       AND c.safety_state IN ('clean','unscanned') AND c.availability_state = 'available'
@@ -1383,7 +1258,7 @@ class PostgresFeedRepository:
                 cur.execute("""SELECT 1 FROM feed_session_item e JOIN content_item c ON c.content_id = e.content_id
                     JOIN fluxhub_account a ON a.account_id = c.creator_account_id
                     WHERE e.feed_session_id = %s AND c.content_id = %s
-                      AND c.media_type = 'audio' AND c.source_type = 'catalogue_asset' AND c.post_job IS NULL
+                      AND c.media_type = 'audio' AND c.source_type = 'catalogue_asset'
                       AND c.visibility = 'public' AND c.publication_state = 'published'
                       AND c.rights_state = 'cleared' AND c.moderation_state = 'approved'
                       AND c.safety_state IN ('clean','unscanned') AND c.availability_state = 'available'
@@ -1443,11 +1318,11 @@ class PostgresFeedRepository:
             condition = "AND l.feedback_type = %s AND l.is_active"
             params = [account_id, "save" if kind == "saved" else "like"]
         # Identifiers above are fixed internal constants, never request strings.
-        query = f"""SELECT c.content_id, c.title, a.username, {when}, c.creator_account_id, c.has_thumbnail
+        query = f"""SELECT c.content_id, c.title, a.username, {when}, c.creator_account_id
             FROM {source} JOIN content_item c ON c.content_id = l.content_id
             JOIN fluxhub_account a ON a.account_id = c.creator_account_id
             WHERE l.account_id = %s {condition}
-              AND c.source_type = 'catalogue_asset' AND c.media_type = 'audio' AND c.post_job IS NULL
+              AND c.source_type = 'catalogue_asset' AND c.media_type = 'audio'
               AND c.visibility = 'public' AND c.publication_state = 'published'
               AND c.rights_state = 'cleared' AND c.moderation_state = 'approved'
               AND c.safety_state IN ('clean','unscanned') AND c.availability_state = 'available'
@@ -1469,8 +1344,7 @@ class PostgresFeedRepository:
                     DO UPDATE SET last_served_at = now(), served_count = feed_session_item.served_count + 1""",
                     (session_id, row[0]))
         return {"items": [{"contentId": str(row[0]), "title": row[1], "creatorName": row[2],
-                           "creatorId": str(row[4]), "mediaType": "audio", "sourceType": "catalogue_asset",
-                           "hasThumbnail": bool(row[5])}
+                           "creatorId": str(row[4]), "mediaType": "audio", "sourceType": "catalogue_asset"}
                           for row in page],
                 "nextCursor": self._encode_cursor(scope, page[-1][3], page[-1][0], None, account_id)
                               if len(rows) > limit else None,
@@ -1484,7 +1358,7 @@ class PostgresFeedRepository:
             cur.execute("""SELECT c.content_id FROM feed_session_item e
                 JOIN content_item c ON c.content_id = e.content_id
                 WHERE e.feed_session_id = %s AND c.content_id = %s
-                  AND c.media_type = 'audio' AND c.source_type = 'catalogue_asset' AND c.post_job IS NULL
+                  AND c.media_type = 'audio' AND c.source_type = 'catalogue_asset'
                   AND c.visibility = 'public'""", (session_id, content_id))
             if not cur.fetchone():
                 return None
@@ -1503,21 +1377,27 @@ class PostgresFeedRepository:
         """
         if not account_id:
             return {}, {}
-        profile, catalogue = self._ranking_profile([], account_id, None, "home")
-        from .creator_suppression_service import get_suppressions
-        profile["hidden_creators"] = get_suppressions(self.connection, account_id)["keys"]
-        from .external_subscriptions import subscription_keys
-        profile["external_subscription_keys"] = subscription_keys(self.connection, account_id)
-        return profile, catalogue
+        return self._ranking_profile([], account_id, None, "home")
 
     def _ranking_profile(self, candidates, account_id, session_id, surface):
         content_ids = [item["contentId"] for item in candidates]
-        query, params = recent_ranking_events_query(account_id, session_id, surface)
-        event_rows = []
-        if query is not None:
-            with self.connection.cursor() as cur:
-                cur.execute(query, params)
-                event_rows = cur.fetchall()
+        with self.connection.cursor() as cur:
+            cur.execute(
+                """SELECT event_id, content_id, event_type, occurred_at,
+                          watched_duration_ms, active_duration_ms, position, surface
+                   FROM (
+                     SELECT event_id, content_id, event_type, occurred_at,
+                            watched_duration_ms, active_duration_ms, position, surface,
+                            event_row_id
+                     FROM feed_event
+                     WHERE (account_id = %s OR (account_id IS NULL AND feed_session_id = %s))
+                       AND (%s <> 'music' OR surface = 'music')
+                     ORDER BY occurred_at DESC, event_row_id DESC LIMIT 500
+                   ) recent
+                   ORDER BY occurred_at ASC, event_row_id ASC""",
+                (account_id, session_id, surface),
+            )
+            event_rows = cur.fetchall()
         event_payloads = []
         for row in event_rows:
             event_payloads.append({
@@ -1579,10 +1459,8 @@ class PostgresFeedRepository:
         # A stable creation key, not a mutable heartbeat or rank, controls paging.
         # Recheck eligibility on every page. No exposure registration or playback
         # grants: this surface currently advertises rooms, not media assets.
-        from .native_live_control import room_eligibility,camera_admissions
         with self.connection.cursor() as cur:
-            activated=camera_admissions(cur)
-            cur.execute(f"""SELECT r.room_id, c.content_id, c.creator_account_id, a.username,
+            cur.execute("""SELECT r.room_id, c.content_id, c.creator_account_id, a.username,
                             c.title, r.scheduled_start, r.scheduled_end,
                             CASE WHEN r.room_state = 'broadcasting' THEN 'live' ELSE 'upcoming' END,
                             r.created_at, c.language, c.content_quality_score,
@@ -1592,7 +1470,11 @@ class PostgresFeedRepository:
                        FROM native_live_room r
                        JOIN content_item c ON c.content_id = r.content_id
                        JOIN fluxhub_account a ON a.account_id = c.creator_account_id
-                       WHERE {room_eligibility(viewer=owner, viewer_scoped=True,activation=activated)}
+                       WHERE c.source_type = 'catalogue_asset' AND c.media_type = 'video'
+                         AND c.visibility = 'public' AND c.publication_state = 'published'
+                         AND c.rights_state = 'cleared' AND c.moderation_state = 'approved'
+                         AND c.safety_state = 'clean' AND c.availability_state = 'available'
+                         AND c.deleted_at IS NULL AND a.account_status = 'active'
                          AND r.scheduled_end > now()
                          AND (
                            (r.room_state = 'scheduled' AND r.scheduled_start > now()
@@ -1606,16 +1488,11 @@ class PostgresFeedRepository:
                            WHERE (b.blocker_account_id = %s::uuid AND b.blocked_account_id = c.creator_account_id)
                               OR (b.blocker_account_id = c.creator_account_id AND b.blocked_account_id = %s::uuid)))
                          AND (%s::uuid IS NULL OR NOT EXISTS (
-                           SELECT 1 FROM mobster_creator_suppression s
-                           WHERE s.account_id = %s::uuid AND s.creator_key IN (
-                             'mobster:@id:' || encode(convert_to(c.creator_account_id::text, 'UTF8'), 'hex'),
-                             'mobster:' || lower(btrim(a.username)))))
-                         AND (%s::uuid IS NULL OR NOT EXISTS (
                            SELECT 1 FROM feed_item_feedback f
                            WHERE f.account_id = %s::uuid AND f.content_id = c.content_id
                              AND f.is_active = TRUE AND f.feedback_type IN ('dislike','not_interested')))
                        ORDER BY r.created_at DESC, r.room_id DESC LIMIT %s""",
-                        (cursor_time, cursor_time, cursor_id, owner, owner, owner, owner, owner, owner, owner, limit + 1))
+                        (cursor_time, cursor_time, cursor_id, owner, owner, owner, owner, owner, limit + 1))
             rows = cur.fetchall()
         has_more = len(rows) > limit
         rows = rows[:limit]
@@ -1627,7 +1504,7 @@ class PostgresFeedRepository:
             "scheduledStart": _iso(row[5]), "scheduledEnd": _iso(row[6]), "liveState": row[7],
             "statusSource": "trusted_room_state", "playbackPolicy": "unavailable",
             # Capability hint only: no URL or grant, no claim of media-host health.
-            "viewerAccess": row[7] == "live" and viewer_access_enabled(str(row[0]),activation=activated,slot_verified=True),
+            "viewerAccess": row[7] == "live" and viewer_access_enabled(str(row[0])),
             "mediaUrl": None, "thumbnailUrl": None,
         } for row in rows]
         # Freeze the continuation boundary BEFORE ranking. A changing interest
@@ -1650,7 +1527,7 @@ class PostgresFeedRepository:
 
     def get_ranked_feed(self, feed_session_token=None, *, account_id=_UNSET,
                         surface="home", limit=20, cursor=None,
-                        topic_id=None, creator_id=None, music_query=None, preferred_languages=None):
+                        topic_id=None, creator_id=None, music_query=None):
         if music_query is not None:
             if surface != "music" or not isinstance(music_query, str):
                 raise ValueError("search is only available for music")
@@ -1672,13 +1549,7 @@ class PostgresFeedRepository:
         account_id = session_account_id
         from .feed_continuation import ranked_cursor_scope
         cursor_scope = ranked_cursor_scope(surface, session_id, account_id, music_query)
-        if music_query:
-            # Chronological search cursors are not compatible with relevance keysets.
-            cursor_scope = "music-relevance-v1:" + cursor_scope
         decoded = self._decode_cursor(cursor, cursor_scope, topic_id, creator_id)
-        cursor_tier = decoded.get("r") if decoded else None
-        if music_query and decoded and cursor_tier is None:
-            raise InvalidFeedCursor("missing search relevance boundary")
         cursor_time = decoded["p"] if decoded else None
         cursor_id = decoded["i"] if decoded else None
         pending = decoded.get("pending", []) if decoded else []
@@ -1715,9 +1586,7 @@ class PostgresFeedRepository:
                    LEFT JOIN content_item_topic cit ON cit.content_id = c.content_id
                    LEFT JOIN content_topic t ON t.topic_id = cit.topic_id
                    LEFT JOIN social_post sp ON sp.post_id = c.content_id
-                   WHERE c.post_job IS NULL
-                     AND mobster_gallery_ready(sp.creator_account_id,sp.extra_image_ids)
-                     AND (
+                   WHERE (
                          c.visibility = 'public'
                          OR (
                            c.source_type = 'social_post'
@@ -1752,13 +1621,7 @@ class PostgresFeedRepository:
                      AND (%s <> 'music' OR (c.media_type = 'audio' AND c.source_type = 'catalogue_asset' AND c.visibility = 'public' AND c.rights_state = 'cleared'))
                      AND (%s::text IS NULL OR
                           to_tsvector('simple', c.title) @@ plainto_tsquery('simple', %s)
-                          OR strpos(lower(a.username), %s) > 0
-                          OR strpos(lower(c.title), %s) = 1
-                          OR EXISTS (
-                              SELECT 1 FROM content_item_topic search_topic
-                              JOIN content_topic label ON label.topic_id=search_topic.topic_id
-                              WHERE search_topic.content_id=c.content_id
-                                AND to_tsvector('simple',label.canonical_keyword) @@ plainto_tsquery('simple',%s)))
+                          OR strpos(lower(a.username), %s) > 0)
                      AND (%s::uuid IS NULL OR c.creator_account_id = %s::uuid)
                      AND (%s <> 'topic' OR EXISTS (
                          SELECT 1 FROM content_item_topic filter_topic
@@ -1781,31 +1644,11 @@ class PostgresFeedRepository:
             account_id, account_id,
             pending or None, pending or None, pending or None,
             cursor_time, cursor_time, cursor_time, cursor_id,
-            surface, surface, music_query, music_query, music_query, music_query, music_query, creator_id, creator_id,
+            surface, surface, music_query, music_query, music_query, creator_id, creator_id,
             surface, topic_id,
             account_id, account_id, account_id,
             account_id, account_id, (len(pending) if pending else window_limit + 1),
         )
-        if music_query:
-            # Use the same eligible catalogue query; the only difference is
-            # the relevance keyset. No new endpoint, ledger or provider lane.
-            query, params = music_search_relevance_query(query, params, music_query,
-                cursor_tier, cursor_time, cursor_id)
-        if surface in ("home", "shorts"):
-            from .community_service import native_catalogue_filter
-            query = query.replace("GROUP BY c.content_id, a.username, sp.attachment_content_id",
-                native_catalogue_filter + " GROUP BY c.content_id, a.username, sp.attachment_content_id")
-        if account_id and surface in {"home", "shorts", "topic", "music"} and not music_query and not creator_id:
-            # Apply before LIMIT, including signed pending windows and hybrid recall.
-            # An explicit creator page or search is not a recommendation.
-            query = query.replace("GROUP BY c.content_id, a.username, sp.attachment_content_id",
-                """AND NOT EXISTS (
-                    SELECT 1 FROM mobster_creator_suppression s
-                    WHERE s.account_id = %s::uuid AND s.creator_key IN (
-                        'mobster:@id:' || encode(convert_to(c.creator_account_id::text, 'UTF8'), 'hex'),
-                        'mobster:' || lower(btrim(a.username))))
-                   GROUP BY c.content_id, a.username, sp.attachment_content_id""")
-            params = (*params[:-1], account_id, params[-1])
         if injected:
             if pending:
                 from .recommendation import vector_index
@@ -1818,18 +1661,17 @@ class PostgresFeedRepository:
                 extra_condition + "\n                   GROUP BY c.content_id, a.username, sp.attachment_content_id")
             params = (*params[:-1], injected, params[-1])
         with self.connection.cursor() as cur:
-            cur.execute(bounded_candidate_topics_query(query, music_search=bool(music_query)), params)
+            cur.execute(query, params)
             rows = cur.fetchall()
         has_more = bool(decoded.get("o")) if pending else len(rows) > window_limit
         rows = rows if pending else rows[:window_limit]
         if not rows and pending and has_more:
             # All pending items became ineligible. Continue beyond the original
             # window boundary rather than terminating a nonempty older feed.
-            next_cursor = self._encode_cursor(cursor_scope, cursor_time, cursor_id, topic_id, creator_id,
-                injected=injected, relevance_tier=cursor_tier)
+            next_cursor = self._encode_cursor(cursor_scope, cursor_time, cursor_id, topic_id, creator_id, injected=injected)
             return self.get_ranked_feed(feed_session_token, account_id=account_id,
                 surface=surface, limit=limit, cursor=next_cursor, topic_id=topic_id,
-                creator_id=creator_id, music_query=music_query, preferred_languages=preferred_languages)
+                creator_id=creator_id, music_query=music_query)
         if not rows:
             return {"items": [], "nextCursor": None, "hasMore": False,
                     "feedSessionToken": feed_session_token}
@@ -1846,12 +1688,9 @@ class PostgresFeedRepository:
                 "publishedAt": row[15], "topicNames": row[16],
                 "topicIds": [str(topic_id) for topic_id in (row[17] or [])],
                 "attachmentContentId": str(row[18]) if row[18] else None,
-                **({"searchTier": row[19]} if music_query else {}),
             }
         candidates = [candidate_record(row) for row in rows]
         profile, catalogue = self._ranking_profile(candidates, account_id, session_id, surface)
-        if preferred_languages and not music_query:
-            profile["preferred_languages"]=list(preferred_languages)[:3]
         if hybrid_enabled:
             # Optional recall must not poison the baseline transaction if the
             # rehearsal schema or a retriever is unavailable.
@@ -1869,7 +1708,7 @@ class PostgresFeedRepository:
                             "AND " + vector_index._PUBLIC + "\n                   GROUP BY c.content_id, a.username, sp.attachment_content_id")
                         extra_params = (*params[:2], extra_ids, extra_ids, extra_ids,
                                         *params[5:-1], len(extra_ids))
-                        cur.execute(bounded_candidate_topics_query(strict_query), extra_params)
+                        cur.execute(strict_query, extra_params)
                         extra_rows = cur.fetchall()
                         extras = [candidate_record(row) for row in extra_rows]
                         # Ledger applies only when moving past the current window.
@@ -1892,7 +1731,6 @@ class PostgresFeedRepository:
         # Freeze the original chronological boundary while draining the ranked
         # window. Re-ranking pending rows cannot skip or duplicate already served IDs.
         boundary_time, boundary_id = (cursor_time, cursor_id) if pending else (rows[-1][15], rows[-1][0])
-        boundary_tier = (cursor_tier if pending else rows[-1][19]) if music_query else None
         remaining = [item["contentId"] for item in ranked[limit:]]
         ranked = ranked[:limit]
         # Record server-served candidates so client events cannot invent impressions
@@ -1916,8 +1754,7 @@ class PostgresFeedRepository:
         next_cursor = None
         if remaining or has_more:
             next_cursor = self._encode_cursor(cursor_scope, boundary_time, boundary_id,
-                topic_id, creator_id, pending=remaining, older=has_more, injected=injected,
-                relevance_tier=boundary_tier)
+                topic_id, creator_id, pending=remaining, older=has_more, injected=injected)
         feed_items = []
         for item in ranked:
             content_id = item["contentId"]
@@ -1947,46 +1784,3 @@ class PostgresFeedRepository:
             })
         return {"items": feed_items, "nextCursor": next_cursor, "hasMore": next_cursor is not None,
                 "feedSessionToken": feed_session_token}
-
-
-
-def music_search_relevance_query(query, params, term, tier, published, content_id):
-    """Extend the existing catalogue query with a server-authoritative search tier.
-
-    Placeholder ordering is deliberately isolated here: prepend the search
-    term, replace the four chronological boundary parameters and remove the
-    five legacy search-admission parameters. The eligibility gates stay intact.
-    """
-    replacements = (
-        ("sp.attachment_content_id\n                   FROM content_item c",
-         "sp.attachment_content_id, search_rank.tier\n                   FROM content_item c"),
-        ("LEFT JOIN social_post sp ON sp.post_id = c.content_id\n                   WHERE",
-         """LEFT JOIN social_post sp ON sp.post_id = c.content_id
-                   CROSS JOIN (SELECT %s::text AS term) search
-                   CROSS JOIN LATERAL (
-                       SELECT mobster_music_search_tier(c.title,a.username,search.term,
-                           EXISTS (
-                               SELECT 1 FROM content_item_topic search_topic
-                               JOIN content_topic label ON label.topic_id=search_topic.topic_id
-                               WHERE search_topic.content_id=c.content_id
-                               AND to_tsvector('simple',label.canonical_keyword)
-                                   @@ plainto_tsquery('simple',search.term)
-                           )) AS tier
-                   ) search_rank
-                   WHERE"""),
-        ("(%s::timestamptz IS NULL OR c.published_at < %s\n                          OR (c.published_at = %s AND c.content_id < %s::uuid))",
-         "(%s::int IS NULL OR (search_rank.tier,c.published_at,c.content_id) < (%s::int,%s::timestamptz,%s::uuid))"),
-        ("AND (%s::text IS NULL OR\n                          to_tsvector('simple', c.title) @@ plainto_tsquery('simple', %s)\n                          OR strpos(lower(a.username), %s) > 0\n                          OR strpos(lower(c.title), %s) = 1\n                          OR EXISTS (\n                              SELECT 1 FROM content_item_topic search_topic\n                              JOIN content_topic label ON label.topic_id=search_topic.topic_id\n                              WHERE search_topic.content_id=c.content_id\n                                AND to_tsvector('simple',label.canonical_keyword) @@ plainto_tsquery('simple',%s)))", "AND search_rank.tier > 0"),
-        ("GROUP BY c.content_id, a.username, sp.attachment_content_id",
-         "GROUP BY c.content_id, a.username, sp.attachment_content_id, search_rank.tier"),
-        ("ORDER BY c.published_at DESC, c.content_id DESC",
-         "ORDER BY search_rank.tier DESC, c.published_at DESC, c.content_id DESC"),
-    )
-    for old,new in replacements:
-        if query.count(old)!=1:
-            raise RuntimeError("native music search query contract changed")
-        query=query.replace(old,new)
-    result=(term,*params[:5],tier,tier,published,content_id,*params[9:11],*params[16:])
-    if query.count("%s")!=len(result):
-        raise RuntimeError("native music search parameter mismatch")
-    return query,result

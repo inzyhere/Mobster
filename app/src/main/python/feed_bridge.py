@@ -13,11 +13,9 @@ from xml.etree import ElementTree
 from urllib.request import Request, urlopen
 import threading
 import yt_dlp
-import social_video
 import recommendation_engine
 import home_topics
 from feed_provider_lanes import LaneState, LaneBroker
-from public_domain_video import is_commons_file_page, youtube_source_family, resolve_public_domain_source, PublicDomainVideoUnavailable
 
 _PIPED_INSTANCE_CACHE = {"expires_at": 0.0, "urls": []}
 _PIPED_INSTANCE_LOCK = threading.Lock()
@@ -648,8 +646,15 @@ def _is_video_page_url(label, domain, candidate):
         return ((path == "/watch" and bool(query.get("v"))) or
                 (len(segments) == 2 and segments[0] in ("shorts", "live") and bool(segments[1])) or
                 (host == "youtu.be" and len(segments) == 1))
-    if domain in social_video.DOMAINS:
-        return bool(social_video.canonical(candidate))
+    if domain == "facebook.com":
+        return (host == "fb.watch" and len(segments) >= 1) or (
+            (path == "/watch" and bool(query.get("v"))) or any(
+                len(segments) >= count and segments[0] == prefix
+                for prefix, count in (("reel", 2), ("videos", 2))
+            ) or (len(segments) >= 2 and segments[0] == "watch")
+        )
+    if domain == "instagram.com":
+        return len(segments) >= 2 and segments[0] in ("reel", "tv")
     if domain == "tiktok.com":
         return len(segments) >= 3 and segments[0].startswith("@") and segments[1] == "video" and segments[2].isdigit()
     if domain == "vimeo.com":
@@ -660,6 +665,8 @@ def _is_video_page_url(label, domain, candidate):
         )
     if domain == "reddit.com":
         return len(segments) >= 3 and segments[0] in ("r", "user") and segments[1] and segments[2] == "comments"
+    if domain == "x.com":
+        return "status" in segments and segments[-1].isdigit()
     if domain == "rumble.com":
         return (len(segments) >= 1 and
                 (segments[0] in ("v", "embed") and len(segments) >= 2 or
@@ -714,7 +721,7 @@ def _parse_public_search_results(html, label, domain, limit):
             continue
         aliases = {
             "youtube.com": {"youtu.be"},
-            "x.com": {"twitter.com", "mobile.twitter.com"},
+            "facebook.com": {"fb.watch"},
             "dailymotion.com": {"dai.ly"},
             "bilibili.com": {"b23.tv"},
         }
@@ -912,12 +919,7 @@ def _fetch_indexed_platform_page(label, domain, query, per_source, offset=0):
     """Query public indexes concurrently, returning concrete video routes only."""
     short_only = domain == "youtube.com" and query.strip().lower().endswith("#shorts")
     audio_index = domain in ("soundcloud.com", "bandcamp.com")
-    target = domain + "/shorts" if short_only else domain
-    if domain in ("instagram.com", "facebook.com") and query.lower().endswith("short video"):
-        target += "/reel"
-    if domain in social_video.DOMAINS and not re.search(r"\b(?:videos?|reels?)\b", query, re.I):
-        query += " video"
-    search_query = "site:%s %s" % (target, query)
+    search_query = "site:%s %s" % (domain + "/shorts" if short_only else domain, query)
     # Search engines expose different page-offset parameters. Without these,
     # every indexed platform returned its first page forever, even while the
     # app advanced its feed page counter.
@@ -1549,10 +1551,7 @@ def _fetch_platform_page(prefix, label, domain, query, surface, offset, per_sour
     if prefix == "websearch" and domain:
         is_short_query = surface == "shorts" or (surface == "home" and re.search(r"\b(short|shorts|reels)\b", query, re.I))
         search_query = (query + " short video").strip() if is_short_query else query
-        rows = _fetch_indexed_platform_page(label, domain, search_query, per_source, offset)
-        if domain in social_video.DOMAINS:
-            return social_video.enrich(domain, rows)
-        return rows
+        return _fetch_indexed_platform_page(label, domain, search_query, per_source, offset)
 
     search_query = query if not domain or prefix == "scsearch" else "%s site:%s" % (query, domain)
     if surface == "shorts" or (surface == "home" and re.search(r"\b(short|shorts|reels)\b", query, re.I)):
@@ -1933,9 +1932,7 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
     query = (query or "").strip()
     limit = max(1, min(int(limit or 24), 32))
     page = max(0, int(page or 0))
-    if surface == "social":
-        search_sources = [source for source in VIDEO_PLATFORM_SEARCHES if source[2] in social_video.DOMAINS]
-    elif surface == "live":
+    if surface == "live":
         search_sources = LIVE_PLATFORM_SEARCHES
     elif surface == "music":
         search_sources = MUSIC_PLATFORM_SEARCHES
@@ -1953,23 +1950,6 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
         profile = {}
     # Search intent is a first-class context feature for the same ranker used
     # by Home and Shorts, not a fabricated engagement metric.
-    direct = social_video.canonical(query)
-    if direct and surface not in ("live", "music"):
-        if page:
-            return json.dumps({"ok": True, "videos": [], "has_more": False})
-        try:
-            rows = social_video.enrich(direct[0], [{"webpage_url": direct[1]}])
-        except RuntimeError:
-            rows = []
-        for row in rows:
-            row["url"] = row["webpage_url"]
-            row.update(_creator_identity(row))
-            row["thumbnail"] = _public_thumbnail(row.get("thumbnail"))
-            row["is_short"] = _shorts_surface_candidate(row)
-        if surface == "shorts":
-            rows = [row for row in rows if row["is_short"]]
-        return json.dumps({"ok": bool(rows), "query": query, "videos": rows, "has_more": False,
-                           "error": "" if rows else "No accessible public video."})
     if query:
         profile["active_query"] = query
     else:
@@ -1983,15 +1963,13 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
             home_region = query[len(regional_prefix):].strip()
             break
     generic_home = (surface == "home" and not normalized_query) or (
-        surface not in ("live", "social") and normalized_query in {"popular videos", "trending videos", "for you"}
-    ) or (surface not in ("live", "social") and bool(home_region))
+        surface != "live" and normalized_query in {"popular videos", "trending videos", "for you"}
+    ) or (surface != "live" and bool(home_region))
     generic_shorts = surface == "shorts" and (
         not normalized_query or normalized_query in {
             "popular short videos reels shorts", "popular shorts", "trending shorts"
         }
     )
-    # Main swipe pager supplies cursor state; scoped search and clip-only staging do not.
-    mixed_vertical = generic_shorts and not normalized_query and lane_state is not None
     generic_music = surface == "music" and not normalized_query
     music_lanes = _music_discovery_lanes(profile) if generic_music else ()
     home_lanes = (
@@ -2073,10 +2051,6 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
             lane_tasks[future] = (key, lane, index)
         futures[future] = (label, domain, prefix, live_lane)
 
-    # Explicit subscriptions may guide provider-specific recall, without sending
-    # watch history or account identifiers upstream. One in three lane pages
-    # is reserved for followed creators; ordinary topic exploration continues.
-    subscriptions=profile.get("external_subscriptions") or []
     for source_index, (prefix, label, domain) in indexed_sources:
         if _provider_is_cooling_down(label, domain):
             cooling_providers.append(label)
@@ -2107,32 +2081,16 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
             lane_index = (lane_page + source_index * 3) % len(music_lanes)
             effective_query = music_lanes[lane_index]
             effective_offset = (lane_page // len(music_lanes)) * per_source
-        if (generic_home or generic_shorts or generic_music) and lane_page%3==0:
-            matching=[entry for entry in subscriptions if isinstance(entry,dict)
-                and str(entry.get("key") or "").startswith(label.lower()+":")
-                and isinstance(entry.get("name"),str) and 1<=len(entry["name"])<=100]
-            if matching:
-                selected=matching[(lane_page//3)%len(matching)]
-                # The public search term recalls candidates; only matching
-                # provider identity earns the explicit subscription boost.
-                effective_query=selected["name"]+(" shorts" if generic_shorts else " music" if generic_music else " videos")
-                effective_offset=(lane_page//(3*len(matching)))*per_source
-        # Advance by the number of URLs we can actually inspect, including
-        # when a topic rotates back into the personalized discovery window.
-        size = social_video.BATCH_SIZE if domain in social_video.DOMAINS else per_source
-        schedule(prefix, label, domain, effective_query, surface, effective_offset // per_source * size, size, False)
+        schedule(prefix, label, domain, effective_query, surface, effective_offset, per_source, False)
     # Home gets a separate, provider-confirmed live discovery lane. These
     # entries are merged into the same ranked feed, but only if the source
     # explicitly marks them as currently live.
-    if generic_home or mixed_vertical:
+    if generic_home:
         for live_prefix, live_label, live_domain in LIVE_PLATFORM_SEARCHES:
             if _provider_is_cooling_down(live_label, live_domain):
                 continue
             live_offset = lanes.position(live_label + ":live") * per_source if lanes is not None else offset
-            live_index = lanes.position(live_label + ":live") if lanes is not None else page
-            live_topics = home_topics_order or ["live streams"]
-            live_term = live_topics[live_index % len(live_topics)] + " live stream"
-            schedule(live_prefix, live_label, live_domain, live_term, "live",
+            schedule(live_prefix, live_label, live_domain, "live streams", "live",
                      live_offset, max(2, per_source // 2), True)
     pending = set(futures)
     # Cold-start discovery is deliberately bounded; cached results render
@@ -2176,7 +2134,7 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
                         key, lane, index = lane_tasks[future]
                         lanes.advance(lane, index)
                     _record_provider_result(label, domain, True)
-                    if len(entries) >= per_source or (entries and domain in social_video.DOMAINS):
+                    if len(entries) >= per_source:
                         source_has_more = True
                     for entry in entries:
                         if not entry:
@@ -2188,7 +2146,7 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
                         entry_is_live = _explicit_true(entry.get("is_live")) or str(entry.get("live_status") or "").lower() == "is_live"
                         if is_live_lane and not entry_is_live:
                             continue
-                        if surface == "shorts" and not (mixed_vertical and is_live_lane and entry_is_live) and not _shorts_surface_candidate(entry, url):
+                        if surface == "shorts" and not _shorts_surface_candidate(entry, url):
                             continue
                         host_platform = _platform_name(url, entry.get("extractor_key") or entry.get("extractor"), label)
                         if domain and host_platform != label:
@@ -2232,7 +2190,6 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
                             ),
                             **_creator_identity(entry),
                             "platform": host_platform,
-                            **{key: entry[key] for key in ("playback", "embed_provider", "aspect_ratio") if key in entry},
                         })
                 except Exception as exc:
                     _record_provider_result(label, domain, False)
@@ -2273,9 +2230,7 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
         videos = [item for item in videos if _live_search_priority(item) == 0]
         videos.sort(key=_live_search_priority)
     if surface == "shorts":
-        videos = [item for item in videos if _shorts_surface_candidate(item) or
-                  (mixed_vertical and _live_search_priority(item) == 0 and
-                   str(item.get("live_status") or "").lower() not in {"is_upcoming","was_live","post_live","not_live"})]
+        videos = [item for item in videos if _shorts_surface_candidate(item)]
         # Refill sparse Shorts pages as well as completely empty ones. A single
         # fast provider must not monopolize the surface while other platforms
         # have not yet contributed. Eight items is the minimum useful first batch.
@@ -2387,8 +2342,20 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
         videos = [item for item in videos if home_topics.matches_topic(item, topic_filter)]
         playlists = []
         source_counts = dict(Counter(item.get("platform", "Video") for item in videos))
-    mixed = recommendation_engine.rank_candidates(videos, profile, "search" if surface == "social" else surface)
-    # No forced media slots: the shared ranker determines relevance across formats.
+    mixed = recommendation_engine.rank_candidates(videos, profile, surface)
+    if surface == "home":
+        # Keep Home genuinely mixed when providers return these content types.
+        # Preserve the ranker order within each type, but prevent all Shorts or
+        # confirmed live streams from being pushed below the first page.
+        for predicate, slot in (
+            (lambda item: _explicit_true(item.get("is_short")) or _is_short_candidate(item), 2),
+            (lambda item: _live_search_priority(item) == 0, 5),
+        ):
+            visible = mixed[:limit]
+            candidate = next((item for item in mixed if predicate(item) and item not in visible), None)
+            if candidate is not None:
+                mixed.remove(candidate)
+                mixed.insert(min(slot, len(mixed)), candidate)
     # A query explicitly asking for live streams should not bury confirmed live
     # broadcasts under popular VOD results. Keep the adaptive ranker order within
     # each state bucket; upcoming streams remain visible but never labelled LIVE.
@@ -2640,8 +2607,6 @@ def _media_headers(media_format, info, context_headers=None):
 
 def _direct_media_playback(page_url, request_headers):
     """Fast path for links that already point to a playable media resource."""
-    if is_commons_file_page(page_url) or youtube_source_family(page_url):
-        return None  # A file-description page is HTML, not its video bytes.
     parsed = urlparse(page_url or "")
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         return None
@@ -2962,10 +2927,7 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
             height_limit = 0
         if height_limit:
             height_limit = max(144, min(1080, height_limit))
-        social = social_video.canonical(page_url)
-        if social:
-            page_url = social[1]
-        request_headers = {} if social else _safe_context_headers(headers_json)
+        request_headers = _safe_context_headers(headers_json)
         # Preserve browser-supplied context and apply the same conservative
         # defaults to direct-file fast paths and extractor-backed pages.
         parsed_page = urlparse(page_url)
@@ -2976,17 +2938,6 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
                 "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
         preferred_codec = str(preferred_video_codec or "").strip().lower()
         force_avc = preferred_codec in ("avc1", "avc", "h264")
-        # The exact Commons file page takes a publisher-metadata-only path.
-        # Never let its filename extension or generic extractor bypass the rights check.
-        if is_commons_file_page(page_url) or youtube_source_family(page_url):
-            if audio_only:
-                return json.dumps({"ok": False, "error_code": "public_domain_video_only",
-                                   "error": "This route is for public-domain video only.", "retryable": False})
-            try:
-                return json.dumps(resolve_public_domain_source(page_url, force_avc, height_limit))
-            except PublicDomainVideoUnavailable as exc:
-                return json.dumps({"ok": False, "error_code": "public_domain_video_unavailable",
-                                   "error": str(exc), "retryable": False})
         # Lower-rendition recovery must inspect alternate formats rather than
         # returning the same direct file or provider-native first-choice stream.
         direct_media = None if force_avc or height_limit else _direct_media_playback(page_url, request_headers)
@@ -3028,8 +2979,6 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
             options["fragment_retries"] = 0
         if qjs_path and os.path.isfile(qjs_path):
             options["js_runtimes"] = {"quickjs": {"path": qjs_path}}
-        if social:
-            options.update(social_video.options(social[0]))
         if not audio_only and request_headers:
             options["http_headers"] = request_headers
 
@@ -3058,11 +3007,8 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
                 denied = any(term in error_text for term in (
                     "http error 401", "http error 403", "http error 429",
                     "unauthorized", "forbidden", "too many requests",
-                    "confirm you're not a bot", "confirm you’re not a bot",
-                    "confirm you are not a bot", "verify you're human", "verify you are human",
-                    "automated queries", "unusual traffic", "not a robot", "sign in to",
-                    "login required", "authentication required", "private video",
-                    "captcha", "proof of origin", "po token", "potoken", "widevine",
+                    "confirm you're not a bot", "verify you're human",
+                    "captcha", "proof of origin", "po token", "widevine",
                     "playready", "fairplay", "drm"
                 ))
                 recoverable = any(term in error_text for term in (
@@ -3077,10 +3023,6 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
                 raise
         if info is None:
             raise last_error or RuntimeError("The source did not return media metadata.")
-        if social:
-            info = social_video.first_video(info)
-            if not info:
-                raise ValueError("No public non-DRM video available.")
         if info.get("_type") == "playlist" or info.get("entries") is not None:
             return json.dumps({"ok": False, "url": "", "video_url": "", "audio_url": "",
                                "error": "This link points to a channel or playlist, not a single video."})
@@ -3214,8 +3156,7 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
         if manifests:
             return manifest_result()
         if (standalone(info)
-                and info.get("vcodec") not in (None, "", "none")
-                and info.get("acodec") not in (None, "", "none")
+                and info.get("vcodec") != "none" and info.get("acodec") != "none"
                 and (not force_avc or str(info.get("vcodec") or "").lower().startswith("avc1"))
                 and (not height_limit or (info.get("height") and int(info.get("height") or 0) <= height_limit))):
             return json.dumps({"ok": True, "url": info["url"], "video_url": "", "audio_url": "",
@@ -3256,12 +3197,6 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
         # Classify failures before selecting any fallback. Authentication and
         # provider access denials are terminal: another extractor must not be
         # used as a way to get around the same restriction.
-        verification_required = any(term in lowered for term in (
-            "confirm you're not a bot", "confirm you’re not a bot",
-            "confirm you are not a bot", "verify you're human", "verify you are human",
-            "automated queries", "unusual traffic", "captcha", "not a robot",
-            "proof of origin", "po token", "potoken"
-        ))
         auth_required = any(term in lowered for term in (
             "account authentication is required", "only works when logged-in",
             "only works when logged in", "login required", "log in to",
@@ -3269,7 +3204,7 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
             "password-protected", "private video", "private or deleted",
             "members-only", "members only"
         ))
-        access_denied = verification_required or auth_required or any(term in lowered for term in (
+        access_denied = auth_required or any(term in lowered for term in (
             "http error 401", "http error 403", "http error 429", "unauthorized",
             "forbidden", "too many requests", "confirm you're not a bot",
             "verify you're human", "captcha", "proof of origin", "po token",
@@ -3280,10 +3215,7 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
             if piped_result:
                 return json.dumps(piped_result)
 
-        if verification_required:
-            detail = "The provider requires an access verification step that Mobster cannot bypass."
-            error_code = "provider_verification_required"
-        elif "vimeo.com" in host and any(term in lowered for term in (
+        if "vimeo.com" in host and any(term in lowered for term in (
             "http error 401", "http error 403", "unauthorized", "forbidden"
         )):
             detail = (
@@ -3309,6 +3241,10 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
         elif any(term in lowered for term in ("http error 429", "too many requests")):
             detail = "The provider is rate-limiting requests. Try again after its cooldown."
             error_code = "rate_limited"
+        elif any(term in lowered for term in ("confirm you're not a bot", "verify you're human",
+                                               "captcha", "proof of origin", "po token")):
+            detail = "The provider requires an access verification step that Mobster cannot bypass."
+            error_code = "provider_verification_required"
         elif any(term in lowered for term in ("widevine", "playready", "fairplay", "drm")):
             detail = "This media is DRM-protected and is not supported by Mobster's public-media player."
             error_code = "drm_protected"

@@ -28,8 +28,7 @@ class InvalidScanEvidence(RuntimeError):
 
 class UploadOutboxWorker:
     def __init__(self, connection_factory, storage, scanner=None, metadata_extractor=None, *,
-                 worker_id=None, lease_seconds=120, max_backoff_seconds=3600, max_attempts=8,
-                 only_upload_id=None):
+                 worker_id=None, lease_seconds=120, max_backoff_seconds=3600, max_attempts=8):
         if not callable(connection_factory):
             raise ValueError("connection_factory is required")
         if storage is None:
@@ -42,7 +41,6 @@ class UploadOutboxWorker:
         self.lease_seconds = max(30, min(int(lease_seconds), 900))
         self.max_backoff_seconds = max(60, int(max_backoff_seconds))
         self.max_attempts = max(1, min(int(max_attempts), 50))
-        self.only_upload_id = str(uuid.UUID(str(only_upload_id))) if only_upload_id is not None else None
 
     def _promotion_available(self):
         return all(callable(getattr(self.storage, name, None)) for name in (
@@ -51,13 +49,11 @@ class UploadOutboxWorker:
 
     def _claim(self, connection, event_type='scan_file'):
         with connection.cursor() as cur:
-            scope = " AND upload_id = %s::uuid" if self.only_upload_id else ""
-            scope_params = (self.only_upload_id,) if self.only_upload_id else ()
             cur.execute(
                 """WITH candidate AS (
                        SELECT outbox_id
                        FROM fluxhub_upload_outbox
-                       WHERE event_type = %s""" + scope + """
+                       WHERE event_type = %s
                          AND attempts < %s
                          AND available_at <= now()
                          AND (event_type <> 'extract_metadata' OR EXISTS (
@@ -84,7 +80,7 @@ class UploadOutboxWorker:
                    WHERE o.outbox_id = c.outbox_id
                    RETURNING o.outbox_id, o.upload_id, o.content_id,
                              o.payload, o.attempts""",
-                (event_type, *scope_params, self.max_attempts, self.worker_id, self.lease_seconds),
+                (event_type, self.max_attempts, self.worker_id, self.lease_seconds),
             )
             return cur.fetchone()
 
@@ -253,21 +249,11 @@ class UploadOutboxWorker:
             raise InvalidScanEvidence("metadata_duration_invalid")
         return duration_ms
 
-    @staticmethod
-    def _metadata_short(result, duration_ms):
-        width, height = result.get("width"), result.get("height")
-        if width is None and height is None:
-            return None
-        if (type(width) is not int or type(height) is not int or
-                not 1 <= width <= 16384 or not 1 <= height <= 16384):
-            raise InvalidScanEvidence("metadata_dimensions_invalid")
-        return 0 < duration_ms <= 180_000 and height > width
-
-    def process_metadata_one(self, *, claimed_job=None):
+    def process_metadata_one(self):
         """Process one metadata job using an explicitly configured trusted extractor.
 
-        Extractors may return durationMs only. Verified dimensions update the short
-        classification; no dimensions or codecs are persisted.
+        Extractors may return durationMs only. This intentionally avoids trusting
+        client metadata or writing dimensions/codecs without schema-backed fields.
         """
         if self.metadata_extractor is None:
             return {"processed": False, "state": "unavailable",
@@ -281,13 +267,10 @@ class UploadOutboxWorker:
                     "reason": "storage_version_check_unavailable"}
         connection = self.connection_factory()
         try:
-            job = claimed_job if claimed_job is not None else self._claim(connection, event_type="extract_metadata")
+            job = self._claim(connection, event_type="extract_metadata")
             if not job:
                 connection.commit()
                 return {"processed": False, "state": "idle"}
-            if claimed_job is not None:
-                with connection.cursor() as cur:
-                    self._assert_active_claim(cur, job)
             connection.commit()
             try:
                 payload = job[3] if isinstance(job[3], dict) else json.loads(job[3] or "{}")
@@ -330,31 +313,17 @@ class UploadOutboxWorker:
                 # Passing expected_sha256 into an adapter is not proof that it
                 # inspected the correct object; require its independently observed hash.
                 duration_ms = self._validate_metadata_result(result, expected_hash)
-                short = self._metadata_short(result, duration_ms)
                 with connection.cursor() as cur:
                     self._assert_active_claim(cur, job)
                     cur.execute(
                         """UPDATE content_item
-                           SET duration_ms = %s,
-                               is_short = CASE WHEN media_type <> 'video' OR %s > 180000
-                                   THEN false ELSE COALESCE(%s, is_short) END,
-                               updated_at = now()
+                           SET duration_ms = %s, updated_at = now()
                            WHERE content_id = %s AND source_type = 'catalogue_asset'
                              AND deleted_at IS NULL""",
-                        (duration_ms, duration_ms, short, job[2]),
+                        (duration_ms, job[2]),
                     )
                     if cur.rowcount != 1:
                         raise InvalidScanEvidence("metadata_content_missing")
-                    # A single-video social post inherits actual asset classification.
-                    # A mixed carousel remains a post even if one attachment is short.
-                    cur.execute("""UPDATE content_item p
-                        SET duration_ms = asset.duration_ms, is_short = asset.is_short, updated_at = now()
-                        FROM social_post sp, content_item asset
-                        WHERE asset.content_id = %s AND sp.attachment_content_id = asset.content_id
-                          AND p.content_id = sp.post_id AND p.media_type = 'video'
-                          AND p.source_type = 'social_post' AND p.deleted_at IS NULL
-                          AND cardinality(COALESCE(sp.extra_image_ids, ARRAY[]::uuid[])) = 0""",
-                        (job[2],))
                     cur.execute(
                         """UPDATE fluxhub_upload_outbox
                            SET state = 'completed', completed_at = now(),
@@ -392,7 +361,7 @@ class UploadOutboxWorker:
         return {"scan": scan_result, "metadata": metadata_result,
                 "recovery": {"processed": recovered > 0, "terminalJobs": recovered}}
 
-    def process_one(self, *, claimed_job=None):
+    def process_one(self):
         if self.scanner is None:
             return {"processed": False, "state": "unavailable",
                     "reason": "scanner_unavailable"}
@@ -405,13 +374,10 @@ class UploadOutboxWorker:
                     "reason": "storage_promotion_unavailable"}
         connection = self.connection_factory()
         try:
-            job = claimed_job if claimed_job is not None else self._claim(connection)
+            job = self._claim(connection)
             if not job:
                 connection.commit()
                 return {"processed": False, "state": "idle"}
-            if claimed_job is not None:
-                with connection.cursor() as cur:
-                    self._assert_active_claim(cur, job)
             connection.commit()
             try:
                 payload = job[3] if isinstance(job[3], dict) else json.loads(job[3] or "{}")

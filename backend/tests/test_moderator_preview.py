@@ -15,7 +15,6 @@ class ReviewPreviewTests(unittest.TestCase):
         self.conn=MagicMock()
         self.cur=self.conn.cursor.return_value.__enter__.return_value
         self.storage=MagicMock()
-        self.cur.fetchall.side_effect=lambda: [(OWNER,)] if "FOR SHARE OF a" in self.cur.execute.call_args.args[0] else [(ASSET,)]
 
     def test_permission_required(self):
         self.cur.fetchone.return_value=None
@@ -28,16 +27,10 @@ class ReviewPreviewTests(unittest.TestCase):
         self.storage.get_object_version.return_value=VERSION
         self.storage.create_media_url.return_value=("https://media.example/object",120)
         self.assertEqual(preview_asset(self.conn,OWNER,ASSET,self.storage)["assetId"],ASSET)
-        sql=next(call.args[0] for call in self.cur.execute.call_args_list if "content_safety_assessment" in call.args[0])
+        sql=self.cur.execute.call_args.args[0]
         self.assertIn("c.creator_account_id <> %s",sql)
         self.assertIn("c.safety_state = 'clean'",sql)
         self.assertIn("content_safety_assessment",sql)
-
-    def test_private_preview_never_issues_direct_url(self):
-        self.cur.fetchone.side_effect=[(1,),(KEY,VERSION,DIGEST,"video/mp4","video")]
-        self.cur.fetchall.side_effect=[[(OWNER,)],[]]
-        self.assertIsNone(preview_asset(self.conn,OWNER,ASSET,self.storage))
-        self.storage.create_media_url.assert_not_called()
 
     def test_stale_version_fails_closed(self):
         self.cur.fetchone.side_effect=[(1,),(KEY,VERSION,DIGEST,"video/mp4","video")]

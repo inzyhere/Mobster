@@ -8,10 +8,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
-import com.inzyhere.universalvideoextractor.MobsterArtworkIcon as Icon
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.PlaylistPlay
-import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
@@ -66,26 +62,23 @@ internal object MobsterSavedPlaylists {
 
 @Composable
 internal fun MobsterSavedPlaylistRows(owner: String, onOpen: (MobsterSavedPlaylist) -> Unit,
-                                    onChanged: (List<MobsterSavedPlaylist>) -> Unit = {}, modifier: Modifier = Modifier.heightIn(max = 420.dp)) {
+                                    onChanged: (List<MobsterSavedPlaylist>) -> Unit = {}) {
     val context = LocalContext.current
     val revision by MobsterSavedPlaylists.changes.collectAsState()
     val rows = remember(owner, revision) { MobsterSavedPlaylists.read(context, owner) }
-    if (rows.isEmpty()) Text("No saved playlists yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-    else LazyColumn(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    if (rows.isEmpty()) Text("No saved playlists yet.")
+    else LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(rows, key = { it.url }) { item ->
-            var menu by remember(item.url) { mutableStateOf(false) }
-            MobsterListRow(Icons.Outlined.PlaylistPlay, item.title.ifBlank { "Saved playlist" },
-                subtitle = "Playlist", onClick = { onOpen(item) }, trailing = {
-                    Box {
-                        IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "Playlist options") }
-                        DropdownMenu(menu, onDismissRequest = { menu = false }) {
-                            DropdownMenuItem(text = { Text("Open playlist") }, onClick = { menu = false; onOpen(item) })
-                            DropdownMenuItem(text = { Text("Remove") }, onClick = {
-                                menu = false; onChanged(MobsterSavedPlaylists.toggle(context, owner, item))
-                            })
-                        }
-                    }
-                })
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).clickable { onOpen(item) }.padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    AsyncImage(item.thumbnail.ifBlank { null }, null, Modifier.size(width = 88.dp, height = 54.dp), contentScale = ContentScale.Crop)
+                    Text(item.title, style = MaterialTheme.typography.titleSmall, maxLines = 2)
+                }
+                TextButton(onClick = {
+                    onChanged(MobsterSavedPlaylists.toggle(context, owner, item))
+                }) { Text("Remove") }
+            }
         }
     }
 }
@@ -93,9 +86,10 @@ internal fun MobsterSavedPlaylistRows(owner: String, onOpen: (MobsterSavedPlayli
 @Composable
 internal fun MobsterSavedPlaylistsScreen(owner: String, onBack: () -> Unit) {
     val context = LocalContext.current
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        MobsterV3SocialHeader("Saved playlists", onBack)
-        MobsterSavedPlaylistRows(owner, modifier = Modifier.weight(1f), onOpen = { item ->
+    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        MobsterBackAction(onBack)
+        Text("Saved playlists", style = MaterialTheme.typography.headlineSmall)
+        MobsterSavedPlaylistRows(owner, onOpen = { item ->
             context.startActivity(Intent(context, SearchActivity::class.java)
                 .putExtra(SearchActivity.EXTRA_ANALYZE_URL, item.url)
                 .putExtra(SearchActivity.EXTRA_TITLE, item.title))

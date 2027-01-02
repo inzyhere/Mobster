@@ -17,11 +17,9 @@ from .creator_cloud_onboarding import (
     CloudConsentError, begin_cloudflare_consent, exchange_cloudflare_code,
     storage_options, refresh_cloudflare_credentials, CloudReauthorizationRequired,
 )
-from .creator_b2_onboarding import B2ConnectionError
-from .creator_cloud_store import (CredentialVault, CreatorCloudStore,
-    list_local_standard_connections, disconnect_standard_local)
+from .creator_cloud_store import CredentialVault, CreatorCloudStore
 
-from .terabox import ROOT as TB_ROOT, ACTIONS as TB_ACTIONS, disconnect_local, list_local_connections
+from .terabox import ROOT as TB_ROOT, ACTIONS as TB_ACTIONS
 
 OPTIONS = "/me/storage/connections"
 START = "/me/storage/cloudflare/connect"
@@ -29,9 +27,7 @@ CALLBACK = "/storage/cloudflare/callback"
 PREFLIGHT = "/me/storage/cloudflare/preflight"
 B2_CONNECT = "/me/storage/backblaze/connect"
 UPLOAD_POLICY = "/me/uploads/policy"
-DISCONNECT = {"/me/storage/backblaze/disconnect": "backblaze_b2",
-              "/me/storage/cloudflare/disconnect": "cloudflare_r2"}
-ROUTES = {OPTIONS, START, CALLBACK, PREFLIGHT, B2_CONNECT, UPLOAD_POLICY} | set(DISCONNECT) | {TB_ROOT + action for action in TB_ACTIONS}
+ROUTES = {OPTIONS, START, CALLBACK, PREFLIGHT, B2_CONNECT, UPLOAD_POLICY} | {TB_ROOT + action for action in TB_ACTIONS}
 CF_ACCOUNTS = "https://api.cloudflare.com/client/v4/accounts"
 _ACCOUNT = re.compile(r"^[a-f0-9]{32}$")
 
@@ -163,11 +159,11 @@ def connect_backblaze(store, owner, payload):
     if set(payload) != {"keyId", "applicationKey"}:
         raise CloudConsentError("invalid connection request")
     result = authorize_b2(owner, key_id=payload["keyId"],
-                          application_key=payload["applicationKey"], require_write=False)
+                          application_key=payload["applicationKey"])
     credentials = {"key_id": payload["keyId"], "application_key": payload["applicationKey"],
                    "bucket_id": result.bucket_id, "bucket_name": result.bucket_name,
                    "prefix": result.prefix, "s3_endpoint": result.s3_endpoint,
-                   "region": result.region, "capabilities": list(result.capabilities)}
+                   "region": result.region}
     connection = store.save_authorization(owner, "backblaze_b2", result.account_id, credentials)
     return dict(b2_readiness(), connectionId=connection, provider="backblaze_b2")
 
@@ -177,7 +173,7 @@ def dispatch(api, environ, start_response, request_id):
     def respond(status, code, title):
         return api._response(start_response, status,
             api._problem(request_id, int(status[:3]), code, title))
-    if method != ("POST" if path.startswith(TB_ROOT) or path in ({START, PREFLIGHT, B2_CONNECT} | set(DISCONNECT)) else "GET"):
+    if method != ("POST" if path.startswith(TB_ROOT) or path in {START, PREFLIGHT, B2_CONNECT} else "GET"):
         return respond("405 Method Not Allowed", "method_not_allowed", "Method not allowed")
     try:
         service = CreatorCloudService.from_environment(api.connection_factory)
@@ -191,12 +187,6 @@ def dispatch(api, environ, start_response, request_id):
             raise PermissionError("sign-in required")
         if environ.get("QUERY_STRING"):
             raise CloudConsentError("unexpected query")
-        if path in DISCONNECT:
-            data = api._read_json(environ)
-            if set(data) != {"connectionId"} or not isinstance(data["connectionId"], str):
-                raise CloudConsentError("invalid connection request")
-            return api._response(start_response, "200 OK", disconnect_standard_local(
-                api.connection_factory, owner, DISCONNECT[path], data["connectionId"]))
         if path == UPLOAD_POLICY:
             from .upload_policy import platform_upload_policy
             with api.connection_factory() as db:
@@ -208,26 +198,15 @@ def dispatch(api, environ, start_response, request_id):
             return api._response(start_response, "200 OK", payload)
         terabox = vars(api).get("terabox")
         if path.startswith(TB_ROOT):
-            if path == TB_ROOT + "disconnect":
-                data = api._read_json(environ)
-                if set(data) != {"connectionId"}:
-                    raise CloudConsentError("invalid connection request")
-                return api._response(start_response, "200 OK",
-                                     disconnect_local(api.connection_factory, owner, data["connectionId"]))
             if terabox is None:
                 return respond("503 Service Unavailable", "storage_unavailable", "TeraBox unavailable")
             data = terabox.action(owner, path[len(TB_ROOT):], api._read_json(environ))
             return api._response(start_response, "200 OK", data)
         # Separate opt-in for supervised B2 linking; not public upload readiness.
-        # The owner-only development mode verifies scoped keys and local revocation.
-        # Neither mode enables public uploads; those require verified spending controls.
+        # Leave off until safe free-tier onboarding and revocation are verified.
         b2_store = None
-        if (os.getenv("MOBSTER_CREATOR_B2_LINK_ENABLED") == "true"
-                or str(owner) == os.getenv("MOBSTER_CREATOR_B2_DEV_ACCOUNT_ID", "").strip()):
-            try:
-                b2_store = CreatorCloudStore(api.connection_factory, CredentialVault.from_environment())
-            except CloudConsentError:
-                pass
+        if os.getenv("MOBSTER_CREATOR_B2_LINK_ENABLED") == "true":
+            b2_store = CreatorCloudStore(api.connection_factory, CredentialVault.from_environment())
         if path == OPTIONS:
             payload = service.options(owner) if service else {
                 "options": storage_options(), "connections": []}
@@ -239,18 +218,9 @@ def dispatch(api, environ, start_response, request_id):
                            "backblazePrefix": creator_prefix(owner)}
             if terabox:
                 payload["connections"] = terabox.store.list_connections(owner)
-            else:
-                # Existing owner connections can be revoked while the
-                # provider feature, encryption key or client credentials
-                # are unavailable. Do not advertise new connection/upload.
-                payload["connections"] = [c for c in payload["connections"] if c["provider"] != "terabox"]
-                payload["connections"].extend(list_local_connections(api.connection_factory, owner))
-            payload["connections"] = [c for c in payload["connections"] if c["provider"] == "terabox"]
-            payload["connections"].extend(list_local_standard_connections(api.connection_factory, owner))
             payload["options"].insert(0, {"id":"terabox", "name":"TeraBox",
                 "description":"Use your own cloud storage", "onboarding":"device_code",
-                "connectAvailable":terabox is not None, "disconnectAvailable":True,
-                "publicUploadAvailable":False})
+                "connectAvailable":terabox is not None, "publicUploadAvailable":False})
         elif path == B2_CONNECT:
             if b2_store is None:
                 return respond("503 Service Unavailable", "storage_unavailable", "Backblaze setup unavailable")
@@ -269,10 +239,6 @@ def dispatch(api, environ, start_response, request_id):
         return api._response(start_response, "200 OK", payload)
     except PermissionError:
         return respond("401 Unauthorized", "unauthorized", "Sign-in required")
-    except B2ConnectionError as error:
-        # The exception carries only our fixed reason code and safe explanation,
-        # never provider tokens or arbitrary error response content.
-        return respond("400 Bad Request", error.code, error.title)
     except CloudConsentError:
         if path == CALLBACK:
             return _completion(start_response, False)

@@ -20,17 +20,15 @@ class RelationshipTests(unittest.TestCase):
 
     @patch("backend.mobster.relationship_service.emit_new_follower")
     def test_new_follow_notifies_in_same_transaction(self, emit):
-        self.cur.fetchone.side_effect = [(1,), (OWNER,), (3,)]
+        self.cur.fetchone.side_effect = [(1,), (OWNER,)]
         result = set_follow(self.conn, OWNER, {"targetId": TARGET, "following": True})
         self.assertTrue(result["following"])
-        self.assertEqual(result["followerCount"], 3)
-        self.assertIn("account_block", self.cur.execute.call_args.args[0])
         emit.assert_called_once_with(self.conn, TARGET, OWNER)
         self.conn.commit.assert_not_called()
 
     @patch("backend.mobster.relationship_service.emit_new_follower")
     def test_duplicate_follow_does_not_notify(self, emit):
-        self.cur.fetchone.side_effect = [(1,), None, (3,)]
+        self.cur.fetchone.side_effect = [(1,), None]
         self.assertTrue(set_follow(self.conn, OWNER, {"targetId": TARGET, "following": True})["following"])
         emit.assert_not_called()
 
@@ -44,19 +42,8 @@ class RelationshipTests(unittest.TestCase):
 
     @patch("backend.mobster.relationship_service.emit_new_follower")
     def test_unfollow_is_idempotent_and_owner_scoped(self, emit):
-        self.cur.fetchone.return_value = (2,)
-        result = set_follow(self.conn, OWNER, {"targetId": TARGET, "following": False})
-        self.assertFalse(result["following"])
-        self.assertEqual(result["followerCount"], 2)
-        sql, params = self.cur.execute.call_args_list[-2].args
+        self.assertFalse(set_follow(self.conn, OWNER, {"targetId": TARGET, "following": False})["following"])
+        sql, params = self.cur.execute.call_args.args
         self.assertIn("follower_account_id = %s AND followed_account_id = %s", sql)
         self.assertEqual(params, (OWNER, TARGET))
-        emit.assert_not_called()
-
-    @patch("backend.mobster.relationship_service.emit_new_follower")
-    def test_unfollow_does_not_disclose_unavailable_target_counts(self, emit):
-        self.cur.fetchone.return_value = None
-        result = set_follow(self.conn, OWNER, {"targetId": TARGET, "following": False})
-        self.assertNotIn("followerCount", result)
-        self.assertFalse(result["following"])
         emit.assert_not_called()

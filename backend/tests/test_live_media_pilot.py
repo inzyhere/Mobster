@@ -27,7 +27,6 @@ class LiveMediaPilotTests(unittest.TestCase):
         self.assertFalse(cfg["paths"][ROOM]["overridePublisher"])
         self.assertFalse(cfg["webrtc"])
         self.assertFalse(cfg["paths"][ROOM]["record"])
-        self.assertEqual(cfg["hlsDirectory"], "")
         self.assertNotIn("any",[u["user"] for u in cfg["authInternalUsers"]])
         with self.assertRaises(ValueError): origin("http://example.org")
         with self.assertRaises(ValueError): origin("https://user@example.org")

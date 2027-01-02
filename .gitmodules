@@ -1,3 +1,0 @@
-[submodule "search-engine/searxng"]
-	path = search-engine/searxng
-	url = https://github.com/searxng/searxng.git

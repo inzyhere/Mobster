@@ -1,4 +1,3 @@
-@file:androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
 package com.inzyhere.universalvideoextractor
 
 import androidx.media3.common.C
@@ -53,7 +52,7 @@ internal class MobsterDynamicLoadControl(
         prioritizeTimeOverSize: Boolean
     ) {
         val minMs = minBufferMs.coerceIn(500, 30_000)
-        val next = Policy(
+        policy = Policy(
             minBufferMs = minMs,
             maxBufferMs = maxBufferMs.coerceIn(minMs, 45_000),
             playbackBufferMs = playbackBufferMs.coerceIn(0, minMs),
@@ -61,7 +60,6 @@ internal class MobsterDynamicLoadControl(
             targetBufferBytes = targetBufferBytes.coerceIn(2 * 1024 * 1024, 24 * 1024 * 1024),
             prioritizeTimeOverSize = prioritizeTimeOverSize
         )
-        if (policy != next) policy = next
     }
 
     override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean {

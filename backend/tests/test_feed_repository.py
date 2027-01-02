@@ -6,7 +6,6 @@ from datetime import datetime, timezone
 
 from backend.mobster.feed_repository import (
     IdempotencyConflict, InvalidFeedCursor, InvalidFeedSession, PostgresFeedRepository,
-    recent_ranking_events_query,
 )
 
 
@@ -26,9 +25,7 @@ class _FakeCursor:
     def execute(self, query, params=None):
         self.connection.calls.append((query, params))
         if "FROM feed_session" in query:
-            self._one = ("session-1", self.connection.session_account_id) if self.connection.session_account_active else None
-        elif "INSERT INTO feed_session" in query and "FROM fluxhub_account" in query:
-            self.rowcount = 1 if self.connection.session_account_active else 0
+            self._one = ("session-1", self.connection.session_account_id)
         elif "FROM social_post_idempotency" in query:
             self._one = self.connection.idempotency_prior
         elif "FROM feed_item_feedback f" in query or "SELECT DISTINCT ON (mapped.content_id" in query:
@@ -56,7 +53,7 @@ class _FakeCursor:
         elif "INSERT INTO social_post_rights_declaration" in query:
             self._one = (datetime(2026, 12, 3, tzinfo=timezone.utc),)
         elif "SELECT media_type, mime_type, duration_ms" in query:
-            self._all = [("image", "image/png", 0, "unscanned", False, params[0][0], None)]
+            self._one = ("image", "image/png", 0, "unscanned")
         elif "INSERT INTO social_post" in query:
             now = datetime.now(timezone.utc)
             self._one = (now, now)
@@ -79,7 +76,6 @@ class _FakeConnection:
         self.rights_idempotency_prior = None
         self.moderator_active = True
         self.session_account_id = None
-        self.session_account_active = True
         self.feedback_rows = []
         self.review_declaration = (
             "22222222-2222-4222-8222-222222222222",
@@ -114,40 +110,6 @@ class FeedRepositoryTests(unittest.TestCase):
     def setUp(self):
         self.connection = _FakeConnection()
         self.repo = PostgresFeedRepository(self.connection, b"x" * 32)
-
-    def test_recent_ranking_events_query_account_only(self):
-        query, params = recent_ranking_events_query("account", None, "home")
-        self.assertEqual(params, ("account",))
-        self.assertIn("WHERE account_id = %s", query)
-        self.assertNotIn("feed_session_id = %s", query)
-        self.assertNotIn("surface = 'music'", query)
-        self.assertEqual(query.count("LIMIT 500"), 1)
-        self.assertTrue(query.endswith("ORDER BY occurred_at ASC, event_row_id ASC"))
-
-    def test_recent_ranking_events_query_guest_music(self):
-        query, params = recent_ranking_events_query(None, "session", "music")
-        self.assertEqual(params, ("session",))
-        self.assertIn("account_id IS NULL AND feed_session_id = %s AND surface = 'music'", query)
-        self.assertEqual(query.count("LIMIT 500"), 1)
-
-    def test_recent_ranking_events_query_two_disjoint_lanes(self):
-        query, params = recent_ranking_events_query("account", "session", "music")
-        self.assertEqual(params, ("account", "session"))
-        self.assertIn(" UNION ALL ", query)
-        self.assertIn("account_id IS NULL AND feed_session_id = %s", query)
-        self.assertEqual(query.count("surface = 'music'"), 2)
-        self.assertEqual(query.count("LIMIT 500"), 3)
-        self.assertTrue(query.endswith("ORDER BY occurred_at ASC, event_row_id ASC"))
-
-    def test_recent_ranking_events_query_no_identity(self):
-        self.assertEqual(recent_ranking_events_query(None, None, "home"), (None, ()))
-
-    def test_ranking_profile_preserves_follow_lookup_without_session(self):
-        self.repo._ranking_profile([], "account", None, "home")
-        queries = [(q, p) for q, p in self.connection.calls if "FROM feed_event" in q]
-        self.assertEqual(len(queries), 1)
-        self.assertEqual(queries[0][1], ("account",))
-        self.assertTrue(any("FROM account_follow" in q for q, _ in self.connection.calls))
 
     def test_cursor_is_bound_to_surface_and_filters(self):
         token = self.repo._encode_cursor(
@@ -212,27 +174,6 @@ class FeedRepositoryTests(unittest.TestCase):
         self.assertEqual(served[:2], [ids[5], ids[4]])
         self.assertIsNone(cursor)
 
-    def test_native_music_relevance_cursor_preserves_tier_and_scope(self):
-        token=self.repo._encode_cursor("music-relevance-v1:test",
-            datetime(2026,12,3,tzinfo=timezone.utc),
-            "00000000-0000-0000-0000-000000000001",None,None,relevance_tier=4)
-        self.assertEqual(self.repo._decode_cursor(token,"music-relevance-v1:test",None,None)["r"],4)
-        with self.assertRaises(InvalidFeedCursor):
-            self.repo._decode_cursor(token,"ranked-v2:test",None,None)
-        with self.assertRaises(ValueError):
-            self.repo._encode_cursor("music-relevance-v1:test",datetime.now(timezone.utc),
-                "00000000-0000-0000-0000-000000000001",None,None,relevance_tier=0)
-
-    def test_native_music_query_orders_by_relevance_before_limit(self):
-        self.repo.get_ranked_feed("x"*43,surface="music",music_query="jazz")
-        query,params=next((q,p) for q,p in self.connection.calls
-            if "LEFT JOIN social_post sp" in q and "SELECT c.content_id" in q)
-        self.assertEqual(query.count("%s"),len(params))
-        self.assertEqual(params[0],"jazz")
-        self.assertIn("search_rank.tier > 0",query)
-        self.assertIn("ORDER BY search_rank.tier DESC, c.published_at DESC, c.content_id DESC",query)
-        self.assertIn("account_block",query)
-
     def test_cursor_signature_detects_tampering(self):
         token = self.repo._encode_cursor(
             "home", datetime(2026, 12, 3, tzinfo=timezone.utc),
@@ -256,21 +197,6 @@ class FeedRepositoryTests(unittest.TestCase):
         query, params = self.connection.calls[0]
         self.assertIn("token_sha256 = %s", query)
         self.assertEqual(len(params[0]), 32)
-        self.assertIn("f.account_id IS NULL OR EXISTS",query)
-        self.assertIn("a.account_status='active'",query)
-
-    def test_inactive_account_cannot_issue_or_resolve_bound_feed_session(self):
-        account="11111111-1111-4111-8111-111111111111"
-        self.connection.session_account_id=account
-        self.connection.session_account_active=False
-        with self.assertRaises(InvalidFeedSession):self.repo.issue_feed_session(account_id=account)
-        sql,params=self.connection.calls[-1]
-        self.assertIn("a.account_status='active'",sql)
-        self.assertEqual(params[-1],account)
-        with self.assertRaises(InvalidFeedSession):self.repo._resolve_session("this-is-a-valid-test-token")
-        self.connection.session_account_id=None
-        # Anonymous issuance is unaffected and no account predicate is used.
-        self.assertTrue(self.repo.issue_feed_session()["feedSessionToken"])
 
     def test_event_ingestion_requires_server_recorded_exposure(self):
         result = self.repo.ingest_events("this-is-a-valid-test-token", [{
@@ -624,28 +550,6 @@ class FeedRepositoryTests(unittest.TestCase):
                 idempotency_key="empty-text-post-0001", post_type="text", body="  ", visibility="public"
             )
 
-    def test_candidate_topics_hydrate_only_after_window_limit(self):
-        self.repo.get_ranked_feed()
-        query, params = next((q,p) for q,p in self.connection.calls
-                             if "LEFT JOIN social_post sp" in q)
-        self.assertTrue(query.startswith("WITH selected AS MATERIALIZED ("))
-        self.assertEqual(query.count("%s"), len(params))
-        self.assertLess(query.index("LIMIT %s"), query.index("CROSS JOIN LATERAL"))
-        self.assertNotIn("array_agg", query[:query.index("LIMIT %s")])
-        self.assertIn("WHERE cit.content_id = selected.content_id", query)
-        self.assertIn("selected.attachment_content_id", query)
-        self.assertTrue(query.endswith("selected.published_at DESC, selected.content_id DESC"))
-
-    def test_music_relevance_preserved_after_bounded_topic_hydration(self):
-        self.repo.get_ranked_feed("x"*43, surface="music", music_query="jazz")
-        query, params = next((q,p) for q,p in self.connection.calls
-                             if "LEFT JOIN social_post sp" in q)
-        self.assertEqual(query.count("%s"), len(params))
-        self.assertLess(query.index("search_rank.tier > 0"), query.index("LIMIT %s"))
-        self.assertLess(query.index("LIMIT %s"), query.index("array_agg"))
-        self.assertIn("selected.attachment_content_id, selected.tier", query)
-        self.assertTrue(query.endswith("selected.tier DESC, selected.published_at DESC, selected.content_id DESC"))
-
     def test_feed_query_joins_public_social_post_attachment_projection(self):
         self.repo.get_ranked_feed()
         query, params = next(
@@ -659,33 +563,6 @@ class FeedRepositoryTests(unittest.TestCase):
         self.assertIn("account_follow audience", query)
         self.assertIn("sp.visibility = 'followers'", query)
         self.assertIn("c.source_type = 'social_post' AND c.rights_state = 'pending'", query)
-
-    def test_creator_suppression_is_account_scoped_and_precedes_feed_limit(self):
-        owner = "11111111-1111-4111-8111-111111111111"
-        self.connection.session_account_id = owner
-        for surface, extra in (("home", {}), ("shorts", {}), ("topic", {"topic_id": owner}), ("music", {})):
-            with self.subTest(surface=surface):
-                self.connection.calls.clear()
-                self.repo.get_ranked_feed("x" * 43, account_id=owner, surface=surface, **extra)
-                query, params = next((q, p) for q, p in self.connection.calls
-                                     if "LEFT JOIN social_post sp" in q)
-                self.assertEqual(query.count("%s"), len(params))
-                self.assertIn("s.account_id = %s::uuid", query)
-                self.assertIn("'mobster:@id:'", query)
-                self.assertLess(query.index("mobster_creator_suppression"), query.index("LIMIT %s"))
-                self.assertEqual(params[-2], owner)
-
-    def test_explicit_creator_and_music_search_do_not_apply_recommendation_suppression(self):
-        owner = "11111111-1111-4111-8111-111111111111"
-        self.connection.session_account_id = owner
-        for surface, extra in (("creator", {"creator_id": owner}), ("music", {"music_query": "jazz"})):
-            with self.subTest(surface=surface):
-                self.connection.calls.clear()
-                self.repo.get_ranked_feed("x" * 43, account_id=owner, surface=surface, **extra)
-                query, params = next((q, p) for q, p in self.connection.calls
-                                     if "LEFT JOIN social_post sp" in q)
-                self.assertEqual(query.count("%s"), len(params))
-                self.assertNotIn("mobster_creator_suppression", query)
 
     def test_media_post_rejects_wrong_asset_media_type(self):
         with self.assertRaises(ValueError):

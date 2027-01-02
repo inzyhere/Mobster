@@ -3,7 +3,6 @@ import io
 import json
 import os
 import unittest
-from backend.tests.live_env import isolated_live_environment
 from datetime import datetime, timezone
 from unittest.mock import patch
 
@@ -41,7 +40,6 @@ class Connection:
         pass
 
 
-@isolated_live_environment
 class LiveFeedTests(unittest.TestCase):
     def setUp(self):
         self.connection = Connection()

@@ -11,7 +11,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material3.*
-import com.inzyhere.universalvideoextractor.MobsterArtworkIcon as Icon
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,7 +73,6 @@ internal object MobsterSavedMusic {
             data.put(track.url, JSONObject().put("title", track.title.take(300))
                 .put("artist", track.artist.ifBlank { track.uploader }.take(200))
                 .put("artwork", artwork).put("platform", track.platform.take(80))
-                .put("channelId",track.channelId.take(180)).put("channelUrl",track.channelUrl.take(2048))
                 .put("liked", next.liked).put("disliked", next.disliked).put("saved", next.saved)
                 .put("updated", System.currentTimeMillis()))
         }
@@ -88,8 +86,7 @@ internal object MobsterSavedMusic {
             .sortedByDescending { data.optJSONObject(it)?.optLong("updated") ?: 0L }
             .mapNotNull { url -> data.optJSONObject(url)?.let {
                 PlayerQueueItem(url = url, title = it.optString("title"), artist = it.optString("artist"),
-                    thumbnail = it.optString("artwork"), platform = it.optString("platform"),
-                     channelId = it.optString("channelId"),channelUrl = it.optString("channelUrl"))
+                    thumbnail = it.optString("artwork"), platform = it.optString("platform"))
             } }.toList()
     }
 }
@@ -118,8 +115,6 @@ internal fun MobsterSavedMusicScreen(owner: String, onBack: () -> Unit) {
                     .putExtra(VideoRequest.EXTRA_PLAYER_TITLE, track.title)
                     .putExtra(VideoRequest.EXTRA_PLAYER_THUMBNAIL, track.thumbnail)
                     .putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, track.platform)
-                     .putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_ID,track.channelId)
-                     .putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_URL,track.channelUrl)
                     .putExtra(MobsterAudioPlayerActivity.EXTRA_ARTIST, track.artist)
                 val queue = rows.dropWhile { it.url != track.url }.drop(1)
                 if (native) intent.putExtra(MobsterAudioPlayerActivity.EXTRA_FEED_QUEUE, MobsterMusicFeedApi.encodeQueue(queue))
@@ -139,20 +134,20 @@ internal fun MobsterSavedMusicScreen(owner: String, onBack: () -> Unit) {
             finally { opening = false }
         }
     }
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        MobsterV3SocialHeader("Saved music", onBack)
+    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        MobsterBackAction(onBack)
+        Text("Saved music", style = MaterialTheme.typography.headlineSmall)
         if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
         if (opening) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (rows.isEmpty() && error.isBlank()) MobsterStateMessage("No saved music yet.", scene = MbScene.SAVED)
-        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (rows.isEmpty()) Text("No saved music yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             items(rows, key = { it.url }) { track ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Row(Modifier.weight(1f).heightIn(min = 56.dp).clickable(enabled = !opening) { open(track) },
+                    Row(Modifier.weight(1f).clickable(enabled = !opening) { open(track) },
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Surface(Modifier.size(44.dp), shape = androidx.compose.foundation.shape.RoundedCornerShape(7.dp),
+                        Surface(Modifier.size(56.dp), shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
                             color = MaterialTheme.colorScheme.background) {
-                            val coverModel = musicArtworkModel(track.url, track.thumbnail)
-                            if (coverModel != null) AsyncImage(coverModel, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                            if (track.thumbnail.isNotBlank()) AsyncImage(track.thumbnail, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                             else Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.MusicNote, null, tint = MaterialTheme.colorScheme.onBackground) }
                         }
                         Column(Modifier.weight(1f)) {

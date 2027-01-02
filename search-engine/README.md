@@ -2,11 +2,7 @@
 
 This directory is an isolated, standalone search-engine project for Mobster.
 
-The [video search API beta](../docs/MOBSTER_GLOBAL_SEARCH_ROADMAP.md#beta-deployment-on-december-26)
-uses the Mobster gateway and verified public index. This Rust node has
-its own deployment lifecycle. Follow the [parallel release policy](../docs/MOBSTER_GLOBAL_SEARCH_ROADMAP.md#release-policy)
-and [beta checklist](AUTONOMOUS_SEARCH_RELEASE.md#beta-release-checklist).
-Continue measuring coverage and latency after each stable release.
+**Status: local Rust crawler/index/API prototype with continuous CLI worker, publisher-metadata extraction and rebuild support. The Android Web tab now has a native Mobster Directory client scaffold, but no reachable HTTPS search endpoint is configured. Not production-ready.**
 
 ## Non-negotiable constraints
 
@@ -25,47 +21,6 @@ Investigate a federation of complete search nodes rather than a single central i
 Each node owns its crawler, durable document archive, local full-text index, ranking, and HTTP API. Trusted nodes can exchange immutable crawl shards and answer federated queries. The Mobster client uses one API contract and can query a changing set of healthy nodes.
 
 The source includes a local crawler, WARC archive, Tantivy index and loopback API. It also includes a continuous single-worker crawler command and safe index rebuild from WARC. Peer federation is implemented in source for signed challenge-response, signed search requests/responses, DNS-pinned HTTPS transport, explicitly trusted peers, bounded fan-out and reciprocal-rank fusion. It is not publicly reachable: the node rejects non-loopback binding, no live peer or production seed directory is configured, and shard replication is not implemented. A standalone directory server binary now exists in source but has not been deployed or independently verified. The Android Web tab has a native client scaffold, but no public HTTPS endpoint is configured. Source implementation is not proof of compilation, test execution, production readiness or global coverage.
-
-## Primary video evidence in crawler snapshots
-
-On 2026-12-20 we traced WARC replay, video metadata extraction, the primary
-marker and the snapshot reader against the canonical branch at 11ffd129
-and the search repair at 365f330. Two regression tests reproduced false
-evidence from HTML comments and example markup. A shared element walk now
-keeps comments, template contents, quoted attributes and raw text out of
-video evidence, titles, posters and Open Graph page types. A real JSON-LD
-script is still parsed within the existing size limit. Single-video checks
-also distinguish video sources from audio, picture and profile pages.
-Snapshot rows can carry an optional bounded description. The existing
-reader accepts the additive field.
-
-All 236 search-node and 18 directory tests passed on the isolated canonical
-change and on the repair branch. This checks local admission and export.
-It does not establish live query coverage, publisher rights, safety
-classification or deployment readiness. Search rollout stays separate.
-
-## Sampling public watch URLs from retained partitions
-
-The offline Common Crawl sampler supports a bounded second pass over a
-completed partition. The original sample remains intact. It excludes
-previously sampled identities before balancing by domain. Fragments
-and known tracking parameters do not consume extra slots. Public video
-and part identifiers remain distinct. Known credential fields exclude
-the URL. A candidate still needs independent live verification.
-
-Resume and cache reads validate the same rotation checkpoint, expected
-partition names and seed files. Temporary download failures retain the
-partial file and expose a retry delay. The caller remains responsible
-for scheduling retries. No service, database or recurring job is enabled
-by these helpers.
-
-On 2026-12-20 we compared canonical 0b11dea with the independent repair
-at f9d95f1. Regression tests reproduced duplicate tracking variants,
-temporary query fields in exports and inconsistent checkpoint checks.
-The canonical subset passed all 100 tool tests with DuckDB Python 1.3.0
-and 1.5.6, including a native CLI 1.5.6 comparison. The repair branch
-passed 158 tool tests. These checks used local Parquet fixtures. They
-measure selection and recovery, not public search coverage.
 
 ## Android Web search provider (MVP)
 
@@ -145,32 +100,3 @@ Upstream data and implementation references:
 ## Read next
 
 - [Architecture and feasibility gates](ARCHITECTURE.md)
-
-## Repeatable node regressions
-
-Run `cargo test --all-targets --jobs 3` in `search-engine/node`.
-On 2026-12-20 the isolated run 32 exposed a flaky rejection test. The
-fixture could leave an existing prefix unchanged. The advertisement
-test had the same issue. The tests now assert a changed fixture before
-checking the expected rejection. Production verification is unchanged.
-Locally all 254 tests passed and both cases passed 100 repetitions each.
-
-## Offline publisher discovery
-
-The local discovery cycle uses approved, exact origins. A plain sitemap
-can supply up to 64 weak watch links after a successful robots check.
-An ordinary location is only a lead. Explicit video declarations stay
-on the existing stricter path, including when the same URL also occurs
-in an ordinary map. Without the optional callback, sitemap callers get
-no new fallback requests.
-
-Each publisher group gets eight weak slots per cycle shared across
-sources, with at most four observed links. Tracking aliases are folded
-before counting observations and direct hints. Session fields do not
-belong in review. Explicit native seed jobs retain their current retry
-schedule. Publication still requires independent validation.
-
-On 2026-12-20 the isolated change on 2c44c34 passed 118 crawler and
-888 backend tests on disposable PostgreSQL. The 43 focused tests are
-included in those counts. This tests scheduling, persistence and parsing.
-It establishes no live coverage or serving readiness.

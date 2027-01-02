@@ -17,7 +17,7 @@ import feed_bridge
 
 class NativePlaybackTests(unittest.TestCase):
     track = "https://soundcloud.com/creator/song"
-    short = "https://video.example.test/shorts/abcdefghijk"
+    short = "https://www.youtube.com/shorts/abcdefghijk"
 
     def resolve(self, info, page=None, audio=True, **kwargs):
         with patch.object(feed_bridge.yt_dlp, "YoutubeDL") as factory:
@@ -85,7 +85,7 @@ class NativePlaybackTests(unittest.TestCase):
         payload = self.resolve({"duration": 500, "formats": [
             {"url": "https://cdn.example/base/", "protocol": "http_dash_segments", "height": 1080},
             {"url": url, "vcodec": "avc1", "acodec": "aac", "height": 720},
-        ]}, "https://video.example.test/watch/abcdefghijk", audio=False)
+        ]}, "https://www.youtube.com/watch?v=abcdefghijk", audio=False)
         self.assertEqual(payload["url"], url)
         self.assertEqual(payload["mode"], "combined")
 

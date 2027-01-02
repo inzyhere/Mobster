@@ -20,28 +20,15 @@ class CreatorPublicationService:
 
     def publish(self, owner, upload_id, payload):
         owner, upload_id = _owner(owner), _owner(upload_id)
-        if not isinstance(payload, dict) or set(payload) - {"videoMetadata", "customThumbnail"} != {"title","sha256","attested"}:
+        if not isinstance(payload, dict) or set(payload) != {"title","sha256","attested"}:
             raise CloudConsentError("invalid publication request")
         title, digest = payload["title"], payload["sha256"]
         if (payload["attested"] is not True or not isinstance(title,str)
                 or not 1 <= len(title.strip()) <= 255 or any(ord(c)<32 for c in title)
                 or not isinstance(digest,str) or not re.fullmatch(r"[0-9a-f]{64}",digest)):
             raise CloudConsentError("media title, fingerprint and rights attestation required")
-        from .direct_publication import video_metadata
-        try:
-            duration, short = video_metadata(payload.get("videoMetadata"))
-        except ValueError as exc:
-            raise CloudConsentError("invalid video metadata") from exc
-        from .custom_video_thumbnail import normalize, store, validate_shape
-        try:
-            custom_thumbnail = normalize(payload.get("customThumbnail"), allow_square=True)
-        except ValueError as exc:
-            raise CloudConsentError("invalid custom thumbnail") from exc
         title = title.strip()
-        identity = [title,digest,True]
-        if custom_thumbnail is not None:
-            identity.append(hashlib.sha256(custom_thumbnail).hexdigest())
-        request_hash = hashlib.sha256(json.dumps(identity,
+        request_hash = hashlib.sha256(json.dumps([title,digest,True],
             separators=(",",":"),ensure_ascii=False).encode()).hexdigest()
         with self.multipart.connect() as db:
             target, subject, state, _, bucket_id = load_multipart_target(db,owner,upload_id,lock=True)
@@ -65,13 +52,6 @@ class CreatorPublicationService:
                     JOIN mobster_creator_multipart_intent i USING(upload_id)
                     WHERE s.upload_id=%s AND s.owner_account_id=%s""",(upload_id,owner))
                 version, mime = cur.fetchone()
-                if custom_thumbnail is not None:
-                    if not mime.startswith(("video/", "audio/")):
-                        raise CloudConsentError("custom artwork requires audio or video")
-                    try:
-                        validate_shape(custom_thumbnail, mime)
-                    except ValueError as exc:
-                        raise CloudConsentError("custom artwork shape does not match media type") from exc
                 if not version:
                     raise MultipartConflict("exact version unavailable")
             self.multipart._verified(owner,target.connection_id,target.provider,subject)
@@ -110,11 +90,6 @@ class CreatorPublicationService:
                     VALUES (%s,%s,'catalogue_asset',%s,%s,%s,'public','draft',
                             'pending','pending','unscanned','available',0)""",
                     (content_id,owner,media_type,detected,title))
-                if duration and media_type == "video":
-                    cur.execute("UPDATE content_item SET duration_ms=%s,is_short=%s WHERE content_id=%s",
-                                (duration, short, content_id))
-                if custom_thumbnail is not None:
-                    store(cur, content_id, owner, custom_thumbnail)
                 location = register_pending_location(db,content_id=content_id,
                     content_sha256=digest,size_bytes=target.size_bytes,mime_type=detected,
                     provider_key=target.provider,provider_class="user_owned",

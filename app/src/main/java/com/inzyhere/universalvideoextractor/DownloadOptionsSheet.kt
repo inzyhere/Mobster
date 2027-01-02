@@ -95,17 +95,13 @@ fun DownloadOptionsSheet(
             return@LaunchedEffect
         }
         try {
-            val raw = MobsterDownloadInspection.run {
+            val raw = withContext(Dispatchers.IO) {
                 ensureVidzapPython(context)
                 Python.getInstance().getModule("ytdlp_bridge").callAttr(
                     "analyze", url,
                     context.applicationInfo.nativeLibraryDir + "/libqjs.so",
                     "", "player", headersJson
                 ).toString()
-            }
-            if (raw == null) {
-                status = "Source inspection timed out. Reopen to try again."
-                return@LaunchedEffect
             }
             val json = JSONObject(raw)
             val array = json.optJSONArray("formats")
@@ -156,29 +152,27 @@ fun DownloadOptionsSheet(
         }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(topStart = MobsterCorners.sheet, topEnd = MobsterCorners.sheet),
-        containerColor = MaterialTheme.colorScheme.background.copy(alpha = .97f),
-        contentColor = MaterialTheme.colorScheme.onBackground) {
+    ModalBottomSheet(onDismissRequest = onDismiss, shape = RoundedCornerShape(topStart = MobsterCorners.sheet, topEnd = MobsterCorners.sheet)) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
                 .padding(start = MobsterSpacing.lg, end = MobsterSpacing.lg, bottom = MobsterSpacing.xxl),
-            verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
+            verticalArrangement = Arrangement.spacedBy(MobsterSpacing.md)
         ) {
-            Text("Download options", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.md),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (thumbnailUrl.isNotBlank()) AsyncImage(
-                    model = thumbnailUrl,
+                AsyncImage(
+                    model = thumbnailUrl.ifBlank { null },
                     contentDescription = mediaTitle,
                     modifier = Modifier.width(116.dp).height(76.dp)
                         .clip(RoundedCornerShape(MobsterCorners.control)),
                     contentScale = ContentScale.Crop
                 )
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(if (audioOnly) "DOWNLOAD MUSIC" else "SAVE OFFLINE", style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                     Text(mediaTitle.ifBlank { "Your video" }, style = MaterialTheme.typography.titleMedium,
                         maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     Text("Choose quality and estimated size", style = MaterialTheme.typography.bodySmall,
@@ -202,10 +196,11 @@ fun DownloadOptionsSheet(
                             selected = if (isSelected) selected - format.id else selected + format.id
                         },
                         shape = RoundedCornerShape(MobsterCorners.control),
-                        color = androidx.compose.ui.graphics.Color.Transparent
+                        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                            else MaterialTheme.colorScheme.surfaceVariant
                     ) {
                         Row(
-                            Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(vertical = MobsterSpacing.xxs),
+                            Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.sm, vertical = MobsterSpacing.xs),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
                         ) {
@@ -311,11 +306,13 @@ fun DownloadOptionsSheet(
                                                 .addTag(DownloadWorker.TAG)
                                                 .build()
                                             requestId = request.id
-                                            DownloadTaskManager.enqueue(context, request, requestData)
+                                            DownloadTaskManager.record(context, request.id, requestData)
+                                            manager.enqueueUniqueWork(
+                                                "mobster-download-${jobDir.name}", ExistingWorkPolicy.KEEP, request
+                                            ).result.get()
                                             queuedCount++
                                         } catch (error: Exception) {
-                                            if (requestId == null)
-                                                DownloadTaskManager.cleanupUnqueued(context, UUID.randomUUID(), jobDir)
+                                            DownloadTaskManager.cleanupUnqueued(context, requestId ?: UUID.randomUUID(), jobDir)
                                             failures += "${formatSnapshot[formatId]?.resolution ?: formatId}: ${error.message ?: "queue failed"}"
                                         }
                                     }

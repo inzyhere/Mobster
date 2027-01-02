@@ -1,25 +1,22 @@
 package com.inzyhere.universalvideoextractor
 
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,16 +24,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Forward10
-import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.FullscreenExit
 import androidx.compose.material.icons.outlined.ClosedCaption
-import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Replay10
-import com.inzyhere.universalvideoextractor.MobsterArtworkIcon as Icon
+import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.MaterialTheme
@@ -49,19 +44,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.semantics.ProgressBarRangeInfo
-import androidx.compose.ui.semantics.progressBarRangeInfo
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.setProgress
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -84,7 +72,7 @@ internal fun MobsterPlayerTopActions(
     menuContent: @Composable (closeMenu: () -> Unit) -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
-    if (controlsVisible && (showCaptions || showPlayerMenu)) {
+    if (controlsVisible) {
         Row(
             modifier,
             verticalAlignment = Alignment.CenterVertically
@@ -94,7 +82,7 @@ internal fun MobsterPlayerTopActions(
                     Icons.Outlined.ClosedCaption,
                     contentDescription = if (captionsEnabled) "Turn captions off" else "Turn captions on",
                     tint = if (captionsEnabled) MaterialTheme.colorScheme.primary else Color.White,
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(20.dp)
                 )
             }
             if (showPlayerMenu) {
@@ -104,8 +92,8 @@ internal fun MobsterPlayerTopActions(
                         menuExpanded = true
                     }) {
                         Icon(
-                            Icons.Outlined.Settings,
-                            contentDescription = "Player settings",
+                            Icons.Outlined.MoreVert,
+                            contentDescription = "More player actions",
                             tint = Color.White
                         )
                     }
@@ -113,12 +101,7 @@ internal fun MobsterPlayerTopActions(
             }
         }
     }
-    LaunchedEffect(showPlayerMenu) {
-        if (!showPlayerMenu) menuExpanded = false
-    }
-    if (menuExpanded && showPlayerMenu) ModalBottomSheet(onDismissRequest = { menuExpanded = false },
-        containerColor = MaterialTheme.colorScheme.background.copy(alpha = .97f),
-        contentColor = MaterialTheme.colorScheme.onBackground) {
+    if (menuExpanded) ModalBottomSheet(onDismissRequest = { menuExpanded = false }) {
         menuContent { menuExpanded = false }
     }
 }
@@ -161,8 +144,9 @@ internal fun rememberMobsterPlayerControlsVisibility(
     LaunchedEffect(isPlaying) {
         if (!isPlaying) state.reveal()
     }
+    LaunchedEffect(holdVisible) { if (holdVisible) state.reveal() }
     LaunchedEffect(isFullscreen, state.visible, state.timerKey(), isPlaying, autoHideDelayMs, holdVisible) {
-        if (!holdVisible && state.visible && isPlaying) {
+        if (state.visible && isPlaying && !holdVisible) {
             delay(autoHideDelayMs)
             state.hide()
         }
@@ -189,39 +173,33 @@ internal fun MobsterPlayerChrome(
     onToggleFullscreen: () -> Unit,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
-    isLive: Boolean = false,
     seekEnabled: Boolean = true,
-    onScrubbingChanged: (Boolean) -> Unit = {},
-    onBackOrMinimize: (() -> Unit)? = null,
-    onNext: (() -> Unit)? = null
+    onScrubbingChanged: (Boolean) -> Unit = {}
 ) {
     Box(modifier) {
-        if (controlsVisible) {
-            Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(76.dp)
-                .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .62f), Color.Transparent))))
-            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(96.dp)
-                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .68f)))))
-            if (onBackOrMinimize != null || (isFullscreen && mediaTitle.isNotBlank())) {
-                Row(Modifier.align(Alignment.TopStart).then(if (isFullscreen) Modifier else Modifier.statusBarsPadding()).padding(end = 106.dp, top = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    if (onBackOrMinimize != null) IconButton(onClick = onBackOrMinimize) {
-                        Icon(Icons.Outlined.KeyboardArrowDown,
-                            if (isFullscreen) "Exit fullscreen" else "Minimize player",
-                            tint = Color.White)
-                    }
-                    if (isFullscreen && mediaTitle.isNotBlank()) Text(mediaTitle,
-                        color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
-                }
+        if (isFullscreen && controlsVisible && mediaTitle.isNotBlank()) {
+            Surface(
+                modifier = Modifier.align(Alignment.TopStart).padding(start = 12.dp, end = 112.dp, top = 12.dp),
+                color = Color.Black.copy(alpha = .68f),
+                contentColor = Color.White,
+                shape = RoundedCornerShape(8.dp)
+            ) {
+                Text(
+                    mediaTitle,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
 
         val seekFeedback = playbackFeedback == "seek_forward" ||
-            playbackFeedback == "seek_backward" || gestureFeedback.endsWith("⏩⏩") || gestureFeedback.endsWith("⏪⏪")
+            playbackFeedback == "seek_backward" || gestureFeedback.startsWith("10s")
         AnimatedVisibility(
             visible = controlsVisible && seekFeedback,
-            modifier = Modifier.align(if (gestureFeedback.contains("⏩") || playbackFeedback == "seek_forward")
-                Alignment.CenterEnd else Alignment.CenterStart).padding(horizontal = 16.dp),
+            modifier = Modifier.align(Alignment.Center),
             enter = fadeIn() + scaleIn(initialScale = .65f),
             exit = fadeOut() + scaleOut(targetScale = .8f)
         ) {
@@ -239,7 +217,7 @@ internal fun MobsterPlayerChrome(
                     modifier = Modifier.size(34.dp)
                 )
                 Text(
-                    gestureFeedback.substringBefore(' ').takeIf { it.endsWith("s") } ?: "10s",
+                    "10s",
                     color = Color.White,
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Medium
@@ -261,7 +239,7 @@ internal fun MobsterPlayerChrome(
                     modifier = Modifier.size(30.dp)
                 )
             }
-        } else if (controlsVisible && gestureFeedback.isNotBlank() && !seekFeedback) {
+        } else if (controlsVisible && gestureFeedback.isNotBlank() && !gestureFeedback.startsWith("10s")) {
             Text(
                 gestureFeedback,
                 Modifier.align(Alignment.Center)
@@ -272,50 +250,40 @@ internal fun MobsterPlayerChrome(
         }
 
         if (controlsVisible && !seekFeedback && !simpleFeedback && gestureFeedback.isBlank()) {
-            Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (onNext != null) Spacer(Modifier.size(48.dp))
-                MobsterPlayerCenterButton(isPlaying = isPlaying, onClick = onPlayPause)
-                if (onNext != null) IconButton(onClick = onNext,
-                    modifier = Modifier.size(48.dp).background(Color.Black.copy(alpha = .42f), CircleShape)) {
-                    Icon(Icons.Outlined.SkipNext, "Next video", tint = Color.White)
-                }
-            }
+            MobsterPlayerCenterButton(
+                isPlaying = isPlaying,
+                onClick = onPlayPause,
+                modifier = Modifier.align(Alignment.Center)
+            )
         }
 
         if (controlsVisible && showFullscreenButton) {
             IconButton(
                 onClick = onToggleFullscreen,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 4.dp, bottom = 48.dp)
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 30.dp)
             ) {
                 Icon(
                     if (isFullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
                     contentDescription = if (isFullscreen) "Exit fullscreen" else "Enter fullscreen",
                     tint = Color.White,
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }
 
-        if (controlsVisible) {
+        if (controlsVisible && seekEnabled) {
             MobsterSlimSeekBar(
                 positionMs = positionMs,
                 durationMs = durationMs,
                 onSeek = onSeek,
-                deferUntilRelease = true,
-                seekEnabled = seekEnabled,
-                isLive = isLive,
                 onScrubbingChanged = onScrubbingChanged,
                 modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
             )
         }
     }
 }
 
-/** Inline restricted-media presentation uses the same player chrome as Watch.
- * Horizontal drags are left to the carousel; only taps and the seek strip are
- * consumed here. No playlist or fullscreen action is invented for an attachment. */
 @Composable
 internal fun MobsterInlinePlayerControls(
     mediaKey: Any?,
@@ -349,8 +317,7 @@ internal fun MobsterInlinePlayerControls(
                     visibility.reveal()
                     if (latestSeekEnabled && latestDuration > 0L) {
                         val forward = point.x >= size.width / 2f
-                        latestSeek(mobsterSeekTarget(latestPosition, latestDuration,
-                            if (forward) 10_000L else -10_000L))
+                        latestSeek((latestPosition + (if (forward) 10_000L else -10_000L)).coerceIn(0L, latestDuration))
                         feedback = if (forward) "10s ⏩⏩" else "10s ⏪⏪"
                         feedbackVersion++
                     }
@@ -399,75 +366,67 @@ internal fun MobsterSlimSeekBar(
     durationMs: Long,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
-    deferUntilRelease: Boolean = false,
     seekEnabled: Boolean = true,
-    isLive: Boolean = durationMs <= 0L,
     onScrubbingChanged: (Boolean) -> Unit = {}
 ) {
-    val latestSeek by rememberUpdatedState(onSeek)
-    val latestScrubbing by rememberUpdatedState(onScrubbingChanged)
-    var preview by remember(durationMs, seekEnabled) { mutableStateOf<Long?>(null) }
-    var showRemaining by remember { mutableStateOf(true) }
-    val shownPosition = preview ?: positionMs
-    val progress = if (durationMs > 0L) (shownPosition.toDouble() / durationMs).toFloat().coerceIn(0f, 1f) else 0f
-    val canSeek = seekEnabled && durationMs > 0L
-    val accessibility = if (canSeek) Modifier.semantics {
-        progressBarRangeInfo = ProgressBarRangeInfo(progress, 0f..1f)
-        setProgress { fraction -> latestSeek(mobsterSeekFraction(fraction, durationMs)); true }
-    } else Modifier
-    Column(modifier) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 3.dp),
-            horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(formatPlayerTime(shownPosition), color = Color.White, style = MaterialTheme.typography.labelMedium)
-            if (!isLive && durationMs > 0) Text(
-                if (showRemaining) "-${formatPlayerTime((durationMs - shownPosition).coerceAtLeast(0L))}" else formatPlayerTime(durationMs),
-                modifier = Modifier.clickable(role = Role.Button) { showRemaining = !showRemaining }.padding(horizontal = 4.dp, vertical = 4.dp),
-                color = Color.White, style = MaterialTheme.typography.labelMedium)
-            else Text(if (isLive) "LIVE" else "—", color = Color.White, style = MaterialTheme.typography.labelSmall)
-        }
-        Box(Modifier.fillMaxWidth().height(48.dp)
-            .then(accessibility).pointerInput(durationMs, canSeek, deferUntilRelease) {
-                if (canSeek) awaitEachGesture {
+    val progress = if (durationMs > 0L) {
+        (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+    Column(
+        modifier = modifier.pointerInput(durationMs, seekEnabled) {
+            if (durationMs > 0L && seekEnabled) {
+                awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
-                    val width = size.width.toFloat()
-                    if (width <= 0f) return@awaitEachGesture
-                    var target = mobsterSeekFraction(down.position.x / width, durationMs)
-                    var previousX = down.position.x
-                    var completed = false
-                    fun show(value: Long) { if (deferUntilRelease) preview = value else latestSeek(value) }
-                    try {
-                        if (deferUntilRelease) latestScrubbing(true)
-                        show(target)
-                        down.consume()
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            if (event.changes.count { it.pressed } > 1) break
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (change.isConsumed) break
-                            // Lifting above the track makes horizontal movement finer.
-                            // No invented frame thumbnails: actual time is previewed until release.
-                            val liftDp = (down.position.y - change.position.y) / density
-                            target = if (deferUntilRelease) mobsterFineSeek(target, change.position.x - previousX,
-                                width, durationMs, liftDp)
-                            else mobsterSeekFraction(change.position.x / width, durationMs)
-                            previousX = change.position.x
-                            show(target)
-                            change.consume()
-                            if (!change.pressed) { completed = true; break }
+                    fun update(x: Float) {
+                        if (size.width > 0) {
+                            onSeek((x / size.width).coerceIn(0f, 1f).times(durationMs).toLong())
                         }
-                        if (completed && deferUntilRelease) latestSeek(target)
-                    } finally {
-                        preview = null
-                        if (deferUntilRelease) latestScrubbing(false)
                     }
+                    onScrubbingChanged(true)
+                    try {
+                        update(down.position.x)
+                        down.consume()
+                        var change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+                        while (change?.pressed == true) {
+                            update(change.position.x)
+                            change.consume()
+                            change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+                        }
+                    } finally { onScrubbingChanged(false) }
                 }
-            }) {
-            Box(Modifier.align(Alignment.CenterStart).fillMaxWidth().height(3.dp).background(Color.White.copy(alpha = .32f)))
-            Box(Modifier.align(Alignment.CenterStart).fillMaxWidth(progress).height(3.dp)
-                .background(if (deferUntilRelease) MobsterPalette.BrandRed else Color.White))
-            Box(Modifier.align(Alignment.CenterStart).fillMaxWidth(progress).height(12.dp)) {
-                Box(Modifier.align(Alignment.CenterEnd).size(if (preview != null) 12.dp else 8.dp)
-                    .background(if (deferUntilRelease) MobsterPalette.BrandRed else Color.White, CircleShape))
+            }
+        }
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 3.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                formatPlayerTime(positionMs),
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall
+            )
+            Text(
+                if (durationMs > 0L) "-${formatPlayerTime((durationMs - positionMs).coerceAtLeast(0L))}" else "LIVE",
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall
+            )
+        }
+        Box(Modifier.fillMaxWidth().height(18.dp)) {
+            Box(
+                Modifier.align(Alignment.CenterStart).fillMaxWidth()
+                    .height(2.dp).background(Color.White.copy(alpha = .32f))
+            )
+            Box(
+                Modifier.align(Alignment.CenterStart).fillMaxWidth(progress)
+                    .height(2.5.dp).background(Color.White)
+            )
+            Box(Modifier.align(Alignment.CenterStart).fillMaxWidth(progress).height(10.dp)) {
+                Box(
+                    Modifier.align(Alignment.CenterEnd).size(5.dp)
+                        .background(Color.White, CircleShape)
+                )
             }
         }
     }

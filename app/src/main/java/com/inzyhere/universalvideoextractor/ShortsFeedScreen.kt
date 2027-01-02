@@ -1,4 +1,3 @@
-@file:androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
 package com.inzyhere.universalvideoextractor
 
 import android.content.Context
@@ -14,10 +13,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -40,7 +37,6 @@ import androidx.compose.material.icons.outlined.ClosedCaption
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.*
-import com.inzyhere.universalvideoextractor.MobsterArtworkIcon as Icon
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import android.webkit.WebSettings
@@ -66,16 +63,14 @@ import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.first
 import com.chaquo.python.Python
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -95,17 +90,8 @@ internal data class ShortFeedVideo(
     val license: String = "",
     val licenseUrl: String = "",
     val width: Int = 0,
-    val height: Int = 0,
-    val imagePost: NativePost? = null,
-    val liveRoom: MobsterNativeLiveApi.Room? = null,
-    val externalLive: CommunityLiveEntry.External? = null,
-    val liveObservedAt: Long = 0L,
-    val language:String = ""
-) {
-    init { require(listOf(imagePost,liveRoom,externalLive).count { it != null } <= 1) }
-    val isClip: Boolean get() = imagePost == null && liveRoom == null && externalLive == null
-    val mediaType: String get() = when { imagePost != null -> "image"; liveRoom != null || externalLive != null -> "live"; else -> "video" }
-}
+    val height: Int = 0
+)
 
 private fun formatShortCount(value: Long): String = when {
     value >= 1_000_000_000L -> String.format(java.util.Locale.US, "%.1fB", value / 1_000_000_000.0)
@@ -118,12 +104,8 @@ private fun formatShortCount(value: Long): String = when {
  * Canonical identity for a Shorts item. Providers often return the same clip
  * with tracking parameters, short links, or alternate YouTube URL forms.
  */
-internal fun shortsDedupKey(video: ShortFeedVideo): String {
-    video.imagePost?.let { return "image-post:" + it.id }
-    video.liveRoom?.let { return communityRoomKey(it) }
-    // Reuse canonical media identity for the same external broadcast and VOD.
+private fun shortsDedupKey(video: ShortFeedVideo): String {
     MobsterPlaybackRouter.youtubeVideoId(video.url)?.let { return "youtube:$it" }
-    if (socialEmbed(video.url) != null) return MobsterFeedIdentity.key(video.url)
     val parsed = runCatching { android.net.Uri.parse(video.url) }.getOrNull()
     val host = parsed?.host?.lowercase()?.removePrefix("www.").orEmpty()
     val path = parsed?.path.orEmpty().trimEnd('/').ifBlank { "/" }.lowercase()
@@ -154,30 +136,6 @@ private fun readSafePlaybackHeaders(json: JSONObject?): Map<String, String> {
     return result
 }
 
-internal fun parseExternalSwipeLive(json:JSONObject,observedAt:Long):List<ShortFeedVideo> {
-    val rows=json.optJSONArray("videos") ?: return emptyList()
-    return (0 until rows.length()).mapNotNull { index ->
-        val row=rows.optJSONObject(index) ?: return@mapNotNull null
-        val status=row.optString("live_status").lowercase(java.util.Locale.ROOT)
-        if(status in setOf("is_upcoming","was_live","post_live","not_live") ||
-            (row.opt("is_live")!=true && status!="is_live")) return@mapNotNull null
-        val url=row.optString("url")
-        val uri=runCatching { java.net.URI(url) }.getOrNull() ?: return@mapNotNull null
-        if(uri.scheme!="https" || uri.host.isNullOrBlank() || uri.userInfo!=null) return@mapNotNull null
-        val platform=row.optString("platform")
-        val provider=platform.trim().lowercase(java.util.Locale.ROOT)
-        if(provider !in setOf("youtube","peertube")) return@mapNotNull null
-        val stream=mobsterPulseProviderStreamId(provider,row.optString("id"),url) ?: return@mapNotNull null
-        val pulse=mobsterPulseStreamId(provider,stream)
-        val item=PlayerQueueItem(url=url,title=row.optString("title","Live"),thumbnail=row.optString("thumbnail"),
-            uploader=row.optString("uploader"),platform=platform,channelId=row.optString("channel_id"),
-            channelUrl=row.optString("channel_url"))
-        ShortFeedVideo(url,item.title,item.thumbnail,item.uploader,platform,0,channelId=item.channelId,
-            channelUrl=item.channelUrl,externalLive=CommunityLiveEntry.External(item,provider,stream,pulse),
-            liveObservedAt=observedAt)
-    }.distinctBy(::shortsDedupKey)
-}
-
 private fun parseShortDiscoveryVideos(json: JSONObject): List<ShortFeedVideo> {
     val array = json.optJSONArray("videos")
     return buildList {
@@ -185,7 +143,6 @@ private fun parseShortDiscoveryVideos(json: JSONObject): List<ShortFeedVideo> {
             val item = array.optJSONObject(i) ?: continue
             val url = item.optString("url")
             val duration = item.optInt("duration")
-            if(item.optBoolean("is_live") || item.optString("live_status") in setOf("is_live","is_upcoming","was_live","post_live")) continue
             if ((url.startsWith("https://") || url.startsWith("http://")) &&
                 isShortFeedCandidate(url, duration, item.optInt("width"), item.optInt("height"))) {
                 add(ShortFeedVideo(url, item.optString("title", "Short video"),
@@ -195,34 +152,27 @@ private fun parseShortDiscoveryVideos(json: JSONObject): List<ShortFeedVideo> {
                     item.optString("channel_url"), item.optString("creator_avatar"),
                     item.optLong("like_count"), item.optString("source_url"),
                             item.optString("license"), item.optString("license_url"),
-                            item.optInt("width"), item.optInt("height"),language=item.optString("language")))
+                            item.optInt("width"), item.optInt("height")))
             }
         }
     }
 }
 
 private data class ShortsNavigationSnapshot(
-    val rows: List<ShortFeedVideo>, val page: Int, val hasMore: Boolean, val anchor: String?,
-    val continuation:String="{}"
+    val rows: List<ShortFeedVideo>, val page: Int, val hasMore: Boolean, val anchor: String?
 )
-private data class ShortsNativeLanes(val video:NativePage?,val images:NativePage?,val page:Int,val generation:Long)
 
 @Composable
 internal fun ShortsFeedScreen(
     modifier: Modifier = Modifier,
     initialVideos: List<ShortFeedVideo> = emptyList(),
     initialIndex: Int = 0,
-    onBack: (() -> Unit)? = null,
-    navTailClearance: androidx.compose.ui.unit.Dp = 0.dp
+    onBack: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val accountToken by YouTubeAccountSession.accessToken.collectAsState()
     val playbackTuning by MobsterInstantPlaybackEngine.observeTuning(context).collectAsState()
-    val playbackGeneration by MobsterSession.sessionGeneration.collectAsState()
-    val route = remember { Any() }
-    val foregroundRoute by shortsForegroundOwnership.owner.collectAsState()
-    val routeOwnsPlayback = foregroundRoute === route
-    val playbackCoordinator = remember(context, playbackGeneration) { ShortsPlaybackCoordinator(context, route) }
+    val playbackCoordinator = remember(context) { ShortsPlaybackCoordinator(context) }
     DisposableEffect(playbackCoordinator) {
         onDispose { playbackCoordinator.release() }
     }
@@ -242,11 +192,10 @@ internal fun ShortsFeedScreen(
         ShortsNavigationSnapshot(rows, saved.page, true, rows.firstOrNull { it.url == saved.anchor }?.let(::shortsDedupKey))
     }
     var videos by remember(initialVideos) { mutableStateOf(navigationSnapshot?.rows ?: initialVideos.distinctBy(::shortsDedupKey)) }
-    var loading by remember(initialVideos) { mutableStateOf(initialVideos.isEmpty() && (navigationSnapshot == null || diskSnapshot?.isStale == true)) }
-    var snapshotStale by remember { mutableStateOf(diskSnapshot?.isStale == true) }
+    var loading by remember(initialVideos) { mutableStateOf(initialVideos.isEmpty() && (navigationSnapshot == null || diskSnapshot != null)) }
     // Ignore stale network completions after a refresh or a newer feed request.
     var requestGeneration by remember { mutableIntStateOf(0) }
-    var providerContinuation by remember { mutableStateOf(memorySnapshot?.continuation ?: "{}") }
+    var providerContinuation by remember { mutableStateOf("{}") }
     var page by remember { mutableIntStateOf(navigationSnapshot?.page ?: 0) }
     var hasMore by remember(initialVideos) { mutableStateOf(navigationSnapshot?.hasMore ?: initialVideos.isEmpty()) }
     var consecutiveEmptyPages by remember { mutableIntStateOf(0) }
@@ -255,132 +204,76 @@ internal fun ShortsFeedScreen(
     var retryScheduled by remember { mutableStateOf(false) }
     // Keep the next Shorts batch ready before the viewer reaches the end.
     var initialPagePrefetchStarted by remember { mutableStateOf(false) }
+    var autoScroll by remember {
+        mutableStateOf(MobsterFeedOwner.capture().preferences(context, "mobster_shorts")
+            .getBoolean("auto_scroll", false))
+    }
     val selectedUrl = navigationSnapshot?.anchor ?: initialVideos.getOrNull(initialIndex)?.let(::shortsDedupKey)
     val deduplicatedIndex = videos.indexOfFirst { shortsDedupKey(it) == selectedUrl }
     val pager = rememberPagerState(initialPage = deduplicatedIndex.coerceAtLeast(0), pageCount = { videos.size })
-    // UI pages are relative to the retained window; decoder ranks are absolute
-    // within the current discovery generation.
-    var feedBaseIndex by remember(initialVideos) { mutableIntStateOf(0) }
-    var memoryPressure by remember { mutableStateOf(false) }
-    var speculationAllowed by remember { mutableStateOf(!MobsterInstantPlaybackEngine.speculationPaused()) }
-    LaunchedEffect(playbackCoordinator) {
-        MobsterInstantPlaybackEngine.speculativePauseUntil.collectLatest { deadline ->
-            val remaining = deadline - SystemClock.elapsedRealtime()
-            if (remaining > 0L) {
-                speculationAllowed = false
-                memoryPressure = true
-                playbackCoordinator.evictInactiveSources()
-                delay(remaining)
-            }
-            speculationAllowed = true
-        }
-    }
-    val snapshotOwner = remember(navigationCache, playbackGeneration) { MobsterFeedOwner.capture() }
-    fun clipSnapshot(limit:Int, includeNative:Boolean = false):FeedSnapshotSelection<ShortFeedVideo> =
-        selectFeedSnapshot(videos,pager.settledPage,limit) { row ->
-            val native = includeNative && snapshotOwner.native != null && snapshotOwner.matchesCurrent() &&
-                playbackGeneration == MobsterSession.sessionGeneration.value && MobsterCommunityMedia.isReference(row.url)
-            row.takeIf { it.isClip && (MobsterFeedRestore.publicPage(it.url) || native) }?.copy(
-                thumbnail=MobsterFeedRestore.publicArtwork(row.thumbnail),
-                creatorAvatar="",sourceUrl="",channelUrl="",licenseUrl="")
-        }
-    DisposableEffect(navigationCache,initialVideos) {
+    DisposableEffect(navigationCache, initialVideos) {
         onDispose {
-            if(!loading && !snapshotStale && videos.isNotEmpty()) {
-                val saved=clipSnapshot(MobsterFeedRestore.MAX_ROWS, includeNative = true)
-                if(saved.rows.isNotEmpty()) navigationCache?.write("shorts",
-                    ShortsNavigationSnapshot(saved.rows,page,hasMore,saved.anchor?.let(::shortsDedupKey),
-                        MobsterWarmFeedContinuation.bounded(providerContinuation)))
+            if (!loading && videos.isNotEmpty()) {
+                val anchor = videos.getOrNull(pager.settledPage)?.let(::shortsDedupKey)
+                val safeRows = MobsterFeedRestore.window(videos.filter {
+                    MobsterFeedRestore.publicPage(it.url)
+                }, anchor, identity = ::shortsDedupKey).map { it.copy(thumbnail = MobsterFeedRestore.publicArtwork(it.thumbnail),
+                        creatorAvatar = "", sourceUrl = "", channelUrl = "", licenseUrl = "") }
+                if (safeRows.isNotEmpty()) navigationCache?.write("shorts",
+                    ShortsNavigationSnapshot(safeRows, page, hasMore, anchor))
             }
         }
     }
-    MobsterFeedCheckpoint("shorts",navigationCache!=null) {
-        if(!loading && videos.isNotEmpty()) {
-            val saved=clipSnapshot(navigationCache?.disk?.maxRows ?: MobsterFeedDiskStore.MAX_ROWS)
-            if(saved.rows.isNotEmpty()) navigationCache?.disk?.write("shorts",MobsterFeedDiskStore.Snapshot(
-                saved.rows.map { row -> MobsterFeedDiskStore.Row(row.url,row.title,row.uploader,row.platform,
-                    row.thumbnail,row.duration,row.width,row.height) },saved.anchor?.url,0,page,snapshotStale))
+    MobsterFeedCheckpoint("shorts", navigationCache != null) {
+        if (!loading && videos.isNotEmpty()) {
+            navigationCache?.disk?.write("shorts", MobsterFeedDiskStore.Snapshot(
+                videos.map { row -> MobsterFeedDiskStore.Row(row.url, row.title, row.uploader, row.platform, row.thumbnail, row.duration, row.width, row.height) },
+                videos.getOrNull(pager.settledPage)?.url, 0, page))
         }
     }
     val musicActive by MobsterPlaybackService.musicSessionActive.collectAsState()
-    val musicYielded by MobsterPlaybackService.musicSuspendedForShorts.collectAsState()
-    val musicBlocksShorts = musicActive && !musicYielded
-    LaunchedEffect(playbackCoordinator, VideoPresentation.active, musicBlocksShorts, routeOwnsPlayback) {
-        if (VideoPresentation.active || musicBlocksShorts || !routeOwnsPlayback) playbackCoordinator.pause()
+    LaunchedEffect(VideoPresentation.active, musicActive) {
+        if (VideoPresentation.active || musicActive) playbackCoordinator.pause()
     }
     val lifecycleOwner = LocalLifecycleOwner.current
     var screenResumed by remember(lifecycleOwner) {
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
     }
-    DisposableEffect(lifecycleOwner, playbackCoordinator, route) {
+    DisposableEffect(lifecycleOwner) {
         // Stop Home video only; preserve active music.
-        if (screenResumed) {
-            shortsForegroundOwnership.enter(route)
-            playbackCoordinator.enter()
-            if (!VideoPresentation.active) MobsterPlaybackService.stopForSurfaceChange()
-        }
+        if (screenResumed && !VideoPresentation.active) MobsterPlaybackService.stopForSurfaceChange()
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
                     if (!screenResumed && !VideoPresentation.active) MobsterPlaybackService.stopForSurfaceChange()
                     screenResumed = true
-                    shortsForegroundOwnership.enter(route)
-                    playbackCoordinator.enter()
                 }
                 Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
                     screenResumed = false
-                    playbackCoordinator.leave()
-                    shortsForegroundOwnership.leave(route)
+                    playbackCoordinator.pause()
                 }
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            playbackCoordinator.leave()
-            shortsForegroundOwnership.leave(route)
-        }
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     var error by remember { mutableStateOf("") }
     var downloadTarget by remember { mutableStateOf<ShortFeedVideo?>(null) }
     var lastPage by remember { mutableIntStateOf(-1) }
-
-    val nativeAccount by MobsterSession.accountId.collectAsState()
-    val nativeSessionGeneration by MobsterSession.sessionGeneration.collectAsState()
-    val retiredPages = remember(nativeAccount, requestGeneration, initialVideos) { RetiredFeedIdentities() }
-    val adaptiveRevision=rememberAdaptiveRankingRevision(screenResumed && initialVideos.isEmpty() && onBack==null,nativeAccount)
-    val adaptiveSubscriptions by MobsterExternalSubscriptions.state.collectAsState()
-    val warmLanes=remember(navigationCache,nativeAccount,nativeSessionGeneration) {
-        if(nativeAccount==null || memorySnapshot==null) null else
-            navigationCache?.read("shorts-native-lanes",ShortsNativeLanes::class.java,60_000)?.takeIf {
-                it.page==memorySnapshot.page && it.generation==nativeSessionGeneration
-            }
-    }
-    var nativeCursor by remember(nativeAccount,nativeSessionGeneration) { mutableStateOf(warmLanes?.video) }
-    var imageCursor by remember(nativeAccount,nativeSessionGeneration) { mutableStateOf(warmLanes?.images) }
-    var liveCursor by remember(nativeAccount,nativeSessionGeneration) { mutableStateOf<MobsterNativeLiveApi.Page?>(null) }
-    var imageExhausted by remember(nativeAccount,nativeSessionGeneration) { mutableStateOf(warmLanes?.images?.let { it.cursor==null }==true) }
-    var liveExhausted by remember(nativeAccount,nativeSessionGeneration) { mutableStateOf(false) }
+    var stagedShorts by remember(requestGeneration) { mutableStateOf<MobsterStagedBatch<ShortFeedVideo>?>(null) }
+    var stagingBusy by remember { mutableStateOf(false) }
 
     suspend fun load(nextPage: Int, append: Boolean) {
         if (loading && append) return
         val requestId = if (append) requestGeneration else ++requestGeneration
         val requestOwner = MobsterFeedOwner.capture()
-        val nativeGeneration=MobsterSession.sessionGeneration.value
-        fun currentRequest(): Boolean = requestId == requestGeneration && requestOwner.matchesCurrent() &&
-            MobsterSession.sessionGeneration.value==nativeGeneration
+        fun currentRequest(): Boolean = requestId == requestGeneration && requestOwner.matchesCurrent()
         if (!append) {
             providerContinuation = "{}"
             consecutiveEmptyPages = 0
             retryScheduled = false
             initialPagePrefetchStarted = false
-            nativeCursor = null
-            imageCursor = null
-            navigationCache?.clearMemory("shorts-native-lanes")
-            liveCursor = null
-            imageExhausted = false
-            liveExhausted = false
         }
         var retryPage: Int? = null
         // Claim the single in-flight slot before the first suspension (cache IO).
@@ -391,27 +284,37 @@ internal fun ShortsFeedScreen(
         val metricStart = MobsterFeedMetrics.now()
         val metricSurface = MobsterFeedMetrics.Surface.SHORTS
         val laneState = providerContinuation
-        var imageRequest: kotlinx.coroutines.Deferred<NativePage?>? = null
-        var liveRequest: kotlinx.coroutines.Deferred<MobsterNativeLiveApi.Page?>? = null
         try {
             val prefs = requestOwner.preferences(context, "mobster_shorts")
-            val cacheKey = "shorts_page_v2_$nextPage"
+            val cacheKey = "shorts_page_$nextPage"
             run {
-                val cached = if (append) null else withContext(Dispatchers.IO) { MobsterDiscoveryPageCache.readPage(prefs,cacheKey) }
+                val cached = if (append) null else withContext(Dispatchers.IO) { prefs.getString(cacheKey, null) }
                 if (!currentRequest()) return
-                if (cached != null) runCatching {
-                    val cachedJson = JSONObject(cached.payload)
+                if (!cached.isNullOrBlank()) runCatching {
+                    val cachedJson = JSONObject(cached)
                     // Stale-while-revalidate: show the last known Shorts page immediately,
                     // then refresh it in the background instead of a blank loading screen.
                     if (cachedJson.optBoolean("ok")) {
-                        val restored = parseShortDiscoveryVideos(cachedJson)
-                        if (restored.isNotEmpty()) {
-                            snapshotStale = cached.isStale
-                            if (!append && feedBaseIndex != 0) {
-                                playbackCoordinator.resetFeed()
-                                feedBaseIndex = 0
-                                lastPage = -1
+                        val array = cachedJson.optJSONArray("videos")
+                        val restored = buildList {
+                            if (array != null) for (i in 0 until array.length()) {
+                                val item = array.optJSONObject(i) ?: continue
+                                val url = item.optString("url")
+                                val duration = item.optInt("duration")
+                                if ((url.startsWith("https://") || url.startsWith("http://")) &&
+                                    isShortFeedCandidate(url, duration, item.optInt("width"), item.optInt("height"))) {
+                                    add(ShortFeedVideo(url, item.optString("title", "Short video"),
+                                        item.optString("thumbnail"), item.optString("uploader"),
+                                        item.optString("platform", "Video"), duration,
+                                        item.optLong("channel_follower_count"), item.optString("channel_id"),
+                                        item.optString("channel_url"), item.optString("creator_avatar"),
+                                        item.optLong("like_count"), item.optString("source_url"),
+                                        item.optString("license"), item.optString("license_url"),
+                            item.optInt("width"), item.optInt("height")))
+                                }
                             }
+                        }
+                        if (restored.isNotEmpty()) {
                             videos = (if (append) videos + restored else restored).distinctBy(::shortsDedupKey)
                             page = nextPage
                             hasMore = cachedJson.optBoolean("has_more", true)
@@ -420,78 +323,6 @@ internal fun ShortsFeedScreen(
                 }.onFailure { android.util.Log.w("MobsterShorts", "Ignoring invalid Shorts cache", it) }
             }
             if (!currentRequest()) return
-            val previous = nativeCursor.takeIf { append }
-            val rootNative = requestOwner.native?.takeIf { initialVideos.isEmpty() && onBack==null }
-            val videoDisk=rootNative?.let { MobsterNativeFeedRepository(context,it,nativeGeneration,"shorts") }
-            val imageDisk=rootNative?.let { MobsterNativeFeedRepository(context,it,nativeGeneration,"shorts-images") }
-            val blockedNative=rootNative?.let(MobsterNativeFeedDiskCache::blocked).orEmpty()
-            fun asCachedClips(posts:List<NativePost>)=posts.filter {
-                it.reference !in blockedNative && it.isKnownShort &&
-                    !isCreatorSuppressed(FeedEngagement.hiddenCreators(context),"Mobster",it.creator,it.creatorId)
-            }.map { ShortFeedVideo(it.reference,it.title,"",it.creator,"Mobster",it.duration,
-                channelId=it.creatorId,likeCount=it.row.optLong("likeCount")) }
-            fun asCachedImages(posts:List<NativePost>)=posts.filter {
-                it.reference !in blockedNative && it.kind=="image" && !it.row.optBoolean("notInterested") &&
-                    !isCreatorSuppressed(FeedEngagement.hiddenCreators(context),"Mobster",it.creator,it.creatorId)
-            }.map { ShortFeedVideo(it.reference,it.title,"",it.creator,"Mobster",0,channelId=it.creatorId,
-                likeCount=it.row.optLong("likeCount"),imagePost=it) }
-            val cachedClips=if(!append) try { asCachedClips(videoDisk?.read().orEmpty()) }
-                catch(c:kotlinx.coroutines.CancellationException) { throw c } catch(_:Exception) { emptyList() } else emptyList()
-            val cachedImages=if(!append) try { asCachedImages(imageDisk?.read().orEmpty()) }
-                catch(c:kotlinx.coroutines.CancellationException) { throw c } catch(_:Exception) { emptyList() } else emptyList()
-            if(!currentRequest()) return
-            if(!append && (cachedClips.isNotEmpty() || cachedImages.isNotEmpty()) &&
-                videos.none { MobsterCommunityMedia.isReference(it.url) }) {
-                videos=MobsterFeedIdentity.merge(videos,cachedClips+cachedImages,::shortsDedupKey)
-                snapshotStale=true
-            }
-            var deliveredNativePrefix = false
-            val nativeRequest = requestOwner.native?.takeIf {
-                initialVideos.isEmpty() && (previous == null || previous.cursor != null)
-            }?.let { owner ->
-                scope.async {
-                    try {
-                        kotlinx.coroutines.withTimeoutOrNull(4500) { nativePage(owner, "shorts", previous) }
-                            ?.also { result ->
-                                // Cold start should not wait for global discovery / image / live lanes.
-                                // Preserve the visible prefix when the other lanes finally arrive.
-                                if (!append && currentRequest() && videos.isEmpty()) {
-                                    val ready = asCachedClips(result.posts)
-                                    if (ready.isNotEmpty()) {
-                                        videos = ready.distinctBy(::shortsDedupKey)
-                                        deliveredNativePrefix = true
-                                    }
-                                }
-                            }
-                    }
-                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                    catch(failure:AccountError) {
-                        if(currentRequest() && failure.code=="invalid_feed_session") nativeCursor=null
-                        null
-                    }
-                    catch (_: Exception) { null }
-                }
-            }
-            // Independent bounded candidate lanes; no new user-facing feed.
-            val mixedOwner = requestOwner.native.takeIf { initialVideos.isEmpty() && onBack == null }
-            if (mixedOwner != null) {
-                val images = imageCursor
-                if (!imageExhausted) imageRequest = scope.async {
-                    try { kotlinx.coroutines.withTimeoutOrNull(2500) { nativePage(mixedOwner,"home",images) } }
-                    catch (cancelled:kotlinx.coroutines.CancellationException) { throw cancelled }
-                    catch(failure:AccountError) {
-                        if(currentRequest() && failure.code=="invalid_feed_session") { imageCursor=null; imageExhausted=false }
-                        null
-                    }
-                    catch (_:Exception) { null }
-                }
-                val rooms = liveCursor?.next
-                if (!liveExhausted && MobsterLivePlayback.configured) liveRequest = scope.async {
-                    try { kotlinx.coroutines.withTimeoutOrNull(2500) { MobsterNativeLiveApi.page(mixedOwner,rooms) } }
-                    catch (cancelled:kotlinx.coroutines.CancellationException) { throw cancelled }
-                    catch (_:Exception) { null }
-                }
-            }
             val raw = withContext(Dispatchers.IO) {
                 ensureVidzapPython(context)
                 scope.launch(Dispatchers.IO) {
@@ -528,33 +359,7 @@ internal fun ShortsFeedScreen(
                         profile.toString(), "shorts", laneState).toString()
             }
             if (!currentRequest()) return
-            val native = nativeRequest?.await()
-            if (!currentRequest()) return
-            if (native != null) nativeCursor = native
-            val clips = if(native==null) cachedClips else native.posts.filter { it.isKnownShort &&
-                !isCreatorSuppressed(FeedEngagement.hiddenCreators(context), "Mobster", it.creator, it.creatorId)
-            }.map { ShortFeedVideo(it.reference, it.title, "", it.creator, "Mobster", it.duration,
-                channelId = it.creatorId, likeCount = it.row.optLong("likeCount")) }
-            val imagePage = imageRequest?.await()
-            val livePage = liveRequest?.await()
-            if (!currentRequest()) return
-            if (imagePage != null) { imageCursor=imagePage; imageExhausted=imagePage.cursor==null }
-            if (livePage != null) { liveCursor=livePage; liveExhausted=livePage.next==null }
-            val hidden=FeedEngagement.hiddenCreators(context)
-            val imageRows=if(imagePage==null) cachedImages else imagePage.posts.filter { it.kind=="image" && !it.row.optBoolean("notInterested") &&
-                !isCreatorSuppressed(hidden,"Mobster",it.creator,it.creatorId) }.map {
-                ShortFeedVideo(it.reference,it.title,"",it.creator,"Mobster",0,channelId=it.creatorId,
-                    likeCount=it.row.optLong("likeCount"),imagePost=it)
-            }
-            val liveRows=livePage?.rooms.orEmpty().filter {
-                it.viewerAccess && it.status(SystemClock.elapsedRealtime(),java.time.Instant.now())=="Live at last check" &&
-                    !isCreatorSuppressed(hidden,"Mobster",it.creator,it.creatorId)
-            }.take(2).map {
-                ShortFeedVideo(communityRoomKey(it),it.title,"",it.creator,"Mobster",0,channelId=it.creatorId,liveRoom=it)
-            }
             val json = JSONObject(raw)
-            val externalLiveRows=if(initialVideos.isEmpty() && onBack==null && json.optBoolean("ok"))
-                parseExternalSwipeLive(json,SystemClock.elapsedRealtime()) else emptyList()
             json.optJSONObject("providerContinuation")?.let { providerContinuation = it.toString() }
             json.remove("providerContinuation")
             if (!json.optBoolean("ok")) MobsterFeedMetrics.record(metricSurface, MobsterFeedMetrics.Metric.PAGE_ERROR, 1)
@@ -567,7 +372,7 @@ internal fun ShortsFeedScreen(
                     }
                 }
             }
-            if (!json.optBoolean("ok") && clips.isEmpty() && imageRows.isEmpty() && liveRows.isEmpty()) {
+            if (!json.optBoolean("ok")) {
                 // A populated feed should keep searching past sparse/duplicate
                 // provider pages. Only stop initial discovery after repeated
                 // failures when there is nothing to show the user.
@@ -581,20 +386,10 @@ internal fun ShortsFeedScreen(
                     if (videos.isEmpty()) error = json.optString("error", "Short videos are temporarily unavailable.")
                 }
             } else {
-                val batch = (if (json.optBoolean("ok")) parseShortDiscoveryVideos(json) else emptyList()) +
-                    clips + imageRows + liveRows + externalLiveRows
-                val incoming = if (clips.isEmpty() && imageRows.isEmpty() && liveRows.isEmpty() && externalLiveRows.isEmpty()) batch else {
-                    val pool = batch.associateBy { it.url }
-                    rankMixedPage(context, batch.map {
-                        FeedCandidate(it.url, it.title, it.uploader, it.platform, it.channelId, it.duration, 0, it.likeCount,
-                            mediaType=it.mediaType,channelUrl=it.channelUrl,language=it.language.ifBlank { it.imagePost?.row?.optString("language").orEmpty() })
-                    }, "shorts").mapNotNull(pool::get)
-                }
-                if (!currentRequest()) return
+                val incoming = parseShortDiscoveryVideos(json)
                 // A failed refresh must not discard a valid cached feed.
-                val eligible = if (append) incoming.filterNot { shortsDedupKey(it) in retiredPages } else incoming
-                val merged = MobsterFeedIdentity.merge(if (append || deliveredNativePrefix || eligible.isEmpty()) videos else emptyList(),
-                    eligible, ::shortsDedupKey)
+                val merged = MobsterFeedIdentity.merge(if (append || incoming.isEmpty()) videos else emptyList(),
+                    incoming, ::shortsDedupKey)
                 val enrichmentToken = accountToken
                 val youtubeItems = incoming.filter { it.platform.contains("youtube", true) }
                 if (enrichmentToken != null && youtubeItems.isNotEmpty()) {
@@ -618,10 +413,7 @@ internal fun ShortsFeedScreen(
                 val addedCount = if (append) (merged.size - videos.size).coerceAtLeast(0) else incoming.size
                 MobsterFeedMetrics.page(metricSurface, append, metricStart, addedCount)
                 MobsterFeedMetrics.heap(metricSurface)
-                val canRotateDiscovery = json.optBoolean("has_more", false) || native?.cursor != null ||
-                    imagePage?.cursor != null || livePage?.next != null ||
-                    (rootNative!=null && ((previous!=null && nativeCursor==null) ||
-                        (imageRequest!=null && imageCursor==null && !imageExhausted)))
+                val canRotateDiscovery = json.optBoolean("has_more", false)
                 if (addedCount <= 0 && (canRotateDiscovery || videos.isEmpty()) &&
                     consecutiveEmptyPages < 3) {
                     // An exhausted/duplicate Shorts lane is not the end of the feed.
@@ -632,20 +424,13 @@ internal fun ShortsFeedScreen(
                     error = if (videos.isEmpty()) "Finding more short videos…" else ""
                 } else {
                     if (addedCount > 0) consecutiveEmptyPages = 0
-                    if (!append && eligible.isNotEmpty() && feedBaseIndex != 0) {
-                        playbackCoordinator.resetFeed()
-                        feedBaseIndex = 0
-                        lastPage = -1
-                    }
                     videos = merged
                     page = nextPage
                     hasMore = canRotateDiscovery && (
                         addedCount > 0 || consecutiveEmptyPages < 3
                     )
-                    if (addedCount > 0 && (json.optBoolean("ok") || native!=null || imagePage!=null || livePage!=null)) snapshotStale = false
                     val durableItems = JSONArray().apply {
-                        merged.asReversed().asSequence().filter { it.isClip && MobsterFeedRestore.publicPage(it.url) }
-                            .take(64).toList().asReversed().forEach { item ->
+                        merged.takeLast(400).forEach { item ->
                             put(JSONObject().put("url", item.url).put("title", item.title)
                                 .put("thumbnail", item.thumbnail).put("uploader", item.uploader)
                                 .put("platform", item.platform).put("duration", item.duration)
@@ -658,8 +443,9 @@ internal fun ShortsFeedScreen(
                         }
                     }
                     prefs.edit().putInt("last_page", nextPage)
-                        .putString("shorts_items", MobsterDiscoveryPageCache.safeRows(durableItems).toString()).apply()
-                    MobsterDiscoveryPageCache.write(prefs,cacheKey,"shorts_page_",json)
+                        .putString("shorts_items", durableItems.toString())
+                        .putString(cacheKey, json.toString())
+                        .putLong(cacheKey + "_at", System.currentTimeMillis()).apply()
                     if (videos.isEmpty()) error = "No short videos are available right now. Pull to refresh."
                     if (addedCount <= 0 && canRotateDiscovery &&
                         consecutiveEmptyPages >= 3) {
@@ -668,17 +454,6 @@ internal fun ShortsFeedScreen(
                     }
                 }
             }
-            try {
-                val visibleNative=videos.getOrNull(lastPage)?.url?.takeIf(MobsterCommunityMedia::isReference)
-                    ?.substringAfterLast('/')
-                if(native!=null) videoDisk?.save(native.posts,previous!=null,visibleNative) { currentRequest() }
-                if(imagePage!=null) imageDisk?.save(imagePage.posts,append,visibleNative) { currentRequest() }
-            } catch(c:kotlinx.coroutines.CancellationException) { throw c }
-            catch(_:Exception) { /* No disk error can block playback. */ }
-            if(!currentRequest()) return
-            if(rootNative!=null && (native!=null || imagePage!=null))
-                navigationCache?.write("shorts-native-lanes",ShortsNativeLanes(
-                    nativeCursor?.copy(posts=emptyList()),imageCursor?.copy(posts=emptyList()),page,nativeGeneration))
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             MobsterFeedMetrics.record(metricSurface, MobsterFeedMetrics.Metric.PAGE_CANCELLED, 1)
             throw cancelled
@@ -700,8 +475,6 @@ internal fun ShortsFeedScreen(
             }
             android.util.Log.e("MobsterShorts", "Short feed failed type=${t.javaClass.simpleName}")
         } finally {
-            imageRequest?.cancel()
-            liveRequest?.cancel()
             if (currentRequest()) {
                 loading = false
                 retryPage?.let { followingPage ->
@@ -726,7 +499,7 @@ internal fun ShortsFeedScreen(
         }
     }
 
-    var diskRefreshPending by remember { mutableStateOf(diskSnapshot?.isStale == true) }
+    var diskRefreshPending by remember { mutableStateOf(diskSnapshot != null) }
     LaunchedEffect(screenResumed, initialVideos) {
         if (!screenResumed || initialVideos.isNotEmpty()) return@LaunchedEffect
         if (diskRefreshPending) {
@@ -744,7 +517,6 @@ internal fun ShortsFeedScreen(
         prefs.edit().putInt("refresh_seed", freshPage).apply()
         requestGeneration += 1
         playbackCoordinator.resetFeed()
-        feedBaseIndex = 0
         videos = emptyList()
         page = freshPage
         hasMore = true
@@ -755,6 +527,30 @@ internal fun ShortsFeedScreen(
         // A zero-page pager cannot be scrolled; the first real item starts at zero.
         load(freshPage, false)
     }
+    MobsterStagingPoll(requestGeneration, screenResumed && initialVideos.isEmpty() && onBack == null,
+        eligible = {
+            val batch = stagedShorts
+            if (batch != null && !MobsterFeedStaging.fresh(SystemClock.elapsedRealtime(), batch.issued, false))
+                stagedShorts = null
+            !loading && !retryScheduled && !stagingBusy && stagedShorts == null && videos.isNotEmpty() &&
+                MobsterAudioWarmupPolicy.networkAllowed(context)
+        }) {
+        val generation = requestGeneration
+        val nativeOwner = MobsterSession.accountId.value
+        val legacyOwner = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
+        stagingBusy = true
+        try {
+            val response = MobsterFeedStaging.discovery(context, "", "shorts", videos.map { it.url })
+            if (response.optBoolean("ok") && generation == requestGeneration && screenResumed &&
+                nativeOwner == MobsterSession.accountId.value &&
+                legacyOwner == com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid) {
+                val rows = MobsterFeedStaging.unseen(parseShortDiscoveryVideos(response).filter {
+                    MobsterFeedRestore.publicPage(it.url)
+                }, videos, ::shortsDedupKey)
+                if (rows.isNotEmpty()) stagedShorts = MobsterStagedBatch(rows)
+            }
+        } finally { stagingBusy = false }
+    }
     MobsterArtworkLookahead(screenResumed, requestGeneration, 360, 640) {
         MobsterArtworkBudget.upcoming(pager.currentPage, videos.size, 2)
             .mapNotNull { videos.getOrNull(it)?.thumbnail }
@@ -762,12 +558,12 @@ internal fun ShortsFeedScreen(
     LaunchedEffect(pager, initialVideos) {
         if (initialVideos.isNotEmpty()) return@LaunchedEffect
         snapshotFlow {
-            if (screenResumed && !loading && !retryScheduled && hasMore && videos.isNotEmpty() &&
+            if (screenResumed && !loading && !retryScheduled && !stagingBusy && hasMore && videos.isNotEmpty() &&
                 (!initialPagePrefetchStarted || MobsterFeedLookahead.needsPage(
                     videos.size, pager.currentPage, maxOf(MobsterFeedLookahead.SHORTS, playbackTuning.preloadDepth + 1))))
                 requestGeneration to (page + 1) else null
         }.filterNotNull().distinctUntilChanged().collect { (generation, next) ->
-            if (generation == requestGeneration && screenResumed && !loading && !retryScheduled) {
+            if (generation == requestGeneration && screenResumed && !loading && !retryScheduled && !stagingBusy) {
                 initialPagePrefetchStarted = true
                 load(next, true)
             }
@@ -776,85 +572,18 @@ internal fun ShortsFeedScreen(
     LaunchedEffect(pager.currentPage, videos.size, hasMore, loading, retryScheduled) {
         val current = videos.getOrNull(pager.currentPage)
         if (current != null && lastPage != pager.currentPage) {
-            if (lastPage >= 0) videos.getOrNull(lastPage)?.takeIf { it.isClip && !FeedEngagement.wasWatched(context,it.url) }?.let { previous ->
+            if (lastPage >= 0) videos.getOrNull(lastPage)?.let { previous ->
                 FeedEngagement.record(context, "swipe_away", previous.url, previous.title,
                     previous.uploader, previous.platform, duration = previous.duration.toLong(),
-                    surface = "shorts", position = feedBaseIndex + lastPage, thumbnail = previous.thumbnail)
+                    surface = "shorts", position = lastPage, thumbnail = previous.thumbnail)
             }
-            if (current.isClip || current.imagePost != null) FeedEngagement.record(context, "impression", current.url, current.title,
+            FeedEngagement.record(context, "impression", current.url, current.title,
                 current.uploader, current.platform, duration = current.duration.toLong(),
-                surface = "shorts", position = feedBaseIndex + pager.currentPage, thumbnail = current.thumbnail)
+                surface = "shorts", position = pager.currentPage, thumbnail = current.thumbnail)
             lastPage = pager.currentPage
         }
      }
 
-    // Reuse the existing ranking bridge; don't reset the pager or its player.
-    // Keep the exposed history and the current preload window unchanged.
-    val exposedPages=remember(nativeAccount,requestGeneration,initialVideos) { linkedSetOf<String>() }
-    LaunchedEffect(pager,nativeAccount,requestGeneration,initialVideos) {
-        snapshotFlow { listOfNotNull(videos.getOrNull(pager.currentPage)?.url,
-            videos.getOrNull(pager.settledPage)?.url) }.collect { exposedPages.addAll(it) }
-    }
-    // Compact only the settled endless Discover pager, never an explicit search
-    // result queue. No suspend between validating the anchor and moving it.
-    LaunchedEffect(pager, nativeAccount, requestGeneration, initialVideos, onBack) {
-        if (initialVideos.isNotEmpty() || onBack != null) return@LaunchedEffect
-        fun removablePrefix(): Int {
-            if (!screenResumed || loading || retryScheduled) return 0
-            return retiredPagerPrefixCount(videos.size, pager.currentPage, pager.settledPage,
-                pager.targetPage, pager.isScrollInProgress, memoryPressure)
-        }
-        snapshotFlow { removablePrefix() }.distinctUntilChanged().collect { proposed ->
-            val count = minOf(proposed, removablePrefix())
-            if (count <= 0) return@collect
-            val anchor = pager.currentPage
-            val offset = pager.currentPageOffsetFraction
-            val removed = videos.take(count)
-            removed.forEach { retiredPages.retire(shortsDedupKey(it)) }
-            exposedPages.removeAll(removed.map { it.url }.toSet())
-            lastPage = if (lastPage >= count) lastPage - count else -1
-            feedBaseIndex += count
-            videos = videos.drop(count)
-            // Compose remeasures at the same keyed item in the smaller list.
-            // The absolute playback index remains feedBaseIndex + relative page.
-            pager.requestScrollToPage(anchor - count, offset)
-            memoryPressure = false
-        }
-    }
-    LaunchedEffect(adaptiveRevision,adaptiveSubscriptions,nativeAccount,requestGeneration,loading,screenResumed) {
-        if(!screenResumed || loading || initialVideos.isNotEmpty() || onBack!=null || videos.size<3) return@LaunchedEffect
-        val owner=MobsterFeedOwner.capture()
-        val generation=requestGeneration
-        snapshotFlow { pager.isScrollInProgress }.first { !it }
-        if(!owner.matchesCurrent() || requestGeneration!=generation || loading) return@LaunchedEffect
-        val snapshot=videos
-        val keys=snapshot.map { it.url }
-        val observed=exposedPages+listOfNotNull(snapshot.getOrNull(pager.currentPage)?.url,
-            snapshot.getOrNull(pager.settledPage)?.url)
-        val prefix=protectedFeedPrefix(keys,observed,playbackTuning.preloadDepth)
-        val window=keys.drop(prefix.size)
-        if(window.isEmpty()) return@LaunchedEffect
-        val byKey=snapshot.associateBy { it.url }
-        val ordered=rankMixedPage(context,window.mapNotNull(byKey::get).map {
-            FeedCandidate(it.url,it.title,it.uploader,it.platform,it.channelId,it.duration,0,it.likeCount,
-                mediaType=it.mediaType,channelUrl=it.channelUrl,
-                following=it.imagePost?.row?.optBoolean("following")==true,
-                language=it.language.ifBlank { it.imagePost?.row?.optString("language").orEmpty() })
-        },"shorts",maxRanked=120)
-        snapshotFlow { pager.isScrollInProgress }.first { !it }
-        if(!owner.matchesCurrent() || requestGeneration!=generation || videos!=snapshot || loading) return@LaunchedEffect
-        val latest=exposedPages+listOfNotNull(snapshot.getOrNull(pager.currentPage)?.url,
-            snapshot.getOrNull(pager.settledPage)?.url)
-        val protected=protectedFeedPrefix(keys,latest,playbackTuning.preloadDepth)
-        val updated=applyAdaptiveFeedOrder(keys,protected,window,ordered).mapNotNull(byKey::get)
-        if(updated!=videos) videos=updated
-    }
-
-    val selectedMixed = videos.getOrNull(pager.settledPage)
-    DisposableEffect(selectedMixed?.url,selectedMixed?.isClip) {
-        if (selectedMixed?.isClip == false) playbackCoordinator.resetFeed()
-        onDispose { }
-    }
     Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         if (videos.isEmpty() && loading) {
             Column(Modifier.fillMaxSize().padding(MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
@@ -873,88 +602,34 @@ internal fun ShortsFeedScreen(
                 modifier = Modifier.fillMaxSize(),
                 beyondViewportPageCount = playbackTuning.preloadDepth,
                 userScrollEnabled = true,
-                key = { index -> videos.getOrNull(index)?.let(::shortsDedupKey) ?: "short-page-$index" }
+                key = { index -> videos.getOrNull(index)?.url ?: "short-page-$index" }
             ) { index ->
                 val video = videos.getOrNull(index) ?: return@VerticalPager
-                val absoluteIndex = feedBaseIndex + index
-                val active = index == pager.settledPage && screenResumed && routeOwnsPlayback && !musicBlocksShorts && !VideoPresentation.active
-                if (!video.isClip) {
-                    // Mixed image/live pages retain a safe content inset until their own overlay contracts are available.
-                    Box(Modifier.fillMaxSize().padding(bottom = navTailClearance)) {
-                    val owner=nativeAccount
-                    if (active && video.externalLive!=null) {
-                        val fresh=remember(video.url,video.liveObservedAt) {
-                            SystemClock.elapsedRealtime()-video.liveObservedAt in 0L..120_000L
-                        }
-                        if(fresh) CommunityExternalLivePlayer(video.externalLive)
-                        else Box(Modifier.fillMaxSize().background(Color.Black),contentAlignment=Alignment.Center) {
-                            Text("Live status expired. Swipe to continue.",color=Color.White)
-                        }
-                    } else if (active && owner!=null) {
-                        video.imagePost?.let { post ->
-                            LaunchedEffect(owner,post.id,absoluteIndex) {
-                                val evidenceOwner=MobsterFeedOwner.capture()
-                                val meter=StaticPostEvidence()
-                                while(evidenceOwner.matchesCurrent()) {
-                                    val seconds=meter.sample(SystemClock.elapsedRealtime(),
-                                        post.id.takeUnless { pager.isScrollInProgress })
-                                    if(seconds!=null) {
-                                        FeedEngagement.record(context,"image_view_duration",
-                                            post.reference,post.title,post.creator,"Mobster",value=seconds,
-                                            surface="shorts",position=absoluteIndex,mediaType="image")
-                                        scope.launch { post.reportStaticView(owner,"shorts",seconds,absoluteIndex) }
-                                    }
-                                    delay(1000)
-                                }
-                            }
-                            NativePostCard(owner,post,immersiveImage=true,recommendationSurface="shorts") { all ->
-                                playbackCoordinator.resetFeed()
-                                videos=videos.filterNot { it.url==video.url || (all && it.channelId==video.channelId && it.platform=="Mobster") }
-                                lastPage=-1
-                            }
-                        }
-                        video.liveRoom?.let { room ->
-                            MobsterProtectedLivePlayer(owner,room,Modifier.fillMaxSize(),immersive=true)
-                        }
-                    } else Box(Modifier.fillMaxSize().background(Color.Black),contentAlignment=Alignment.Center) {
-                        Text(video.title,color=Color.White,modifier=Modifier.padding(24.dp))
-                    }
-                    }
-                    return@VerticalPager
-                }
-                val shouldPrepare = selectedMixed?.isClip != false && screenResumed && routeOwnsPlayback && (index == pager.settledPage ||
-                    (speculationAllowed && index >= pager.currentPage && index <= pager.currentPage + playbackTuning.preloadDepth))
+                val shouldPrepare = screenResumed && (index == pager.settledPage ||
+                    (index >= pager.currentPage && index <= pager.currentPage + playbackTuning.preloadDepth))
                 ShortVideoPage(
                     video = video,
-                    index = absoluteIndex,
+                    index = index,
                     playbackCoordinator = playbackCoordinator,
-                    isActive = active,
-                    shouldPrepare = shouldPrepare && !musicBlocksShorts && !VideoPresentation.active,
-                    navTailClearance = navTailClearance,
+                    isActive = index == pager.settledPage && screenResumed && !musicActive && !VideoPresentation.active,
+                    shouldPrepare = shouldPrepare && !musicActive && !VideoPresentation.active,
+                    onEnded = {
+                        FeedEngagement.record(context, "watch_complete", video.url, video.title,
+                            video.uploader, video.platform, value = video.duration.toLong(),
+                            duration = video.duration.toLong(), surface = "shorts", position = index, thumbnail = video.thumbnail)
+                        if (autoScroll && index < videos.lastIndex) {
+                            scope.launch { pager.animateScrollToPage(index + 1) }
+                        }
+                    },
                     onLike = { FeedEngagement.toggleReaction(context, "like", video.url, video.title, video.uploader, video.platform,
                         surface = "shorts", duration = video.duration.toLong(), thumbnail = video.thumbnail) },
                     onDislike = { FeedEngagement.toggleReaction(context, "dislike", video.url, video.title, video.uploader, video.platform,
                         surface = "shorts", duration = video.duration.toLong(), thumbnail = video.thumbnail) },
-                    onDeleted = {
-                        playbackCoordinator.resetFeed()
-                        videos = videos.filterNot { it.url == video.url }
-                        requestGeneration++
-                        loading = false
-                        retryScheduled = false
-                        lastPage = -1
-                        navigationCache?.clear("shorts")
-                    },
                     onSave = { FeedEngagement.toggleSaved(context, video.url, video.title, video.uploader, video.platform,
                         surface = "shorts", duration = video.duration.toLong(), thumbnail = video.thumbnail) },
                     onNotInterested = { FeedEngagement.record(context, "not_interested", video.url, video.title, video.uploader, video.platform,
                         duration = video.duration.toLong(), surface = "shorts", thumbnail = video.thumbnail) },
-                    onDownload = {
-                        if (MobsterCommunityMedia.isReference(video.url)) {
-                            val owner = nativeAccount
-                            if (owner == null) android.widget.Toast.makeText(context, "Sign in to download eligible media.", android.widget.Toast.LENGTH_SHORT).show()
-                            else scope.launch { NativeMusicDownload.enqueueWithFeedback(context, PlayerQueueItem(video.url, video.title), owner) }
-                        } else downloadTarget = video
-                    },
+                    onDownload = { downloadTarget = video },
                     onOpen = {
                         launchMobsterAudioOrActivity(context, Intent(VideoRequest.ACTION).apply {
                             putExtra(VideoRequest.EXTRA_PLAYER_URL, video.url)
@@ -974,10 +649,10 @@ internal fun ShortsFeedScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (retryScheduled) CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.dp)
-                Text(if (retryScheduled) "Finding content…" else "No content available",
+                Text(if (retryScheduled) "Finding Shorts…" else "No Shorts available",
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onBackground)
-                Text(if (retryScheduled) "Checking more sources." else "No eligible content right now. Try again.",
+                Text(if (retryScheduled) "Checking more video sources." else "No eligible clips returned by the providers. Try again.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center)
@@ -989,7 +664,7 @@ internal fun ShortsFeedScreen(
             }
         }
 
-        val chromeColor = if (selectedMixed?.imagePost!=null) MaterialTheme.colorScheme.onSurface else if (videos.isNotEmpty()) Color.White else MaterialTheme.colorScheme.onBackground
+        val chromeColor = if (videos.isNotEmpty()) Color.White else MaterialTheme.colorScheme.onBackground
         Row(
             Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
             verticalAlignment = Alignment.CenterVertically
@@ -999,17 +674,41 @@ internal fun ShortsFeedScreen(
                     Icon(Icons.Outlined.ArrowBack, contentDescription = "Back to search", tint = chromeColor)
                 }
             }
-            if (onBack != null || videos.isEmpty()) Text(if (initialVideos.isNotEmpty()) "Search Shorts" else "Discover",
+            Text(if (initialVideos.isNotEmpty()) "Search Shorts" else "Shorts",
                 color = chromeColor, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
             Spacer(Modifier.weight(1f))
-            if (musicBlocksShorts && videos.isNotEmpty()) {
-                TextButton(onClick = { MobsterPlaybackService.yieldMusicToShorts() }) {
-                    Text("Play", color = chromeColor)
+            if (musicActive && videos.isNotEmpty()) {
+                TextButton(onClick = { MobsterPlaybackService.stopForExplicitVideo() }) {
+                    Text("Play Shorts", color = chromeColor)
                 }
+            } else if (initialVideos.isEmpty() && videos.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Auto-scroll", modifier = Modifier.padding(end = 10.dp), color = chromeColor, style = MaterialTheme.typography.labelMedium)
+                Switch(checked = autoScroll, modifier = Modifier.graphicsLayer { scaleX = .85f; scaleY = .85f },
+                    onCheckedChange = {
+                    autoScroll = it
+                    MobsterFeedOwner.capture().preferences(context, "mobster_shorts")
+                        .edit().putBoolean("auto_scroll", it).apply()
+                })
             }
         }
+        stagedShorts?.let { batch ->
+            MobsterNewContentBanner(batch.rows.size, !loading && !stagingBusy && !retryScheduled,
+                onShow = {
+                    stagedShorts = null
+                    if (MobsterFeedStaging.fresh(SystemClock.elapsedRealtime(), batch.issued, false)) {
+                        val newRows = MobsterFeedStaging.unseen(batch.rows, videos, ::shortsDedupKey)
+                        if (newRows.isNotEmpty()) {
+                            val first = videos.size
+                            videos = videos + newRows
+                            scope.launch { pager.scrollToPage(first) }
+                        }
+                    }
+                }, onDismiss = { stagedShorts = null },
+                modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 56.dp),
+                noun = "Shorts")
+        }
         if (loading && videos.isNotEmpty()) {
-            LinearProgressIndicator(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = navTailClearance).height(2.dp))
+            LinearProgressIndicator(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp))
         }
     }
     downloadTarget?.let { video ->
@@ -1037,35 +736,45 @@ private fun shortsCreatorKey(video: ShortFeedVideo): String =
 private fun ShortVideoPage(
     video: ShortFeedVideo, index: Int, playbackCoordinator: ShortsPlaybackCoordinator,
     isActive: Boolean, shouldPrepare: Boolean,
-    navTailClearance: androidx.compose.ui.unit.Dp,
-    onLike: () -> Unit, onDislike: () -> Unit,
-    onSave: () -> Unit, onNotInterested: () -> Unit, onDownload: () -> Unit, onOpen: () -> Unit,
-    onDeleted: () -> Unit
+    onEnded: () -> Unit, onLike: () -> Unit, onDislike: () -> Unit,
+    onSave: () -> Unit, onNotInterested: () -> Unit, onDownload: () -> Unit, onOpen: () -> Unit
 ) {
     val context = LocalContext.current
     val accountToken by YouTubeAccountSession.accessToken.collectAsState()
     val accountProfileRevision by YouTubeAccountSession.profileRevision.collectAsState()
     val actionScope = rememberCoroutineScope()
+    val creatorKey = shortsCreatorKey(video)
+    val mobsterCreatorFollows by MobsterCloudInteractions.creatorFollowsFlow.collectAsState()
+    var creatorActionBusy by remember(creatorKey) { mutableStateOf(false) }
+    var creatorFollowed by remember(creatorKey) {
+        mutableStateOf(
+            if (video.platform.contains("youtube", true) && video.channelId.isNotBlank())
+                YouTubeAccountClient.isSubscribed(context, video.channelId)
+            else mobsterCreatorFollows.contains(creatorKey)
+        )
+    }
     val nativeLibraryOwner by MobsterSession.accountId.collectAsState()
-    val deleteOwner=nativeLibraryOwner
-    val deleteTarget=MobsterOwnerDeleteTarget.fromReference(deleteOwner,video.channelId,video.url)
-    var deleting by remember(video.url,deleteOwner) { mutableStateOf(false) }
-    LaunchedEffect(isActive) { if (!isActive) deleting = false }
-    if (isActive && deleting && deleteOwner != null && deleteTarget != null)
-        MobsterOwnerDeleteDialog(deleteOwner,deleteTarget,onDismiss = { deleting = false },onDeleted = onDeleted)
-    val creatorRoute = MobsterPlayerCreatorRoute.resolve(video.platform, video.channelId, video.channelUrl,
-        MobsterCommunityMedia.isReference(video.url))
     val nativeLibraryRevision by MobsterNativeLibrary.changes.collectAsState()
-    var discussionShowing by remember(video.url, nativeLibraryOwner) { mutableStateOf(false) }
-    LaunchedEffect(isActive) { if (!isActive) discussionShowing = false }
-    val engagement = rememberVideoEngagementCounts(video.url, isActive, discussionShowing)
     var liked by remember(video.url, nativeLibraryOwner) {
         mutableStateOf(FeedEngagement.isLiked(context, video.url))
     }
-    LaunchedEffect(accountToken, accountProfileRevision, video.url, nativeLibraryOwner) {
-        if (nativeLibraryOwner==null && video.platform.contains("youtube",true)) {
-            liked=FeedEngagement.isLiked(context,video.url) ||
-                (accountToken!=null && YouTubeAccountClient.isVideoLiked(context,video.url))
+    LaunchedEffect(mobsterCreatorFollows, creatorKey, video.platform) {
+        if (!video.platform.contains("youtube", true)) {
+            creatorFollowed = mobsterCreatorFollows.contains(creatorKey)
+        }
+    }
+    LaunchedEffect(accountToken, accountProfileRevision, creatorKey, video.url, nativeLibraryOwner) {
+        if (video.platform.contains("youtube", true)) {
+            if (accountToken != null) {
+                if (video.channelId.isNotBlank()) {
+                    creatorFollowed = YouTubeAccountClient.isSubscribed(context, video.channelId)
+                }
+                if (nativeLibraryOwner == null) liked = FeedEngagement.isLiked(context, video.url) ||
+                    YouTubeAccountClient.isVideoLiked(context, video.url)
+            } else if (!YouTubeAccountClient.isAccountConnected(context)) {
+                creatorFollowed = false
+                if (nativeLibraryOwner == null) liked = FeedEngagement.isLiked(context, video.url)
+            }
         }
     }
     var disliked by remember(video.url, nativeLibraryOwner) { mutableStateOf(FeedEngagement.isDisliked(context, video.url)) }
@@ -1101,31 +810,6 @@ private fun ShortVideoPage(
     var subtitlesEnabled by remember(video.url) { mutableStateOf(false) }
     var manuallyPaused by remember(video.url) { mutableStateOf(false) }
     var moreExpanded by remember(video.url) { mutableStateOf(false) }
-    var qualityOpen by remember(video.url) { mutableStateOf(false) }
-    var subtitleDialog by remember(video.url) { mutableStateOf<android.app.Dialog?>(null) }
-    LaunchedEffect(isActive, playbackCoordinator.activeMediaId, playbackCoordinator.routeEpoch) {
-        if (!isActive || playbackCoordinator.activeMediaId != video.url) {
-            qualityOpen = false
-            subtitleDialog?.dismiss()
-            subtitleDialog = null
-        }
-    }
-    DisposableEffect(video.url, playbackCoordinator) {
-        onDispose { subtitleDialog?.dismiss() }
-    }
-    if (qualityOpen && isActive && playbackCoordinator.activeMediaId == video.url) {
-        val qualityEpoch = playbackCoordinator.routeEpoch
-        MobsterNativeQualitySheet(video.url, onDismiss = { qualityOpen = false },
-            selectedQuality = playbackCoordinator.activeQuality) { raw ->
-            if (isActive && playbackCoordinator.activeMediaId == video.url && playbackCoordinator.ownsEpoch(qualityEpoch)) {
-                val switched = runCatching {
-                    playbackCoordinator.switchNativeQuality(video.url,index,raw,epoch=qualityEpoch)
-                }.getOrDefault(false)
-                if (!switched) Toast.makeText(context, "Couldn't switch quality.", Toast.LENGTH_SHORT).show()
-            }
-            qualityOpen = false
-        }
-    }
     DisposableEffect(playbackCoordinator.player, playbackCoordinator.activeMediaId, video.url, isActive) {
         val player = playbackCoordinator.player
         val listener = object : Player.Listener {
@@ -1149,25 +833,9 @@ private fun ShortVideoPage(
             if (listenerAttached) runCatching { player.removeListener(listener) }
         }
     }
-    var boostState by remember(video.url) { mutableStateOf(MobsterBoostState.Normal) }
-    var clearScreen by remember(video.url) { mutableStateOf(false) }
-    fun ownsShort(player: Player) = playbackCoordinator.player === player &&
-        playbackCoordinator.activeMediaId == video.url && player.currentMediaItem?.mediaId == video.url
-    val speedLatch = remember(video.url, playbackCoordinator) {
-        MobsterSpeedLatch({ playbackCoordinator.player.playbackParameters.speed }) { rate ->
-            val player = playbackCoordinator.player
-            if (ownsShort(player)) player.setPlaybackSpeed(rate)
-        }
-    }
-    fun unlockRate() {
-        speedLatch.reset()
-        boostState = speedLatch.state
-    }
-    LaunchedEffect(isActive) {
-        if (!isActive) { unlockRate(); clearScreen = false; moreExpanded = false }
-    }
-    DisposableEffect(video.url, playbackCoordinator) { onDispose { speedLatch.reset() } }
-    BackHandler(enabled = isActive && clearScreen) { clearScreen = false }
+    var showLikeBurst by remember(video.url) { mutableStateOf(false) }
+    val tapScope = rememberCoroutineScope()
+    var pendingSingleTap by remember(video.url) { mutableStateOf<Job?>(null) }
     fun syncYouTubeRating(rating: String) {
         // Mobster account reactions are private to Mobster; a provider rating
         // remains a separate legacy integration.
@@ -1192,56 +860,83 @@ private fun ShortVideoPage(
                 }
         }
     }
-    // A selected Short uses the same verified publisher-copy lookup as Watch.
-    // Keep the original URL as the social/history/queue identity, and never
-    // prefetch another provider or transmit origin headers across providers.
-    val requiresVerifiedSource = NativePlaybackAccess.requiresAuthorizedStream(video.url)
-    var verifiedPublisherPage by remember(video.url, nativeLibraryOwner) { mutableStateOf<String?>(null) }
-    LaunchedEffect(video.url, nativeLibraryOwner, isActive, shouldPrepare) {
-        if (requiresVerifiedSource && isActive && shouldPrepare && verifiedPublisherPage == null) {
-            val owner = MobsterFeedOwner.capture()
-            val page = MobsterPublicDomainMirror.find(context, video.url)
-            if (owner.matchesCurrent() && MobsterSession.accountId.value == nativeLibraryOwner) {
-                verifiedPublisherPage = page
-            }
+    val likeBurstScale by animateFloatAsState(
+        targetValue = if (showLikeBurst) 1.18f else .55f,
+        label = "short-like-burst-scale"
+    )
+    val likeBurstAlpha by animateFloatAsState(
+        targetValue = if (showLikeBurst) 1f else 0f,
+        label = "short-like-burst-alpha"
+    )
+    LaunchedEffect(showLikeBurst) {
+        if (showLikeBurst) {
+            delay(720)
+            showLikeBurst = false
         }
     }
-    val nativeUnavailable = requiresVerifiedSource && verifiedPublisherPage == null
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         Box(
-            Modifier.fillMaxSize()
-                .mobsterPlayerSpeedGesture(video.url to isActive,
-                    canBoost = {
-                        val player = playbackCoordinator.player
-                        isActive && ownsShort(player) && player.isPlaying
-                    },
-                    onBegin = { speedLatch.begin(); boostState = speedLatch.state },
-                    onLockOrRelease = { speedLatch.lockOrRelease(); boostState = speedLatch.state },
-                    onEnd = { speedLatch.end(); boostState = speedLatch.state })
-                .pointerInput(video.url, isActive) {
-                    detectTapGestures(
-                        onLongPress = {},
-                        onTap = {
-                            if (isActive && ownsShort(playbackCoordinator.player)) {
-                                if (clearScreen) clearScreen = false
-                                else if (boostState == MobsterBoostState.Locked) unlockRate()
-                                else manuallyPaused = !manuallyPaused
-                            }
-                        },
-                        onDoubleTap = {
-                            if (isActive && ownsShort(playbackCoordinator.player) && !liked) {
-                                val owner = MobsterSession.accountId.value
-                                if (owner != null) MobsterNativeLibrary.requestReaction(context, owner, "liked",
-                                    WatchHistoryEntry(video.url, video.title, video.thumbnail, video.uploader, video.platform),
-                                    selected = true)
-                                else {
-                                    liked = true; disliked = false; onLike()
+            Modifier.fillMaxSize().pointerInput(video.url, liked) {
+                var lastTapTime = 0L
+                var lastTapX = 0f
+                var lastTapY = 0f
+                awaitEachGesture {
+                    val down = awaitFirstDown(
+                        requireUnconsumed = false,
+                        pass = PointerEventPass.Initial
+                    )
+                    val downX = down.position.x
+                    val downY = down.position.y
+                    var moved = false
+                    var tapped = false
+                    while (!moved && !tapped) {
+                        val event = awaitPointerEvent(PointerEventPass.Final)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        val dx = change.position.x - downX
+                        val dy = change.position.y - downY
+                        if (change.isConsumed || kotlin.math.sqrt(dx * dx + dy * dy) > viewConfiguration.touchSlop) {
+                            moved = true
+                        } else if (!change.pressed) {
+                            tapped = true
+                            val now = change.uptimeMillis
+                            val distanceX = downX - lastTapX
+                            val distanceY = downY - lastTapY
+                            val closeToPrevious = kotlin.math.sqrt(
+                                distanceX * distanceX + distanceY * distanceY
+                            ) < viewConfiguration.touchSlop * 2f
+                            if (lastTapTime > 0L && now - lastTapTime in 1L..300L && closeToPrevious) {
+                                pendingSingleTap?.cancel()
+                                pendingSingleTap = null
+                                if (nativeLibraryOwner != null) {
+                                    MobsterNativeLibrary.requestReaction(context, nativeLibraryOwner!!, "liked",
+                                        WatchHistoryEntry(video.url, video.title, video.thumbnail, video.uploader, video.platform), true)
+                                } else if (!liked) {
+                                    liked = true
+                                    disliked = false
+                                    onLike()
                                     syncYouTubeRating("like")
+                                }
+                                showLikeBurst = false
+                                showLikeBurst = true
+                                lastTapTime = 0L
+                            } else {
+                                pendingSingleTap?.cancel()
+                                lastTapTime = now
+                                lastTapX = downX
+                                lastTapY = downY
+                                // Wait for the double-tap window; otherwise treat this
+                                // as a normal screen-wide play/pause tap.
+                                pendingSingleTap = tapScope.launch {
+                                    delay(300)
+                                    manuallyPaused = !manuallyPaused
+                                    lastTapTime = 0L
+                                    pendingSingleTap = null
                                 }
                             }
                         }
-                    )
+                    }
                 }
+            }
         ) {
             ShortInlinePlayer(
                 video = video,
@@ -1252,35 +947,38 @@ private fun ShortVideoPage(
                 shouldPlay = isActive && !manuallyPaused,
                 shouldPrepare = shouldPrepare,
                 muted = muted,
-                verifiedPublisherPage = verifiedPublisherPage
+                onEnded = onEnded
             )
         }
-        if (boostState != MobsterBoostState.Normal) Text(
-            if (boostState == MobsterBoostState.Locked) "2× locked · Tap to reset" else "2× speed",
-            color = Color.White,
-            modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 56.dp)
-                .clickable(enabled = boostState == MobsterBoostState.Locked) { unlockRate() }
-                .background(Color.Black.copy(alpha = .65f), RoundedCornerShape(20.dp))
-                .padding(horizontal = 14.dp, vertical = 8.dp)
-        )
+        if (showLikeBurst || likeBurstAlpha > 0f) {
+            Icon(
+                imageVector = Icons.Filled.Favorite,
+                contentDescription = "Liked",
+                tint = MobsterPalette.BrandRed.copy(alpha = likeBurstAlpha),
+                modifier = Modifier.align(Alignment.Center).size(112.dp).graphicsLayer {
+                    scaleX = likeBurstScale
+                    scaleY = likeBurstScale
+                    alpha = likeBurstAlpha
+                }
+            )
+        }
         AnimatedVisibility(
-            visible = !clearScreen && manuallyPaused && isActive && playbackCoordinator.activeMediaId == video.url,
+            visible = manuallyPaused && isActive && playbackCoordinator.activeMediaId == video.url,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.Center)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                MobsterPlayerCenterButton(isPlaying = !manuallyPaused, onClick = { manuallyPaused = !manuallyPaused },
-                    buttonSize = 56.dp, iconSize = 30.dp, backgroundAlpha = .38f)
-                IconButton(onClick = { muted = !muted },
-                    modifier = Modifier.size(48.dp).background(Color.Black.copy(alpha = .38f), CircleShape)) {
-                    Icon(if (muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,
-                        if (muted) "Unmute" else "Mute", tint = Color.White)
-                }
-            }
+            MobsterPlayerCenterButton(
+                isPlaying = !manuallyPaused,
+                onClick = {
+                    manuallyPaused = !manuallyPaused
+                },
+                buttonSize = 56.dp,
+                iconSize = 30.dp,
+                backgroundAlpha = .38f
+            )
         }
-        if (!clearScreen) {
-        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(192.dp + navTailClearance)
+        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(192.dp)
             .background(androidx.compose.ui.graphics.Brush.verticalGradient(
                 listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f)))))
         val pausedHere = manuallyPaused && isActive && playbackCoordinator.activeMediaId == video.url
@@ -1295,35 +993,13 @@ private fun ShortVideoPage(
                         player.seekTo(it)
                     }
                 }, modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp + navTailClearance))
+                    .padding(horizontal = 16.dp, vertical = 8.dp))
             }
         }
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()
-            .padding(start = MobsterSpacing.md, end = 68.dp, bottom = navTailClearance + (if (pausedHere) 84.dp else MobsterSpacing.xxl)),
+            .padding(start = MobsterSpacing.md, end = 68.dp, bottom = if (pausedHere) 60.dp else MobsterSpacing.xxl),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (video.creatorAvatar.isNotBlank()) {
-                    AsyncImage(model = video.creatorAvatar, contentDescription = "Creator avatar",
-                        modifier = Modifier.size(36.dp).clip(CircleShape).clickable(enabled = creatorRoute != null) { creatorRoute?.open(context) }, contentScale = ContentScale.Crop)
-                } else {
-                    Surface(modifier = Modifier.size(36.dp).clickable(enabled = creatorRoute != null) { creatorRoute?.open(context) }, shape = CircleShape,
-                        color = Color.White.copy(alpha = .2f)) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(video.uploader.firstOrNull()?.uppercase() ?: "•", color = Color.White)
-                        }
-                    }
-                }
-                Column(Modifier.weight(1f)) {
-                    Text(video.uploader.ifBlank { "Creator unavailable" }, color = Color.White,
-                        modifier = Modifier.clickable(enabled = creatorRoute != null) { creatorRoute?.open(context) },
-                        style = MaterialTheme.typography.bodySmall, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis)
-                }
-                if (isActive) MobsterCreatorFollowAction(video.platform, video.channelId, video.channelUrl,
-                    video.uploader, allowNative = MobsterCommunityMedia.isReference(video.url), tint = Color.White)
-            }
-            MobsterEntityText(video.title.removeSuffix(" - YouTube"), owner=nativeLibraryOwner, color = Color.White, style = MaterialTheme.typography.titleMedium, allowMentions=MobsterCommunityMedia.isReference(video.url), allowUrls=MobsterCommunityMedia.isReference(video.url),
+            Text(video.title.removeSuffix(" - YouTube"), color = Color.White, style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             // Keep required license attribution, but never expose the provider/source
             // name in the user-facing Shorts overlay.
@@ -1339,63 +1015,87 @@ private fun ShortVideoPage(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            Row(verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (video.creatorAvatar.isNotBlank()) {
+                    AsyncImage(model = video.creatorAvatar, contentDescription = "Creator avatar",
+                        modifier = Modifier.size(36.dp).clip(CircleShape), contentScale = ContentScale.Crop)
+                } else {
+                    Surface(modifier = Modifier.size(36.dp), shape = CircleShape,
+                        color = Color.White.copy(alpha = .2f)) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(video.uploader.firstOrNull()?.uppercase() ?: "•", color = Color.White)
+                        }
+                    }
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(video.uploader.ifBlank { "Creator unavailable" }, color = Color.White,
+                        modifier = Modifier.clickable(enabled = video.channelUrl.startsWith("https://") ||
+                            video.channelUrl.startsWith("http://")) {
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(video.channelUrl))) }
+                        },
+                        style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                }
+                Surface(onClick = {
+                    if (video.platform.contains("youtube", true)) {
+                        val token = accountToken
+                        if (token.isNullOrBlank()) {
+                            Toast.makeText(context, "Connect YouTube in Me to subscribe to this channel.", Toast.LENGTH_LONG).show()
+                        } else if (!creatorActionBusy) {
+                            val next = !creatorFollowed
+                            actionScope.launch {
+                                creatorActionBusy = true
+                                try {
+                                    YouTubeAccountClient.setSubscription(token, video.channelId, next)
+                                    YouTubeAccountClient.updateSubscriptionCache(context, video.channelId, next, video.uploader)
+                                    creatorFollowed = next
+                                    Toast.makeText(context, if (next) "Subscribed on YouTube" else "Unsubscribed on YouTube", Toast.LENGTH_SHORT).show()
+                                } catch (error: Exception) {
+                                    Toast.makeText(context, error.localizedMessage ?: "YouTube subscription failed.", Toast.LENGTH_LONG).show()
+                                } finally {
+                                    creatorActionBusy = false
+                                }
+                            }
+                        }
+                    } else if (!creatorActionBusy) {
+                        val next = !creatorFollowed
+                        if (!MobsterCloudInteractions.ensureSignedIn(
+                                context,
+                                if (next) "creator_follow" else "creator_unfollow",
+                                video.url, video.title, video.uploader, video.platform,
+                                video.thumbnail, creatorKey = creatorKey,
+                                creatorName = video.uploader, creatorUrl = video.channelUrl
+                            )) {
+                            Toast.makeText(context, "Sign in to follow creators across your devices.", Toast.LENGTH_LONG).show()
+                        } else if (MobsterCloudInteractions.setCreatorFollow(
+                                context, creatorKey, video.uploader, video.platform,
+                                video.channelUrl, next
+                            )) {
+                            creatorFollowed = next
+                        }
+                    }
+                }, enabled = video.uploader.isNotBlank() && !creatorActionBusy,
+                    shape = RoundedCornerShape(50),
+                    color = if (creatorFollowed) Color.White.copy(alpha = .2f) else Color.White) {
+                    Text(if (creatorActionBusy) "…" else if (creatorFollowed) "Following" else if (video.platform.contains("youtube", true)) "Subscribe" else "Follow",
+                        Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        color = if (creatorFollowed) Color.White else Color.Black,
+                        style = MaterialTheme.typography.labelMedium)
+                }
+            }
         }
         Column(
-            Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 92.dp + navTailClearance),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            Modifier.align(Alignment.CenterEnd).padding(end = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             ShortActionButton(
-                if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                "Like", liked, MobsterPalette.BrandRed
+                Icons.Outlined.ClosedCaption,
+                if (subtitlesEnabled) "Turn subtitles off" else "Turn subtitles on",
+                selected = subtitlesEnabled,
+                selectedColor = MobsterPalette.BrandRed
             ) {
-                if (nativeLibraryOwner != null) onLike()
-                else {
-                    liked = !liked
-                    if (liked) disliked = false
-                    onLike()
-                    syncYouTubeRating(if (liked) "like" else "none")
-                }
-            }
-            engagement?.likes?.let { count ->
-                Text(formatShortCount(count) + " Mobster", color = Color.White,
-                    style = MaterialTheme.typography.labelSmall)
-            }
-            if (isActive) MobsterDiscussionAction(video.url, tint = Color.White,
-                knownCount = engagement?.comments, onOpenChanged = { discussionShowing = it })
-            ShortActionButton(Icons.Outlined.Share, "Share") {
-                FeedEngagement.record(
-                    context, "share_intent", video.url, video.title,
-                    video.uploader, video.platform, surface = "shorts",
-                    duration = video.duration.toLong(), position = index,
-                    thumbnail = video.thumbnail
-                )
-                val send = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_TEXT, video.url)
-                }
-                runCatching {
-                    context.startActivity(Intent.createChooser(send, "Share short"))
-                }.onFailure {
-                    Toast.makeText(context, "Unable to share this video.", Toast.LENGTH_SHORT).show()
-                }
-            }
-
-        }
-        Box(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(end = 8.dp)) {
-                ShortActionButton(Icons.Outlined.MoreVert, "More actions") {
-                    moreExpanded = true
-                }
-                DropdownMenu(
-                    expanded = moreExpanded,
-                    onDismissRequest = { moreExpanded = false }
-                ) {
-                    if (!nativeUnavailable) DropdownMenuItem(text = { Text("Clear screen") }, onClick = { moreExpanded = false; clearScreen = true })
-                    if (!nativeUnavailable) DropdownMenuItem(
-                        text = { Text(if (subtitlesEnabled) "Turn subtitles off" else "Turn subtitles on") },
-                        leadingIcon = { Icon(Icons.Outlined.ClosedCaption, null) },
-                        onClick = {
-                            moreExpanded = false
                 val player = playbackCoordinator.player
                 val hasTextTracks = runCatching {
                     player.currentTracks.groups.any { group ->
@@ -1419,34 +1119,61 @@ private fun ShortVideoPage(
                         Toast.makeText(context, "Subtitle controls are temporarily unavailable.", Toast.LENGTH_SHORT).show()
                     }
                 }
-                        })
-                    if (!nativeUnavailable) DropdownMenuItem(
+            }
+            ShortActionButton(
+                if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                "Like", liked, MobsterPalette.BrandRed
+            ) {
+                if (nativeLibraryOwner != null) onLike()
+                else {
+                    liked = !liked
+                    if (liked) disliked = false
+                    onLike()
+                    syncYouTubeRating(if (liked) "like" else "none")
+                }
+            }
+            if (video.likeCount > 0L) {
+                Text(formatShortCount(video.likeCount), color = Color.White,
+                    style = MaterialTheme.typography.labelSmall)
+            }
+            ShortActionButton(Icons.Outlined.Share, "Share") {
+                FeedEngagement.record(
+                    context, "share_intent", video.url, video.title,
+                    video.uploader, video.platform, surface = "shorts",
+                    duration = video.duration.toLong(), position = index,
+                    thumbnail = video.thumbnail
+                )
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, video.url)
+                }
+                runCatching {
+                    context.startActivity(Intent.createChooser(send, "Share short"))
+                }.onFailure {
+                    Toast.makeText(context, "Unable to share this video.", Toast.LENGTH_SHORT).show()
+                }
+            }
+            Box {
+                ShortActionButton(Icons.Outlined.MoreVert, "More actions") {
+                    moreExpanded = true
+                }
+                DropdownMenu(
+                    expanded = moreExpanded,
+                    onDismissRequest = { moreExpanded = false }
+                ) {
+                    DropdownMenuItem(
                         text = { Text(if (muted) "Unmute" else "Mute") },
                         leadingIcon = { Icon(if (muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp, null) },
                         onClick = { moreExpanded = false; muted = !muted }
                     )
-                    if (isActive && playbackCoordinator.activeMediaId == video.url &&
-                        MobsterCommunityMedia.isReference(video.url)) {
-                        DropdownMenuItem(
-                            text = { Text("Video quality") },
-                            onClick = { moreExpanded = false; qualityOpen = true }
-                        )
-                    }
-                    if (!nativeUnavailable) DropdownMenuItem(
+                    DropdownMenuItem(
                         text = { Text("Choose subtitle language") },
                         leadingIcon = { Icon(Icons.Outlined.ClosedCaption, null) },
                         onClick = {
                             moreExpanded = false
-                            val player = playbackCoordinator.player
-                            val epoch = playbackCoordinator.routeEpoch
-                            if (isActive && ownsShort(player) && playbackCoordinator.ownsEpoch(epoch)) {
-                                subtitleDialog?.dismiss()
-                                subtitleDialog = showShortsSubtitleSelectionDialog(context, player) {
-                                    playbackCoordinator.ownsEpoch(epoch) && ownsShort(player)
-                                }
-                                subtitlesEnabled = androidx.media3.common.C.TRACK_TYPE_TEXT !in
-                                    player.trackSelectionParameters.disabledTrackTypes
-                            }
+                            showShortsSubtitleSelectionDialog(context, playbackCoordinator.player)
+                            subtitlesEnabled = androidx.media3.common.C.TRACK_TYPE_TEXT !in
+                                playbackCoordinator.player.trackSelectionParameters.disabledTrackTypes
                         }
                     )
                     DropdownMenuItem(
@@ -1482,16 +1209,12 @@ private fun ShortVideoPage(
                         leadingIcon = { Icon(Icons.Outlined.Block, null) },
                         onClick = { moreExpanded = false; onNotInterested() }
                     )
-                    if (deleteTarget != null) DropdownMenuItem(
-                        text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
-                        onClick = { moreExpanded = false; deleting = true }
-                    )
-                    if (!nativeUnavailable) DropdownMenuItem(
+                    DropdownMenuItem(
                         text = { Text("Download") },
                         leadingIcon = { Icon(Icons.Outlined.Download, null) },
                         onClick = { moreExpanded = false; onDownload() }
                     )
-                    if (!nativeUnavailable) DropdownMenuItem(
+                    DropdownMenuItem(
                         text = { Text("Open full player") },
                         leadingIcon = { Icon(Icons.Outlined.PlayArrow, null) },
                         onClick = { moreExpanded = false; onOpen() }
@@ -1543,8 +1266,7 @@ private fun ShortVideoPage(
 }
 
 @OptIn(UnstableApi::class)
-private fun showShortsSubtitleSelectionDialog(context: Context, player: Player,
-                                               canControl: () -> Boolean): android.app.Dialog? {
+private fun showShortsSubtitleSelectionDialog(context: Context, player: Player) {
     val available = runCatching {
         player.currentTracks.groups.any { group ->
             group.type == androidx.media3.common.C.TRACK_TYPE_TEXT &&
@@ -1556,21 +1278,15 @@ private fun showShortsSubtitleSelectionDialog(context: Context, player: Player,
     }
     if (!available) {
         Toast.makeText(context, "No subtitles available for this video.", Toast.LENGTH_SHORT).show()
-        return null
+        return
     }
-    return runCatching {
-        val guarded = object : androidx.media3.common.ForwardingPlayer(player) {
-            override fun setTrackSelectionParameters(parameters: androidx.media3.common.TrackSelectionParameters) {
-                if (canControl()) super.setTrackSelectionParameters(parameters)
-            }
-        }
+    runCatching {
         androidx.media3.ui.TrackSelectionDialogBuilder(
-            context, "Subtitles", guarded, androidx.media3.common.C.TRACK_TYPE_TEXT
-        ).build().also { it.show() }
-    }.getOrElse {
+            context, "Subtitles", player, androidx.media3.common.C.TRACK_TYPE_TEXT
+        ).build().show()
+    }.onFailure {
         android.util.Log.e("MobsterShorts", "Could not open subtitle selector type=${it.javaClass.simpleName}")
         Toast.makeText(context, "Subtitle controls are temporarily unavailable.", Toast.LENGTH_SHORT).show()
-        null
     }
 }
 
@@ -1595,7 +1311,7 @@ private fun ShortActionButton(
             imageVector = icon,
             contentDescription = description,
             tint = tint,
-            modifier = Modifier.size(22.dp).graphicsLayer {
+            modifier = Modifier.size(25.dp).graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
@@ -1664,22 +1380,11 @@ private fun ShortInlinePlayer(
     shouldPlay: Boolean,
     shouldPrepare: Boolean,
     muted: Boolean,
-    verifiedPublisherPage: String?
+    onEnded: () -> Unit
 ) {
     val context = LocalContext.current
     val pageUrl = video.url
     val thumbnail = video.thumbnail
-    val playbackPageUrl = verifiedPublisherPage ?: pageUrl
-    // Only an exact independently verified publisher page may satisfy a
-    // provider identity requiring an authorized stream. No raw provider
-    // media URL is handed to the generic extractor.
-    if (NativePlaybackAccess.requiresAuthorizedStream(pageUrl) && verifiedPublisherPage == null) {
-        LaunchedEffect(isActive, coordinator, coordinator.routeEpoch, pageUrl) {
-            if (isActive) coordinator.pause()
-        }
-        NativePlaybackUnavailable(pageUrl, thumbnail, video.title, modifier, showReason = isActive)
-        return
-    }
     var prepared by remember(pageUrl) { mutableStateOf(false) }
     var failure by remember(pageUrl) { mutableStateOf("") }
     var buffering by remember(pageUrl) { mutableStateOf(true) }
@@ -1688,35 +1393,16 @@ private fun ShortInlinePlayer(
     var prepareStartedAt by remember(pageUrl) { mutableStateOf(0L) }
     var resolverRefreshToken by remember(pageUrl) { mutableIntStateOf(0) }
     var manualRetryGeneration by remember(pageUrl) { mutableIntStateOf(0) }
-    val nativeRecovery = remember(pageUrl) { NativeGrantRecovery() }
-    var recoveringNative by remember(pageUrl) { mutableStateOf(false) }
-    val recoveryScope = rememberCoroutineScope()
-    val activeNow by rememberUpdatedState(isActive)
-    val routeEpoch = coordinator.routeEpoch
-    val currentNativeSession by MobsterSession.sessionGeneration.collectAsState()
-    LaunchedEffect(currentNativeSession) {
-        if (MediaPlaybackCache.isAccountScoped(pageUrl) && prepared && !coordinator.hasSource(pageUrl)) {
-            prepared = false
-            firstFrameRendered = false
-            nativeRecovery.reset()
-        }
-    }
 
-    val resolverHeadersJson = remember(pageUrl, playbackPageUrl) {
+    val resolverHeadersJson = remember(pageUrl) {
         JSONObject().apply {
-            put("referer", playbackPageUrl)
+            put("referer", pageUrl)
             put("user-agent", runCatching { WebSettings.getDefaultUserAgent(context) }.getOrDefault(""))
         }.toString()
     }
 
-    LaunchedEffect(pageUrl, playbackPageUrl, index, shouldPrepare, prepared, resolverRefreshToken, manualRetryGeneration, routeEpoch,
-        if (MediaPlaybackCache.isAccountScoped(pageUrl)) currentNativeSession else null) {
-        if (!shouldPrepare || failure.isNotBlank() || !coordinator.ownsEpoch(routeEpoch)) return@LaunchedEffect
-        if (prepared) {
-            // A warm source can be evicted while its composable survives.
-            if (!coordinator.hasSource(pageUrl)) prepared = false
-            return@LaunchedEffect
-        }
+    LaunchedEffect(pageUrl, shouldPrepare, prepared, resolverRefreshToken, manualRetryGeneration) {
+        if (!shouldPrepare || prepared || failure.isNotBlank()) return@LaunchedEffect
         try {
             val resolverStartedAtMs = SystemClock.elapsedRealtime()
             android.util.Log.i(
@@ -1731,17 +1417,13 @@ private fun ShortInlinePlayer(
             }
             val raw = PlaybackStreamResolver.resolve(
                 context,
-                playbackPageUrl,
+                pageUrl,
                 resolverHeadersJson,
                 forceRefresh = resolverRefreshToken > 0 || manualRetryGeneration > 0,
                 preferredVideoCodec = if (resolverRefreshToken > 0) "avc1" else null,
                 maxVideoHeight = fallbackHeight
             )
             val result = JSONObject(raw)
-            val nativeGeneration = result.optLong("native_session_generation", -1L).takeIf { it >= 0L }
-            val nativeHlsDeadlineMs = result.optLong("native_hls_deadline_ms", 0L).takeIf { it > 0L }
-            if (result.optBoolean("ok") && MediaPlaybackCache.isAccountScoped(pageUrl) &&
-                nativeGeneration != MobsterSession.sessionGeneration.value) return@LaunchedEffect
             android.util.Log.i(
                 "MobsterPlaybackMetrics",
                 "stage=resolve_complete surface=shorts attempt=$resolverRefreshToken " +
@@ -1784,7 +1466,6 @@ private fun ShortInlinePlayer(
             val videoHeaders = readSafePlaybackHeaders(result.optJSONObject("video_headers"))
             val audioHeaders = readSafePlaybackHeaders(result.optJSONObject("audio_headers"))
             val subtitleConfigurations = buildList {
-                MobsterNativeCaption.configuration(result, pageUrl)?.let { add(it) }
                 val subtitleArray = result.optJSONArray("subtitles")
                 if (subtitleArray != null) for (subtitleIndex in 0 until subtitleArray.length()) {
                     val track = subtitleArray.optJSONObject(subtitleIndex) ?: continue
@@ -1819,9 +1500,9 @@ private fun ShortInlinePlayer(
                 mediaItem = MediaItem.Builder().setMediaId(pageUrl).setUri(videoTrack)
                     .setMimeType(MobsterInstantPlaybackEngine.inferMimeType(videoTrack, result.optString("mime_type")))
                     .setSubtitleConfigurations(subtitleConfigurations).build()
-                val videoSource = MediaPlaybackCache.mediaSourceFactory(context, videoHeaders, playbackIdentity = pageUrl, sessionGeneration = nativeGeneration, nativeHlsDeadlineMs = nativeHlsDeadlineMs)
+                val videoSource = MediaPlaybackCache.mediaSourceFactory(context, videoHeaders)
                     .createMediaSource(mediaItem)
-                val audioSource = MediaPlaybackCache.mediaSourceFactory(context, audioHeaders, playbackIdentity = pageUrl, sessionGeneration = nativeGeneration, nativeHlsDeadlineMs = nativeHlsDeadlineMs)
+                val audioSource = MediaPlaybackCache.mediaSourceFactory(context, audioHeaders)
                     .createMediaSource(MediaItem.fromUri(audioTrack))
                 mediaSource = MergingMediaSource(true, videoSource, audioSource)
                 android.util.Log.d(
@@ -1835,14 +1516,14 @@ private fun ShortInlinePlayer(
                     .setMimeType(if (progressiveMp4) MimeTypes.VIDEO_MP4 else
                         MobsterInstantPlaybackEngine.inferMimeType(stream, result.optString("mime_type")))
                     .setSubtitleConfigurations(subtitleConfigurations).build()
-                mediaSource = MediaPlaybackCache.mediaSourceFactory(context, streamHeaders, playbackIdentity = pageUrl, sessionGeneration = nativeGeneration, nativeHlsDeadlineMs = nativeHlsDeadlineMs)
+                mediaSource = MediaPlaybackCache.mediaSourceFactory(context, streamHeaders)
                     .createMediaSource(mediaItem)
                 // Only explicitly finite, progressive MP4 sources get a second
                 // independent MediaSource. Merged/live streams
                 // keep the existing single-player preload path.
                 if (video.duration in 1..180 && !result.optBoolean("is_live") &&
-                    progressiveMp4 && !MobsterCommunityMedia.isReference(pageUrl)) {
-                    standbyFactory = { MediaPlaybackCache.mediaSourceFactory(context, streamHeaders, playbackIdentity = pageUrl, sessionGeneration = nativeGeneration, nativeHlsDeadlineMs = nativeHlsDeadlineMs).createMediaSource(mediaItem) }
+                    progressiveMp4) {
+                    standbyFactory = { MediaPlaybackCache.mediaSourceFactory(context, streamHeaders).createMediaSource(mediaItem) }
                 }
                 android.util.Log.d(
                     "MobsterPlaybackMetrics",
@@ -1865,8 +1546,7 @@ private fun ShortInlinePlayer(
                     (SystemClock.elapsedRealtime() - resolverStartedAtMs)
             )
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            if (!coordinator.register(mediaItem, mediaSource, index, standbyFactory, nativeGeneration, routeEpoch))
-                return@LaunchedEffect
+            coordinator.register(mediaItem, mediaSource, index, standbyFactory)
             prepared = true
             buffering = true
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -1884,8 +1564,7 @@ private fun ShortInlinePlayer(
         }
     }
 
-    LaunchedEffect(prepared, isActive, shouldPlay, muted, pageUrl, index, failure, routeEpoch) {
-        if (!coordinator.ownsEpoch(routeEpoch)) return@LaunchedEffect
+    LaunchedEffect(prepared, isActive, shouldPlay, muted, pageUrl, index, failure) {
         if (isActive && (!prepared || failure.isNotBlank())) {
             coordinator.awaitingSource(index)
         }
@@ -1897,7 +1576,7 @@ private fun ShortInlinePlayer(
                     buffering = true
                     return@LaunchedEffect
                 }
-                val sourceChanged = coordinator.activate(pageUrl, index, true, muted, routeEpoch)
+                val sourceChanged = coordinator.activate(pageUrl, index, true, muted)
                 if (sourceChanged) {
                     firstFrameRendered = false
                     buffering = true
@@ -1909,53 +1588,33 @@ private fun ShortInlinePlayer(
         }
     }
 
-    // The active media identity and captured account must both match.
-    val evidenceOwner=MobsterFeedOwner.capture()
-    val evidence=remember(pageUrl,evidenceOwner) { WatchEvidenceMeter() }
-    fun reportWatch(player:Player,force:Boolean=false) {
-        if(!evidenceOwner.matchesCurrent() || !coordinator.ownsEpoch(routeEpoch) ||
-            coordinator.activeMediaId != pageUrl) return
-        evidence.takeReport(force)?.let { seconds ->
-            FeedEngagement.record(context,"watch_duration",pageUrl,video.title,video.uploader,video.platform,
-                value=seconds,duration=(player.duration/1000L).takeIf { it>0 } ?: video.duration.toLong(),
-                surface="shorts",thumbnail=thumbnail)
-        }
-    }
-    LaunchedEffect(shouldPlay,pageUrl,evidenceOwner,routeEpoch) {
-        evidence.discontinuity()
-        if(!shouldPlay) return@LaunchedEffect
-        try {
-            while(coordinator.ownsEpoch(routeEpoch)) {
-                val player=coordinator.player
-                val playing=player.isPlaying && player.currentMediaItem?.mediaId==pageUrl && evidenceOwner.matchesCurrent()
-                val now = SystemClock.elapsedRealtime()
-                evidence.sample(now,player.currentPosition,playing,player.playbackParameters.speed)
-                if (MobsterCommunityMedia.isReference(pageUrl))
-                    nativeRecovery.sample(now, player.currentPosition, playing)
-                if(playing) {
-                    if(!historyRecorded) {
-                        historyRecorded=true
-                        WatchHistoryStore.record(context,WatchHistoryEntry(pageUrl,video.title,thumbnail,video.uploader,video.platform))
-                        FeedEngagement.record(context,"watch_start",pageUrl,video.title,video.uploader,video.platform,
-                            duration=video.duration.toLong(),surface="shorts",thumbnail=thumbnail)
-                    }
-                    reportWatch(player)
+    // Only the coordinator's currently active ExoPlayer may be attributed to a page.
+    // Inactive pager pages must not credit the visible video's watch time.
+    LaunchedEffect(shouldPlay, pageUrl) {
+        if (!shouldPlay) return@LaunchedEffect
+        var lastRecordedSecond = 0L
+        while (true) {
+            val player = coordinator.player
+            // A swipe can activate the next page before Media3 completes the
+            // source handoff. Do not attribute the previous item's final seconds
+            // to the newly active page during that transition.
+            if (player.isPlaying && player.currentMediaItem?.mediaId == pageUrl) {
+                val second = player.currentPosition / 1000L
+                if (second >= lastRecordedSecond + 5L) {
+                    FeedEngagement.record(context, "watch_duration", pageUrl, video.title,
+                        video.uploader, video.platform, value = second,
+                        duration = video.duration.toLong(), surface = "shorts")
+                    lastRecordedSecond = second
                 }
-                delay(500)
             }
-        } finally {
-            val player=coordinator.player
-            if(coordinator.ownsEpoch(routeEpoch) && player.currentMediaItem?.mediaId==pageUrl)
-                reportWatch(player,true)
-            nativeRecovery.interrupt()
-            evidence.discontinuity()
+            delay(1000)
         }
     }
 
     val activeNativePlayer = coordinator.player
     val ownsNativePlayer = coordinator.activeMediaId == pageUrl
-    DisposableEffect(activeNativePlayer, pageUrl, evidenceOwner, isActive, ownsNativePlayer, routeEpoch) {
-        if (!isActive || !ownsNativePlayer || !coordinator.ownsEpoch(routeEpoch)) {
+    DisposableEffect(activeNativePlayer, pageUrl, isActive, ownsNativePlayer) {
+        if (!isActive || !ownsNativePlayer) {
             onDispose { }
         } else {
             val player = activeNativePlayer
@@ -1963,18 +1622,8 @@ private fun ShortInlinePlayer(
             var bufferingEvents = 0
             var totalBufferingMs = 0L
             val listener = object : Player.Listener {
-                override fun onPositionDiscontinuity(oldPosition:Player.PositionInfo,newPosition:Player.PositionInfo,reason:Int) {
-                    nativeRecovery.interrupt()
-                    evidence.discontinuity()
-                }
-                override fun onIsPlayingChanged(isPlaying:Boolean) {
-                    if(coordinator.ownsEpoch(routeEpoch) && player.currentMediaItem?.mediaId==pageUrl && !isPlaying) {
-                        reportWatch(player,true)
-                        evidence.discontinuity()
-                    }
-                }
                 override fun onPlaybackStateChanged(playbackState: Int) {
-                    if (!coordinator.ownsEpoch(routeEpoch) || player.currentMediaItem?.mediaId != pageUrl) return
+                    if (player.currentMediaItem?.mediaId != pageUrl) return
                     buffering = playbackState == Player.STATE_BUFFERING
                     if (playbackState == Player.STATE_BUFFERING && bufferingStartedAt == 0L) {
                         bufferingStartedAt = SystemClock.elapsedRealtime()
@@ -1987,16 +1636,20 @@ private fun ShortInlinePlayer(
                             "surface=shorts rebuffer_ms=$elapsed events=$bufferingEvents total_ms=$totalBufferingMs")
                         bufferingStartedAt = 0L
                     }
-                    if(playbackState==Player.STATE_ENDED) {
-                        reportWatch(player,true)
-                        if(evidenceOwner.matchesCurrent() && evidence.takeCompletion(player.duration))
-                            FeedEngagement.record(context,"watch_complete",pageUrl,video.title,video.uploader,video.platform,
-                                duration=(player.duration/1000L).coerceAtLeast(0),surface="shorts",thumbnail=thumbnail)
+                    if (playbackState == Player.STATE_READY && !historyRecorded) {
+                        historyRecorded = true
+                        WatchHistoryStore.record(context, WatchHistoryEntry(
+                            pageUrl, video.title, thumbnail, video.uploader, video.platform
+                        ))
+                        FeedEngagement.record(context, "watch_start", pageUrl, video.title,
+                            video.uploader, video.platform, duration = video.duration.toLong(),
+                            surface = "shorts", thumbnail = thumbnail)
                     }
+                    if (playbackState == Player.STATE_ENDED) onEnded()
                 }
 
                 override fun onRenderedFirstFrame() {
-                    if (!coordinator.ownsEpoch(routeEpoch) || player.currentMediaItem?.mediaId != pageUrl) return
+                    if (player.currentMediaItem?.mediaId != pageUrl) return
                     firstFrameRendered = true
                     buffering = false
                     if (prepareStartedAt > 0L) {
@@ -2008,50 +1661,10 @@ private fun ShortInlinePlayer(
                 }
 
                 override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                    if (!coordinator.ownsEpoch(routeEpoch) || player.currentMediaItem?.mediaId != pageUrl) return
+                    if (player.currentMediaItem?.mediaId != pageUrl) return
                     MobsterFeedMetrics.record(MobsterFeedMetrics.Surface.SHORTS, MobsterFeedMetrics.Metric.PLAYBACK_ERROR, 1)
                     android.util.Log.e("MobsterShorts", "Shorts playback failed host=${runCatching { Uri.parse(pageUrl).host }.getOrNull() ?: "unknown"} error=${error.javaClass.simpleName}")
                     buffering = false
-                    if (MobsterCommunityMedia.isReference(pageUrl)) {
-                        if (recoveringNative) return
-                        val owner = MobsterSession.accountId.value
-                        if (owner == null || nativeRecovery.attempts >= 2) {
-                            failure = "This video couldn't be played after recovery attempts."
-                            return
-                        }
-                        recoveringNative = true
-                        buffering = true
-                        val failedItem = player.currentMediaItem
-                        val retryGeneration = manualRetryGeneration
-                        val sessionGeneration = MobsterSession.sessionGeneration.value
-                        fun stillFailedSource() = activeNow && coordinator.ownsEpoch(routeEpoch) && coordinator.activeMediaId == pageUrl &&
-                            coordinator.player === player && player.currentMediaItem == failedItem &&
-                            player.playerError === error && manualRetryGeneration == retryGeneration &&
-                            MobsterSession.sessionGeneration.value == sessionGeneration &&
-                            MobsterSession.accountId.value == owner && evidenceOwner.matchesCurrent()
-                        recoveryScope.launch {
-                            try {
-                                // Allow the error dispatch to finish before inspecting ownership.
-                                kotlinx.coroutines.yield()
-                                var switched = false
-                                while (!switched && stillFailedSource()) {
-                                    val tier = nativeRecovery.nextQuality(coordinator.activeQuality) ?: break
-                                    val raw = MobsterCommunityMedia.resolvePlayback(pageUrl,tier)
-                                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                                    if (!stillFailedSource()) return@launch
-                                    switched = coordinator.switchNativeQuality(pageUrl,index,raw,recovery=true,epoch=routeEpoch)
-                                }
-                                if (!switched && stillFailedSource()) {
-                                    failure = "This video couldn't be played after recovery attempts."
-                                }
-                            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                            catch (_: Exception) {
-                                if (stillFailedSource())
-                                    failure = "This video couldn't be played after recovery attempts."
-                            } finally { recoveringNative = false }
-                        }
-                        return
-                    }
                     if (resolverRefreshToken < 2 && shouldRefreshShortStream(error)) {
                         android.util.Log.w(
                             "MobsterPlaybackMetrics",
@@ -2075,8 +1688,10 @@ private fun ShortInlinePlayer(
 
     Box(modifier) {
         if (!isActive) {
-            MobsterVideoPoster(pageUrl, thumbnail, contentDescription = null,
-                modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            if (thumbnail.isNotBlank()) {
+                AsyncImage(model = thumbnail, contentDescription = null,
+                    modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            }
         } else if (failure.isNotBlank()) {
             Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
                 Column(
@@ -2092,7 +1707,6 @@ private fun ShortInlinePlayer(
                             firstFrameRendered = false
                             buffering = true
                             resolverRefreshToken = 0
-                            nativeRecovery.reset()
                             manualRetryGeneration += 1
                         }) { Text("Retry") }
                         TextButton(onClick = {
@@ -2104,27 +1718,27 @@ private fun ShortInlinePlayer(
                 }
             }
         } else if (!prepared || !ownsNativePlayer) {
-            MobsterVideoPoster(pageUrl, thumbnail, contentDescription = null,
-                modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            if (thumbnail.isNotBlank()) {
+                AsyncImage(model = thumbnail, contentDescription = null,
+                    modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            }
             ShortsVideoLoader()
         } else {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { ctx ->
                     SwipeThroughPlayerView(ctx).apply {
+                        player = activeNativePlayer
                         useController = false
                         resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
                         setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
                     }
                 },
-                update = { view ->
-                    val owned = coordinator.ownsEpoch(routeEpoch) && coordinator.activeMediaId == pageUrl
-                    MobsterVideoSurface.attach(view, activeNativePlayer.takeIf { owned }, MobsterVideoSurface.Role.INLINE)
-                },
-                onRelease = MobsterVideoSurface::detach
+                update = { view -> view.player = activeNativePlayer },
+                onRelease = { view -> view.player = null }
             )
-            if (!firstFrameRendered) {
-                MobsterVideoPoster(pageUrl, thumbnail, contentDescription = null,
+            if (!firstFrameRendered && thumbnail.isNotBlank()) {
+                AsyncImage(model = thumbnail, contentDescription = null,
                     modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
             }
             if (!firstFrameRendered || buffering) {

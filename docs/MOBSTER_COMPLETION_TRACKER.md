@@ -1,33 +1,6 @@
 # Mobster completion tracker
 
-## Video search, December 27, 2026
-
-- [PR 248](https://github.com/inzyhere/Mobster/pull/248) shipped at `322cfea8`.
-  [Repeat searches, coverage and latency](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#production-results-on-december-27)
-- [PR 246](https://github.com/inzyhere/Mobster/pull/246) shipped at `dc6b48be`.
-  [Hindi tutorial results and production checks](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#tutorial-search-on-december-27)
-- [PR 244](https://github.com/inzyhere/Mobster/pull/244) shipped on the API at
-  `7be2e996`. [FreeSerp background window and verification](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#freeserp-response-time-on-december-27)
-- The API first enabled keyless FreeSerp Global at `ff127af3`.
-  [Live searches, missed queries and rollback](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#public-web-search-on-december-27)
-- Home recovery shipped at `9811fdc5` from [PR 241](https://github.com/inzyhere/Mobster/pull/241).
-  [Home recovery and live indexing](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#home-feed-recovery-on-december-27)
-- Queue priority shipped at `b648258d` from [PR 239](https://github.com/inzyhere/Mobster/pull/239).
-  [Queue and live checks](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#publisher-queue-release-on-december-27)
-- [Guest search](https://search.mobster.online/) shipped at `8f06c418` and
-  the live query-sharing notice was updated at `efb474e0`.
-  Verified search and refresh on the public site. See the
-  [web release checks](../web/search/README.md).
-- Production API beta shipped at `71acd172`. Health, readiness and search
-  were verified. [Deployment record](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#beta-deployment-on-december-26)
-- Independent discovery, breadth, latency and relevance remain in progress.
-  [Field measurements](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#publisher-slots-and-field-queries-on-december-26)
-- Track production and improvements in parallel under the
-  [release policy](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#release-policy).
-
-## Historical tracker
-
-Updated: 2026-12-10 (historical checkpoint; current signup review: [Phone-verified signup](PHONE_VERIFIED_SIGNUP.md))
+Updated: 2026-12-10
 
 Primary implementation branch: `feature/mobster-discovery-feed`
 
@@ -1992,11 +1965,3 @@ GitHub commit diffs were inspected for all five source commits. Static inspectio
 - The final APK remains OpenCode-only. No production deployment, Firebase secret provisioning, billing enablement or production resource change occurred.
 
 **Completion state: incomplete.** PeerTube Pulse source support and targeted adapter regression cases are in place, but the exact-host allowlist, full repository validation, OpenCode APK build and device regression remain open.
-
-### 2026-12-26 — Smart Offline Library (#185)
-
-Implemented source occurrence ordering, durable playlist groups, local playback/resume, exact safe transfer reuse and portable manifest export/explicit restore in the combined review source. See [the contract and actual verification record](MOBSTER_OFFLINE_LIBRARY.md). Keep issue #185 open until Android and remaining physical-folder/device requirements are verified. No APK or production deploy.
-
-### 2026-12-26 — Release lint and Android regression verification
-
-Exact combined review source was compiled locally in debug and release Kotlin variants. Local release lint initially found 391 errors: 381 AndroidX Media3 unstable-API opt-ins, four misleading indentation reports, three API-level issues, one extractor-to-codec flag mismatch, one receiver export flag, and one Compose StateFlow read. Fixed with explicit version-pinned AndroidX opt-ins (no blanket lint suppression), Android 14-only UIDT service enablement and guarded call, correct unencrypted complete-sample flag mapping with tests, a non-exported receiver, observed StateFlow and indentation repairs. Fresh targeted Android tests: 20 passed, 0 failed/skipped (7 offline library, 2 SMS, 3 GIF, 6 music timeline, 2 muxer flags). Fresh release lint: 0 errors, 279 warnings, 30 hints; Gradle task succeeded. No APK, GitHub workflow or production deploy. Device-level verification, provider credentials/authorization, and search live quality remain independent release gates.

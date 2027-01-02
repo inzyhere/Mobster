@@ -27,8 +27,6 @@ import java.net.URI
 import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -61,13 +59,10 @@ internal fun MobsterCameraPublisher(owner:String,room:MobsterLiveStudioApi.Room,
     var surfaceReady by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
-    var finishing by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Camera and microphone off.") }
     var now by remember { mutableStateOf(Instant.now()) }
     var job by remember { mutableStateOf<Job?>(null) }
     var encoder by remember { mutableStateOf<RtmpCamera2?>(null) }
-    var tunnel by remember { mutableStateOf<MobsterLiveRtmpTunnel?>(null) }
-    var previewEncoder by remember { mutableStateOf<RtmpCamera2?>(null) }
     var generation by remember { mutableIntStateOf(0) }
     var deadline by remember { mutableLongStateOf(0L) }
     var expiry by remember { mutableStateOf<Instant?>(null) }
@@ -78,14 +73,10 @@ internal fun MobsterCameraPublisher(owner:String,room:MobsterLiveStudioApi.Room,
         job?.cancel()
         job=null
         val old=encoder
-        val oldPreview=previewEncoder
         encoder=null
-        previewEncoder=null
-        tunnel?.close();tunnel=null
         // Stop even if prepare/start failed partway through.
         runCatching { old?.stopStream() }
         runCatching { old?.stopPreview() }
-        runCatching { oldPreview?.stopPreview() }
         deadline=0
         expiry=null
         activeGrant=null
@@ -93,17 +84,6 @@ internal fun MobsterCameraPublisher(owner:String,room:MobsterLiveStudioApi.Room,
         confirm=false
         status=message
     }
-    fun newCamera(id:Int)=RtmpCamera2(view,object:ConnectChecker {
-        private fun failed() {
-            if(generation==id) stop("Connection ended or denied. Start explicitly to retry.")
-        }
-        override fun onConnectionStarted(url:String) {if(generation==id) status="Connecting securely…"}
-        override fun onConnectionSuccess() {if(generation==id) {busy=false;status="Encoder connected · awaiting trusted Live status"}}
-        override fun onConnectionFailed(reason:String)=failed()
-        override fun onDisconnect()=failed()
-        override fun onAuthError()=failed()
-        override fun onAuthSuccess() {}
-    })
     val launcher=rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         permission=permitted()
         if(!permission) status="Camera and microphone permissions are required."
@@ -135,75 +115,31 @@ internal fun MobsterCameraPublisher(owner:String,room:MobsterLiveStudioApi.Room,
         if(resumed) while(true) {
             now=Instant.now()
             permission=permitted()
-            if((busy || encoder!=null || previewEncoder!=null) && (!permission || account!=owner || !now.isBefore(room.end) ||
+            if((busy || encoder!=null) && (!permission || account!=owner || !now.isBefore(room.end) ||
                 (deadline>0 && SystemClock.elapsedRealtime()>=deadline) ||
                 expiry?.let { !now.isBefore(it) }==true)) stop("Broadcast permission or lease ended.")
             delay(500)
         }
     }
-    LaunchedEffect(encoder,activeGrant,resumed,account) {
-        if (room.ephemeral && encoder!=null && activeGrant!=null && resumed && account==owner) {
-            val id=generation
-            while(generation==id) {
-                try {
-                    val latest=MobsterLiveStudioApi.dashboard(owner).rooms.firstOrNull { it.id==room.id }
-                    if(generation!=id) break
-                    if(latest==null || latest.state in setOf("ended","cancelled")) {
-                        stop("Live session ended.")
-                        break
-                    }
-                    if(latest.state=="broadcasting" && latest.heartbeat?.let { it.isAfter(Instant.now().minusSeconds(90)) }==true)
-                        status="Live · media confirmed by server"
-                    else status="Waiting for confirmed Live status"
-                } catch(e:CancellationException) {throw e}
-                catch(_:Exception) { if(generation==id) status="Waiting for confirmed Live status" }
-                delay(5_000)
-            }
-        }
-    }
-    val canStart=resumed && account==owner && surfaceReady && permission && !busy && !finishing && encoder==null &&
-        now.isBefore(room.end) && !now.isBefore(room.start.minusSeconds(120)) &&
-        (!room.ephemeral || previewEncoder!=null)
+    val canStart=resumed && account==owner && surfaceReady && permission && !busy && encoder==null &&
+        now.isBefore(room.end) && !now.isBefore(room.start.minusSeconds(120))
     Column(modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth()) {
-            Text(if(room.ephemeral) "Go live" else "Camera broadcast · test",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
+            Text("Camera broadcast · test",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
             TextButton(onClick={stop("Stopped.");onBack()}) {Text("Back")}
         }
         Text(room.title)
         Text(status)
         AndroidView(factory={view},modifier=Modifier.weight(1f).fillMaxWidth())
-        Text(if(room.ephemeral) "Foreground only. No video archive or replay. Maximum session: 10 minutes."
-            else "Foreground only. A connected encoder does not confirm public Live status. Maximum session: 10 minutes.")
+        Text("Foreground only. A connected encoder does not confirm public Live status. Maximum session: 10 minutes.")
         if(!permission) Button(enabled=resumed && account==owner,onClick={launcher.launch(permissions)}) {Text("Allow camera and microphone")}
-        if(room.ephemeral && previewEncoder==null && encoder==null && !busy && !finishing)
-            TextButton(enabled=resumed && account==owner && permission && surfaceReady && now.isBefore(room.end),onClick={
-                try {
-                    val preview=newCamera(generation+1)
-                    previewEncoder=preview
-                    // Camera only; audio preparation and network credential occur after Go live.
-                    preview.startPreview()
-                    status="Local camera preview · not broadcasting"
-                } catch(_:Exception) { stop("Could not open camera preview.") }
-            }) {Text("Start preview")}
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            Button(enabled=canStart,onClick={confirm=true}) {Text(if(room.ephemeral) "Go live" else "Start broadcast")}
-            OutlinedButton(enabled=!finishing && (room.ephemeral || busy || encoder!=null),onClick={
+            Button(enabled=canStart,onClick={confirm=true}) {Text("Start broadcast")}
+            OutlinedButton(enabled=busy || encoder!=null,onClick={
                 val grant=activeGrant
                 stop("Capture stopped locally.")
                 val stoppedGeneration=generation
-                if(room.ephemeral && MobsterSession.accountId.value==owner) {
-                    finishing=true
-                    status="Capture stopped. Ending live session…"
-                    scope.launch {
-                        try {
-                            MobsterLiveStudioApi.action(owner,room.id,"finish")
-                            if(generation==stoppedGeneration) { status="Live ended. No replay."; onBack() }
-                        } catch(e:CancellationException) {throw e}
-                        catch(_:Exception) {
-                            if(generation==stoppedGeneration) status="Capture stopped; server finish unconfirmed. Lease expires automatically."
-                        } finally { finishing=false }
-                    }
-                } else if(grant!=null && MobsterSession.accountId.value==owner) {
+                if(grant!=null && MobsterSession.accountId.value==owner) {
                     status="Capture stopped. Revoking this session…"
                     scope.launch {
                         try {
@@ -216,12 +152,11 @@ internal fun MobsterCameraPublisher(owner:String,room:MobsterLiveStudioApi.Room,
                         }
                     }
                 }
-            }) {Text(if(room.ephemeral) "Finish" else "Stop")}
+            }) {Text("Stop")}
         }
     }
-    if(confirm) AlertDialog(onDismissRequest={confirm=false},title={Text(if(room.ephemeral) "Go live?" else "Start test broadcast?")},
-        text={Text(if(room.ephemeral) "Your camera and microphone will broadcast to authorized viewers. No video recording or replay is created."
-            else "Camera and microphone will send media to the configured test host. This rotates the previous publisher credential. Only use an authorized test room.")},
+    if(confirm) AlertDialog(onDismissRequest={confirm=false},title={Text("Start test broadcast?")},
+        text={Text("Camera and microphone will send media to the configured test host. This rotates the previous publisher credential. Only use an authorized test room.")},
         confirmButton={TextButton(enabled=canStart,onClick={
             confirm=false
             busy=true
@@ -229,41 +164,6 @@ internal fun MobsterCameraPublisher(owner:String,room:MobsterLiveStudioApi.Room,
             val id=++generation
             job=scope.launch {
                 try {
-                    if(BuildConfig.MOBSTER_LIVE_WSS_ORIGIN.isNotBlank()) {
-                        status="Preparing the private media server…"
-                        withContext(Dispatchers.IO) {
-                            MobsterLiveWssEndpoint.remote(BuildConfig.MOBSTER_LIVE_WSS_ORIGIN,
-                                BuildConfig.MOBSTER_LIVE_HLS_ORIGIN,room.id)
-                            val healthClient=okhttp3.OkHttpClient.Builder().followRedirects(false)
-                                .followSslRedirects(false).callTimeout(75,java.util.concurrent.TimeUnit.SECONDS).build()
-                            try {
-                                healthClient.newCall(okhttp3.Request.Builder()
-                                    .url(BuildConfig.MOBSTER_LIVE_HLS_ORIGIN+"/ready").build()).execute().use { response ->
-                                    check(response.isSuccessful)
-                                    val raw=response.body?.byteStream()?.use { source ->
-                                        val out=java.io.ByteArrayOutputStream()
-                                        val buffer=ByteArray(1024)
-                                        while(true) {
-                                            val n=source.read(buffer)
-                                            if(n<0) break
-                                            check(out.size()+n<=4096)
-                                            out.write(buffer,0,n)
-                                        }
-                                        out.toByteArray()
-                                    } ?: error("empty media readiness")
-                                    val ready=org.json.JSONObject(raw.toString(Charsets.UTF_8))
-                                    check(ready.optString("status")=="ready" &&
-                                        ready.optString("mode")=="guarded-pilot" &&
-                                        !ready.optBoolean("recording",true))
-                                }
-                            } finally {
-                                healthClient.dispatcher.executorService.shutdown()
-                                healthClient.connectionPool.evictAll()
-                            }
-                        }
-                        currentCoroutineContext().ensureActive()
-                        check(generation==id && MobsterSession.accountId.value==owner && permitted())
-                    }
                     val requestedAt=SystemClock.elapsedRealtime()
                     val grant=MobsterLiveStudioApi.issue(owner,room.id,nativeCamera=true)
                     currentCoroutineContext().ensureActive()
@@ -273,9 +173,18 @@ internal fun MobsterCameraPublisher(owner:String,room:MobsterLiveStudioApi.Room,
                     expiry=grant.expiry
                     activeGrant=grant
                     check(Instant.now().isBefore(grant.expiry) && SystemClock.elapsedRealtime()<deadline)
-                    val camera=previewEncoder ?: newCamera(id)
+                    val camera=RtmpCamera2(view,object:ConnectChecker {
+                        private fun failed() {
+                            if(generation==id) stop("Connection ended or denied. Start explicitly to retry.")
+                        }
+                        override fun onConnectionStarted(url:String) {if(generation==id) status="Connecting securely…"}
+                        override fun onConnectionSuccess() {if(generation==id) {busy=false;status="Encoder connected · awaiting trusted Live status"}}
+                        override fun onConnectionFailed(reason:String)=failed()
+                        override fun onDisconnect()=failed()
+                        override fun onAuthError()=failed()
+                        override fun onAuthSuccess() {}
+                    })
                     encoder=camera
-                    previewEncoder=null
                     camera.setVideoCodec(VideoCodec.H264)
                     camera.setAudioCodec(AudioCodec.AAC)
                     camera.getStreamClient().apply {
@@ -287,15 +196,7 @@ internal fun MobsterCameraPublisher(owner:String,room:MobsterLiveStudioApi.Room,
                     }
                     check(camera.prepareVideo(640,480,24,800_000,2,90))
                     check(camera.prepareAudio(64_000,32_000,false))
-                    val target=if(BuildConfig.MOBSTER_LIVE_WSS_ORIGIN.isNotBlank()) {
-                        val bridge=MobsterLiveRtmpTunnel(BuildConfig.MOBSTER_LIVE_WSS_ORIGIN,
-                            BuildConfig.MOBSTER_LIVE_HLS_ORIGIN,room.id,grant.token,grant.expiry) {
-                            scope.launch { if(generation==id) stop("Secure media tunnel closed.") }
-                        }
-                        tunnel=bridge
-                        bridge.encoderEndpoint
-                    } else endpoint(room.id,grant)
-                    camera.startStream(target)
+                    camera.startStream(endpoint(room.id,grant))
                 } catch(e:CancellationException) {throw e}
                 catch(_:Exception) {if(generation==id) stop("Could not start authorized broadcast.")}
             }

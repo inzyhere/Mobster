@@ -6,9 +6,9 @@ The Android account entry point uses Credential Manager. The shared Python API v
 
 Choose a long-lived HTTPS relying-party hostname controlled by the project. A project-owned hosting subdomain works. Passkeys created under a staging domain stay scoped to that relying party. Keep the test signing certificate on the staging domain and the release signing certificate on the production domain.
 
-Configure `MOBSTER_WEBAUTHN_RP_ID` and `MOBSTER_WEBAUTHN_RP_NAME` on the backend. For Android, configure `MOBSTER_ANDROID_ONLINE_CERT_SHA256` with the verified signing certificate fingerprint for the canonical Android application ID `online.mobster`. Preserve the old `MOBSTER_ANDROID_CERT_SHA256` setting for the legacy package until explicitly retiring it; the backend derives the matching APK-key-hash origin and serves the same fingerprint in Digital Asset Links. Set `MOBSTER_WEBAUTHN_ORIGINS` only for explicitly trusted HTTPS web origins. Android origins are derived exclusively from the verified signing fingerprints. The Android origin is `android:apk-key-hash:` followed by the unpadded base64url SHA-256 digest of the DER signing certificate. Set the Android build property `MOBSTER_ACCOUNT_API_URL` to the shared API's HTTPS origin. The API and relying party can have different hostnames.
+Configure `MOBSTER_WEBAUTHN_RP_ID` and `MOBSTER_WEBAUTHN_RP_NAME` on the backend. For Android, configure `MOBSTER_ANDROID_CERT_SHA256` with the verified signing certificate fingerprint; the backend derives the matching APK-key-hash origin and serves the same fingerprint in Digital Asset Links. Set `MOBSTER_WEBAUTHN_ORIGINS` when explicit web or separately managed Android origins are required. Origins are an explicit JSON array of HTTPS web origins and Android origins. The Android origin is `android:apk-key-hash:` followed by the unpadded base64url SHA-256 digest of the DER signing certificate. Set the Android build property `MOBSTER_ACCOUNT_API_URL` to the shared API's HTTPS origin. The API and relying party can have different hostnames.
 
-Publish `/.well-known/assetlinks.json` at the relying-party hostname, with a direct HTTP 200 response and an application/json content type. Use both relations `delegate_permission/common.handle_all_urls` (passkey domain ownership) and `delegate_permission/common.get_login_creds` (credential sharing), Android package `online.mobster` and the colon-separated SHA-256 certificate fingerprint. The Python host serves this independently of the old package statement when `MOBSTER_ANDROID_ONLINE_CERT_SHA256` is configured; existing legacy trust is preserved. A separate static host can serve the same JSON. Firebase Hosting provides HTTPS subdomains for this association independently of Firebase Authentication.
+Publish `/.well-known/assetlinks.json` at the relying-party hostname, with a direct HTTP 200 response and an application/json content type. Use the relation `delegate_permission/common.get_login_creds`, Android package `com.inzyhere.universalvideoextractor` and the colon-separated SHA-256 certificate fingerprint. The Python host can serve this file when `MOBSTER_ANDROID_CERT_SHA256` is configured. A separate static host can serve the same JSON. Firebase Hosting provides HTTPS subdomains for this association independently of Firebase Authentication.
 
 ## API contract
 
@@ -109,28 +109,6 @@ Production storage inspection confirmed Neon object storage enabled and existing
 
 ### Android passkey troubleshooting
 
-Changing Android application ID installs a separate app; Android will not migrate private app data or Keystore automatically. The Kotlin source namespace stays unchanged, and the account UUID and relying party stay unchanged. Register the new Firebase app separately before enabling real legacy Firebase messaging/auth. The APK's *signing certificate* SHA-256 is different from its APK file SHA-256.
-An APK built with a newly generated local debug key or different CI signing key
-cannot use a production passkey RP until its exact signing identity is
-authorized. Keep a stable private signing key; never publish or send it,
-authorize arbitrary debug keys, or disable Credential Manager/WebAuthn origin
-validation. Verify the actual package and certificate on a signed APK with:
-
-```bash
-python scripts/verify-passkey-apk.py --apk /path/to/Mobster.apk --apksigner /path/to/apksigner --aapt2 /path/to/aapt2 --rp-id <actual-rp-host>
-```
-
-Account-enabled Termux and release builds now also run this check against their
-compiled RP and fail before copying/publishing an unassociated APK. Intentional
-guest-only builds with both account API and RP blank are exempt. The checker
-requires a direct HTTPS JSON association with the exact APK package, every
-actual signing certificate, and the credential-sharing relation. It does not
-change the server trust list. Configure the verified, owner-controlled signing
-fingerprint(s) in the account API environment; preserve existing trusted
-identities while rotating keys and verify the published association and WebAuthn
-ceremonies before removing a previous key. Do not change the RP hostname to work
-around certificate association: existing credentials are scoped to that RP.
-
 Set Gradle property `MOBSTER_PASSKEY_RP_ID` to the same DNS hostname as server `MOBSTER_WEBAUTHN_RP_ID` when the account API hostname differs. The Android manifest now references a build-generated Digital Asset Links statement. The app checks the actual server-supplied RP's public association on provider failure for certificate mismatch, missing/redirected file, or invalid content type. It does not trust an unmatched certificate or bypass WebAuthn. A 200 response for options or assetlinks does not establish successful biometric credential creation; a successful verify request is required. Logcat tag MobsterPasskey reports only provider exception class and operation, not credential JSON, tokens or raw provider errors.
 
 Account settings now explicitly ask for an existing sign-in method before starting a credential change. Password-only accounts must confirm using the existing password, then enter the new-passkey registration ceremony; passkey-only accounts must prove the existing passkey first; users with both can choose. Server confirmation and session revocation remain mandatory. Test on a physical Android device with the correct signing certificate, including cancellation and retries, creation, sign-in, and adding a passkey to a password-only account. Do not delete an existing working credential to troubleshoot.
@@ -139,15 +117,3 @@ Account settings now explicitly ask for an existing sign-in method before starti
 ### Zero-hosting-cost upload queue processing
 
 A trusted local host with the backend dependencies, ClamAV (including current signatures), FFprobe and private database/storage environment can run a bounded queue drain. Render Free web services are not dedicated workers; do not substitute a public API endpoint that grants safety clearance or a fake scanner. From the repository's backend directory, run `python worker.py --check` for read-only preflight, or `python worker.py --drain --max-cycles 100` to refresh signatures and process ready jobs until idle or the cycle limit. A successful drain does not establish that every upload is approved: expired grants, delayed retries, rights and moderation still govern publication. Never commit environment credentials, never publish arbitrary private files, and do not run staging/chat cleanup during a drain. Continuous processing needs a trusted running host using `python worker.py`. Termux is an optional host if its scanner and metadata tools pass preflight; no Android APK changes or paid worker are required for this command.
-
-### Owner-signed local builds (no GitHub APK workflow)
-
-Create and back up the permanent PKCS12 signing key locally in Termux, never in the repository or cloud CI. The local build helper uses `~/mobster-signing/mobster.p12` (alias `mobster`) if readable, or an explicit `MOBSTER_OWNER_KEYSTORE` and `MOBSTER_OWNER_KEY_ALIAS`. It prompts locally for the keystore password, signs the assembled APK in a separate output file, verifies that APK and its actual relying-party association, then copies `Mobster-owner-signed.apk` into Downloads. The original Gradle debug APK is not published. An explicitly configured missing keystore is rejected before assembly. The final association gate remains fail-closed. Register only the owner-controlled public certificate SHA-256 for the exact app package; never send the keystore or password. Run one combined build after source review, not a new APK build per patch.
-
-### Browser passkeys on Mobster web (related origins; staged)
-
-The production relying-party ID observed in live authentication options on 2026-12-26 is `mobster-platform-api-3kk4.onrender.com`. Do not migrate it or re-enroll Android credentials. Use [WebAuthn Level 3 Related Origin Requests](https://www.w3.org/TR/webauthn-3/#sctn-validating-relation-origin) and [Chrome guidance](https://developer.chrome.com/blog/passkeys-updates-chrome-129): the original RP serves a JSON `/.well-known/webauthn` documenting the two associated website origins. The browser must support ROR and the backend must independently verify the exact signed origin and original RP ID.
-
-New optional setting: `MOBSTER_WEBAUTHN_RELATED_ORIGINS=["https://mobster.online","https://m.mobster.online"]`. It is intentionally a separate exact allowlist of the project's two owned HTTPS origins; existing `MOBSTER_WEBAUTHN_ORIGINS`, RP ID, Android certificate settings and assetlinks responses remain unchanged. By default the related-origin endpoint returns 404 and no new trust exists. The website only offers passkey sign-in when the fixed existing backend's related-origin document confirms its origin and the browser supports the ceremony. PHP creates a one-shot session-bound challenge and checks the exact signed client-data origin before the existing server's cryptographic assertion verification; tokens remain server-side. New signup stays gated on mobile OTP.
-
-Tests: 21 existing/extended passkey configuration and APK association unit tests, three real cryptographic signed assertion tests (both related web and original origins accepted, unauthorized origin and altered RP rejected), six PHP passkey browser-origin checks, JS encoding tests, and guest/authenticated fixture Chrome smoke. No live credential, database, migration or production auth config mutations. Release independently against **current live backend** commit, not the unreleased canonical migration set; verify assetlinks equality, RP/Android sign-in continuity, exact related origins JSON, genuine web device passkey and existing account ID before calling it working. No replacement service or account.
