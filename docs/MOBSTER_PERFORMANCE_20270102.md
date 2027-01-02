@@ -83,3 +83,53 @@ on the next compatible service deployment; PostgreSQL remains authoritative.
 References: [Valkey eviction](https://valkey.io/topics/lru-cache/),
 [Valkey Python connections](https://valkey-py.readthedocs.io/en/stable/connections.html),
 [official Valkey container](https://hub.docker.com/r/valkey/valkey).
+
+## P1e. Existing static compression verified live
+
+Read-only HTTPS checks on 2 January 2027 tested the actual public app
+JavaScript, CSS and search assets with separate identity, Brotli and gzip
+requests, then decoded each compressed response and compared the exact
+uncompressed bytes. All five tested URLs returned 200 and byte-equal content.
+The compressed responses advertise `Vary: Accept-Encoding`.
+
+| First-party resource | Identity bytes | Brotli bytes | Gzip bytes |
+|---|---:|---:|---:|
+| mobster.online/assets/app.js | 13,887 | 4,159 | 4,436 |
+| mobster.online/assets/styles.css | 7,737 | 2,240 | 2,486 |
+| m.mobster.online/assets/app.js | 13,887 | 4,159 | 4,436 |
+| search.mobster.online/search.js | 13,242 | 3,883 | 4,165 |
+| search.mobster.online/search.css | 4,507 | 1,616 | 1,779 |
+
+Do not add an extra compression layer to these hosts: the existing serving
+layer already provides the desired representation. This verifies actual
+transfer sizes and integrity for these public files, not live API latency
+or all conditional/Range behavior. No hosting settings were changed.
+
+## P1e. First real WebP delivery path
+
+The optional `MOBSTER_PUBLIC_THUMBNAIL_WEBP_ENABLED=true` enables negotiated
+WebP for already-normalized, public custom catalogue video/audio artwork.
+The original 48KiB-bounded JPEG remains unchanged. The endpoint retains
+its current live privacy, moderation, rights, owner, storage, deletion and
+publication gates and no-store response, with Vary: Accept when enabled.
+The converter runs while the existing owner share lock is held.
+
+The representation is generated only for explicit acceptable WebP requests;
+the candidate must meet the existing verified encoder's source identity,
+size reduction, quality and dimension checks. Two nonblocking encoding
+slots, coalescing, and a 32-entry/1MiB/60-second process-local memory limit
+bound the work. If busy, corrupt, larger, unsupported or not beneficial,
+return the original JPEG. No new persistent derivative storage or database
+migration. The Android shared loader requests WebP only for this exact
+configured first-party endpoint and respects its live eligibility check;
+never add headers or caching to signed/private/third-party image URLs.
+
+A synthetic 640x360 detailed fixture encoded to 38,624 bytes as JPEG and
+12,442 bytes as WebP (67.8% smaller), with the same dimensions. Tests cover
+real decode, explicit negotiation, busy fallback, TTL, and revocation /
+unpublication even after a representation has been warmed. No production
+flag was enabled. For all uploaded photo originals and animated GIFs,
+continue preserving original media. A separate authorized image-gallery
+derivative object workflow needs verified object-storage capacity, quota
+accounting, source version binding, deletion lifecycle and serving ACL;
+never create extra storage or relay arbitrary media blindly.

@@ -123,9 +123,13 @@ def url(connection, asset):
 
 
 def serve(api, environ, start_response):
-    def reply(status, data=b""):
-        start_response(status, [("Content-Type", "image/jpeg"), ("Content-Length", str(len(data))),
-            ("Cache-Control", "private, no-store"), ("X-Content-Type-Options", "nosniff")])
+    negotiate = os.getenv("MOBSTER_PUBLIC_THUMBNAIL_WEBP_ENABLED", "").strip().lower() == "true"
+    def reply(status, data=b"", mime="image/jpeg"):
+        headers = [("Content-Type", mime), ("Content-Length", str(len(data))),
+                   ("Cache-Control", "private, no-store"), ("X-Content-Type-Options", "nosniff")]
+        if negotiate:
+            headers.append(("Vary", "Accept"))
+        start_response(status, headers)
         return [data]
     if environ.get("REQUEST_METHOD", "GET").upper() != "GET":
         return reply("405 Method Not Allowed")
@@ -141,7 +145,17 @@ def serve(api, environ, start_response):
                     return reply("404 Not Found")
                 cur.execute("SELECT t.jpeg_bytes" + GATE, (asset,))
                 row = cur.fetchone()
-        return reply("200 OK", bytes(row[0])) if row else reply("404 Not Found")
+                if not row:
+                    return reply("404 Not Found")
+                original = bytes(row[0])
+                # Keep the existing owner share lock through optional bounded
+                # conversion; don't extend the post-authorization race window.
+                if negotiate:
+                    from .public_thumbnail_representation import public_thumbnail_representations
+                    data, mime = public_thumbnail_representations.select(original, environ.get("HTTP_ACCEPT", ""))
+                else:
+                    data, mime = original, "image/jpeg"
+        return reply("200 OK", data, mime)
     except (ValueError, TypeError):
         return reply("404 Not Found")
     except Exception:

@@ -4,6 +4,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MobsterImageCachePolicyTest {
+    @Test fun webpNegotiationOnlyTargetsOwnRevocablePublicThumbnailEndpoint() {
+        val origin = "https://api.example.test"
+        val path = "/v1/media/custom-thumbnail/11111111-1111-4111-8111-111111111111"
+        assertTrue(MobsterImageCachePolicy.ownedPublicThumbnail(origin + path, origin))
+        for (url in listOf("https://evil.example.test" + path, origin + path + "?token=x",
+            origin + path + "#fragment", "http://api.example.test" + path,
+            origin + "/v1/media/private-original/social_post/x/y/image",
+            origin + "/v1/media/custom-thumbnail/not-a-uuid")) {
+            assertFalse(url, MobsterImageCachePolicy.ownedPublicThumbnail(url, origin))
+        }
+        assertFalse(MobsterImageCachePolicy.ownedPublicThumbnail(origin + path, ""))
+    }
     @Test fun onlyVettedPublicArtworkMayBeCachedOnDisk() {
         assertEquals(MobsterImageCachePolicy.Policy(true,true),
             MobsterImageCachePolicy.network("https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg",false,null))
