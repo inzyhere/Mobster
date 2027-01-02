@@ -67,6 +67,17 @@ jobs:
           bundles=("$backup"/mobster-*)
           test "${#bundles[@]}" = 1
           (cd "${bundles[0]}" && sha256sum -c SHA256SUMS)
+          bash deploy/selfhost/backup-health.sh "$backup" 30
+          if bash deploy/selfhost/backup-health.sh "$PORTABLE_FIXTURE_ROOT/backup-source" 30; then exit 1; fi
+          if bash deploy/selfhost/backup-from-config.sh; then exit 1; fi
+          touch -d '48 hours ago' "${bundles[0]}/database.pgdump.age"
+          if bash deploy/selfhost/backup-health.sh "$backup" 30; then exit 1; fi
+          touch "${bundles[0]}/database.pgdump.age"
+          cp "${bundles[0]}/SHA256SUMS" "$PORTABLE_FIXTURE_ROOT/checksum"
+          printf '%064d  database.pgdump.age\n' 0 > "${bundles[0]}/SHA256SUMS"
+          if bash deploy/selfhost/backup-health.sh "$backup" 30; then exit 1; fi
+          cp "$PORTABLE_FIXTURE_ROOT/checksum" "${bundles[0]}/SHA256SUMS"
+          bash deploy/selfhost/backup-health.sh "$backup" 30
           test "$(find "${bundles[0]}" -maxdepth 1 -type f | wc -l)" = 2
           "${compose[@]}" exec -T postgres createdb -U postgres -O mobster_migrator mobster_rehearsal_restore
           age --decrypt --identity "$PORTABLE_FIXTURE_ROOT/fixture.agekey" "${bundles[0]}/database.pgdump.age" |

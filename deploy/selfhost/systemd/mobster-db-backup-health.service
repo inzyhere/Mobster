@@ -1,0 +1,17 @@
+[Unit]
+Description=Verify Mobster encrypted database backup freshness and checksum
+RequiresMountsFor=/mnt/mobster-backup
+
+[Service]
+Type=oneshot
+User=mobster-backup
+WorkingDirectory=/opt/mobster/current
+ExecStart=/usr/bin/bash /opt/mobster/current/deploy/selfhost/backup-health.sh /mnt/mobster-backup 30
+TimeoutStartSec=15min
+UMask=0077
+Nice=10
+IOSchedulingClass=idle
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true

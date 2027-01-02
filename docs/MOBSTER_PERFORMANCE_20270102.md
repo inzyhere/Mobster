@@ -162,3 +162,39 @@ operator's existing policy; no new cloud logging service is required.
 
 References: [OpenTelemetry Python instrumentation](https://opentelemetry.io/docs/languages/python/instrumentation/),
 [official SDK release](https://pypi.org/project/opentelemetry-sdk/1.46.2/).
+
+## P4. Automated encrypted backup and recovery-point monitoring
+
+The existing PostgreSQL 18 backup-postgres.sh remains the authoritative
+encrypted writer. The new host-only systemd template runs it once daily
+at 20:30 UTC (02:00 IST), with a small randomized delay and no retry storm.
+A separate daily check verifies that the newest completed ciphertext is
+no older than 30 hours, on the approved mounted filesystem, and matches
+the expected fixed-file checksum. It fails closed on missing, unmounted,
+stale, symlinked or corrupt backups. It does not decrypt or delete a backup.
+
+Source templates under deploy/selfhost/systemd/ are **not enabled** on
+production. Install only on the authorized actual OCI host after:
+- independently mounted zero-cost backup capacity and real restore verified;
+- a dedicated operator-controlled account mobster-backup with explicit
+  local Docker access and ownership of /mnt/mobster-backup mode 0700;
+  Docker access is effectively host administrator access, never expose it
+  to API or upload workers;
+- repository at reviewed absolute path /opt/mobster/current, and a protected
+  /etc/mobster/backup.env file containing only approved Compose secret paths,
+  project name, public age recipient and the two verified admission flags
+  MOBSTER_BACKUP_INDEPENDENT_MOUNT_VERIFIED=true and
+  MOBSTER_BACKUP_RESTORE_VERIFIED=true.
+
+The age private recovery identity remains separate/offline. The backup
+health timer checks freshness and ciphertext integrity, not restorability
+by itself. Systemd nonzero status and the host journal surface a failure
+with no new paid notification service; configure the operator's existing
+monitoring to watch these units. Enable both timers only after an actual
+successful manual run and independent restore. Do not delete retained
+generations until quota and recovery retention rules are approved.
+
+The disposable PG18 CI rehearsal exercises the actual mounted destination,
+fresh checksum, rejected unmounted source, unapproved adapter, stale
+ciphertext and corrupt checksum before restoring the verified synthetic
+archive. No live data or cloud resource is created.

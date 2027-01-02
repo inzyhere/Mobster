@@ -1,0 +1,21 @@
+[Unit]
+Description=Mobster encrypted PostgreSQL backup
+RequiresMountsFor=/mnt/mobster-backup
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+User=mobster-backup
+WorkingDirectory=/opt/mobster/current
+EnvironmentFile=/etc/mobster/backup.env
+ExecStart=/usr/bin/bash /opt/mobster/current/deploy/selfhost/backup-from-config.sh
+TimeoutStartSec=50min
+UMask=0077
+Nice=10
+IOSchedulingClass=idle
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/mnt/mobster-backup
