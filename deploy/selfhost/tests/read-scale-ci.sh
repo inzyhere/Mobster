@@ -50,14 +50,16 @@ for role in primary secondary; do
 done
 docker run --rm --network "$name" -v "$PWD/deploy/selfhost/read-scale-haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro" \
   haproxy:3.2.31 haproxy -c -f /usr/local/etc/haproxy/haproxy.cfg >/dev/null
-docker run -d --name "$name-proxy" --network "$name" --read-only --cap-drop ALL --security-opt no-new-privileges \
-  -p 127.0.0.1::8080 -v "$PWD/deploy/selfhost/read-scale-haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro" \
+docker run -d --name "$name-proxy" --network "$name" --network-alias proxy-fixture \
+  --read-only --cap-drop ALL --security-opt no-new-privileges \
+  -v "$PWD/deploy/selfhost/read-scale-haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro" \
   haproxy:3.2.31 >/dev/null
-export MOBSTER_FIXTURE_PROXY_PORT
-MOBSTER_FIXTURE_PROXY_PORT=$(docker port "$name-proxy" 8080/tcp | sed -n 's/^127\.0\.0\.1://p')
-python - <<'PY'
-import os, time, urllib.request
-base="http://127.0.0.1:"+os.environ["MOBSTER_FIXTURE_PROXY_PORT"]
+# Docker internal networks intentionally do not publish host ports. Run a
+# disposable client inside the same isolated network instead of opening one.
+docker run --rm -i --network "$name" --read-only --user 10001:10001 \
+  --cap-drop ALL --security-opt no-new-privileges python:3.12-slim python - <<'PY'
+import time, urllib.request
+base="http://proxy-fixture:8080"
 def request(path,method="GET"):
     req=urllib.request.Request(base+path,method=method,data=b"x" if method=="POST" else None)
     with urllib.request.urlopen(req,timeout=3) as r:return r.read()
@@ -76,9 +78,10 @@ for _ in range(5):
 print("Real HAProxy distributed allowlisted GETs; search, writes and media stayed primary.")
 PY
 docker stop "$name-secondary" >/dev/null
-python - <<'PY'
-import os,time,urllib.request
-url="http://127.0.0.1:"+os.environ["MOBSTER_FIXTURE_PROXY_PORT"]+"/v1/topics"
+docker run --rm -i --network "$name" --read-only --user 10001:10001 \
+  --cap-drop ALL --security-opt no-new-privileges python:3.12-slim python - <<'PY'
+import time,urllib.request
+url="http://proxy-fixture:8080/v1/topics"
 for _ in range(36):
     try:
         responses=[]
