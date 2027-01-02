@@ -69,6 +69,8 @@ jobs:
           php web/tests/account.test.php
           php web/tests/factor.test.php
           node --test web/tests/*.test.mjs
+      - name: Verify isolated public-topic Valkey cache
+        run: bash deploy/selfhost/tests/topic-cache-ci.sh
       - name: Test verification receipt
         if: success()
         run: echo "Backend suite passed with disposable PostgreSQL at $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"

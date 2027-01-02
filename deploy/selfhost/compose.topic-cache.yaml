@@ -1,0 +1,39 @@
+# Optional public taxonomy cache; pair with compose.yaml and compose.postgres.yaml.
+# No public port, persistent volume, external service or authoritative state.
+services:
+  api:
+    networks:
+      - default
+      - postgres_private
+      - topic_cache_private
+    secrets:
+      - mobster_topic_cache_password
+    environment:
+      MOBSTER_PUBLIC_TOPIC_CACHE_ENABLED: "true"
+      MOBSTER_ROUTE_LATENCY_ENABLED: "true"
+  public-topic-cache:
+    image: valkey/valkey:8.1.13
+    user: "999:999"
+    networks:
+      - topic_cache_private
+    secrets:
+      - mobster_topic_cache_acl
+    read_only: true
+    tmpfs:
+      - /data:rw,noexec,nosuid,size=16m
+    command: ["valkey-server", "--bind", "0.0.0.0", "--protected-mode", "yes", "--aclfile", "/run/secrets/mobster_topic_cache_acl", "--maxmemory", "16mb", "--maxmemory-policy", "allkeys-lru", "--save", "", "--appendonly", "no", "--dir", "/data"]
+    mem_limit: 64m
+    pids_limit: 64
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+networks:
+  topic_cache_private:
+    internal: true
+secrets:
+  mobster_topic_cache_password:
+    file: ${MOBSTER_TOPIC_CACHE_PASSWORD_FILE:?Set private public-topic cache password file}
+  mobster_topic_cache_acl:
+    file: ${MOBSTER_TOPIC_CACHE_ACL_FILE:?Set private restricted Valkey ACL file}

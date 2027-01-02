@@ -140,6 +140,7 @@ except (ValueError, RuntimeError) as exc:
     logging.getLogger(__name__).error("Passkey configuration is invalid: %s", exc)
     passkey_auth = None
 upload_storage = optional_upload_storage()
+from mobster.public_topic_cache import configured_public_topic_cache
 api = create_feed_app(
     connection_factory=connect_database,
     cursor_secret=CURSOR_SECRET,
@@ -155,6 +156,7 @@ api = create_feed_app(
     email_signup_service=email_signup_service,
     factor_login=factor_login,
     factor_management=factor_management,
+    public_topic_cache=configured_public_topic_cache(os.environ, CURSOR_SECRET),
 )
 
 
