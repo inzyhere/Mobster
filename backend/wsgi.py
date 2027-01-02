@@ -24,6 +24,7 @@ from mobster.rate_limit import DatabaseRateLimitMiddleware
 from mobster.search_gateway import SearchGateway
 from mobster.video_maintenance_trigger import PATH as MAINTENANCE_PATH, VideoMaintenanceTrigger
 from mobster.feed_repository import PostgresFeedRepository
+from mobster.read_replica import ReadReplicaMiddleware, replica_mode
 
 
 def _required_env(name: str) -> str:
@@ -33,6 +34,8 @@ def _required_env(name: str) -> str:
     return value
 
 
+# Validate replica admission before any potential database startup/migration.
+READ_REPLICA_MODE = replica_mode(os.environ)
 DATABASE_URL = _required_env("DATABASE_URL")
 CURSOR_SECRET_HEX = _required_env("MOBSTER_CURSOR_SECRET_HEX")
 try:
@@ -319,26 +322,28 @@ operator_api = OperatorHttp(consumer_status_api, connect_database, operator_sess
 app = PrefixAndHealthMiddleware(DatabaseRateLimitMiddleware(operator_api, connect_database, CURSOR_SECRET),
                                 maintenance=maintenance)
 
-# WSGI does not start the ASGI notification fan-out drainer.
-from mobster.notification_relay import NotificationRelay
-app = NotificationRelay(connect_database).wrap(app)
+# Only the primary schedules demand-driven relays and background drains.
+if not READ_REPLICA_MODE:
+    # WSGI does not start the ASGI notification fan-out drainer.
+    from mobster.notification_relay import NotificationRelay
+    app = NotificationRelay(connect_database).wrap(app)
 
-# Free, demand-driven upload staging maintenance. Heavy scanning remains separate.
-from mobster.upload_maintenance_relay import UploadMaintenanceRelay
-app = UploadMaintenanceRelay(connect_database, upload_storage).wrap(app)
+    # Free, demand-driven upload staging maintenance. Heavy scanning remains separate.
+    from mobster.upload_maintenance_relay import UploadMaintenanceRelay
+    app = UploadMaintenanceRelay(connect_database, upload_storage).wrap(app)
 
-# Opt-in, expiring operator-only external scan bridge; never a user endpoint.
-from mobster.remote_upload_worker import RemoteUploadWorker
-app = RemoteUploadWorker(connect_database, upload_storage).wrap(app)
+    # Opt-in, expiring operator-only external scan bridge; never a user endpoint.
+    from mobster.remote_upload_worker import RemoteUploadWorker
+    app = RemoteUploadWorker(connect_database, upload_storage).wrap(app)
 
-# Optional bounded poster generation for free deployments without a dedicated worker.
-from mobster.video_thumbnail_relay import VideoThumbnailRelay
-app = VideoThumbnailRelay(connect_database, upload_storage).wrap(app)
+    # Optional bounded poster generation for free deployments without a dedicated worker.
+    from mobster.video_thumbnail_relay import VideoThumbnailRelay
+    app = VideoThumbnailRelay(connect_database, upload_storage).wrap(app)
 
-# Cleanup does not require a paid dedicated worker; explicit relay and trigger
-# remain off until configured. Admission and provider verification stay separate.
-from mobster.ephemeral_maintenance_relay import EphemeralMaintenanceRelay
-app = EphemeralMaintenanceRelay(connect_database).wrap(app)
+    # Cleanup does not require a paid dedicated worker; explicit relay and trigger
+    # remain off until configured. Admission and provider verification stay separate.
+    from mobster.ephemeral_maintenance_relay import EphemeralMaintenanceRelay
+    app = EphemeralMaintenanceRelay(connect_database).wrap(app)
 
 # Public Admin association and host boundary before any database-backed relay.
 app = OperatorDomainMiddleware(app, operator_domain_association)
@@ -351,3 +356,5 @@ if os.environ.get("MOBSTER_ROUTE_LATENCY_ENABLED", "false").strip().lower() == "
 # Optional, bounded local OpenTelemetry traces; no remote collector or raw inputs.
 from mobster.privacy_tracing import configure_private_tracing
 app = configure_private_tracing(app, os.environ)
+if READ_REPLICA_MODE:
+    app = ReadReplicaMiddleware(app)

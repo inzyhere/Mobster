@@ -274,3 +274,51 @@ and reset after transaction rollback. Measure p95/error rate on actual
 workload before enabling; remove the overlay to revert. The code-only
 release guard may explicitly accept this existing overlay using
 --read-budget only if its current configuration hash matches.
+
+## P4. Private, bounded horizontal read scaling
+
+A second stateless read-serving API lane and HAProxy overlay are now
+source-ready. The primary still owns all writes, global search/discovery,
+feed ranking, media, uploads, moderation, live, and background relays.
+Only exact GET public taxonomy, account profile, follow-request inbox and
+library read routes may be distributed. The replica's outer middleware
+rejects every other method/path even if the proxy is bypassed, and accepted
+requests run the identical account authentication, rate limits, RLS,
+privacy and repository code against the same authoritative PostgreSQL.
+
+The optional compose.read-scale.yaml uses the same verified local API
+image, one worker/two threads and pool of three connections, with hard
+768MiB RAM/0.75 CPU cap. Primary pool six plus replica three is bounded
+against the existing PostgreSQL 40-connection budget; verify other
+worker/admin headroom on the actual host. The replica cannot migrate or
+start search discovery, notification, upload, thumbnail or maintenance
+relays. HAProxy 3.2.31 balances selected reads with no retry/replay, retains
+the primary for all other paths, and is bound only to localhost:8081.
+The existing primary localhost:8080/search sidecar and publisher discovery
+remain unchanged. No automatic paid replica or new database.
+
+Do not enable solely because the host advertises a large RAM/CPU quota.
+On the actual OCI host measure p95/CPU/RAM/connection pressure; verify
+same image, shared signing keys/data, existing rate limit invariants,
+and both API readiness conditions. Set the exact local image tag and
+MOBSTER_READ_SCALE_ADMITTED=true only after that capacity/compatibility
+rehearsal. Run read-scale-preflight.sh with the existing Compose project:
+it verifies available host headroom, exact same image ID, and restricted
+database readiness without starting anything. Use the optional compose
+overlay only after this succeeds. Verify both active container image IDs
+and ready dependencies before changing the existing ingress from 8080
+to 8081. Health probes are lightweight /health, not frequent storage or
+database quota checks. If necessary return ingress to 8080 and stop only
+the optional services. The code-only release guard deliberately refuses
+this scaled topology; return to the verified primary before code rollout.
+No premature DB sharding: one authoritative PostgreSQL retains all
+identity, access control, job and transactional write state.
+
+Source tests enforce exact proxy/application route parity and replica
+admission. CI additionally verifies the Compose topology and runs actual
+HAProxy with two isolated synthetic HTTP fixtures, tests read distribution,
+primary-only search/writes/media and healthy-primary fallback when the
+replica stops. This tests routing, not real OCI capacity or production
+traffic; no infrastructure is deployed by the source patch.
+
+Reference: [official HAProxy images](https://hub.docker.com/_/haproxy).
