@@ -1,0 +1,11 @@
+# Code-only release overlay for already built, verified local image references.
+# Never rebuild, pull, change database or restart an unrelated service here.
+services:
+  api:
+    build: !reset null
+    image: ${MOBSTER_RELEASE_API_IMAGE:?Set verified local API release tag}
+    pull_policy: never
+  search:
+    build: !reset null
+    image: ${MOBSTER_RELEASE_SEARCH_IMAGE:?Set existing verified local search image tag}
+    pull_policy: never

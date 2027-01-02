@@ -198,3 +198,59 @@ The disposable PG18 CI rehearsal exercises the actual mounted destination,
 fresh checksum, rejected unmounted source, unapproved adapter, stale
 ciphertext and corrupt checksum before restoring the verified synthetic
 archive. No live data or cloud resource is created.
+
+## P4. Same-schema code rollout and automatic compatible rollback
+
+The host-side release_guard.py and compose.release.yaml implement a bounded
+code-only switch of two locally available immutable API image IDs. The
+existing search sidecar is recreated using its **same** verified image
+and existing index bind mount, so it rejoins the API's network namespace.
+No builds, registry pulls, database migration, data rewind, volume deletion,
+credential exposure, or unrelated service restart is performed.
+
+The operator must first verify the live deployment configuration and
+an isolated read/write compatibility rehearsal for exactly the two image
+IDs, then prepare an absolute private, operator-owned JSON receipt:
+
+    {
+      "previous_image": "sha256:<actual64hex>",
+      "candidate_image": "sha256:<actual64hex>",
+      "migration_fingerprint": "<actual64hex>",
+      "isolated_contract_verified": true,
+      "backward_compatible_writes": true
+    }
+
+Both image migration and optional-schema manifests are hashed offline with
+no network, and must match the receipt and each other. The fingerprint
+can be obtained read-only for a trusted local image using the release tool's
+LocalDockerReleaseHost._fingerprint method. Never make up a receipt or
+assert backwards-compatible writes solely because migrations match.
+The script verifies the running image ID, exact Compose file set and
+service configuration hashes, current restricted-runtime migration readiness,
+existing healthy API/search, fresh independent ciphertext checksum, and
+the fixed PostgreSQL migration ledger fingerprint.
+
+Run only on an approved actual host with all prerequisites and the matching
+configured Compose environment, for example (actual image IDs required):
+
+    python deploy/selfhost/release_guard.py --project mobster \
+      --previous sha256:<current-image-id> --candidate sha256:<candidate-image-id> \
+      --receipt /etc/mobster/approved-compatibility.json
+
+Add --topic-cache only if that exact overlay is in the current deployment.
+Other live/media or custom overlays deliberately fail closed. The tool checks
+actual active image IDs and two consecutive readiness checks (DB, schema,
+storage, passkey configuration, restricted ACL, and search health).
+If a candidate fails, only one compatible previous-code restoration is
+attempted, and only if the migration ledger still matches. If the ledger
+changes or cannot be read, recovery requires operator intervention; it
+never performs automated database rollback. A successful code rollback
+returns exit status 2; unrecoverable failures return 1.
+
+The orchestration is covered by decision/negative tests including failure
+during startup, invalid receipt, unhealthy baseline, changed and unreadable
+ledger, and a failed rollback without an unbounded retry loop. The disposable
+Compose/PG18 workflow validates the release overlay. This is a source-ready
+operator tool, not a claim of live production rollback rehearsal: actual
+OCI host, independent backup and same-schema backwards-write compatibility
+must first be proven with the actual deployment.

@@ -40,6 +40,21 @@ jobs:
           set -euo pipefail
           compose=(docker compose -p mobster-pg18-ci -f deploy/selfhost/compose.yaml -f deploy/selfhost/compose.postgres.yaml)
           "${compose[@]}" config --quiet
+          MOBSTER_RELEASE_API_IMAGE=mobster-api:ci-fixture MOBSTER_RELEASE_SEARCH_IMAGE=mobster-search:ci-fixture \
+            "${compose[@]}" -f deploy/selfhost/compose.release.yaml config --format json > "$PORTABLE_FIXTURE_ROOT/release-compose.json"
+          python - "$PORTABLE_FIXTURE_ROOT/release-compose.json" <<'PYCONFIG'
+          import json, sys
+          with open(sys.argv[1]) as stream:
+              cfg=json.load(stream)["services"]
+          for name in ("api", "search"):
+              assert cfg[name]["pull_policy"] == "never"
+              assert not cfg[name].get("build")
+          assert cfg["api"]["environment"]["MOBSTER_APPLY_MIGRATIONS"] == "false"
+          assert cfg["api"]["environment"]["MOBSTER_REQUIRE_RESTRICTED_RUNTIME"] == "true"
+          assert cfg["search"]["network_mode"] == "service:api"
+          assert cfg["postgres"]["image"].startswith("pgvector/")
+          print("Code-only release overlay validated; database configuration retained.")
+          PYCONFIG
           "${compose[@]}" up -d --wait postgres
           "${compose[@]}" build db-admin
           "${compose[@]}" run --rm -T db-admin bootstrap
