@@ -1,6 +1,6 @@
 package com.inzyhere.universalvideoextractor
 
-import android.app.Activity
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -25,7 +25,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -72,7 +71,7 @@ internal fun MusicNowPlayingScreen(
     onMinimize: (() -> Unit)? = null,
     headerDrag: Modifier? = null
 ) {
-    val activity = LocalContext.current as? Activity
+    val activity = LocalActivity.current
     val minimize = onMinimize ?: { activity?.finish(); Unit }
     val colors = MaterialTheme.colorScheme
     val foreground = colors.onBackground

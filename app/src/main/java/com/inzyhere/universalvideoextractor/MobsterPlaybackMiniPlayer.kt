@@ -60,6 +60,7 @@ internal fun MobsterPlaybackMiniPlayer(
     val inlineOwner by MobsterInlineVideoSurface.owner.collectAsState()
     var resumed by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
     var binder by remember { mutableStateOf<MobsterPlaybackService.LocalBinder?>(null) }
+    val liveAudioSession = binder?.audioState?.collectAsState()?.value
     var title by remember { mutableStateOf("") }
     var artwork by remember { mutableStateOf("") }
     var mediaUrl by remember { mutableStateOf("") }
@@ -258,13 +259,13 @@ internal fun MobsterPlaybackMiniPlayer(
                     Column(Modifier.weight(1f)) {
                         Text(title.ifBlank { "Now playing" }, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.titleSmall)
-                        val artist = binder?.audioState?.value?.track?.let { it.artist.ifBlank { it.uploader } }
+                        val artist = liveAudioSession?.track?.let { it.artist.ifBlank { it.uploader } }
                             ?.takeIf { it.isNotBlank() }
                             ?: binder?.player?.currentMediaItem?.mediaMetadata?.artist?.toString().orEmpty()
                         if (artist.isNotBlank()) Text(artist, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    IconButton(onClick = { toggle() }, enabled = binder?.audioState?.value?.loading != true) {
+                    IconButton(onClick = { toggle() }, enabled = liveAudioSession?.loading != true) {
                         Icon(if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, if (isPlaying) "Pause" else "Play")
                     }
                     IconButton(onClick = { close() }) { Icon(Icons.Outlined.Close, "Close player") }
