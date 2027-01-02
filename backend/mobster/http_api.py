@@ -899,7 +899,9 @@ class FeedHttpApi:
             # The existing bearer validation above remains authoritative. A hit
             # can avoid the taxonomy query, never the authentication checks.
             if topic_cache is not None:
-                cached_topics = topic_cache.read()
+                from .privacy_tracing import trace_stage
+                with trace_stage("public_topics.cache_read"):
+                    cached_topics = topic_cache.read()
                 if cached_topics is not None:
                     return self._response(start_response, "200 OK", cached_topics)
             connection = self.connection_factory()
@@ -1872,7 +1874,9 @@ class FeedHttpApi:
                 return self._response(start_response, "200 OK", result)
 
             if path == "/topics":
-                result = repository.list_public_topics()
+                from .privacy_tracing import trace_stage
+                with trace_stage("public_topics.query"):
+                    result = repository.list_public_topics()
             elif path == "/feed":
                 query = parse_qs(environ.get("QUERY_STRING", ""), keep_blank_values=True)
                 if set(query) - {"cursor", "topicId", "creatorId", "surface", "limit", "q"}:
@@ -2298,7 +2302,8 @@ class FeedHttpApi:
 
             connection.commit()
             if path == "/topics" and topic_cache is not None:
-                topic_cache.write(result)
+                with trace_stage("public_topics.cache_write"):
+                    topic_cache.write(result)
             if asset_rights_submit_route and result.get("replayed"):
                 status = "200 OK"
             else:

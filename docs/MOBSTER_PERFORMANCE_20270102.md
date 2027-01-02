@@ -133,3 +133,32 @@ continue preserving original media. A separate authorized image-gallery
 derivative object workflow needs verified object-storage capacity, quota
 accounting, source version binding, deletion lifecycle and serving ACL;
 never create extra storage or relay arbitrary media blindly.
+
+## P4c. Actual bounded OpenTelemetry tracing
+
+Pinned official `opentelemetry-sdk==1.46.2` and added an opt-in WSGI wrapper
+(`MOBSTER_OTEL_LOCAL_ENABLED=true` only; default off). One percent of
+allowlisted static API routes receive a fresh local trace and at most eight
+child spans. Stages are DB checkout, public topic cache read/write and
+taxonomy SQL, and search dispatch. No automatic SQL/HTTP instrumentation,
+inbound W3C context acceptance, propagation or remote collector.
+
+The official SDK batches into a bounded 128-span queue with a 16-span batch.
+A local exporter writes only fixed span names, allowlisted static routes
+and methods, numeric status, duration, random trace/span IDs and error
+booleans. It ignores all other attributes, resource values, exception
+messages, events, baggage, headers and query parameters. Protected
+media/dynamic-ID paths are excluded. The unsampled/disabled path keeps
+the original WSGI application contract; child instrumentation is a no-op
+outside a sampled request. No external tracking, API key or paid collector.
+
+Tests exercise parent/child correlation, context isolation from supplied
+trace headers, the child cap, private route exclusion, error redaction and
+disabled behavior. Existing p95 aggregates remain useful for all requests;
+the bounded traces explain sampled timing without exporting raw user data.
+Activate only after real host CPU/log volume/retention and access checks;
+remove the flag to disable. Configure log rotation/retention using the host
+operator's existing policy; no new cloud logging service is required.
+
+References: [OpenTelemetry Python instrumentation](https://opentelemetry.io/docs/languages/python/instrumentation/),
+[official SDK release](https://pypi.org/project/opentelemetry-sdk/1.46.2/).

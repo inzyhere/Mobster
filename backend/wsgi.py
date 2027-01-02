@@ -347,3 +347,7 @@ app = OperatorDomainMiddleware(app, operator_domain_association)
 if os.environ.get("MOBSTER_ROUTE_LATENCY_ENABLED", "false").strip().lower() == "true":
     from mobster.route_latency import RouteLatencyMiddleware
     app = RouteLatencyMiddleware(app)
+
+# Optional, bounded local OpenTelemetry traces; no remote collector or raw inputs.
+from mobster.privacy_tracing import configure_private_tracing
+app = configure_private_tracing(app, os.environ)
